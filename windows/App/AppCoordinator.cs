@@ -654,7 +654,7 @@ internal sealed class AppCoordinator : IDisposable
         {
             _microphoneReady = true;
             // 防闪烁延迟还没到：交给计时器到点后直接显示"录音中"。
-            if (_hudShowTimer is null) _hud?.ShowRecording(controller.RecordingInputDeviceName);
+            if (_hudShowTimer is null) ShowHudRecording(controller);
             // 引导页的"录音中"也以麦克风真正出声为准。
             ForwardToOnboarding(new OnboardingDictationEvent.RecordingStarted());
         };
@@ -735,11 +735,20 @@ internal sealed class AppCoordinator : IDisposable
         {
             CancelPendingHudShow();
             if (_currentState.State != AppState.Recording) return;
-            if (_microphoneReady) _hud?.ShowRecording(controller.RecordingInputDeviceName);
+            if (_microphoneReady) ShowHudRecording(controller);
             else _hud?.ShowPreparing();
         };
         _hudShowTimer = timer;
         timer.Start();
+    }
+
+    private void ShowHudRecording(VoiceTyperController controller)
+    {
+        var device = controller.RecordingInputDevice;
+        var badge = _config.Hotkey.ModeValue == HotkeyMode.Toggle
+            ? new HudShortcutBadge(_config.Hotkey.DisplayString, L10n.T("结束"))
+            : (HudShortcutBadge?)null;
+        _hud?.ShowRecording(controller.RecordingInputDeviceName, device?.SwitchedByAuto ?? false, badge);
     }
 
     private void CancelPendingHudShow()

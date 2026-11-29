@@ -189,6 +189,9 @@ internal sealed class VoiceTyperController : IDisposable
     /// <summary>录音阶段（含麦克风仍在打开的 Starting）：松键 / 再按一次 / Esc 都要结束它。</summary>
     private bool IsCapturing => _active?.Phase is Phase.Starting or Phase.Recording;
 
+    /// <summary>当前录音实际使用的输入设备信息（含是否蓝牙自动切换），供 HUD 按需展示（WHUD-4）；Start 成功后才有值。</summary>
+    public ActiveInputDevice? RecordingInputDevice => _audio.ActiveDevice;
+
     /// <summary>当前录音实际使用的输入设备名，供 HUD 显示；Start 成功后才有值。</summary>
     public string? RecordingInputDeviceName
     {

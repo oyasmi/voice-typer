@@ -11,115 +11,130 @@ using static VoiceTyper.Support.NativeMethods;
 namespace VoiceTyper.UI;
 
 /// <summary>
-/// 无边框、置顶、不抢焦点的听写指示器。对应 macOS 的 <c>RecordingHUDController</c>。
+/// 无边框、置顶、不抢焦点、完全点击穿透的 Windows Fluent 风格听写浮窗（WHUD-1~WHUD-7）。
+/// 对应 macOS 的 <c>RecordingHUDController</c>，按 Windows 11 Fluent Design 2 视觉习惯本土化：
 ///
-/// 上方一行：圆点 / 结果图标 + 实时波形 + 状态文字（含输入设备名）+ 计时。
-/// 下方（有内容时才展开）：最多三行、按词换行的预览，超出时按整行滚动，只显示最后三行。
-/// 阶段：Preparing（麦克风启动中）→ Recording → Recognizing（→ 纠错中）→ 一次性结果
-/// （成功 / 错误 / 已取消 / 没有识别到内容）。
-///
-/// 落点由 <c>ui.hud_position</c> 决定；"不显示"只静音<b>过程</b>，错误与"没有识别到内容"仍会浮出来。
-/// 所有像素尺寸按窗口当前 DPI 缩放（PerMonitorV2 下窗口拖到别的屏幕会收到 DPI 变化）。
+/// - 紧凑起步 196–280×40px（@96DPI）Fluent 圆角条，出字平滑展宽为 380/540px 预览卡（NearCursor 限 420px），
+///   单行确认收束回 128–340px 小确认条；
+/// - 左侧单一核心指示器：过程态为 9 柱中心对称滚动波浪（<see cref="HudWaveformModel"/>，60fps 阻尼平滑），
+///   结果态为 Fluent 状态圆徽图标；
+/// - 右侧按需呈现带微立体底边的 Fluent 键帽徽章（<c>[热键] 跳过</c> / <c>[热键] 结束</c>）与等宽计时；
+/// - 保留 Windows 独有的 Preparing / Inserting 阶段、<see cref="ProgressPainted"/> 首帧打点与
+///   <c>HudCornerStrategyTests</c> 双圆角不变量（分层禁 DWM 圆角走 Region，不透明优先 DWM 圆角）。
 /// 所有方法必须在 UI 线程调用。
 /// </summary>
 internal sealed class RecordingHud : Form
 {
-    /// <summary>Preparing：已按下热键、麦克风还在打开，此时说的话录不进去，必须和 Recording 一眼可分。</summary>
     private enum Phase { Hidden, Preparing, Recording, Recognizing, Inserting, Transient }
     private enum Glyph { None, Check, Cross, Exclaim }
 
-    // ─── 几何常量（96 DPI 下的像素，绘制与布局时经 S() 缩放）───────────
-    private const int CompactHeight = 48;
-    private const int PreviewPadTop = 2;
-    private const int PreviewPadBottom = 14;
-    private const int HorizontalInset = 16;
-    private const int BottomInset = 80;
-    private const int CursorGap = 24;
-    /// <summary>浮窗与文字插入点之间的间距：比鼠标指针的 <see cref="CursorGap"/> 小，插入点本身很细。</summary>
+    // ─── 几何常量（96 DPI 下的逻辑像素，绘制与布局时经 S() 缩放）───────────
+    private const int CompactHeight = 40;
+    private const int RegionCornerRadius = 10;
+    private const int PreviewPadTop = 4;
+    private const int PreviewPadBottom = 12;
+    private const int HorizontalInset = 14;
+    /// <summary>底部落点距 WorkingArea 下沿（任务栏上沿）的间距：20px 为 Win11 Flyout 黄金间距，不压聊天/终端输入栏。</summary>
+    private const int BottomInset = 20;
+    private const int CursorGap = 20;
     private const int CaretGap = 8;
     private const int ScreenMargin = 16;
-    /// <summary>预览最多显示的行数。与 macOS 一致：宽度封顶 600 后用第三行补回容量（约 120 个汉字，
-    /// 连续说 30 秒左右）；再多按整行滚动。宽度档位见 <see cref="HudTextLayout.ChooseWidth"/>。</summary>
     private const int PreviewMaxLines = 3;
-    /// <summary>行数减少后要持续这么久才收矮：识别修正常让预览短暂少一行，立刻收矮会一跳一跳。变高则立即生效。</summary>
     private const int LineShrinkDelayMs = 600;
-    private const int BarCount = 9;
+    private const int AutoSwitchDeviceHintMs = 1800;
+    private const int CountdownSeconds = 15;
+    private const int TailFadeDurationMs = 280;
+    private const int MorphDurationMs = 150;
+    private const int FadeInDurationMs = 140;
+    private const int FadeOutDurationMs = 120;
+
+    // ─── Fluent Design 2 Dark 语义色板（WHUD-3）────────────────────────
+    private static readonly Color SurfaceTop = Color.FromArgb(42, 43, 48);
+    private static readonly Color SurfaceBottom = Color.FromArgb(28, 29, 33);
+    private static readonly Color PreparingColor = Color.FromArgb(156, 163, 175);
+    private static readonly Color RecordingColor = Color.FromArgb(255, 92, 92);
+    private static readonly Color RecordingPeakColor = Color.FromArgb(255, 205, 200);
+    private static readonly Color RecognizingColor = Color.FromArgb(252, 185, 65);
+    private static readonly Color CorrectingStartColor = Color.FromArgb(96, 205, 255);
+    private static readonly Color CorrectingEndColor = Color.FromArgb(146, 138, 255);
+    private static readonly Color InsertingColor = Color.FromArgb(88, 212, 232);
+    private static readonly Color SuccessColor = Color.FromArgb(84, 214, 128);
+    private static readonly Color ErrorColor = Color.FromArgb(255, 99, 105);
+    private static readonly Color CanceledColor = Color.FromArgb(172, 176, 184);
 
     private readonly System.Windows.Forms.Timer _animationTimer;
-    /// <summary>状态 / 预览字体取自 <see cref="UiFonts"/>（与设置窗口同一字体族，中文用微软雅黑 UI），
-    /// 是进程共享实例，窗体不拥有、不 Dispose。计时用等宽 Consolas，由窗体自己持有。</summary>
     private readonly Font _statusFont;
     private readonly Font _timerFont;
     private readonly Font _previewFont;
+    private readonly Font _keycapKeyFont;
+    private readonly Font _keycapActionFont;
+
+    private readonly HudWaveformModel _waveform = new();
+    private long _lastFrameTimestamp = Stopwatch.GetTimestamp();
+    private double _shimmerPhase;
+    private double _caretBlinkPhase;
 
     private Phase _phase = Phase.Hidden;
-    /// <summary>录音开始的 <see cref="Stopwatch"/> 时间戳；单调时钟，不受系统时间调整影响。</summary>
     private long _startedTimestamp = Stopwatch.GetTimestamp();
-    private double _pulsePhase;
+    private double _frozenElapsedSeconds;
+    private long _recognizingStartedAt;
     private string _statusText = "";
     private string _preparingStatusText = L10n.T("麦克风启动中…");
     private string _recordingStatusText = L10n.T("录音中");
     private string _recognizingStatusText = L10n.T("识别中");
+    private string? _activeInputDeviceName;
+    private HudShortcutBadge? _shortcutBadge;
+
     private string[] _previewLines = Array.Empty<string>();
+    private bool _previewDidScroll;
     private string _lastPreviewSource = "";
-    private Glyph _glyph = Glyph.None;
-    private Color _accent = Color.FromArgb(235, 70, 60);
-    /// <summary>状态文字是否处于 FlashWarning 的警示色闪现期（约 1.2s）。</summary>
-    private bool _statusWarning;
-    private bool _isCorrecting;
-    private bool _useDwmRoundCorners;
-    private readonly float[] _bars = new float[BarCount];
-    /// <summary>进入"识别中"的时刻；Recognizing 与其后的 Inserting 共用这一只等待计时器
-    /// （见 <see cref="CurrentStatusText"/>），插入是识别收尾的一部分，等待感是连续的。</summary>
-    private long _recognizingStartedAt;
-
-    private HudPlacement _placement = HudPlacement.BottomCenter;
-    /// <summary>用户配置的不透明度（<see cref="Form.Opacity"/> 在淡入淡出期间会临时偏离它）。</summary>
-    private double _userOpacity;
-    private readonly System.Windows.Forms.Timer _fadeTimer;
-    private double _fadeTarget;
-    /// <summary>淡出到 0 之后隐藏窗口。</summary>
-    private bool _hideAfterFade;
-    private const int FadeIntervalMs = 16;
-    /// <summary>淡入 / 淡出各约 100ms。</summary>
-    private const int FadeSteps = 6;
-
-    /// <summary>最近一次预览相对上一次变化的字符数（尾部）。这部分文字在 <see cref="StableAfterMs"/> 内以较暗的亮度显示，
-    /// 让用户一眼分清"刚出来、可能还会被修正"与"已稳定"。</summary>
     private int _changedChars;
     private long _previewChangedAt;
-    private const int StableAfterMs = 300;
-    /// <summary>录音还剩这么多秒时，状态行改为倒计时（见 <see cref="CurrentStatusText"/>）。</summary>
-    private const int CountdownSeconds = 15;
-    /// <summary>底部落点时，展开 / 收起保持底边不动、向上生长；跟随光标时保持上边中点不动。</summary>
+
+    private Glyph _glyph = Glyph.None;
+    private Color _accent = RecordingColor;
+    private bool _statusWarning;
+    private bool _isCorrecting;
+    // 字段名由 HudCornerStrategyTests 通过反射检查，不得改名。
+    private bool _useDwmRoundCorners;
+
+    private HudPlacement _placement = HudPlacement.BottomCenter;
+    private double _userOpacity;
+    private double _fadeFromOpacity;
+    private double _fadeTargetOpacity;
+    private long _fadeStartedAt;
+    private int _fadeDurationMs;
+    private bool _isFading;
+    private bool _hideAfterFade;
+
+    // ─── 平滑几何形变插值状态（WHUD-6）─────────────────────────────────
+    private Rectangle _morphFromBounds;
+    private Rectangle _morphTargetBounds;
+    private long _morphStartedAt;
+    private bool _isMorphing;
+
+    // ─── 定位与锚点状态（WHUD-5）───────────────────────────────────────
     private Point _anchor;
-    /// <summary>"跟随光标"的参照：水平中心 X，放下方时的上边 Y，放上方（下方放不下时翻转）时的下边 Y。
-    /// 参照点优先取文字插入点，取不到再用鼠标位置；只在重新定锚时更新。</summary>
-    private readonly record struct FollowPoint(int X, int BelowY, int AboveY);
+    private readonly record struct FollowPoint(int X, int CaretTop, int CaretBottom, HudCaretPlacement Placement);
     private FollowPoint _follow;
     private int _currentWidth;
-    /// <summary>本次显示期间到过的宽度（@96DPI）：宽度只增不减。浮窗隐藏或开始新一次听写时归零。</summary>
     private int _widthFloor;
-    /// <summary>窗口高度按几行预览留位。行数减少时延迟跟进（<see cref="LineShrinkDelayMs"/>），期间多出的行位留空。</summary>
     private int _lineSlots;
-    private System.Windows.Forms.Timer? _lineShrinkTimer;
     private Screen? _targetScreen;
 
-    /// <summary>一次性提示（成功/错误/已取消）的自动隐藏任务；状态变化时作废。</summary>
+    private System.Windows.Forms.Timer? _lineShrinkTimer;
     private System.Windows.Forms.Timer? _transientHideTimer;
-    /// <summary><see cref="FlashWarning"/> 的状态文字恢复任务；状态变化时作废。</summary>
     private System.Windows.Forms.Timer? _warningRestoreTimer;
-    /// <summary>预览短暂清空时延迟收起，避免窗口一伸一缩地抖动。</summary>
+    private System.Windows.Forms.Timer? _deviceHintRestoreTimer;
     private System.Windows.Forms.Timer? _collapseTimer;
 
-    /// <summary>系统关闭动画（设置 → 辅助功能 → 视觉效果 → 动画效果）时不做呼吸 / 脉冲，
-    /// 只保留电平波形（它是功能性反馈，不是装饰）。</summary>
+    /// <summary>系统关闭动画（设置 → 辅助功能 → 视觉效果 → 动画效果）时禁用波浪/流光/形变/呼吸，
+    /// 保留静态对称弧线与瞬时过渡。</summary>
     private static bool MotionEnabled => SystemInformation.UIEffectsEnabled;
 
     /// <summary>"麦克风启动中"（false）/"录音中"（true）第一次真正画到屏幕上时触发，参数二是
-    /// <see cref="Stopwatch"/> 时间戳。只用于耗时日志：Show/Invalidate 之后要等消息循环处理 WM_PAINT 才算显示出来。</summary>
+    /// <see cref="Stopwatch"/> 时间戳。供耗时日志打点，语义与此前一致。</summary>
     public Action<bool, long>? ProgressPainted;
-    /// <summary>等待下一次绘制时上报的里程碑；null 表示没有。</summary>
     private bool? _pendingPaintReady;
 
     public RecordingHud(UIConfig uiConfig)
@@ -131,31 +146,22 @@ internal sealed class RecordingHud : Form
         _userOpacity = Math.Clamp(uiConfig.Opacity, ConfigLimits.OpacityMin, ConfigLimits.OpacityMax);
         Opacity = _userOpacity;
         _placement = uiConfig.HudPositionValue;
-        BackColor = Color.FromArgb(20, 20, 22);
+        BackColor = SurfaceBottom;
         DoubleBuffered = true;
         Size = new Size(S(HudTextLayout.CompactMinWidth), S(CompactHeight));
         _currentWidth = HudTextLayout.CompactMinWidth;
 
-        // 层级约定与 macOS 一致：预览文字是 HUD 的正文（用户实时校对识别结果），
-        // 字号与亮度都高于顶行的状态提示（呼吸点/波形已在传达录音状态）。
-        _statusFont = UiFonts.Get(9.5f);
-        _timerFont = new Font("Consolas", 9f, FontStyle.Regular);
+        _statusFont = UiFonts.Get(9.25f, bold: true);
+        _timerFont = new Font("Consolas", 8.75f, FontStyle.Regular);
         _previewFont = UiFonts.Get(10.5f);
+        _keycapKeyFont = UiFonts.Get(8.0f, bold: true);
+        _keycapActionFont = UiFonts.Get(8.25f);
 
         HandleCreated += (_, _) => RefreshCornerStrategy();
         Resize += (_, _) => ApplyRoundedRegionIfNeeded();
 
-        _fadeTimer = new System.Windows.Forms.Timer { Interval = FadeIntervalMs };
-        _fadeTimer.Tick += (_, _) => FadeTick();
-
-        _animationTimer = new System.Windows.Forms.Timer { Interval = 33 };
-        _animationTimer.Tick += (_, _) =>
-        {
-            _pulsePhase = (_pulsePhase + 0.16) % (Math.PI * 2);
-            // 电平自然衰减：静音时波形回落，而不是停在最后一次的高度。
-            for (int i = 0; i < _bars.Length; i++) _bars[i] *= 0.94f;
-            Invalidate();
-        };
+        _animationTimer = new System.Windows.Forms.Timer { Interval = 16 };
+        _animationTimer.Tick += (_, _) => AnimationTick();
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -165,9 +171,7 @@ internal sealed class RecordingHud : Form
         get
         {
             var cp = base.CreateParams;
-            // WS_EX_TRANSPARENT 与分层窗口（Opacity < 1）合用才是真正的点击穿透：浮窗跟随插入点时就在输入行下面，
-            // 不能挡住用户的点击。不透明度 100% 时窗口不分层，该位不产生穿透（非分层窗口的 HTTRANSPARENT
-            // 也穿不过进程边界），行为与此前一致。
+            // 保持完全点击穿透、不抢焦点、不入任务栏（WHUD-D3）。
             cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
             return cp;
         }
@@ -181,10 +185,7 @@ internal sealed class RecordingHud : Form
 
     // ─── 公共接口 ─────────────────────────────────────────────────
 
-    /// <summary>
-    /// 已按下热键、麦克风还在打开：灰色静止圆点、平直波形、不计时，明确表示"还不能说话"。
-    /// 麦克风出声后由 <see cref="ShowRecording"/> 原地切成红色脉冲的"录音中"。
-    /// </summary>
+    /// <summary>已按下热键、麦克风正在打开：冷灰低幅唤醒波、不计时，明确传达"正在唤醒麦克风"。</summary>
     public void ShowPreparing()
     {
         if (SuppressesProgress) return;
@@ -194,41 +195,46 @@ internal sealed class RecordingHud : Form
         _isCorrecting = false;
         _widthFloor = 0;
         _glyph = Glyph.None;
-        _accent = Color.FromArgb(150, 150, 150);
+        _accent = PreparingColor;
+        _activeInputDeviceName = null;
+        _shortcutBadge = null;
         _preparingStatusText = L10n.T("麦克风启动中…");
         SetStatus(_preparingStatusText);
-        Array.Clear(_bars);
+        _waveform.Reset(HudWaveformModel.Mode.Preparing, NowSeconds());
         SetPreviewSource("");
         _pendingPaintReady = false;
         Present(anchorToScreen: true);
-        // 此阶段画面完全静止（灰点、平直暗条、不计时），不需要动画帧；切到录音时由 ShowRecording 启动。
-        _animationTimer.Stop();
+        EnsureFrameLoopRunning();
     }
 
-    /// <param name="inputDeviceName">本次录音实际使用的输入设备名（可能与系统默认不同，见 AudioInputPolicy）。</param>
-    public void ShowRecording(string? inputDeviceName)
+    /// <param name="inputDeviceName">本次录音实际使用的输入设备名。</param>
+    /// <param name="switchedByAuto">是否由「自动」策略从蓝牙切换至内置麦克风（仅此时在开头短暂展示，WHUD-4）。</param>
+    /// <param name="shortcutBadge">可选键帽提示（如 Toggle 模式下的 <c>[热键] 结束</c>）。</param>
+    public void ShowRecording(string? inputDeviceName, bool switchedByAuto = false, HudShortcutBadge? shortcutBadge = null)
     {
         if (SuppressesProgress) return;
         ResetTimers();
-        // 从"麦克风启动中"原地切换：不重新取锚点，否则跟随光标落点下浮窗会跳到光标的新位置。
         var keepAnchor = _phase == Phase.Preparing && Visible;
 
         _phase = Phase.Recording;
         _isCorrecting = false;
-        // 从"麦克风启动中"原地切换时沿用已有宽度；否则是新的一次听写，从起步宽度重新开始。
         if (!keepAnchor) _widthFloor = 0;
         _startedTimestamp = Stopwatch.GetTimestamp();
         _glyph = Glyph.None;
-        _accent = Color.FromArgb(235, 70, 60);
-        _recordingStatusText = string.IsNullOrWhiteSpace(inputDeviceName)
-            ? L10n.T("录音中")
-            : L10n.T("录音中") + " · " + HudTextLayout.TruncateDeviceName(inputDeviceName!);
+        _accent = RecordingColor;
+        _activeInputDeviceName = string.IsNullOrWhiteSpace(inputDeviceName) ? null : inputDeviceName;
+        _shortcutBadge = shortcutBadge;
+        _recordingStatusText = HudTextLayout.FormatRecordingStatus(_activeInputDeviceName, switchedByAuto);
         SetStatus(_recordingStatusText);
-        Array.Clear(_bars);
+        if (switchedByAuto && !string.IsNullOrWhiteSpace(_activeInputDeviceName))
+        {
+            ScheduleDeviceHintRestore();
+        }
+        _waveform.Reset(HudWaveformModel.Mode.Recording, NowSeconds());
         SetPreviewSource("");
         _pendingPaintReady = true;
         Present(anchorToScreen: !keepAnchor);
-        _animationTimer.Start();
+        EnsureFrameLoopRunning();
     }
 
     public void SetRecognizing()
@@ -236,56 +242,53 @@ internal sealed class RecordingHud : Form
         if (SuppressesProgress) return;
         CancelTransientHide();
         CancelWarningRestore();
+        CancelDeviceHintRestore();
         _isCorrecting = false;
         _phase = Phase.Recognizing;
         _recognizingStartedAt = Stopwatch.GetTimestamp();
         _recognizingStatusText = L10n.T("识别中");
         SetStatus(_recognizingStatusText);
-        _accent = Color.FromArgb(250, 190, 40);
+        _shortcutBadge = null;
+        _accent = RecognizingColor;
         _glyph = Glyph.None;
-        // 松键后冻结计时（保留最后时长）；动画继续，用于"处理中"的呼吸。
         _frozenElapsedSeconds = ElapsedRecordingSeconds();
-        if (!_animationTimer.Enabled) _animationTimer.Start();
-        Invalidate();
+        _waveform.Reset(HudWaveformModel.Mode.Recognizing, NowSeconds());
+        EnsureFrameLoopRunning();
+        RelayoutIfVisible();
     }
 
-    /// <summary>识别已出结果、正在等修饰键松开 / 剪贴板备份 / 粘贴生效。这段时间最长可到 5s（备份等待），
-    /// 继续显示"识别中"会让用户以为还在推理；与 Recognizing 共用等待计时器（见 <see cref="CurrentStatusText"/>）。</summary>
+    /// <summary>识别已出结果、正在等待粘贴上屏（REVIEW_UX F-05）。</summary>
     public void SetInserting()
     {
         if (SuppressesProgress || _phase is not (Phase.Recognizing or Phase.Inserting)) return;
         CancelWarningRestore();
         _isCorrecting = false;
         _phase = Phase.Inserting;
+        _shortcutBadge = null;
+        _accent = InsertingColor;
         SetStatus(L10n.T("正在输入…"));
+        _waveform.Reset(HudWaveformModel.Mode.Inserting, NowSeconds());
+        EnsureFrameLoopRunning();
         RelayoutIfVisible();
     }
 
-    /// <summary>
-    /// 本地识别已出结果，正在等 LLM 纠错。与"识别中"分开的理由：本地推理是几百毫秒且完全可控，
-    /// 而纠错要走网络、最长可以等到 <c>llm.timeout</c>；两者都显示"识别中"的话，用户既不知道
-    /// 该不该继续等，也无从判断慢在哪。
-    /// </summary>
-    /// <param name="skipHotkey">热键的显示名；给出时在状态行提示"再按一次可跳过纠错"。
-    /// 此前用户不知道有这个操作，等不及时按 Esc 会把整段结果取消掉。</param>
+    /// <summary>本地识别已出结果，正在等 LLM 纠错（WHUD-2 / WHUD-4 / WHUD-7）。</summary>
     public void SetCorrecting(string? skipHotkey = null)
     {
         if (SuppressesProgress || _phase != Phase.Recognizing) return;
         CancelWarningRestore();
         _isCorrecting = true;
-        _recognizingStatusText = string.IsNullOrEmpty(skipHotkey)
-            ? L10n.T("纠错中…")
-            : L10n.F("纠错中… 再按 {0} 跳过", skipHotkey);
+        _recognizingStatusText = L10n.T("纠错中…");
         SetStatus(_recognizingStatusText);
-        _accent = Color.FromArgb(70, 140, 255);
+        _shortcutBadge = string.IsNullOrWhiteSpace(skipHotkey)
+            ? null
+            : new HudShortcutBadge(skipHotkey!.Trim(), L10n.T("跳过"));
+        _accent = CorrectingStartColor;
+        _waveform.Reset(HudWaveformModel.Mode.Correcting, NowSeconds());
+        EnsureFrameLoopRunning();
         RelayoutIfVisible();
     }
 
-    /// <summary>
-    /// 识别引擎仍在加载（空闲卸载后的冷恢复、或关预加载后的首次按键，可能要数秒）：把状态行改成
-    /// 加载说明，让用户知道在等的是模型而不是卡住了；等待结束后恢复。录音与识别两个阶段都受理——
-    /// 录音阶段预览会一直空白，用户更需要知道原因（REVIEW_UX F-02）。不影响纠错阶段的文案。
-    /// </summary>
     public void SetEngineWait(bool waiting)
     {
         if (SuppressesProgress || _isCorrecting) return;
@@ -298,7 +301,7 @@ internal sealed class RecordingHud : Form
                 RelayoutIfVisible();
                 break;
             case Phase.Recording:
-                // 等待期间不显示设备名：状态行的空间有限，"在等模型"比设备名紧要。
+                CancelDeviceHintRestore();
                 SetStatus(waiting ? L10n.T("录音中 · 模型加载中…") : _recordingStatusText);
                 RelayoutIfVisible();
                 break;
@@ -307,17 +310,16 @@ internal sealed class RecordingHud : Form
 
     public void HideHud()
     {
-        _animationTimer.Stop();
         ResetTimers();
         _phase = Phase.Hidden;
         _isCorrecting = false;
         _pendingPaintReady = null;
+        _activeInputDeviceName = null;
+        _waveform.Reset(HudWaveformModel.Mode.Idle, NowSeconds());
         if (Visible && CanFade)
         {
-            // 逻辑状态立即收尾，只是窗口再用约 100ms 淡出（内容保持不变，不在淡出时露出清空后的样子）；
-            // 淡出期间再次 Present 会反向淡回。
             _hideAfterFade = true;
-            StartFade(0);
+            StartFade(0.0, FadeOutDurationMs);
             return;
         }
         HideNow();
@@ -325,12 +327,15 @@ internal sealed class RecordingHud : Form
 
     private void HideNow()
     {
-        _fadeTimer.Stop();
+        _animationTimer.Stop();
+        _isFading = false;
+        _isMorphing = false;
         _hideAfterFade = false;
         SetPreviewSource("");
         CancelLineShrink();
         _lineSlots = 0;
         _widthFloor = 0;
+        _shortcutBadge = null;
         if (Visible) Hide();
         Opacity = _userOpacity;
     }
@@ -342,7 +347,6 @@ internal sealed class RecordingHud : Form
 
         if (string.IsNullOrWhiteSpace(accumulated))
         {
-            // 短暂清空时防抖收起。
             if (_previewLines.Length > 0 && _collapseTimer is null)
             {
                 var timer = new System.Windows.Forms.Timer { Interval = 400 };
@@ -350,7 +354,7 @@ internal sealed class RecordingHud : Form
                 {
                     CancelCollapse();
                     SetPreviewSource("");
-                    Relayout();
+                    Relayout(allowMorph: true);
                 };
                 _collapseTimer = timer;
                 timer.Start();
@@ -366,7 +370,7 @@ internal sealed class RecordingHud : Form
             _changedChars = accumulated.Length - CommonPrefixLength(previous, accumulated);
             _previewChangedAt = Stopwatch.GetTimestamp();
         }
-        Relayout();
+        Relayout(allowMorph: true);
     }
 
     private static int CommonPrefixLength(string a, string b)
@@ -377,68 +381,70 @@ internal sealed class RecordingHud : Form
         return i;
     }
 
-    /// <summary>实时音量电平（线性 RMS），驱动波形。仅录音阶段生效。节流只做一层：采集服务已在
-    /// 音频线程上按约 30ms 节流过，这里再节流会把有效帧率叠减到设计值的一半以下（REVIEW_UX P-03）。</summary>
+    /// <summary>实时音量电平（线性 RMS），驱动 9 柱中心对称滚动波浪。仅录音阶段生效。</summary>
     public void UpdateLevel(float level)
     {
         if (_phase != Phase.Recording) return;
-
-        // 条形向左滚动，新电平进右侧：波形呈现"最近一小段时间的音量轮廓"。
-        Array.Copy(_bars, 1, _bars, 0, _bars.Length - 1);
-        _bars[^1] = HudTextLayout.LevelToBarHeight(level);
+        _waveform.IngestLevel(level);
     }
 
-    /// <summary>final 文本插入成功后的一次性反馈，约 0.7s 后自动隐藏。</summary>
-    /// <param name="note">可选副标题；非空时展示时间延长到约 1.8s，保证用户来得及读完。</param>
     public void ShowSuccess(string? note = null)
     {
         if (SuppressesProgress) return;
-        ShowTransient(L10n.T("已输入"), note ?? "", Glyph.Check, Color.FromArgb(60, 190, 90),
-            TimeSpan.FromSeconds(string.IsNullOrEmpty(note) ? 0.7 : 1.8));
+        var hasNote = !string.IsNullOrEmpty(note);
+        ShowTransient(
+            L10n.T("已输入"),
+            note ?? "",
+            Glyph.Check,
+            hasNote ? RecognizingColor : SuccessColor,
+            TimeSpan.FromSeconds(hasNote ? 1.8 : 0.7));
     }
 
-    /// <summary>一次性错误提示，约 2.5s 后自动隐藏——托盘的错误态回落时长与此对齐（R3-04）。</summary>
     public void ShowError(string message) =>
-        ShowTransient(L10n.T("错误"), string.IsNullOrEmpty(message) ? L10n.T("服务异常") : message,
-            Glyph.Exclaim, Color.FromArgb(235, 70, 60), TimeSpan.FromSeconds(2.5));
+        ShowTransient(
+            L10n.T("错误"),
+            string.IsNullOrEmpty(message) ? L10n.T("服务异常") : message,
+            Glyph.Exclaim,
+            ErrorColor,
+            TimeSpan.FromSeconds(2.5));
 
-    /// <summary>识别跑通但结果为空的一次性提示。与"错误"分开：这不是故障，而是没采到语音，
-    /// 用户需要的是"去检查麦克风 / 输入设备"这条具体线索，而不是一个红色叉。</summary>
     public void ShowNoSpeech() =>
-        ShowTransient(L10n.T("没有识别到内容"), L10n.T("没听到说话内容，请确认麦克风未静音、输入设备选择正确。"),
-            Glyph.Exclaim, Color.FromArgb(240, 150, 40), TimeSpan.FromSeconds(2.5));
+        ShowTransient(
+            L10n.T("没有识别到内容"),
+            L10n.T("没听到说话内容，请确认麦克风未静音、输入设备选择正确。"),
+            Glyph.Exclaim,
+            RecognizingColor,
+            TimeSpan.FromSeconds(2.5));
 
-    /// <summary>尚未就绪时按下热键的说明（模型下载中等）。不是故障，用橙色而不是红色。</summary>
     public void ShowNotice(string status, string message) =>
-        ShowTransient(status, message, Glyph.Exclaim, Color.FromArgb(240, 150, 40), TimeSpan.FromSeconds(2.5));
+        ShowTransient(status, message, Glyph.Exclaim, RecognizingColor, TimeSpan.FromSeconds(2.5));
 
-    /// <summary>"复制上一次识别结果"的反馈。这是用户主动操作，即使浮窗设为"不显示"也要给出确认。</summary>
     public void ShowCopied() =>
-        ShowTransient(L10n.T("已复制"), L10n.T("上一次的识别结果已复制到剪贴板，可手动粘贴。"),
-            Glyph.Check, Color.FromArgb(60, 190, 90), TimeSpan.FromSeconds(1.8));
+        ShowTransient(
+            L10n.T("已复制"),
+            L10n.T("上一次的识别结果已复制到剪贴板，可手动粘贴。"),
+            Glyph.Check,
+            SuccessColor,
+            TimeSpan.FromSeconds(1.8));
 
-    /// <summary>用户按 Esc 取消后的一次性提示，约 1.0s 后自动隐藏。</summary>
     public void ShowCanceled()
     {
         if (SuppressesProgress) return;
-        ShowTransient(L10n.T("已取消"), "", Glyph.Cross, Color.FromArgb(170, 170, 170), TimeSpan.FromSeconds(1.0));
+        ShowTransient(L10n.T("已取消"), "", Glyph.Cross, CanceledColor, TimeSpan.FromSeconds(1.0));
     }
 
-    /// <summary>
-    /// 录音中或识别中的非致命提示（如预览失败、上一段听写尚未完成）。仅闪烁状态文字，约 1.2s 后恢复；
-    /// 两个阶段都要能看到，否则识别中按热键会得到完全无反馈的"死键"观感。警告是状态行上唯一必须被注意
-    /// 的内容：闪现期临时升为警示色。
-    /// </summary>
     public void FlashWarning(string message)
     {
         if (_phase is not (Phase.Preparing or Phase.Recording or Phase.Recognizing or Phase.Inserting)) return;
 
         CancelWarningRestore();
-        _statusText = string.IsNullOrEmpty(message) ? L10n.T("识别提示") : message;
+        _statusText = _phase == Phase.Recording
+            ? HudTextLayout.FormatWarningStatus(message, _activeInputDeviceName)
+            : (string.IsNullOrEmpty(message) ? L10n.T("识别提示") : message);
         _statusWarning = true;
-        Invalidate();
+        RelayoutIfVisible();
 
-        var timer = new System.Windows.Forms.Timer { Interval = 1200 };
+        var timer = new System.Windows.Forms.Timer { Interval = 1400 };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
@@ -449,6 +455,7 @@ internal sealed class RecordingHud : Form
             {
                 Phase.Preparing => _preparingStatusText,
                 Phase.Recording => _recordingStatusText,
+                Phase.Inserting => L10n.T("正在输入…"),
                 _ => _recognizingStatusText,
             };
             Invalidate();
@@ -457,44 +464,45 @@ internal sealed class RecordingHud : Form
         timer.Start();
     }
 
-    /// <summary>应用已保存的 UI 配置。就地生效，不重建 HUD 实例（VW-15）。</summary>
     public void ApplyConfig(UIConfig config)
     {
         ApplyOpacity(config.Opacity);
         _placement = config.HudPositionValue;
-        // 切到"不显示"时，正在显示的过程类浮窗要立刻收掉，而不是等这次听写结束。
-        if (SuppressesProgress && (_phase is Phase.Preparing or Phase.Recording or Phase.Recognizing)) HideHud();
+        if (SuppressesProgress && (_phase is Phase.Preparing or Phase.Recording or Phase.Recognizing or Phase.Inserting))
+        {
+            HideHud();
+        }
     }
 
-    /// <summary>透明度是设置页可实时预览的外观项。</summary>
     public void ApplyOpacity(double opacity)
     {
-        _fadeTimer.Stop();
+        _isFading = false;
         _userOpacity = Math.Clamp(opacity, ConfigLimits.OpacityMin, ConfigLimits.OpacityMax);
         Opacity = _userOpacity;
-        // 透明度变化会改变窗口是否分层（WS_EX_LAYERED），圆角策略必须跟着换。
         RefreshCornerStrategy();
         if (_hideAfterFade) HideNow();
     }
 
-    /// <summary>
-    /// 设置页改浮窗位置时的示例：在新位置显示一条约 2 秒的示例浮窗，让用户看到效果。
-    /// 听写进行中不打扰；位置只是预览，保存或撤销后由 <see cref="ApplyConfig"/> 恢复为已保存的设置。
-    /// </summary>
     public void ShowSample(HudPlacement? placement = null)
     {
-        if (_phase is Phase.Preparing or Phase.Recording or Phase.Recognizing) return;
+        if (_phase is Phase.Preparing or Phase.Recording or Phase.Recognizing or Phase.Inserting) return;
         if (placement is { } preview) _placement = preview;
         if (SuppressesProgress)
         {
             HideHud();
             return;
         }
-        ShowTransient(L10n.T("浮窗预览"), L10n.T("听写时，识别出的文字会实时显示在这里。"),
-            Glyph.Check, Color.FromArgb(60, 190, 90), TimeSpan.FromSeconds(2));
+        ShowTransient(
+            L10n.T("浮窗预览"),
+            L10n.T("听写时，识别出的文字会实时显示在这里。"),
+            Glyph.Check,
+            SuccessColor,
+            TimeSpan.FromSeconds(2));
     }
 
-    // ─── 内部状态 ─────────────────────────────────────────────────
+    // ─── 内部状态与计时器 ─────────────────────────────────────────
+
+    private static double NowSeconds() => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
 
     private void SetStatus(string text)
     {
@@ -506,22 +514,30 @@ internal sealed class RecordingHud : Form
     {
         _lastPreviewSource = text;
         _changedChars = 0;
-        if (string.IsNullOrEmpty(text)) _previewLines = Array.Empty<string>();
+        if (string.IsNullOrEmpty(text))
+        {
+            _previewLines = Array.Empty<string>();
+            _previewDidScroll = false;
+        }
     }
 
     private void ShowTransient(string status, string message, Glyph glyph, Color accent, TimeSpan autoHideAfter)
     {
         ResetTimers();
-        _animationTimer.Stop();
+        _waveform.Reset(HudWaveformModel.Mode.Idle, NowSeconds());
 
+        var wasVisible = Visible;
         _phase = Phase.Transient;
         _isCorrecting = false;
         _pendingPaintReady = null;
+        _shortcutBadge = null;
         _glyph = glyph;
         _accent = accent;
+        // 无正文的单行确认（「已输入」「已取消」等）重置宽度下限，优雅收敛回紧凑确认条（WHUD-1）。
+        if (string.IsNullOrWhiteSpace(message)) _widthFloor = 0;
         SetStatus(status);
         SetPreviewSource(message);
-        Present(anchorToScreen: true);
+        Present(anchorToScreen: !wasVisible);
 
         var timer = new System.Windows.Forms.Timer { Interval = Math.Max(1, (int)autoHideAfter.TotalMilliseconds) };
         timer.Tick += (_, _) =>
@@ -535,10 +551,30 @@ internal sealed class RecordingHud : Form
         timer.Start();
     }
 
+    private void ScheduleDeviceHintRestore()
+    {
+        CancelDeviceHintRestore();
+        var timer = new System.Windows.Forms.Timer { Interval = AutoSwitchDeviceHintMs };
+        timer.Tick += (_, _) =>
+        {
+            CancelDeviceHintRestore();
+            if (_phase != Phase.Recording) return;
+            _recordingStatusText = L10n.T("录音中");
+            if (!_statusWarning)
+            {
+                SetStatus(_recordingStatusText);
+                Invalidate();
+            }
+        };
+        _deviceHintRestoreTimer = timer;
+        timer.Start();
+    }
+
     private void ResetTimers()
     {
         CancelTransientHide();
         CancelWarningRestore();
+        CancelDeviceHintRestore();
         CancelCollapse();
         CancelLineShrink();
     }
@@ -555,8 +591,14 @@ internal sealed class RecordingHud : Form
         _warningRestoreTimer?.Stop();
         _warningRestoreTimer?.Dispose();
         _warningRestoreTimer = null;
-        // 警告被阶段切换打断时一并回落警示色，避免橙色被带进下一个状态。
         _statusWarning = false;
+    }
+
+    private void CancelDeviceHintRestore()
+    {
+        _deviceHintRestoreTimer?.Stop();
+        _deviceHintRestoreTimer?.Dispose();
+        _deviceHintRestoreTimer = null;
     }
 
     private void CancelCollapse()
@@ -573,25 +615,164 @@ internal sealed class RecordingHud : Form
         _lineShrinkTimer = null;
     }
 
-    // ─── 布局与定位 ───────────────────────────────────────────────
+    // ─── 统一 60fps 帧循环（波形 + 形变 + 淡入淡出 + 流光 + 光标）─────────
 
-    /// <summary>错误 / "没有识别到内容"即使在"不显示"下也要浮出来，此时落在底部居中。</summary>
+    private bool HasActiveAnimation =>
+        _isFading
+        || _isMorphing
+        || (_phase is Phase.Preparing or Phase.Recording or Phase.Recognizing or Phase.Inserting);
+
+    private void EnsureFrameLoopRunning()
+    {
+        if (!HasActiveAnimation) return;
+        // 即使关闭动画，录音/识别仍需约 60fps 或低频刷新倒计时/等待秒数；这里统一由帧循环按需驱动，
+        // 关闭动画且无淡入淡出时把刷新降到 250ms 省电。
+        var desiredInterval = (MotionEnabled || _isFading || _isMorphing) ? 16 : 250;
+        if (_animationTimer.Interval != desiredInterval) _animationTimer.Interval = desiredInterval;
+        if (!_animationTimer.Enabled)
+        {
+            _lastFrameTimestamp = Stopwatch.GetTimestamp();
+            _animationTimer.Start();
+        }
+    }
+
+    private void AnimationTick()
+    {
+        var nowTs = Stopwatch.GetTimestamp();
+        var dt = (nowTs - _lastFrameTimestamp) / (double)Stopwatch.Frequency;
+        _lastFrameTimestamp = nowTs;
+        var nowSec = nowTs / (double)Stopwatch.Frequency;
+
+        if (_isFading) StepFade(nowTs);
+        if (_isMorphing) StepMorph(nowTs);
+
+        if (_phase is Phase.Preparing or Phase.Recording or Phase.Recognizing or Phase.Inserting)
+        {
+            _waveform.Step(dt, nowSec, MotionEnabled);
+            if (_isCorrecting && MotionEnabled)
+            {
+                _shimmerPhase = (_shimmerPhase + dt / 1.35) % 1.0;
+            }
+            if (_phase == Phase.Recording && MotionEnabled)
+            {
+                _caretBlinkPhase = (_caretBlinkPhase + dt * 5.4) % (Math.PI * 2);
+            }
+        }
+
+        if (Visible) Invalidate();
+
+        if (!HasActiveAnimation)
+        {
+            _animationTimer.Stop();
+        }
+    }
+
+    // ─── 淡入淡出与形变插值 ────────────────────────────────────────
+
+    private bool CanFade => MotionEnabled && _userOpacity < 1.0 && IsHandleCreated;
+
+    private void StartFade(double target, int durationMs)
+    {
+        _fadeFromOpacity = Opacity;
+        _fadeTargetOpacity = target;
+        _fadeStartedAt = Stopwatch.GetTimestamp();
+        _fadeDurationMs = Math.Max(1, durationMs);
+        _isFading = true;
+        EnsureFrameLoopRunning();
+    }
+
+    private void StepFade(long nowTs)
+    {
+        var elapsedMs = (nowTs - _fadeStartedAt) * 1000.0 / Stopwatch.Frequency;
+        var t = Math.Clamp(elapsedMs / _fadeDurationMs, 0.0, 1.0);
+        // ease-out cubic
+        var eased = 1.0 - Math.Pow(1.0 - t, 3);
+        Opacity = _fadeFromOpacity + (_fadeTargetOpacity - _fadeFromOpacity) * eased;
+        if (t < 1.0) return;
+
+        Opacity = _fadeTargetOpacity;
+        _isFading = false;
+        if (_hideAfterFade) HideNow();
+    }
+
+    private void StartMorphOrSetBounds(Rectangle target, bool allowMorph)
+    {
+        if (Bounds == target && !_isMorphing) return;
+        if (!allowMorph || !Visible || !MotionEnabled)
+        {
+            _isMorphing = false;
+            if (Bounds != target) Bounds = target;
+            return;
+        }
+        _morphFromBounds = Bounds;
+        _morphTargetBounds = target;
+        _morphStartedAt = Stopwatch.GetTimestamp();
+        _isMorphing = true;
+        EnsureFrameLoopRunning();
+    }
+
+    private void StepMorph(long nowTs)
+    {
+        var elapsedMs = (nowTs - _morphStartedAt) * 1000.0 / Stopwatch.Frequency;
+        var t = Math.Clamp(elapsedMs / MorphDurationMs, 0.0, 1.0);
+        var eased = 1.0 - Math.Pow(1.0 - t, 3);
+        var next = new Rectangle(
+            Lerp(_morphFromBounds.X, _morphTargetBounds.X, eased),
+            Lerp(_morphFromBounds.Y, _morphTargetBounds.Y, eased),
+            Lerp(_morphFromBounds.Width, _morphTargetBounds.Width, eased),
+            Lerp(_morphFromBounds.Height, _morphTargetBounds.Height, eased));
+        if (Bounds != next) Bounds = next;
+        if (t >= 1.0)
+        {
+            _isMorphing = false;
+            if (Bounds != _morphTargetBounds) Bounds = _morphTargetBounds;
+        }
+    }
+
+    private static int Lerp(int from, int to, double t) => (int)Math.Round(from + (to - from) * t);
+
+    // ─── 布局与定位（WHUD-1 / WHUD-5）──────────────────────────────
+
     private HudPlacement EffectivePlacement => SuppressesProgress ? HudPlacement.BottomCenter : _placement;
 
-    /// <summary>确定目标屏幕与锚点，按当前内容布局后显示。</summary>
     private void Present(bool anchorToScreen)
     {
-        if (anchorToScreen && EffectivePlacement == HudPlacement.NearCursor) _follow = ResolveFollowPoint();
-        _targetScreen = ResolveTargetScreen();
-        if (anchorToScreen) ComputeAnchor(_targetScreen);
-        Relayout();
-        if (!Visible)
+        var wasVisible = Visible;
+        if (anchorToScreen)
+        {
+            if (EffectivePlacement == HudPlacement.NearCursor)
+            {
+                _follow = ResolveFollowPoint();
+                _targetScreen = ResolveTargetScreen();
+                // 锁定展开方向（按最大三行高度预判空间，防止长高时突然上下翻转，WHUD-5）。
+                var wa = _targetScreen.WorkingArea;
+                var reservedHeight = S(CompactHeight) + S(PreviewPadTop) + PreviewMaxLines * PreviewLineHeight() + S(PreviewPadBottom);
+                var locked = HudTextLayout.ChooseCaretPlacement(
+                    _follow.CaretTop, _follow.CaretBottom, reservedHeight,
+                    wa.Top, wa.Bottom, S(CaretGap), S(ScreenMargin));
+                _follow = _follow with { Placement = locked };
+            }
+            else
+            {
+                _targetScreen = ResolveTargetScreen();
+            }
+            ComputeAnchor(_targetScreen);
+        }
+        else if (_targetScreen is null)
+        {
+            _targetScreen = ResolveTargetScreen();
+            ComputeAnchor(_targetScreen);
+        }
+
+        Relayout(allowMorph: wasVisible);
+
+        if (!wasVisible)
         {
             if (CanFade)
             {
                 Opacity = 0;
                 Show();
-                StartFade(_userOpacity);
+                StartFade(_userOpacity, FadeInDurationMs);
             }
             else
             {
@@ -600,41 +781,20 @@ internal sealed class RecordingHud : Form
         }
         else if (_hideAfterFade)
         {
-            // 淡出到一半又有新内容：反向淡回，不隐藏。
             _hideAfterFade = false;
-            StartFade(_userOpacity);
+            StartFade(_userOpacity, FadeInDurationMs);
         }
         Invalidate();
-    }
-
-    // ─── 淡入淡出 ─────────────────────────────────────────────────
-
-    /// <summary>只在窗口已分层（<c>Opacity &lt; 1</c>）且系统开着动画时淡入淡出：不透明度 100% 时为了动画而临时进入
-    /// 分层会重走 DWM 圆角那条路径（DESIGN §21），得不偿失。</summary>
-    private bool CanFade => MotionEnabled && _userOpacity < 1.0 && IsHandleCreated;
-
-    private void StartFade(double target)
-    {
-        _fadeTarget = target;
-        if (!_fadeTimer.Enabled) _fadeTimer.Start();
-    }
-
-    private void FadeTick()
-    {
-        var step = _userOpacity / FadeSteps;
-        var next = Opacity < _fadeTarget ? Math.Min(_fadeTarget, Opacity + step) : Math.Max(_fadeTarget, Opacity - step);
-        Opacity = next;
-        if (Math.Abs(next - _fadeTarget) > 1e-6) return;
-
-        _fadeTimer.Stop();
-        if (_hideAfterFade) HideNow();
     }
 
     private Screen ResolveTargetScreen()
     {
         try
         {
-            if (EffectivePlacement == HudPlacement.NearCursor) return Screen.FromPoint(new Point(_follow.X, _follow.BelowY));
+            if (EffectivePlacement == HudPlacement.NearCursor)
+            {
+                return Screen.FromPoint(new Point(_follow.X, _follow.CaretBottom));
+            }
             var fg = GetForegroundWindow();
             if (fg != IntPtr.Zero) return Screen.FromHandle(fg);
         }
@@ -651,35 +811,35 @@ internal sealed class RecordingHud : Form
         switch (EffectivePlacement)
         {
             case HudPlacement.BottomRight:
-                _anchor = new Point(wa.Right - S(ScreenMargin), wa.Bottom - S(BottomInset)); // 右下角
+                _anchor = new Point(wa.Right - S(ScreenMargin), wa.Bottom - S(BottomInset));
                 break;
             case HudPlacement.NearCursor:
-                _anchor = new Point(_follow.X, _follow.BelowY);                               // 上边中点
+                _anchor = new Point(_follow.X, _follow.CaretBottom);
                 break;
             default:
-                _anchor = new Point(wa.Left + wa.Width / 2, wa.Bottom - S(BottomInset));      // 底边中点
+                _anchor = new Point(wa.Left + wa.Width / 2, wa.Bottom - S(BottomInset));
                 break;
         }
     }
 
-    /// <summary>"跟随光标"的参照点：正在输入的文字插入点优先，取不到（自绘输入框、提权窗口等）回落到鼠标位置。</summary>
     private FollowPoint ResolveFollowPoint()
     {
         if (CaretLocator.TryGetScreenRect(out var caret))
         {
-            var gap = S(CaretGap);
-            return new FollowPoint(caret.Left, caret.Bottom + gap, caret.Top - gap);
+            return new FollowPoint(caret.Left, caret.Top, caret.Bottom, HudCaretPlacement.Below);
         }
         var cursor = Cursor.Position;
-        return new FollowPoint(cursor.X, cursor.Y + S(CursorGap), cursor.Y - S(CursorGap));
+        var gap = S(CursorGap) - S(CaretGap);
+        return new FollowPoint(cursor.X, cursor.Y - gap, cursor.Y + gap, HudCaretPlacement.Below);
     }
 
-    /// <summary>按当前预览内容重排文字、确定宽高并放到锚点上。</summary>
-    private void Relayout()
+    private void Relayout(bool allowMorph = false)
     {
         var screen = _targetScreen ?? Screen.PrimaryScreen ?? Screen.AllScreens[0];
         var wa = screen.WorkingArea;
-        var maxWidth = Math.Min(S(HudTextLayout.MaxWidth), (int)(wa.Width * 0.5));
+        var placement = EffectivePlacement;
+        var placementCap = HudTextLayout.MaxWidthForPlacement(placement);
+        var maxWidthPx = Math.Min(S(placementCap), (int)(wa.Width * 0.5));
 
         using (var g = CreateGraphics())
         {
@@ -687,17 +847,26 @@ internal sealed class RecordingHud : Form
             float Measure(string s) => g.MeasureString(s, _previewFont, PointF.Empty, format).Width;
             float Dip(float px) => px * 96f / DeviceDpi;
 
-            // 先定宽再排文：能容纳多少字取决于最终宽度，顺序反了会按旧宽度截出错误的片段。
-            // 折行按单字符宽度累加，与整串绘制的实际宽度会有细微出入，留 3% 余量避免行尾被裁；单行所需宽度按同一余量反推。
-            // 已经是最宽档时宽度不会再变，不必再量整段预览。
             var text = _lastPreviewSource;
-            float previewLineWidth = _widthFloor >= HudTextLayout.MaxWidth || string.IsNullOrWhiteSpace(text)
-                ? 0
-                : Dip(Measure(text.Trim())) / 0.97f + 2 * HorizontalInset;
-            _widthFloor = HudTextLayout.ChooseWidth(Dip(StatusRowWidth(g)), previewLineWidth, _widthFloor);
-            int width = Math.Min(S(_widthFloor), maxWidth);
+            int logicalWidth;
+            if (_phase == Phase.Transient && string.IsNullOrWhiteSpace(text))
+            {
+                logicalWidth = HudTextLayout.ChooseTransientCompactWidth(Dip(StatusRowWidth(g)));
+            }
+            else
+            {
+                float previewLineWidth = _widthFloor >= placementCap || string.IsNullOrWhiteSpace(text)
+                    ? 0
+                    : Dip(Measure(text.Trim())) / 0.97f + 2 * HorizontalInset;
+                _widthFloor = HudTextLayout.ChooseWidth(Dip(StatusRowWidth(g)), previewLineWidth, _widthFloor, placement);
+                logicalWidth = _widthFloor;
+            }
 
-            _previewLines = HudTextLayout.LastLines(text, PreviewMaxLines, (width - 2 * S(HorizontalInset)) * 0.97f, Measure);
+            int width = Math.Min(S(logicalWidth), maxWidthPx);
+            var (lines, didScroll) = HudTextLayout.LastLinesWithScroll(
+                text, PreviewMaxLines, (width - 2 * S(HorizontalInset)) * 0.97f, Measure);
+            _previewLines = lines;
+            _previewDidScroll = didScroll;
             _currentWidth = width;
         }
 
@@ -708,46 +877,50 @@ internal sealed class RecordingHud : Form
             height += S(PreviewPadTop) + _lineSlots * PreviewLineHeight() + S(PreviewPadBottom);
         }
 
-        Point location = EffectivePlacement switch
+        Point location = placement switch
         {
             HudPlacement.BottomRight => new Point(_anchor.X - _currentWidth, _anchor.Y - height),
-            HudPlacement.NearCursor => new Point(_anchor.X - _currentWidth / 2, _anchor.Y),
+            HudPlacement.NearCursor => new Point(
+                _follow.X - _currentWidth / 2,
+                HudTextLayout.ResolveNearCaretTop(_follow.CaretTop, _follow.CaretBottom, height, _follow.Placement, S(CaretGap))),
             _ => new Point(_anchor.X - _currentWidth / 2, _anchor.Y - height),
         };
-        // 不出屏：跟随光标时靠近屏幕边缘要翻到光标 / 插入点上方 / 收回边界内。
-        if (EffectivePlacement == HudPlacement.NearCursor && location.Y + height > wa.Bottom)
-        {
-            location.Y = Math.Max(wa.Top, _follow.AboveY - height);
-        }
         location.X = Math.Clamp(location.X, wa.Left + S(ScreenMargin), Math.Max(wa.Left + S(ScreenMargin), wa.Right - _currentWidth - S(ScreenMargin)));
-        location.Y = Math.Clamp(location.Y, wa.Top, Math.Max(wa.Top, wa.Bottom - height));
+        location.Y = Math.Clamp(location.Y, wa.Top + S(ScreenMargin), Math.Max(wa.Top + S(ScreenMargin), wa.Bottom - height - S(ScreenMargin)));
 
-        var bounds = new Rectangle(location, new Size(_currentWidth, height));
-        if (Bounds != bounds) Bounds = bounds;
+        StartMorphOrSetBounds(new Rectangle(location, new Size(_currentWidth, height)), allowMorph);
         Invalidate();
     }
 
     private void RelayoutIfVisible()
     {
-        if (Visible) Relayout();
+        if (Visible) Relayout(allowMorph: true);
         else Invalidate();
     }
 
-    /// <summary>状态行内容（含左右内缩）的像素宽度，与 <see cref="OnPaint"/> 的排布一致；计时位按最长的"120s"预留。</summary>
     private float StatusRowWidth(Graphics g)
     {
-        float width = 2 * S(HorizontalInset) + S(12f) + S(10f);
-        if (_phase is Phase.Preparing or Phase.Recording or Phase.Recognizing or Phase.Inserting) width += S(40f) + S(10f);
+        bool showsWaveform = _phase is Phase.Preparing or Phase.Recording or Phase.Recognizing or Phase.Inserting;
+        float width = 2 * S(HorizontalInset) + (showsWaveform ? S(44f) : S(16f)) + S(10f);
         width += g.MeasureString(_statusText, _statusFont).Width;
+        if (!_statusWarning && _shortcutBadge is { } badge)
+        {
+            width += MeasureKeycapBadgeWidth(g, badge) + S(10f);
+        }
         if (_phase is Phase.Recording or Phase.Recognizing or Phase.Inserting)
         {
             width += g.MeasureString("120s", _timerFont).Width + S(10f);
         }
-        return width;
+        return width + S(4f);
     }
 
-    /// <summary>按预览行数确定窗口留几行位：变多或清空立即跟进；录音 / 识别中变少时等
-    /// <see cref="LineShrinkDelayMs"/>，期间行数回升则作废。计时从第一次变少开始，后续更新不重新计时。</summary>
+    private float MeasureKeycapBadgeWidth(Graphics g, HudShortcutBadge badge)
+    {
+        var keySize = g.MeasureString(badge.Key, _keycapKeyFont, PointF.Empty, _previewFormat);
+        var actionSize = g.MeasureString(badge.Action, _keycapActionFont, PointF.Empty, _previewFormat);
+        return keySize.Width + S(12f) + S(5f) + actionSize.Width;
+    }
+
     private void UpdateLineSlots()
     {
         var lines = _previewLines.Length;
@@ -766,7 +939,7 @@ internal sealed class RecordingHud : Form
         {
             CancelLineShrink();
             _lineSlots = _previewLines.Length;
-            Relayout();
+            Relayout(allowMorph: true);
         };
         _lineShrinkTimer = timer;
         timer.Start();
@@ -774,12 +947,7 @@ internal sealed class RecordingHud : Form
 
     private int PreviewLineHeight() => (int)Math.Ceiling(_previewFont.GetHeight(DeviceDpi) * 1.15);
 
-    /// <summary>预览文字的测量与绘制共用同一份格式，宽度才一致；不加 NoWrap 会让 MeasureString 自行折行。
-    /// 所有权：窗体持有，构造时创建一次、<see cref="Dispose(bool)"/> 时释放；使用方不得 Dispose 它，
-    /// 也不得修改（只在 UI 线程使用）。</summary>
     private readonly StringFormat _previewFormat = CreatePreviewFormat();
-
-    /// <summary>状态文字的绘制格式；所有权与用法同 <see cref="_previewFormat"/>。</summary>
     private readonly StringFormat _statusFormat = CreateStatusFormat();
 
     private static StringFormat CreatePreviewFormat()
@@ -801,21 +969,11 @@ internal sealed class RecordingHud : Form
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        if (Visible) Relayout();
+        if (Visible) Relayout(allowMorph: false);
     }
 
-    /// <summary>
-    /// 决定圆角实现并立即应用，两条路径按窗口是否分层选择：
-    /// - <c>Opacity &lt; 1</c>（WinForms 会挂 <c>WS_EX_LAYERED</c> 并用
-    ///   <c>SetLayeredWindowAttributes</c> 做整窗半透明）：<b>不</b>设置 DWM 圆角，并显式要求
-    ///   DWM 不圆角、不画边框，回到与 Win10 一致的 Region 裁剪 + 自绘边框。Win11 真机上对这类
-    ///   分层窗口设置 <c>DWMWA_WINDOW_CORNER_PREFERENCE</c> 会导致客户区不再合成——表现为
-    ///   HUD 只剩一条 DWM 画的顶部细线、其余纯透明（2026-10 Win11 真机反馈）。
-    /// - <c>Opacity = 1</c>（普通窗口）：优先 DWM 圆角（无锯齿、无自绘边框）；Win10 等老系统
-    ///   调用失败，以调用结果为准回退 Region。
-    /// 不判断系统版本号，直接以调用是否成功为准更可靠。透明度可在设置中实时调整，
-    /// 分层状态随之切换，因此不能只在句柄创建时决定一次。
-    /// </summary>
+    // ─── DWM / Region 双圆角策略（严格保留 HudCornerStrategyTests 不变量）──
+
     private void RefreshCornerStrategy()
     {
         if (!IsHandleCreated) return;
@@ -834,7 +992,6 @@ internal sealed class RecordingHud : Form
         ApplyRoundedRegionIfNeeded();
     }
 
-    /// <summary>尽力设置 DWM 窗口属性；老系统返回错误 HRESULT 时返回 false，调用方自行回退。</summary>
     private bool TrySetDwmAttribute(int attribute, int value)
     {
         try
@@ -852,7 +1009,6 @@ internal sealed class RecordingHud : Form
         if (!IsHandleCreated) return;
         if (_useDwmRoundCorners)
         {
-            // 从 DWM 圆角切回（如透明度调低）时清掉 Region，避免残留裁剪。
             if (Region is not null)
             {
                 var old = Region;
@@ -862,45 +1018,42 @@ internal sealed class RecordingHud : Form
             return;
         }
         var previous = Region;
-        Region = BuildRoundedRegion(ClientRectangle, S(14));
+        Region = BuildRoundedRegion(ClientRectangle, S(RegionCornerRadius));
         previous?.Dispose();
     }
 
-    // ─── 绘制 ─────────────────────────────────────────────────────
+    // ─── Fluent GDI+ 绘制（WHUD-2 / WHUD-3 / WHUD-4 / WHUD-7）──────
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-        if (!_useDwmRoundCorners)
-        {
-            using var border = new Pen(Color.FromArgb(40, 255, 255, 255), 1f);
-            using var path = BuildRoundedPath(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), S(13f));
-            g.DrawPath(border, path);
-        }
+        bool highContrast = SystemInformation.HighContrast;
+        DrawSurface(g, highContrast);
 
         var inset = S(HorizontalInset);
         var rowCenterY = S(CompactHeight) / 2f;
         var x = (float)inset;
 
-        // 圆点 / 结果图标
-        var dot = S(12f);
-        var dotRect = new RectangleF(x, rowCenterY - dot / 2, dot, dot);
-        DrawIndicator(g, dotRect);
-        x += dot + S(10f);
-
-        // 波形（启动中、录音、识别与输入阶段；启动中是平直的暗条，表示还没在听）
+        // 左侧单一核心指示器：过程态画 9 柱中心对称波浪，结果态画 Fluent 状态圆徽（WHUD-2）。
         if (_phase is Phase.Preparing or Phase.Recording or Phase.Recognizing or Phase.Inserting)
         {
-            var waveWidth = S(40f);
-            DrawWaveform(g, new RectangleF(x, rowCenterY - S(11f), waveWidth, S(22f)));
+            var waveWidth = S(44f);
+            DrawWaveform(g, new RectangleF(x, rowCenterY - S(11f), waveWidth, S(22f)), highContrast);
             x += waveWidth + S(10f);
         }
+        else
+        {
+            var badgeSize = S(16f);
+            DrawGlyphBadge(g, new RectangleF(x, rowCenterY - badgeSize / 2f, badgeSize, badgeSize), highContrast);
+            x += badgeSize + S(9f);
+        }
 
-        // 计时（右对齐）；首秒不显示，避免 "0s"→"1s" 的无谓跳变。
+        // 右侧元素从右向左排列：计时 → 可选 Fluent 键帽徽章。
         float rightEdge = Width - inset;
         if (_phase is Phase.Recording or Phase.Recognizing or Phase.Inserting)
         {
@@ -909,55 +1062,33 @@ internal sealed class RecordingHud : Form
             {
                 var timerText = $"{elapsed}s";
                 var timerSize = g.MeasureString(timerText, _timerFont);
-                using var timerBrush = new SolidBrush(Color.FromArgb(160, 255, 255, 255));
-                g.DrawString(timerText, _timerFont, timerBrush, rightEdge - timerSize.Width, rowCenterY - timerSize.Height / 2);
-                rightEdge -= timerSize.Width + S(10f);
+                var timerColor = highContrast ? SystemColors.WindowText : Color.FromArgb(128, 255, 255, 255);
+                using var timerBrush = new SolidBrush(timerColor);
+                g.DrawString(timerText, _timerFont, timerBrush, rightEdge - timerSize.Width, rowCenterY - timerSize.Height / 2f);
+                rightEdge -= timerSize.Width + S(8f);
             }
         }
 
-        // 状态文字。状态 / 计时属装饰行（约 65% 白），预览是正文行（约 92% 白），层级与 macOS 对齐。
-        // FlashWarning 闪现期升为不透明警示橙，确保警告被注意到；纠错中用呼吸代替流光。
-        int statusAlpha = 165;
-        if (_isCorrecting && MotionEnabled) statusAlpha = (int)(150 + 90 * (0.5 + 0.5 * Math.Sin(_pulsePhase)));
-        var statusColor = _statusWarning ? Color.FromArgb(255, 250, 190, 40) : Color.FromArgb(statusAlpha, 255, 255, 255);
-        var statusText = CurrentStatusText(out var countingDown);
-        if (countingDown && !_statusWarning) statusColor = Color.FromArgb(255, 250, 190, 40);
-        using (var statusBrush = new SolidBrush(statusColor))
+        if (!_statusWarning && _shortcutBadge is { } badge)
         {
-            var statusRect = new RectangleF(x, 0, Math.Max(0, rightEdge - x), S(CompactHeight));
-            g.DrawString(statusText, _statusFont, statusBrush, statusRect, _statusFormat);
+            var badgeWidth = MeasureKeycapBadgeWidth(g, badge);
+            // 仅在剩余空间足够给状态文字时绘制键帽，绝不把状态文字压没。
+            if (rightEdge - badgeWidth - x >= S(54f))
+            {
+                DrawKeycapBadge(g, badge, rightEdge - badgeWidth, rowCenterY, highContrast);
+                rightEdge -= badgeWidth + S(10f);
+            }
         }
 
-        // 预览 / 提示正文
+        // 状态文字（纠错态使用横向高光流扫 LinearGradientBrush，WHUD-7）。
+        var statusText = CurrentStatusText(out var countingDown);
+        var statusRect = new RectangleF(x, 0, Math.Max(0, rightEdge - x), S(CompactHeight));
+        DrawStatusText(g, statusText, statusRect, countingDown, highContrast);
+
+        // 预览 / 提示正文（顶部渐隐 + 尾字平滑淡入 + 脉冲光标，WHUD-7）。
         if (_previewLines.Length > 0)
         {
-            using var previewBrush = new SolidBrush(Color.FromArgb(235, 255, 255, 255));
-            using var freshBrush = new SolidBrush(Color.FromArgb(140, 255, 255, 255));
-            var lineHeight = PreviewLineHeight();
-            var y = (float)(S(CompactHeight) + S(PreviewPadTop));
-            var format = _previewFormat;
-            // 最后 dimRemaining 个字符属于"刚变化"的部分；显示行是原文的尾部，所以从最后一行往前数。
-            var dimRemaining = FreshCharCount();
-            var dimPerLine = new int[_previewLines.Length];
-            for (int i = _previewLines.Length - 1; i >= 0 && dimRemaining > 0; i--)
-            {
-                dimPerLine[i] = Math.Min(dimRemaining, _previewLines[i].Length);
-                dimRemaining -= dimPerLine[i];
-            }
-            for (int i = 0; i < _previewLines.Length; i++)
-            {
-                var line = _previewLines[i];
-                var stable = line[..(line.Length - dimPerLine[i])];
-                var fresh = line[stable.Length..];
-                float lineX = inset;
-                if (stable.Length > 0)
-                {
-                    g.DrawString(stable, _previewFont, previewBrush, lineX, y, format);
-                    if (fresh.Length > 0) lineX += g.MeasureString(stable, _previewFont, PointF.Empty, format).Width;
-                }
-                if (fresh.Length > 0) g.DrawString(fresh, _previewFont, freshBrush, lineX, y, format);
-                y += lineHeight;
-            }
+            DrawPreviewLines(g, inset, highContrast);
         }
 
         if (_pendingPaintReady is { } ready)
@@ -967,18 +1098,261 @@ internal sealed class RecordingHud : Form
         }
     }
 
-    private double _frozenElapsedSeconds;
-
-    /// <summary>仍处于"刚变化"着色期的尾部字符数；非录音 / 识别 / 输入阶段、系统关闭动画、已过 <see cref="StableAfterMs"/> 时为 0。</summary>
-    private int FreshCharCount()
+    private void DrawSurface(Graphics g, bool highContrast)
     {
-        if (_changedChars <= 0 || !MotionEnabled || _phase is not (Phase.Recording or Phase.Recognizing or Phase.Inserting)) return 0;
-        return Stopwatch.GetElapsedTime(_previewChangedAt).TotalMilliseconds < StableAfterMs ? _changedChars : 0;
+        var rect = new RectangleF(0, 0, Width, Height);
+        if (highContrast)
+        {
+            g.Clear(SystemColors.Window);
+            using var hcBorder = new Pen(SystemColors.Highlight, Math.Max(1f, S(1.5f)));
+            var hcRect = new RectangleF(0.75f, 0.75f, Width - 1.5f, Height - 1.5f);
+            if (_useDwmRoundCorners)
+            {
+                g.DrawRectangle(hcBorder, hcRect.X, hcRect.Y, hcRect.Width, hcRect.Height);
+            }
+            else
+            {
+                using var hcPath = BuildRoundedPath(hcRect, S(RegionCornerRadius - 0.5f));
+                g.DrawPath(hcBorder, hcPath);
+            }
+            return;
+        }
+
+        // 1. Fluent Smoke 纵向微渐变表面
+        using (var bgBrush = new LinearGradientBrush(
+            new PointF(0, 0),
+            new PointF(0, Math.Max(1f, Height)),
+            SurfaceTop,
+            SurfaceBottom))
+        {
+            g.FillRectangle(bgBrush, rect);
+        }
+
+        // 2. 左侧克制状态径向柔光（alpha ≤ 32）
+        var glowColor = _statusWarning ? RecognizingColor : _accent;
+        if (glowColor.A > 0)
+        {
+            var glowWidth = Math.Clamp(Width * 0.48f, S(120f), S(200f));
+            var glowHeight = S(84f);
+            var glowRect = new RectangleF(-glowWidth * 0.25f, S(CompactHeight) / 2f - glowHeight / 2f, glowWidth, glowHeight);
+            using var glowPath = new GraphicsPath();
+            glowPath.AddEllipse(glowRect);
+            using var glowBrush = new PathGradientBrush(glowPath)
+            {
+                CenterPoint = new PointF(S(HorizontalInset + 18f), S(CompactHeight) / 2f),
+                CenterColor = Color.FromArgb(30, glowColor.R, glowColor.G, glowColor.B),
+                SurroundColors = new[] { Color.FromArgb(0, glowColor.R, glowColor.G, glowColor.B) },
+            };
+            g.FillPath(glowBrush, glowPath);
+        }
+
+        // 3. Fluent Control Elevation 光学描边
+        if (!_useDwmRoundCorners)
+        {
+            var radius = S(RegionCornerRadius);
+            // 外圈深色 hairline：保证在纯白 Word/Edge 窗口上边缘利落不发虚
+            using (var outerPen = new Pen(Color.FromArgb(115, 0, 0, 0), 1f))
+            using (var outerPath = BuildRoundedPath(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), radius))
+            {
+                g.DrawPath(outerPen, outerPath);
+            }
+            // 内圈顶部受光高光渐变描边（Fluent 标志性顶光层次）
+            using var innerGrad = new LinearGradientBrush(
+                new PointF(0, 0),
+                new PointF(0, Math.Max(1f, Height)),
+                Color.FromArgb(62, 255, 255, 255),
+                Color.FromArgb(16, 255, 255, 255));
+            using var innerPen = new Pen(innerGrad, 1f);
+            using var innerPath = BuildRoundedPath(new RectangleF(1.5f, 1.5f, Width - 3f, Height - 3f), Math.Max(1f, radius - 1f));
+            g.DrawPath(innerPen, innerPath);
+        }
+        else
+        {
+            // Win11 DWM 原生圆角路径：在客户区顶沿补一条极轻的 Fluent 顶部光泽线
+            using var topGlowPen = new Pen(Color.FromArgb(30, 255, 255, 255), 1f);
+            g.DrawLine(topGlowPen, S(6f), 0.5f, Math.Max(S(6f), Width - S(6f)), 0.5f);
+        }
     }
 
-    /// <summary>状态行文字。录音接近单段上限时改为倒计时——到点会自动结束并上屏，用户需要知道还能说多久。
-    /// 识别 / 输入超过 2 秒后在文案后追加等待秒数：整段重跑的长听写要等十几秒，递进的数字是
-    /// "还在算、没有死"的唯一信号（REVIEW_UX F-03）。闪现中的警告优先，不被覆盖。</summary>
+    private void DrawStatusText(Graphics g, string statusText, RectangleF statusRect, bool countingDown, bool highContrast)
+    {
+        if (highContrast)
+        {
+            using var hcBrush = new SolidBrush(SystemColors.WindowText);
+            g.DrawString(statusText, _statusFont, hcBrush, statusRect, _statusFormat);
+            return;
+        }
+
+        if (_statusWarning || countingDown)
+        {
+            using var warnBrush = new SolidBrush(RecognizingColor);
+            g.DrawString(statusText, _statusFont, warnBrush, statusRect, _statusFormat);
+            return;
+        }
+
+        if (_isCorrecting && MotionEnabled && statusRect.Width > 8f)
+        {
+            // 纠错中横向单道流光扫描（WHUD-7）：画刷跨度取 3 倍文字宽，
+            // u ∈ [0.16, 0.84] 保证 5 个 ColorBlend 节点严格递增且不在文字上重复平铺。
+            var textWidth = Math.Max(S(48f), Math.Min(statusRect.Width, g.MeasureString(statusText, _statusFont).Width + S(8f)));
+            var u = 0.16f + (float)_shimmerPhase * 0.68f;
+            var baseCol = Color.FromArgb(148, 210, 228, 255);
+            var peakCol = Color.FromArgb(255, 245, 250, 255);
+            using var shimmerBrush = new LinearGradientBrush(
+                new PointF(statusRect.X - textWidth, 0),
+                new PointF(statusRect.X + textWidth * 2f, 0),
+                baseCol,
+                baseCol);
+            shimmerBrush.InterpolationColors = new ColorBlend
+            {
+                Colors = new[] { baseCol, baseCol, peakCol, baseCol, baseCol },
+                Positions = new[] { 0f, u - 0.12f, u, u + 0.12f, 1f },
+            };
+            g.DrawString(statusText, _statusFont, shimmerBrush, statusRect, _statusFormat);
+            return;
+        }
+
+        using var statusBrush = new SolidBrush(Color.FromArgb(192, 255, 255, 255));
+        g.DrawString(statusText, _statusFont, statusBrush, statusRect, _statusFormat);
+    }
+
+    private void DrawKeycapBadge(Graphics g, HudShortcutBadge badge, float startX, float centerY, bool highContrast)
+    {
+        var keySize = g.MeasureString(badge.Key, _keycapKeyFont, PointF.Empty, _previewFormat);
+        var keyPadX = S(6f);
+        var capHeight = S(18f);
+        var capWidth = keySize.Width + keyPadX * 2;
+        var capRect = new RectangleF(startX, centerY - capHeight / 2f, capWidth, capHeight);
+        var radius = S(4f);
+
+        using (var capPath = BuildRoundedPath(capRect, radius))
+        {
+            using var fillBrush = new SolidBrush(highContrast ? SystemColors.Window : Color.FromArgb(24, 255, 255, 255));
+            g.FillPath(fillBrush, capPath);
+
+            using var borderPen = new Pen(highContrast ? SystemColors.WindowText : Color.FromArgb(52, 255, 255, 255), 1f);
+            g.DrawPath(borderPen, capPath);
+        }
+
+        // Fluent 键帽底部微立体高光线，贴合 Windows 键帽视觉习惯。
+        if (!highContrast)
+        {
+            using var bevelPen = new Pen(Color.FromArgb(40, 255, 255, 255), 1f);
+            g.DrawLine(bevelPen, capRect.X + radius, capRect.Bottom - 0.5f, capRect.Right - radius, capRect.Bottom - 0.5f);
+        }
+
+        using (var keyBrush = new SolidBrush(highContrast ? SystemColors.WindowText : Color.FromArgb(220, 255, 255, 255)))
+        {
+            g.DrawString(badge.Key, _keycapKeyFont, keyBrush,
+                capRect.X + keyPadX, centerY - keySize.Height / 2f, _previewFormat);
+        }
+
+        var actionSize = g.MeasureString(badge.Action, _keycapActionFont, PointF.Empty, _previewFormat);
+        using var actionBrush = new SolidBrush(highContrast ? SystemColors.WindowText : Color.FromArgb(136, 255, 255, 255));
+        g.DrawString(badge.Action, _keycapActionFont, actionBrush,
+            capRect.Right + S(5f), centerY - actionSize.Height / 2f, _previewFormat);
+    }
+
+    private void DrawPreviewLines(Graphics g, int inset, bool highContrast)
+    {
+        var lineHeight = PreviewLineHeight();
+        var y = (float)(S(CompactHeight) + S(PreviewPadTop));
+        var format = _previewFormat;
+        var contentMaxX = Width - inset;
+
+        // 计算尾字平滑淡入的当前 alpha（280ms ease-out：135 → 238，WHUD-7）。
+        var (dimRemaining, freshAlpha) = FreshTailFadeState();
+        var dimPerLine = new int[_previewLines.Length];
+        for (int i = _previewLines.Length - 1; i >= 0 && dimRemaining > 0; i--)
+        {
+            dimPerLine[i] = Math.Min(dimRemaining, _previewLines[i].Length);
+            dimRemaining -= dimPerLine[i];
+        }
+
+        var baseColor = highContrast ? SystemColors.WindowText : Color.FromArgb(238, 255, 255, 255);
+        using var previewBrush = new SolidBrush(baseColor);
+        using var freshBrush = new SolidBrush(highContrast ? SystemColors.GrayText : Color.FromArgb(freshAlpha, 255, 255, 255));
+
+        float lastLineEndX = inset;
+        float lastLineY = y;
+
+        for (int i = 0; i < _previewLines.Length; i++)
+        {
+            var line = _previewLines[i];
+            var stable = line[..(line.Length - dimPerLine[i])];
+            var fresh = line[stable.Length..];
+            float lineX = inset;
+
+            // 超三行整行滚动时，对第一行施加柔和顶部纵向渐隐（WHUD-7）。
+            Brush lineStableBrush = previewBrush;
+            LinearGradientBrush? topFadeBrush = null;
+            if (i == 0 && _previewDidScroll && !highContrast)
+            {
+                topFadeBrush = new LinearGradientBrush(
+                    new PointF(0, y),
+                    new PointF(0, y + Math.Max(1f, lineHeight)),
+                    Color.FromArgb(100, 255, 255, 255),
+                    baseColor);
+                lineStableBrush = topFadeBrush;
+            }
+
+            try
+            {
+                if (stable.Length > 0)
+                {
+                    g.DrawString(stable, _previewFont, lineStableBrush, lineX, y, format);
+                    lineX += g.MeasureString(stable, _previewFont, PointF.Empty, format).Width;
+                }
+                if (fresh.Length > 0)
+                {
+                    g.DrawString(fresh, _previewFont, freshBrush, lineX, y, format);
+                    lineX += g.MeasureString(fresh, _previewFont, PointF.Empty, format).Width;
+                }
+            }
+            finally
+            {
+                topFadeBrush?.Dispose();
+            }
+
+            lastLineEndX = lineX;
+            lastLineY = y;
+            y += lineHeight;
+        }
+
+        // 录音态脉冲输入光标（纯绘制覆盖，不影响文本折行，WHUD-7）。
+        if (_phase == Phase.Recording && MotionEnabled)
+        {
+            var caretW = Math.Max(1.5f, S(2f));
+            var caretH = S(13f);
+            var caretX = lastLineEndX + S(3f);
+            if (caretX + caretW <= contentMaxX - 1f)
+            {
+                var pulse = 0.5 + 0.5 * Math.Sin(_caretBlinkPhase);
+                var alpha = (int)(60 + 170 * pulse);
+                var caretColor = highContrast
+                    ? SystemColors.Highlight
+                    : Color.FromArgb(alpha, RecordingPeakColor.R, RecordingPeakColor.G, RecordingPeakColor.B);
+                var caretRect = new RectangleF(caretX, lastLineY + (lineHeight - caretH) / 2f - S(0.5f), caretW, caretH);
+                using var caretBrush = new SolidBrush(caretColor);
+                using var caretPath = BuildRoundedPath(caretRect, caretW / 2f);
+                g.FillPath(caretBrush, caretPath);
+            }
+        }
+    }
+
+    private (int Count, int Alpha) FreshTailFadeState()
+    {
+        if (_changedChars <= 0 || !MotionEnabled || _phase is not (Phase.Recording or Phase.Recognizing or Phase.Inserting))
+        {
+            return (0, 238);
+        }
+        var elapsedMs = Stopwatch.GetElapsedTime(_previewChangedAt).TotalMilliseconds;
+        if (elapsedMs >= TailFadeDurationMs) return (0, 238);
+        var progress = Math.Clamp(elapsedMs / TailFadeDurationMs, 0.0, 1.0);
+        var eased = 1.0 - Math.Pow(1.0 - progress, 2);
+        return (_changedChars, (int)(135 + 103 * eased));
+    }
+
     private string CurrentStatusText(out bool countingDown)
     {
         countingDown = false;
@@ -1000,66 +1374,104 @@ internal sealed class RecordingHud : Form
 
     private double ElapsedRecordingSeconds() => Stopwatch.GetElapsedTime(_startedTimestamp).TotalSeconds;
 
-    private void DrawIndicator(Graphics g, RectangleF rect)
+    private void DrawGlyphBadge(Graphics g, RectangleF rect, bool highContrast)
     {
-        var accent = _accent;
-        if (_phase == Phase.Recording)
+        var accent = highContrast ? SystemColors.Highlight : _accent;
+        // 外圈极淡柔光环
+        if (!highContrast)
         {
-            var alpha = MotionEnabled ? (int)(180 + 75 * Math.Sin(_pulsePhase)) : 255;
-            using var brush = new SolidBrush(Color.FromArgb(Math.Clamp(alpha, 80, 255), accent));
-            g.FillEllipse(brush, rect);
-            return;
+            var halo = RectangleF.Inflate(rect, S(2.5f), S(2.5f));
+            using var haloBrush = new SolidBrush(Color.FromArgb(36, accent.R, accent.G, accent.B));
+            g.FillEllipse(haloBrush, halo);
         }
+
         using (var brush = new SolidBrush(accent))
         {
             g.FillEllipse(brush, rect);
         }
         if (_glyph == Glyph.None) return;
 
-        using var pen = new Pen(Color.White, Math.Max(1.5f, S(1.8f))) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
-        var cx = rect.X + rect.Width / 2;
-        var cy = rect.Y + rect.Height / 2;
+        using var pen = new Pen(highContrast ? SystemColors.HighlightText : Color.FromArgb(245, 255, 255, 255), Math.Max(1.6f, S(1.8f)))
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round,
+        };
+        var cx = rect.X + rect.Width / 2f;
+        var cy = rect.Y + rect.Height / 2f;
         var u = rect.Width / 12f;
         switch (_glyph)
         {
             case Glyph.Check:
-                g.DrawLines(pen, new[] { new PointF(cx - 3 * u, cy), new PointF(cx - u, cy + 2.4f * u), new PointF(cx + 3 * u, cy - 2.4f * u) });
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx - 2.9f * u, cy + 0.1f * u),
+                    new PointF(cx - 0.8f * u, cy + 2.3f * u),
+                    new PointF(cx + 3.1f * u, cy - 2.2f * u),
+                });
                 break;
             case Glyph.Cross:
-                g.DrawLine(pen, cx - 2.6f * u, cy - 2.6f * u, cx + 2.6f * u, cy + 2.6f * u);
-                g.DrawLine(pen, cx - 2.6f * u, cy + 2.6f * u, cx + 2.6f * u, cy - 2.6f * u);
+                g.DrawLine(pen, cx - 2.4f * u, cy - 2.4f * u, cx + 2.4f * u, cy + 2.4f * u);
+                g.DrawLine(pen, cx - 2.4f * u, cy + 2.4f * u, cx + 2.4f * u, cy - 2.4f * u);
                 break;
             case Glyph.Exclaim:
-                g.DrawLine(pen, cx, cy - 3.4f * u, cx, cy + 0.8f * u);
-                g.DrawLine(pen, cx, cy + 2.9f * u, cx, cy + 3.0f * u);
+                g.DrawLine(pen, cx, cy - 3.2f * u, cx, cy + 0.7f * u);
+                g.DrawLine(pen, cx, cy + 2.7f * u, cx, cy + 2.9f * u);
                 break;
         }
     }
 
-    private void DrawWaveform(Graphics g, RectangleF area)
+    private void DrawWaveform(Graphics g, RectangleF area, bool highContrast)
     {
-        var barWidth = area.Width / (BarCount * 2 - 1);
-        var color = _phase switch
+        var heights = _waveform.DisplayedHeights;
+        var barWidth = S(2.5f);
+        var barSpacing = S(2.5f);
+        var totalWidth = HudWaveformModel.BarCount * barWidth + (HudWaveformModel.BarCount - 1) * barSpacing;
+        var startX = area.X + (area.Width - totalWidth) / 2f;
+        var midY = area.Y + area.Height / 2f;
+        var heightSpan = HudWaveformModel.MaxBarHeight - HudWaveformModel.MinBarHeight;
+
+        for (int i = 0; i < HudWaveformModel.BarCount; i++)
         {
-            Phase.Recording => Color.FromArgb(230, 255, 255, 255),
-            Phase.Preparing => Color.FromArgb(90, 255, 255, 255),
-            _ => Color.FromArgb(150, 255, 255, 255),
-        };
-        using var brush = new SolidBrush(color);
-        for (int i = 0; i < BarCount; i++)
-        {
-            float level = _bars[i];
-            if (_phase is Phase.Recognizing or Phase.Inserting)
-            {
-                // 识别 / 输入阶段：条形依次起伏，表示"在处理"，而不是停在录音时的最后形状。
-                level = MotionEnabled ? 0.18f + 0.14f * (float)Math.Sin(_pulsePhase * 1.5 + i * 0.7) : 0.2f;
-            }
-            var barHeight = Math.Max(S(3f), level * area.Height);
-            var barX = area.X + i * barWidth * 2;
-            var barRect = new RectangleF(barX, area.Y + (area.Height - barHeight) / 2, barWidth, barHeight);
-            using var path = BuildRoundedPath(barRect, barWidth / 2);
+            var logicalH = heights[i];
+            var barHeight = Math.Clamp(S(logicalH), S(HudWaveformModel.MinBarHeight), area.Height);
+            var energyRatio = Math.Clamp((logicalH - HudWaveformModel.MinBarHeight) / heightSpan, 0f, 1f);
+            var color = highContrast ? SystemColors.Highlight : WaveformBarColor(i, energyRatio);
+
+            var barX = startX + i * (barWidth + barSpacing);
+            var barRect = new RectangleF(barX, midY - barHeight / 2f, barWidth, barHeight);
+            using var brush = new SolidBrush(color);
+            using var path = BuildRoundedPath(barRect, barWidth / 2f);
             g.FillPath(brush, path);
         }
+    }
+
+    private Color WaveformBarColor(int index, float energyRatio)
+    {
+        var distance = Math.Abs(index - HudWaveformModel.CenterIndex);
+        var edgeAlpha = (int)Math.Round(Math.Max(0.70, 1.0 - distance * 0.065) * 255);
+        return _waveform.CurrentMode switch
+        {
+            HudWaveformModel.Mode.Preparing => Color.FromArgb((int)(edgeAlpha * 0.75), PreparingColor),
+            HudWaveformModel.Mode.Recording => BlendColor(RecordingColor, RecordingPeakColor, energyRatio * 0.55f, edgeAlpha),
+            HudWaveformModel.Mode.Recognizing => Color.FromArgb(edgeAlpha, RecognizingColor),
+            HudWaveformModel.Mode.Correcting => BlendColor(
+                CorrectingStartColor,
+                CorrectingEndColor,
+                index / (float)(HudWaveformModel.BarCount - 1) * 0.90f,
+                Math.Max(194, edgeAlpha)),
+            HudWaveformModel.Mode.Inserting => Color.FromArgb(edgeAlpha, InsertingColor),
+            _ => Color.FromArgb(140, 255, 255, 255),
+        };
+    }
+
+    private static Color BlendColor(Color from, Color to, float fraction, int alpha)
+    {
+        var t = Math.Clamp(fraction, 0f, 1f);
+        int r = (int)Math.Round(from.R + (to.R - from.R) * t);
+        int g = (int)Math.Round(from.G + (to.G - from.G) * t);
+        int b = (int)Math.Round(from.B + (to.B - from.B) * t);
+        return Color.FromArgb(Math.Clamp(alpha, 0, 255), r, g, b);
     }
 
     private static Region BuildRoundedRegion(Rectangle rect, float radius)
@@ -1071,9 +1483,9 @@ internal sealed class RecordingHud : Form
     private static GraphicsPath BuildRoundedPath(RectangleF rect, float radius)
     {
         var path = new GraphicsPath();
-        radius = Math.Min(radius, Math.Min(rect.Width, rect.Height) / 2);
-        var d = radius * 2;
-        if (d <= 0)
+        radius = Math.Min(radius, Math.Min(rect.Width, rect.Height) / 2f);
+        var d = radius * 2f;
+        if (d <= 0.1f)
         {
             path.AddRectangle(rect);
             return path;
@@ -1091,9 +1503,9 @@ internal sealed class RecordingHud : Form
         if (disposing)
         {
             _animationTimer.Dispose();
-            _fadeTimer.Dispose();
             _transientHideTimer?.Dispose();
             _warningRestoreTimer?.Dispose();
+            _deviceHintRestoreTimer?.Dispose();
             _collapseTimer?.Dispose();
             _lineShrinkTimer?.Dispose();
             _timerFont.Dispose();

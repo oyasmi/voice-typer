@@ -2318,3 +2318,17 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 - **Prompt 与防御**：三份 `correction.md` 同步新增 `<asr_hints>` 规则；`LlmCorrector` 扩展 `UserMessage`、追加第 9 组正反合一 few-shot、`ParseOutcome` 剥离回显并拦截残缺标签、容错解析 `usage`（`TokenUsage`）。
 - **独立诊断记录**：新增 `Llm/CorrectionTraceLogger.cs`、`llm.trace_log`（默认 `false`）与 `llm.trace_log_path`（留空默认 `%TEMP%\VoiceTyper\correction_trace.jsonl`），在 `SetupForm` 补齐开关、路径输入、隐私提示与打开/清空操作，托盘菜单开启期间显示「智能纠错（记录中）」。
 - **验证状态**：本轮在 Linux 环境通过 `dotnet build -p:EnableWindowsTargeting=true`（0 warning / 0 error），新增 `AcousticHintExtractorTests.cs`（链接共享夹具 `asr_hints_cases.json`）与 `CorrectionTraceLoggerTests.cs`；**尚未在真实 Windows 硬件上运行 `dotnet test` 与真机手工验收**，也尚未完成 Step 0 真实录音 Go / No-Go 评测，真机验证按两份规格的验收清单执行。
+
+---
+
+## 37. 桌面 HUD Fluent 视觉与动效重设计（`WHUD-1` – `WHUD-8`）
+
+按 [`docs/HUD_REDESIGN_SPEC.md`](docs/HUD_REDESIGN_SPEC.md) 完成 Windows 桌面浮窗视觉形态、声波动画与定位动效重设计。遵循 Windows 11 Fluent Design 2 视觉习惯本土化，不机械复刻 macOS 药丸形态，同时守住所有平台红线（配置 `config.yaml` schema 零新增字段、保持完全点击穿透、严守 `HudCornerStrategyTests` 分层/DWM 双圆角互斥不变量、不复活已否决的 C5 逐像素 alpha）：
+
+- **Fluent 紧凑三态与按需设备名（`WHUD-1` / `WHUD-4`）**：紧凑态收窄为 `196…280×40px`（@96DPI）、Region 圆角收紧至 `10px` 与 Win11 原生 `DWMWCP_ROUND`（`8px`）和谐一致；常规默认麦克风不再常驻占宽，仅在蓝牙自动切换内置麦前 `1.8s`（`VoiceTyperController.RecordingInputDevice` 透传 `SwitchedByAuto`）与录音期 `FlashWarning` 时附带设备名；展开态 `380 / 540px`（`NearCursor` 限缩至 `420px`）；「已输入」「已取消」等单行确认重置 `_widthFloor` 收束回 `128…340px` 紧凑确认条；纠错跳过与 Toggle 结束提示升级为带微立体底边的 Fluent 键帽徽章。
+- **单一核心指示器与 9 柱中心对称滚动波浪（`WHUD-2`）**：移除左侧冗余脉冲圆点；抽出无 WinForms/GDI+ 依赖的纯模型 `UI/HudWaveformModel.cs`（60fps 阻尼平滑），贯通 `Preparing`（冷灰唤醒波）→ `Recording`（珊瑚红 5 槽中心对称涟漪）→ `Recognizing`（琥珀流波）→ `Correcting`（Fluent 蓝紫流波）→ `Inserting`（冰青收敛波）；`!MotionEnabled` 时退化为静态对称弧线并降频至 `250ms`。
+- **Fluent 表面层次、平滑形变与预览细节（`WHUD-3` / `WHUD-5` / `WHUD-6` / `WHUD-7`）**：Fluent Smoke 纵向微渐变表面（`#2A2B30 → #1C1D21`）+ 左侧径向状态微光 + Control Elevation 双层描边（DWM 圆角路径补顶沿光泽线）+ `SystemInformation.HighContrast` 高对比度回退；`BottomInset` 由 `80px` 调至 `20px`（Win11 Flyout 距任务栏标准间距）；`NearCursor` 按三行预留高度锁定 `Below / Above` 展开方向防长高翻转；窗口尺寸/位置变化增加 `150ms` `easeOutCubic` 平滑插值；超三行滚动时对第 1 行施加顶部纵向渐隐，尾字改为 `280ms` 连续淡入，录音末字后叠加脉冲光标，纠错状态字改为单道横向高光流扫。
+- **验证状态（如实分层）**：
+  - **代码审查与静态校验（通过）**：本轮在无 .NET SDK 的 macOS 主机完成编码、更新 `HudTextLayoutTests.cs` 并新增 `HudWaveformModelTests.cs`；静态脚本核验中英双语键 406/406 零漏翻零冗余、占位符全一致、语法括号平衡、GDI+ 资源全部 `using` / `Dispose`、`_useDwmRoundCorners` 反射字段保持不变。
+  - **编译 / 自动化测试 / Windows x64 & arm64 真机（未验证）**：尚未在带 .NET 10 SDK 的环境执行 `dotnet build` / `dotnet test`，也尚未在 Windows 10/11 真机按 `docs/HUD_REDESIGN_SPEC.md` §3 `WHUD-8` 清单核验视觉观感与多 DPI 表现。
+
