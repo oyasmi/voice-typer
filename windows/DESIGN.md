@@ -2321,7 +2321,7 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 
 ---
 
-## 37. 桌面 HUD Fluent 视觉与动效重设计（`WHUD-1` – `WHUD-8`）
+## 37. 桌面 HUD Fluent 视觉与动效重设计（`WHUD-1` – `WHUD-8`，纳入 3.6.5）
 
 按 [`docs/HUD_REDESIGN_SPEC.md`](docs/HUD_REDESIGN_SPEC.md) 完成 Windows 桌面浮窗视觉形态、声波动画与定位动效重设计。遵循 Windows 11 Fluent Design 2 视觉习惯本土化，不机械复刻 macOS 药丸形态，同时守住所有平台红线（配置 `config.yaml` schema 零新增字段、保持完全点击穿透、严守 `HudCornerStrategyTests` 分层/DWM 双圆角互斥不变量、不复活已否决的 C5 逐像素 alpha）：
 

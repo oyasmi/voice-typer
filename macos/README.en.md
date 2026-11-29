@@ -124,7 +124,7 @@ Check **Accessibility** in **Settings → Permissions** (re-adding it after an a
 
 ### The overlay says nothing was recognized?
 
-While recording, the overlay displays the active microphone name. Check that your mic isn't muted, that **System Settings → Sound → Input** points to a working device, and that another app isn't holding exclusive access.
+When no sound is detected or Bluetooth auto-switches to the built-in mic, the overlay displays the active microphone name. Check that your mic isn't muted, that **System Settings → Sound → Input** points to a working device, and that another app isn't holding exclusive access.
 
 ### Model download stalls or fails?
 

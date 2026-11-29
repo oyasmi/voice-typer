@@ -5,7 +5,7 @@ Windows 应用（`windows/`）的版本变更，按版本倒序排列，只记�
 真机验证清单见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。macOS 版见
 [`macos/CHANGELOG.md`](../macos/CHANGELOG.md)。
 
-## 未发布
+## 3.6.5 — 2026-11-30
 
 > 本批改动尚未在 Windows 真机完成编译与肉眼观感核验，真机验收步骤见 [`docs/HUD_REDESIGN_SPEC.md`](docs/HUD_REDESIGN_SPEC.md)。
 

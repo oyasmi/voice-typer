@@ -123,7 +123,7 @@ When the target window is running as Administrator (e.g., an elevated terminal),
 
 ### The overlay says no sound was detected?
 
-While recording, the overlay shows which microphone is active. Check that it isn't muted, that the right device is selected, and that Windows microphone privacy settings permit desktop apps. Use **Test microphone** in **Settings → Dictation** to verify input levels.
+When no sound is detected or Bluetooth auto-switches to the built-in mic, the overlay shows which microphone is active. Check that it isn't muted, that the right device is selected, and that Windows microphone privacy settings permit desktop apps. Use **Test microphone** in **Settings → Dictation** to verify input levels.
 
 ### Model download stalls or fails?
 
