@@ -50,4 +50,35 @@ final class FocusGeometryTests: XCTestCase {
         )
         XCTAssertEqual(origin.y, 60 + 18 + 8, "放不下就翻到插入点上方")
     }
+
+    func testLockedCaretPlacementPreventsFlippingDuringHeightGrowth() {
+        // 光标在 y=95：紧凑高 40 原本下方放得下，但预留三行高 101 下方放不下 → 一开始就锁定上方。
+        let caret = CGRect(x: 500, y: 95, width: 0, height: 18)
+        let placement = FocusGeometry.preferredCaretPlacement(
+            caret: caret, reservedHeight: 101, visible: screens[0], gap: 8, margin: 16
+        )
+        XCTAssertEqual(placement, .above)
+
+        let compactOrigin = FocusGeometry.originNearCaret(
+            caret: caret, size: CGSize(width: 200, height: 40), placement: placement, gap: 8
+        )
+        let tallOrigin = FocusGeometry.originNearCaret(
+            caret: caret, size: CGSize(width: 420, height: 101), placement: placement, gap: 8
+        )
+        XCTAssertEqual(compactOrigin.y, tallOrigin.y, "锁定在上方时，底边不动、向上生长")
+
+        // 下方空间充足时锁定下方：顶边不动、向下生长。
+        let highCaret = CGRect(x: 500, y: 500, width: 0, height: 18)
+        let belowPlacement = FocusGeometry.preferredCaretPlacement(
+            caret: highCaret, reservedHeight: 101, visible: screens[0], gap: 8, margin: 16
+        )
+        XCTAssertEqual(belowPlacement, .below)
+        let belowCompact = FocusGeometry.originNearCaret(
+            caret: highCaret, size: CGSize(width: 200, height: 40), placement: belowPlacement, gap: 8
+        )
+        let belowTall = FocusGeometry.originNearCaret(
+            caret: highCaret, size: CGSize(width: 420, height: 101), placement: belowPlacement, gap: 8
+        )
+        XCTAssertEqual(belowCompact.y + 40, belowTall.y + 101, "锁定在下方时，顶边不动、向下生长")
+    }
 }

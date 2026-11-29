@@ -2,11 +2,18 @@ import AppKit
 import ApplicationServices
 import Foundation
 
-/// 焦点窗口 / 插入点的屏幕几何（R8-E2、R8-E3）。
+/// 焦点窗口 / 插入点的屏幕几何（R8-E2、R8-E3、HUD-6）。
 ///
 /// 辅助功能 API 的坐标原点在**主屏左上角**、y 向下；Cocoa 的坐标原点在主屏左下角、y 向上。
 /// 纯计算部分（坐标换算、选屏、定位）与 AX 读取分开，前者可脱离系统单测。
 enum FocusGeometry {
+    /// 跟随插入点时浮窗相对光标的展开方向（HUD-6）。
+    /// 浮窗出现时按三行预留高度确定一次，整段听写锁定该方向，避免长高时突然上下瞬移翻转。
+    enum CaretPlacement: Equatable {
+        case below
+        case above
+    }
+
     // MARK: - 纯计算
 
     /// AX 坐标 → Cocoa 坐标：`y = 主屏高度 - axY - 高度`。
@@ -35,6 +42,38 @@ enum FocusGeometry {
               rect.height > 0, rect.height < 400 else { return false }
         let center = CGPoint(x: rect.midX, y: rect.midY)
         return screenFrames.contains { $0.contains(center) }
+    }
+
+    /// 浮窗出现时按最大预留高度决定落在插入点下方还是上方（HUD-6）：
+    /// 优先下方（不挡住正在输入的行）；下方装不下预留高度且上方装得下则翻到上方；
+    /// 两侧都装不下完整三行时选剩余空间更大的一侧。
+    static func preferredCaretPlacement(
+        caret: CGRect, reservedHeight: CGFloat, visible: CGRect, gap: CGFloat, margin: CGFloat
+    ) -> CaretPlacement {
+        let roomBelow = caret.minY - gap - (visible.minY + margin)
+        if roomBelow >= reservedHeight {
+            return .below
+        }
+        let roomAbove = (visible.maxY - margin) - (caret.maxY + gap)
+        if roomAbove >= reservedHeight {
+            return .above
+        }
+        return roomBelow >= roomAbove ? .below : .above
+    }
+
+    /// 按已锁定的 `placement` 计算卡片左下角原点（未做左右夹逼）。
+    /// - `.below`：卡片顶边固定在 `caret.minY - gap`，高度变化时向下生长；
+    /// - `.above`：卡片底边固定在 `caret.maxY + gap`，高度变化时向上生长。
+    static func originNearCaret(
+        caret: CGRect, size: CGSize, placement: CaretPlacement, gap: CGFloat
+    ) -> CGPoint {
+        let x = caret.midX - size.width / 2
+        switch placement {
+        case .below:
+            return CGPoint(x: x, y: caret.minY - gap - size.height)
+        case .above:
+            return CGPoint(x: x, y: caret.maxY + gap)
+        }
     }
 
     /// 浮窗放在插入点下方 `gap`；下方放不下（低于可见区下沿加边距）翻到上方。

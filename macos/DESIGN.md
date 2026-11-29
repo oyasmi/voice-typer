@@ -1660,6 +1660,19 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 
 ---
 
+### 11.11 桌面 HUD 视觉与动效重设计（Phase 1 + Phase 2，`HUD-1` – `HUD-8`）
+
+按 [`docs/HUD_REDESIGN_SPEC.md`](docs/HUD_REDESIGN_SPEC.md) 完成 macOS 桌面浮窗视觉形态、声波动画、光学材质与流体布局重设计（配置 `config.yaml` schema 零新增字段，识别契约与金标准夹具零变更，保持完全鼠标穿透）：
+
+- **灵动三态形态与键帽降噪（`HUD-1` / `HUD-3`）**：紧凑录音态瘦身为 `196…280pt × 40pt` 全圆角药丸（`R=20pt`）；常规默认麦克风不再常驻占宽，仅在蓝牙自动切换至内置麦克风开头 1.8s 与录音期警告闪现时按需展示设备名；操作提示改为独立低饱和键帽徽章 `HUDKeycapBadgeView`（`[Esc] 取消` / `[Fn🌐] 结束` / `[Fn🌐] 跳过`）；展开态分短句 `380pt` 与长句 `540pt` 两档（`nearCursor` 限缩至 `420pt`），`R=18pt`；插入成功/取消等单行确认平滑收束回 `128…340pt` 小胶囊，不再继承展开宽度。
+- **单一核心指示器与 9 柱中心对称滚动波浪（`HUD-2`）**：移除重复的 `PulseDotView`，重构 `WaveformView` 与纯模型 `RollingWaveformModel` 为 9 柱中心对称滚动涟漪 + 60fps 阻尼平滑；录音（珊瑚红涟漪）→ 识别（琥珀流波，修复旧版 3pt 缩放到 1.2pt 几乎静止的缺陷）→ 校对（星云蓝紫流波，修复旧版蓝点配橙波色相冲突）；隐藏或开启「减少动态效果」时立即回收 60fps 定时器并展示静态对称弧线。
+- **光学玻璃表面与单事务流体布局（`HUD-4` / `HUD-5` / `HUD-6` / `HUD-7` / `HUD-8`）**：新增 `UI/HUDChromeViews.swift`（`HUDPanel`、`HUDShadowView` even-odd 挖空双层同步投影、`HUDOpticalBorderView` 独立双层 0.5pt 暗边+顶部高光、`HUDAmbientGlowView` 左侧克制状态微光）；重做不透明度映射（边框不随磨砂变虚）；`showPreview` 等路径合并为单事务 `commitLayout(animated:)` 消除双 frame 动画竞争；`bottomCenter` / `bottomRight` 贴底距由 `80pt` 调至 `24pt`；`nearCursor` 按三行预留高度锁定 `.below` / `.above` 展开方向防止长高瞬移翻转；超三行整行滚动时动态启用顶部渐隐遮罩，尾字改 0.26s 平滑淡入并叠加不影响折行的脉冲输入光标。
+- **验证状态**：
+  - **编译与自动化测试（通过）**：在 macOS 15.8.3 / Xcode 26.3 上重新生成 `VoiceTyper.xcodeproj` 后编译 0 错误 0 警告；`HUDLayoutTests`（12 项）、`HUDMotionTests`（5 项）、`FocusGeometryTests`（6 项）、`SecondBatchSupportTests`（7 项）、`LocalizationTests`（5 项）共 36 项全部通过（注：全量 371 项测试中另有 1 项与本改动无关的既有失败 `HotkeyEventFilterTests.testEscapeCancelDuringComboHoldIsConsumed`）。
+  - **真机肉眼观感核验（待执行）**：请按 `docs/HUD_REDESIGN_SPEC.md` §5 的 6 项真机清单在深浅色窗口、双屏、`nearCursor` 与「减少动态效果」下目视确认。
+
+---
+
 ## 12. 决策记录
 
 | # | 决策 | 结论 | 说明 |

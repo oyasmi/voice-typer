@@ -4,19 +4,30 @@ import QuartzCore
 
 @MainActor
 final class RecordingHUDController: NSWindowController {
-    // MARK: - UI 元素（几何与纯排版函数见 RecordingHUDLayout.swift；呼吸点与声波见 HUDIndicatorViews.swift）
+    // MARK: - UI 元素（几何见 RecordingHUDLayout.swift；波形见 HUDIndicatorViews.swift；光学玻璃与键帽见 HUDChromeViews.swift）
 
-    private let dotView = PulseDotView()
-    private let glyphView = NSImageView()
+    private let shadowView = HUDShadowView()
+    private let cardContainer = NSView()
+    private let effectView = NSVisualEffectView()
+    private let dimView = NSView()
+    private let ambientGlowView = HUDAmbientGlowView()
+    private let opticalBorderView = HUDOpticalBorderView()
+
     private let waveformView = WaveformView()
+    private let glyphView = NSImageView()
     private let statusLabel = NSTextField(labelWithString: L("录音中"))
+    private let keycapBadgeView = HUDKeycapBadgeView()
     private let timeLabel = NSTextField(labelWithString: "")
     private let previewLabel = NSTextField(labelWithString: "")
     private let previewClipView = NSView()
-    private let effectView = NSVisualEffectView()
-    private let dimView = NSView()
+    private let previewCaretLayer = CALayer()
+    private let previewFadeMask = CAGradientLayer()
 
-    /// HUD 当前阶段。取代原先用 `startDate == nil` 间接推断状态的写法。
+    /// 只对前景（topRow / previewClipView）做「呼气」缩放；磨砂层是它们的兄弟视图，
+    /// 对 `NSVisualEffectView` 做 transform 会破坏磨砂渲染，所以绝不动它（HUD-D5）。
+    private let topRow = NSStackView()
+
+    /// HUD 当前阶段。
     private enum Phase {
         case hidden
         case recording
@@ -32,47 +43,56 @@ final class RecordingHUDController: NSWindowController {
 
     /// 展开态（显示 preview 行）与否。
     private var isExpanded = false
-    /// 展开态当前应有的窗口高度（随预览行数变化）。
+    /// 展开态当前应有的卡片高度（随预览行数变化）。
     private var currentExpandedHeight: CGFloat {
         Self.expandedHeight(lineCount: previewLineCount)
     }
 
-    /// 当前 HUD 宽度。随预览内容按档位增长到上限，避免文本继续把窗口推到屏幕外。
+    /// 当前卡片宽度。录音/识别期间随预览内容按档位只增不减；紧凑结果态收束为小确认胶囊。
     private var currentHudWidth: CGFloat = RecordingHUDController.compactWidthRange.lowerBound
-    /// 本次显示期间已经到过的宽度：宽度只增不减。浮窗隐藏或开始新一次听写时归零。
+    /// 本次听写期间已经到过的宽度：录音/识别中只增不减，隐藏、开始新听写或收束紧凑确认态时归零。
     private var widthFloor: CGFloat = 0
+    private var currentCornerRadius: CGFloat = RecordingHUDController.compactCornerRadius
+    /// 当前可见卡片左下角锚点。
+    private var anchorOrigin: CGPoint = .zero
+
+    /// 预览当前占几行（1…`previewMaximumLines`），决定卡片高度与预览区高度。
+    private var previewLineCount = 1
+    private var previewDidScroll = false
+    private var previewHeightConstraint: NSLayoutConstraint?
     /// 行数减少后的延迟收矮（见 `lineShrinkDelay`）。
     private var lineShrinkWorkItem: DispatchWorkItem?
     private var pendingShrinkLineCount = 1
-    /// 当前窗口底边左下角锚点（展开/收起时保持底边不动，向上生长）。
-    private var anchorOrigin: CGPoint = .zero
     /// 收起防抖：preview 短暂清空时延迟收起，避免抖动。
     private var collapseWorkItem: DispatchWorkItem?
     /// 一次性提示的自动隐藏任务，phase 变化时作废。
     private var transientHideItem: DispatchWorkItem?
     /// `flashWarning` 的 statusLabel 恢复任务，phase 变化时作废。
     private var warningRestoreWorkItem: DispatchWorkItem?
-    private var lastLevelUpdate: CFTimeInterval = 0
-    /// 正处于「校对中」：警告闪现结束后据此恢复流光。
+    /// 蓝牙自动切换设备名 1.8s 后回落「录音中」的任务，phase 变化时作废（HUD-3）。
+    private var deviceHintRestoreWorkItem: DispatchWorkItem?
+    /// 预览尾字平滑淡入步进计时器与状态（HUD-7）。
+    private var previewHighlightTimer: Timer?
+    private var previewHighlightState: (fitted: String, prefixLength: Int, step: Int, totalSteps: Int)?
+    /// 正处于「校对中」：警告闪现结束后据此恢复流光与键帽。
     private var isCorrecting = false
-    /// 只对前景（topRow / previewClipView）做「呼气」缩放；磨砂层是它们的兄弟视图，
-    /// 对 `NSVisualEffectView` 做 transform 会破坏磨砂渲染，所以绝不动它。
-    private let topRow = NSStackView()
+    private var currentShortcutBadge: HUDShortcutBadge?
 
     /// 浮窗落点。`.hidden` 时只保留错误类提示，见 `HUDPosition.hidden` 的说明。
     private var hudPosition: HUDPosition = .bottomCenter
-    /// 本次听写（或一次性提示）期间固定的落屏与插入点（R8-E2 / R8-E3）：只在浮窗出现时计算一次，
-    /// 听写过程中不随焦点变化而跳动，也避免每次预览刷新都做一次跨进程 AX 查询。
+    /// 本次听写（或一次性提示）期间固定的落屏、插入点与展开方向（R8-E2 / R8-E3 / HUD-6）。
     private var anchorScreen: NSScreen?
     private var caretAnchor: CGRect?
+    private var caretPlacement: FocusGeometry.CaretPlacement = .below
     private var anchorsResolved = false
-    private var previewHighlightWorkItem: DispatchWorkItem?
+
     /// 上一次送达的预览原文，用于求公共前缀（R8-D3）。
     private var previousPreviewText = ""
-    /// 预览当前占几行（1…`previewMaximumLines`），决定窗口高度与预览区高度。
-    private var previewLineCount = 1
-    private var previewHeightConstraint: NSLayoutConstraint?
-    /// 录音期状态行的基准文案（含输入设备名）。警告闪现结束后要恢复成它。
+    /// 最近一次排版后的预览展示文本，供光标重定位与淡入收尾使用。
+    private var currentFittedPreviewText = ""
+    /// 本次录音实际使用的输入设备名（常规不常驻展示，仅蓝牙自动切换或警告时展示，HUD-3）。
+    private var activeInputDeviceName: String?
+    /// 录音期状态行的基准文案。警告闪现结束后要恢复成它。
     private var recordingStatusText = L("录音中")
     /// 识别 / 校对阶段状态行的基准文案。
     private var recognizingStatusText = L("识别中")
@@ -80,12 +100,13 @@ final class RecordingHUDController: NSWindowController {
     // MARK: - 初始化
 
     convenience init(config: UIConfig) {
-        let rect = NSRect(
+        let initialCard = NSRect(
             x: 0, y: 0,
-            width: RecordingHUDController.compactWidthRange.lowerBound, height: RecordingHUDController.compactHeight
+            width: RecordingHUDController.compactWidthRange.lowerBound,
+            height: RecordingHUDController.compactHeight
         )
-        let panel = NSPanel(
-            contentRect: rect,
+        let panel = HUDPanel(
+            contentRect: RecordingHUDController.windowFrame(forCardFrame: initialCard),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -98,10 +119,12 @@ final class RecordingHUDController: NSWindowController {
         panel.becomesKeyOnlyIfNeeded = true
         panel.hidesOnDeactivate = false
         panel.isOpaque = false
-        panel.hasShadow = true
+        // 使用自绘双层同步阴影（HUDShadowView）替代系统阴影，消除缩放形变时的阴影残影（HUD-4/5）。
+        panel.hasShadow = false
         panel.level = .floating
         panel.backgroundColor = .clear
         panel.isMovableByWindowBackground = false
+        // 保持纯展示、完全鼠标穿透（HUD-D3）。
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.appearance = NSAppearance(named: .vibrantDark)
@@ -110,46 +133,67 @@ final class RecordingHUDController: NSWindowController {
 
     // MARK: - 公共接口
 
+    /// 当前可见卡片（不含外围透明阴影边距）的屏幕矩形，便于测试与几何验证。
+    var visibleCardFrame: NSRect {
+        guard let window else { return .zero }
+        return Self.cardFrame(forWindowFrame: window.frame)
+    }
+
     /// `.hidden` 下要跳过的"过程类"展示（录音、预览、识别、成功、取消）。
-    /// 错误与"没有识别到内容"不受影响——那些信息在别处拿不到，一并静音就成了静默失败。
+    /// 错误与"没有识别到内容"不受影响——那些信息在别处拿不到，一并静音就成了静默失败（D10）。
     private var suppressesProgressHUD: Bool { hudPosition == .hidden }
 
-    /// - Parameter inputDeviceName: 本次录音实际使用的输入设备名（由调用方传入，
-    ///   可能与系统默认输入不同——见 `AudioInputPolicy`）。
-    /// - Parameter hint: 状态行末尾的操作提示（R8-C4），见 `RecordingHint`。
-    func showHUD(inputDeviceName: String?, hint: String? = nil) {
+    /// - Parameters:
+    ///   - inputDeviceName: 本次录音实际使用的输入设备名。
+    ///   - switchedByAuto: 是否由「自动」策略从蓝牙切换至内置麦克风（仅此时在开头短暂提示设备名，HUD-3）。
+    ///   - hint: 顶部行右侧的键帽操作提示（R8-C4 / HUD-3）。
+    func showHUD(
+        inputDeviceName: String?,
+        switchedByAuto: Bool = false,
+        hint: HUDShortcutBadge? = nil
+    ) {
         guard !suppressesProgressHUD else { return }
         ensureUIBuilt()
         cancelTransientHide()
         cancelCollapse()
         cancelWarningRestore()
+        cancelDeviceHintRestore()
+        cancelLineShrink()
         endCorrectingShimmer()
         cancelPreviewHighlight()
         previousPreviewText = ""
-        // 新的一次听写：重新确定落在哪块屏、哪个位置（焦点窗口可能已经换了）。
+        currentFittedPreviewText = ""
+        // 新的一次听写：重新确定落在哪块屏、哪个插入点及锁定展开方向。
         refreshAnchors()
 
         phase = .recording
         startDate = Date()
         isExpanded = false
+        previewDidScroll = false
+        activeInputDeviceName = inputDeviceName
 
-        recordingStatusText = Self.recordingStatus(inputDeviceName: inputDeviceName, hint: hint)
+        recordingStatusText = Self.recordingStatus(inputDeviceName: inputDeviceName, switchedByAuto: switchedByAuto)
         setStatus(recordingStatusText)
-        // 新的一次听写从起步宽度重新开始，不继承上一次显示到过的宽度。
+        setShortcutBadge(hint)
+        if switchedByAuto, Self.shortenedDeviceName(inputDeviceName) != nil {
+            scheduleDeviceHintRestore()
+        }
+
+        // 新的一次听写从紧凑小胶囊宽度起步，不继承上一次的宽度。
         widthFloor = 0
-        currentHudWidth = Self.compactWidth(status: recordingStatusText)
+        currentHudWidth = Self.compactWidth(status: recordingStatusText, badge: hint)
         resetTimeLabel()
-        setPreviewLineCount(1, animated: false)
+        applyPreviewLineCount(1, shouldCommitLayout: false)
         previewLabel.stringValue = displayText(for: "")
         previewLabel.alphaValue = 0
+        updatePreviewFadeMask(scrolled: false)
+        hidePreviewCaret()
 
-        showGlyph(false)
-        dotView.isHidden = false
-        dotView.startPulse()
-        waveformView.isHidden = false
+        showIndicator(.waveform)
         waveformView.startListening()
+        ambientGlowView.setTint(HUDMotion.recordingColor, animated: window?.isVisible == true)
 
-        present(height: Self.compactHeight)
+        present(height: Self.compactHeight, cornerRadius: Self.compactCornerRadius)
         startTimer()
     }
 
@@ -158,36 +202,65 @@ final class RecordingHUDController: NSWindowController {
         timer = nil
         cancelPreviewHighlight()
         previousPreviewText = ""
+        currentFittedPreviewText = ""
+        activeInputDeviceName = nil
         clearAnchors()
         cancelCollapse()
         cancelTransientHide()
         cancelWarningRestore()
+        cancelDeviceHintRestore()
         cancelLineShrink()
         endCorrectingShimmer()
+        hidePreviewCaret()
         phase = .hidden
         widthFloor = 0
-        dotView.stopPulse()
         waveformView.stop()
         dismiss()
     }
 
-    /// 显示流式 partial 文本。本地识别引擎给出的是**全量**预览，
-    /// 这里整体替换而非追加。有内容时展开 HUD，短暂清空时防抖收起。
+    /// 显示流式 partial 文本。本地识别引擎给出的是**全量**预览，整体替换而非追加。
+    /// 先算目标宽度 → 排版定行数 → 单事务提交宽/高/圆角/透明度，彻底消灭双动画竞争（HUD-5）。
     func showPreview(_ text: String) {
         guard !suppressesProgressHUD, phase == .recording || phase == .recognizing else { return }
-        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasText {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
             cancelCollapse()
-            // 先定宽再排文：能容纳多少字取决于最终宽度，顺序反了会按旧宽度截出错误的片段。
-            updateHudWidth(for: text, animated: true)
-            let fitted = layoutPreviewText(displayText(for: text))
-            applyPreviewHighlight(fitted: fitted, display: displayText(for: text), text: text)
+            let display = displayText(for: text)
+            let desiredWidth = max(
+                Self.targetWidth(
+                    status: statusLabel.stringValue,
+                    preview: display,
+                    badge: currentShortcutBadge,
+                    position: hudPosition
+                ),
+                widthFloor
+            )
+            let finalWidth = clampedCardWidth(for: desiredWidth)
+            currentHudWidth = finalWidth
+            widthFloor = max(widthFloor, finalWidth)
+
+            let fitted = Self.fitPreview(display, hudWidth: finalWidth)
+            currentFittedPreviewText = fitted.text
+            previewLabel.stringValue = fitted.text
+            previewDidScroll = fitted.didScroll
+            updatePreviewFadeMask(scrolled: fitted.didScroll)
+
+            let wasExpanded = isExpanded
+            isExpanded = true
+            setPreviewLineCount(fitted.lineCount, allowsDeferredShrink: wasExpanded)
+            applyPreviewHighlight(fitted: fitted.text, display: display, text: text)
             previousPreviewText = text
-            setExpanded(true)
+
+            commitLayout(animated: true)
+            updatePreviewCaret(for: fitted.text, hudWidth: finalWidth)
         } else {
             // 宽高都不动，只等防抖收起：短暂清空后很快又有字时，浮窗不必先缩一下再长回来。
             cancelPreviewHighlight()
             previousPreviewText = ""
+            currentFittedPreviewText = ""
+            previewDidScroll = false
+            updatePreviewFadeMask(scrolled: false)
+            hidePreviewCaret()
             previewLabel.stringValue = displayText(for: "")
             scheduleCollapse()
         }
@@ -198,7 +271,9 @@ final class RecordingHUDController: NSWindowController {
         guard !suppressesProgressHUD else { return }
         cancelTransientHide()
         cancelWarningRestore()
+        cancelDeviceHintRestore()
         endCorrectingShimmer()
+        hidePreviewCaret()
         // 松键后录音结束，冻结计时（保留最后时长）。上限倒计时的橙色「还剩 N 秒」不应带进识别阶段。
         timer?.invalidate()
         timer = nil
@@ -209,12 +284,11 @@ final class RecordingHUDController: NSWindowController {
         phase = .recognizing
         recognizingStatusText = L("识别中")
         setStatus(recognizingStatusText)
-        showGlyph(false)
-        dotView.isHidden = false
-        dotView.stopPulse()
-        dotView.setStatic(color: .systemOrange)
-        waveformView.isHidden = false
-        waveformView.settleThenPulse()
+        setShortcutBadge(nil)
+        showIndicator(.waveform)
+        waveformView.startRecognizing()
+        ambientGlowView.setTint(HUDMotion.recognizingColor, animated: true)
+
         // 录音结束的"呼气"：前景内容轻微收缩再回弹，给"收声"一个触感。
         for view in [topRow, previewClipView] {
             if let exhale = HUDMotion.exhaleAnimation(bounds: view.bounds) {
@@ -223,24 +297,19 @@ final class RecordingHUDController: NSWindowController {
         }
     }
 
-    /// 本地识别已出结果，正在等 LLM 校对。
-    ///
-    /// 与"识别中"分开的理由：本地推理是几百毫秒且完全可控，而校对要走网络、最长可以等到
-    /// `llm.timeout`。两者都显示"识别中"的话，用户既不知道该不该继续等，也无从判断慢在哪。
-    ///
-    /// - Parameter hotkeyDisplay: 当前热键的显示名；提供时状态行提示「再按 %@ 跳过」（R8-C2）。
+    /// 本地识别已出结果，正在等 LLM 校对（R6-03 / R8-C2 / HUD-2 / HUD-3）。
     func setCorrecting(hotkeyDisplay: String? = nil) {
         guard !suppressesProgressHUD else { return }
         guard phase == .recognizing else { return }
         cancelWarningRestore()
-        if let hotkeyDisplay, !hotkeyDisplay.isEmpty {
-            recognizingStatusText = LF("校对中… · 再按 %@ 跳过", hotkeyDisplay)
-        } else {
-            recognizingStatusText = L("校对中…")
-        }
+        recognizingStatusText = L("校对中…")
         setStatus(recognizingStatusText)
-        widenForStatus()
-        dotView.setStatic(color: .systemBlue)
+        let skipBadge = RecordingHint.skipCorrectionBadge(hotkeyDisplay: hotkeyDisplay)
+        setShortcutBadge(skipBadge)
+        widenForHeaderIfNeeded()
+        // 波形、微光、文字流光统一切换至星云蓝紫语义（修复旧版蓝点配橙波的割裂感，HUD-2）。
+        waveformView.startCorrecting()
+        ambientGlowView.setTint(HUDMotion.correctingColor, animated: true)
         isCorrecting = true
         startShimmer()
     }
@@ -251,28 +320,29 @@ final class RecordingHUDController: NSWindowController {
         switch stage {
         case .recording:
             guard phase == .recording else { return }
+            cancelDeviceHintRestore()
             recordingStatusText = L("录音中 · 模型加载中…")
-            if warningRestoreWorkItem == nil { setStatus(recordingStatusText) }
+            if warningRestoreWorkItem == nil {
+                setStatus(recordingStatusText)
+                widenForHeaderIfNeeded()
+            }
         case .finalizing:
             guard phase == .recognizing, !isCorrecting else { return }
             recognizingStatusText = L("识别中 · 正在加载模型…")
-            if warningRestoreWorkItem == nil { setStatus(recognizingStatusText) }
+            if warningRestoreWorkItem == nil {
+                setStatus(recognizingStatusText)
+                widenForHeaderIfNeeded()
+            }
         }
     }
 
-    /// 实时音量电平（0…1 量级），驱动波形。仅录音阶段生效，内部节流。
+    /// 实时音量电平（0…1 量级），驱动 9 柱中心对称滚动声波。
     func updateLevel(_ level: Float) {
         guard phase == .recording else { return }
-        let now = CACurrentMediaTime()
-        guard now - lastLevelUpdate >= 0.03 else { return }
-        lastLevelUpdate = now
         waveformView.updateLevel(level)
     }
 
     /// final 文本插入成功后的一次性反馈（绿色对钩），约 0.7s 后淡出。
-    ///
-    /// 带 `note`（校对回落 / 被跳过，R8-C1/C2）时改为「已输入 · 未校对」并多停留一会儿，下一行写原因。
-    /// 浮窗设为「不显示」时，只有配置类问题（`showsWhenHUDHidden`）才仍然提示。
     func showSuccess(note: VoiceTyperController.InsertionNote? = nil) {
         if let note {
             guard !suppressesProgressHUD || note.showsWhenHUDHidden else { return }
@@ -280,7 +350,7 @@ final class RecordingHUDController: NSWindowController {
                 status: L("已输入 · 未校对"),
                 message: note.message,
                 glyph: "checkmark.circle.fill",
-                color: .systemOrange,
+                color: HUDMotion.recognizingColor,
                 expanded: true,
                 autoHideAfter: 2.5
             )
@@ -291,7 +361,7 @@ final class RecordingHUDController: NSWindowController {
             status: L("已输入"),
             message: "",
             glyph: "checkmark.circle.fill",
-            color: .systemGreen,
+            color: HUDMotion.successColor,
             expanded: false,
             autoHideAfter: 0.7
         )
@@ -303,7 +373,7 @@ final class RecordingHUDController: NSWindowController {
             status: L("错误"),
             message: message.isEmpty ? L("服务异常") : message,
             glyph: "exclamationmark.circle.fill",
-            color: .systemRed,
+            color: HUDMotion.errorColor,
             expanded: true,
             autoHideAfter: 2.5
         )
@@ -316,7 +386,7 @@ final class RecordingHUDController: NSWindowController {
             status: status,
             message: "",
             glyph: "checkmark.circle.fill",
-            color: .systemGreen,
+            color: HUDMotion.successColor,
             expanded: false,
             autoHideAfter: autoHideAfter
         )
@@ -328,34 +398,32 @@ final class RecordingHUDController: NSWindowController {
             status: L("无法听写"),
             message: L("当前是密码输入框，VoiceTyper 不会在这里听写"),
             glyph: "lock.fill",
-            color: .systemOrange,
+            color: HUDMotion.recognizingColor,
             expanded: true,
             autoHideAfter: 2.0
         )
     }
 
-    /// 用户从「最近结果」菜单复制后的确认（R8-A2）。用户主动操作，不受「不显示」影响；
-    /// 但听写进行中不打断过程类浮窗。
+    /// 用户从「最近结果」菜单复制后的确认（R8-A2）。用户主动操作，不受「不显示」影响。
     func showCopiedToClipboard() {
         guard phase != .recording, phase != .recognizing else { return }
         showTransient(
             status: L("已复制到剪贴板"),
             message: "",
             glyph: "doc.on.clipboard.fill",
-            color: .systemGreen,
+            color: HUDMotion.successColor,
             expanded: false,
             autoHideAfter: 0.9
         )
     }
 
-    /// 识别跑通但结果为空的一次性提示。与"错误"分开：这不是故障，而是没采到语音，
-    /// 用户需要的是"去检查麦克风/输入设备"这条具体线索，而不是一个红色叉（B4）。
+    /// 识别跑通但结果为空的一次性提示（B4）。
     func showNoSpeech() {
         showTransient(
             status: L("没有识别到内容"),
             message: L("没听到说话内容，请确认麦克风未静音、输入设备选择正确。"),
             glyph: "waveform.slash",
-            color: .systemOrange,
+            color: HUDMotion.recognizingColor,
             expanded: true,
             autoHideAfter: 2.5
         )
@@ -368,45 +436,54 @@ final class RecordingHUDController: NSWindowController {
             status: L("已取消"),
             message: "",
             glyph: "xmark.circle.fill",
-            color: NSColor(white: 0.7, alpha: 1),
+            color: HUDMotion.canceledColor,
             expanded: false,
             autoHideAfter: 1.0
         )
     }
 
-    /// 录音过程中的非致命提示（如 partial 暂时不可用）。仅闪烁 statusLabel。
-    /// 录音中或识别中的非致命提示（如 partial 暂时不可用、上一段听写尚未完成）。
-    /// 两个阶段都要能看到，否则识别中按热键会得到完全无反馈的"死键"观感（R4-06）。
-    /// 警告是状态行上唯一必须被注意的内容：闪现期临时升为警示色，恢复时回落。
+    /// 录音中或识别中的非致命提示（如静音探针、设备变化、上一段尚未完成）。
+    /// 录音期附加当前输入设备名线索（HUD-3），方便第一时间排查静音麦克风。
     func flashWarning(_ message: String) {
         guard phase == .recording || phase == .recognizing else { return }
         cancelWarningRestore()
-        // 警示色文字不应被流光遮罩；isCorrecting 保持不变，恢复时按它重新启动。
         stopShimmer()
-        statusLabel.stringValue = message.isEmpty ? L("识别提示") : message
-        statusLabel.textColor = .systemOrange
+        let displayMessage = phase == .recording
+            ? Self.warningStatus(message, inputDeviceName: activeInputDeviceName)
+            : (message.isEmpty ? L("识别提示") : message)
+        statusLabel.stringValue = displayMessage
+        statusLabel.textColor = HUDMotion.recognizingColor
+        // 警告闪现期间临时隐藏键帽腾出空间，但不清除 currentShortcutBadge，恢复时一并还原。
+        keycapBadgeView.isHidden = true
+        widenForWarning(displayMessage)
+
         let item = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.restoreStatusLabel()
         }
         warningRestoreWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: item)
     }
 
-    /// 写状态行文案并回落常规色。警告闪现之外的所有状态切换都应走这里，
-    /// 保证被取消的警告不会把警示色带进下一个状态。
     private func setStatus(_ text: String) {
         statusLabel.stringValue = text
         statusLabel.textColor = Self.statusTextColor
     }
 
-    /// 警告闪现结束后按当前阶段恢复状态行文案与颜色。
+    private func setShortcutBadge(_ badge: HUDShortcutBadge?) {
+        currentShortcutBadge = badge
+        keycapBadgeView.setBadge(badge)
+    }
+
     private func restoreStatusLabel() {
+        warningRestoreWorkItem = nil
         switch phase {
         case .recording:
             setStatus(recordingStatusText)
+            keycapBadgeView.setBadge(currentShortcutBadge)
         case .recognizing:
             setStatus(recognizingStatusText)
+            keycapBadgeView.setBadge(currentShortcutBadge)
             if isCorrecting { startShimmer() }
         case .hidden, .transient:
             statusLabel.textColor = Self.statusTextColor
@@ -421,18 +498,15 @@ final class RecordingHUDController: NSWindowController {
         statusLabel.layer?.mask = mask
     }
 
-    /// 必须把 mask 清空，否则文字会一直保持半透明。
     private func stopShimmer() {
         statusLabel.layer?.mask = nil
     }
 
-    /// 离开「校对中」的所有路径都走这里。
     private func endCorrectingShimmer() {
         isCorrecting = false
         stopShimmer()
     }
 
-    /// 状态行尺寸随文案与布局变化时，同步 mask 的 frame（mask 小于文字会把文字裁掉）。
     private func syncShimmerFrame() {
         guard let mask = statusLabel.layer?.mask else { return }
         CATransaction.begin()
@@ -441,18 +515,13 @@ final class RecordingHUDController: NSWindowController {
         CATransaction.commit()
     }
 
-    /// 应用已保存的 UI 配置。
-    ///
-    /// 存在的意义：此前配置保存走的是"整个 `RecordingHUDController` 重建一份"，于是每次
-    /// 改热键（与 HUD 毫无关系）都会丢弃当前实例、连带丢掉已构建的视图层与几何状态（B8）。
-    /// HUD 是长生命周期的单例式组件，配置变更就地生效即可。
+    /// 应用已保存的 UI 配置（就地生效，不重建实例，B8）。
     func updateConfig(_ config: UIConfig) {
         ensureUIBuilt()
         hudOpacity = config.opacity
         if hudPosition != config.hudPosition { anchorsResolved = false }
         hudPosition = config.hudPosition
         applyDimOpacity()
-        // 切到"不显示"时，正在显示的过程类浮窗要立刻收掉，而不是等这次听写结束。
         if suppressesProgressHUD, phase == .recording || phase == .recognizing {
             hideHUD()
         }
@@ -464,10 +533,7 @@ final class RecordingHUDController: NSWindowController {
         hudOpacity = opacity
         applyDimOpacity()
 
-        // 位置设为"不显示"时不该为了预览透明度反而把浮窗弹出来（设置页也会同步禁用滑杆）。
         guard !suppressesProgressHUD else { return }
-
-        // 真实会话进行中：只实时改透明度，不打断。
         switch phase {
         case .recording, .recognizing:
             return
@@ -477,25 +543,28 @@ final class RecordingHUDController: NSWindowController {
 
         phase = .transient
         setStatus(L("背景预览"))
+        setShortcutBadge(nil)
         resetTimeLabel()
         previewLabel.alphaValue = 0
-        showGlyph(false)
-        dotView.isHidden = false
-        dotView.stopPulse()
-        dotView.setStatic(color: .systemGreen)
-        waveformView.isHidden = true
+        previewDidScroll = false
+        updatePreviewFadeMask(scrolled: false)
+        hidePreviewCaret()
+        showIndicator(.glyph)
+        setGlyph(symbol: "sparkles", color: HUDMotion.successColor)
+        ambientGlowView.setTint(HUDMotion.successColor, animated: false)
+        waveformView.stop()
+
+        isExpanded = false
+        widthFloor = 0
+        applyPreviewLineCount(1, shouldCommitLayout: false)
+        currentHudWidth = clampedCardWidth(for: Self.transientCompactWidth(status: statusLabel.stringValue))
 
         if window?.isVisible != true {
-            isExpanded = false
-            widthFloor = 0
-            currentHudWidth = Self.compactWidth(status: statusLabel.stringValue)
-            present(height: Self.compactHeight)
+            present(height: Self.compactHeight, cornerRadius: Self.compactCornerRadius)
         } else {
-            setExpanded(false)
-            updateHudWidth(for: "", animated: true)
+            commitLayout(animated: true)
         }
 
-        // 每次拖动都重排自动隐藏，避免拖动过程中 HUD 提前消失。
         cancelTransientHide()
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.phase == .transient else { return }
@@ -505,36 +574,40 @@ final class RecordingHUDController: NSWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: item)
     }
 
-    // MARK: - 预览排版
+    // MARK: - 预览行数管理
 
-    /// 切换预览区占几行，并把窗口高度跟着调整。变高立即生效；录音 / 识别中展开态下变矮要等
-    /// `lineShrinkDelay`，期间行数又回升则作废。
-    private func setPreviewLineCount(_ lines: Int, animated: Bool) {
+    /// 更新预览区行数：变高或从紧凑态展开时立即生效；已展开且录音/识别中行数减少则延迟 `lineShrinkDelay`。
+    private func setPreviewLineCount(_ lines: Int, allowsDeferredShrink: Bool) {
         let clamped = max(1, min(Self.previewMaximumLines, lines))
-        let defersShrink = clamped < previewLineCount && isExpanded
+        let defersShrink = allowsDeferredShrink
+            && clamped < previewLineCount
             && (phase == .recording || phase == .recognizing)
         guard defersShrink else {
             cancelLineShrink()
-            applyPreviewLineCount(clamped, animated: animated)
+            applyPreviewLineCount(clamped, shouldCommitLayout: false)
             return
         }
         pendingShrinkLineCount = clamped
-        // 从第一次变少开始计时，后续更新只改目标行数，不重新计时。
         guard lineShrinkWorkItem == nil else { return }
         let item = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.lineShrinkWorkItem = nil
-            self.applyPreviewLineCount(self.pendingShrinkLineCount, animated: true)
+            self.applyPreviewLineCount(self.pendingShrinkLineCount, shouldCommitLayout: true)
         }
         lineShrinkWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.lineShrinkDelay, execute: item)
     }
 
-    private func applyPreviewLineCount(_ lines: Int, animated: Bool) {
+    private func applyPreviewLineCount(_ lines: Int, shouldCommitLayout: Bool) {
         guard lines != previewLineCount else { return }
         previewLineCount = lines
         previewHeightConstraint?.constant = Self.previewHeight(lineCount: lines)
-        applyExpandedHeight(animated: animated)
+        if shouldCommitLayout, isExpanded, window?.isVisible == true {
+            commitLayout(animated: true)
+            if !currentFittedPreviewText.isEmpty {
+                updatePreviewCaret(for: currentFittedPreviewText, hudWidth: currentHudWidth)
+            }
+        }
     }
 
     private func cancelLineShrink() {
@@ -542,42 +615,32 @@ final class RecordingHUDController: NSWindowController {
         lineShrinkWorkItem = nil
     }
 
-    /// 展开态下把窗口高度对齐到 `currentExpandedHeight`（底边不动，向上生长）。
-    private func applyExpandedHeight(animated: Bool) {
-        guard isExpanded, let window, window.isVisible else { return }
-        let height = currentExpandedHeight
-        let metrics = layoutMetrics(for: currentHudWidth, height: height)
-        anchorOrigin = metrics.origin
-        currentHudWidth = metrics.width
-        let target = NSRect(x: anchorOrigin.x, y: anchorOrigin.y, width: currentHudWidth, height: height)
-        guard animated else {
-            window.setFrame(target, display: true)
-            window.invalidateShadow()
+    // MARK: - 预览顶部渐隐、尾字平滑淡入与脉冲光标（HUD-7）
+
+    private func updatePreviewFadeMask(scrolled: Bool) {
+        guard scrolled else {
+            previewClipView.layer?.mask = nil
             return
         }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.16
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            window.animator().setFrame(target, display: true)
-        } completionHandler: { [weak self] in
-            MainActor.assumeIsolated { self?.window?.invalidateShadow() }
+        if previewClipView.layer?.mask !== previewFadeMask {
+            previewClipView.layer?.mask = previewFadeMask
         }
+        syncPreviewFadeMaskFrame()
     }
 
-    /// 把一段已经准备好的展示文本排进当前宽度：超出上限行数时只显示最后几行
-    /// （保留最新说出的内容），并据此决定预览区占几行。
-    @discardableResult
-    private func layoutPreviewText(_ display: String) -> String {
-        let fitted = Self.fitPreview(display, hudWidth: currentHudWidth)
-        previewLabel.stringValue = fitted.text
-        setPreviewLineCount(fitted.lineCount, animated: true)
-        return fitted.text
+    private func syncPreviewFadeMaskFrame() {
+        guard previewClipView.layer?.mask === previewFadeMask else { return }
+        let bounds = previewClipView.bounds
+        let fadeHeight: CGFloat = 10
+        let ratio = min(0.24, fadeHeight / max(bounds.height, 1))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewFadeMask.frame = bounds
+        previewFadeMask.locations = [0.0, NSNumber(value: ratio), 1.0]
+        CATransaction.commit()
     }
 
-    // MARK: - 预览尾部淡显（R8-D3）
-
-    /// 预览与上一次的公共前缀之后的部分以次级色显示约 300ms 再变为常规色。
-    /// 「减少动态效果」下不做；第一次出字（没有可比较的上一次）与没有变化时也不做。
+    /// 预览与上一次公共前缀之后的部分以柔和透明度起手，在 0.26s 内平滑淡入到主色（HUD-7）。
     private func applyPreviewHighlight(fitted: String, display: String, text: String) {
         cancelPreviewHighlight()
         guard !HUDMotion.reduceMotion, !previousPreviewText.isEmpty, text != previousPreviewText else { return }
@@ -585,34 +648,103 @@ final class RecordingHUDController: NSWindowController {
         let start = Self.highlightStart(divergence: divergence, displayCount: display.count, fittedCount: fitted.count)
         guard start < fitted.count else { return }
 
+        let characters = Array(fitted)
+        let prefixLength = String(characters.prefix(start)).utf16.count
+        let totalSteps = 8
+        let stepInterval = Self.previewHighlightDuration / Double(totalSteps)
+
+        previewHighlightState = (fitted: fitted, prefixLength: prefixLength, step: 0, totalSteps: totalSteps)
+        renderPreviewHighlight(fitted: fitted, prefixLength: prefixLength, tailAlpha: 0.50)
+
+        let timer = Timer(timeInterval: stepInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.stepPreviewHighlight()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        previewHighlightTimer = timer
+    }
+
+    private func stepPreviewHighlight() {
+        guard var state = previewHighlightState else {
+            cancelPreviewHighlight()
+            return
+        }
+        state.step += 1
+        if state.step >= state.totalSteps {
+            let fitted = state.fitted
+            cancelPreviewHighlight()
+            previewLabel.stringValue = fitted
+            return
+        }
+        previewHighlightState = state
+        // ease-out 平滑曲线：0.50 → 0.94
+        let progress = CGFloat(state.step) / CGFloat(state.totalSteps)
+        let eased = 1.0 - pow(1.0 - progress, 2)
+        renderPreviewHighlight(
+            fitted: state.fitted,
+            prefixLength: state.prefixLength,
+            tailAlpha: 0.50 + 0.44 * eased
+        )
+    }
+
+    private func renderPreviewHighlight(fitted: String, prefixLength: Int, tailAlpha: CGFloat) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = previewLabel.alignment
         paragraph.lineBreakMode = .byWordWrapping
         let font = previewLabel.font ?? Self.previewFont
         let attributed = NSMutableAttributedString(string: fitted, attributes: [
-            .font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph,
+            .font: font,
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: paragraph,
         ])
-        let characters = Array(fitted)
-        let prefixLength = String(characters.prefix(start)).utf16.count
+        let tailRange = NSRange(location: prefixLength, length: attributed.length - prefixLength)
         attributed.addAttribute(
-            .foregroundColor, value: NSColor.secondaryLabelColor,
-            range: NSRange(location: prefixLength, length: attributed.length - prefixLength)
+            .foregroundColor,
+            value: NSColor(white: 1.0, alpha: tailAlpha),
+            range: tailRange
         )
         previewLabel.attributedStringValue = attributed
-
-        let item = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            // 重新设置纯文本：回到标签自身的字体与常规色。
-            self.previewLabel.stringValue = fitted
-            self.previewHighlightWorkItem = nil
-        }
-        previewHighlightWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.previewHighlightDuration, execute: item)
     }
 
     private func cancelPreviewHighlight() {
-        previewHighlightWorkItem?.cancel()
-        previewHighlightWorkItem = nil
+        previewHighlightTimer?.invalidate()
+        previewHighlightTimer = nil
+        previewHighlightState = nil
+    }
+
+    private func updatePreviewCaret(for fittedText: String, hudWidth: CGFloat) {
+        guard phase == .recording,
+              !HUDMotion.reduceMotion,
+              !fittedText.isEmpty,
+              let caretFrame = Self.previewCaretFrame(
+                  for: fittedText,
+                  hudWidth: hudWidth,
+                  clipHeight: Self.previewHeight(lineCount: previewLineCount)
+              )
+        else {
+            hidePreviewCaret()
+            return
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewCaretLayer.frame = caretFrame
+        previewCaretLayer.isHidden = false
+        CATransaction.commit()
+
+        if previewCaretLayer.animation(forKey: "caretPulse") == nil,
+           let pulse = HUDMotion.caretPulseAnimation() {
+            previewCaretLayer.add(pulse, forKey: "caretPulse")
+        }
+    }
+
+    private func hidePreviewCaret() {
+        previewCaretLayer.removeAnimation(forKey: "caretPulse")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewCaretLayer.isHidden = true
+        CATransaction.commit()
     }
 
     // MARK: - 一次性提示
@@ -631,49 +763,66 @@ final class RecordingHUDController: NSWindowController {
         startDate = nil
         cancelCollapse()
         cancelWarningRestore()
+        cancelDeviceHintRestore()
         cancelTransientHide()
         cancelPreviewHighlight()
+        cancelLineShrink()
         endCorrectingShimmer()
+        hidePreviewCaret()
         phase = .transient
-        // 紧接在听写后面的提示（「已输入」等）沿用当前宽度，不先缩一下；单独出现时从紧凑宽度起步。
-        if window?.isVisible != true { widthFloor = 0 }
 
         setStatus(status)
+        setShortcutBadge(nil)
         resetTimeLabel()
-        previewLabel.alphaValue = expanded ? 1 : 0
-
-        dotView.isHidden = true
-        dotView.stopPulse()
-        waveformView.isHidden = true
+        showIndicator(.glyph)
         waveformView.stop()
         setGlyph(symbol: glyph, color: color)
-        showGlyph(true)
-        // 结果出现的轻微弹性：图标弹入，状态文字从下方 2pt 处上移到位。
-        // 图标固定 16×16（见 buildUI 的 indicator 约束），首次显示时视图尚未布局，不能读 bounds。
+        ambientGlowView.setTint(color, animated: window?.isVisible == true)
+
         glyphView.layer?.add(
-            HUDMotion.popInAnimation(bounds: CGRect(x: 0, y: 0, width: 16, height: 16)), forKey: "hudPopIn"
+            HUDMotion.popInAnimation(bounds: CGRect(x: 0, y: 0, width: Self.glyphSize, height: Self.glyphSize)),
+            forKey: "hudPopIn"
         )
         statusLabel.layer?.add(HUDMotion.textRiseAnimation(), forKey: "hudTextRise")
-        // 窗口尚未显示时先解析落屏锚点，确保紧接着的 updateHudWidth / layoutPreviewText 按目标屏计算宽度。
+
         if window?.isVisible != true {
             refreshAnchors()
         }
+
         if expanded {
-            updateHudWidth(for: message, animated: window?.isVisible == true)
-            // 错误文案可能不短（"目标窗口已变化，结果已复制到剪贴板"），走与预览同一套
-            // 排版，需要时占两行，而不是被截成半句看不懂的话。
-            layoutPreviewText(message)
+            let desiredWidth = max(
+                Self.targetWidth(status: status, preview: message, badge: nil, position: hudPosition),
+                Self.transientCompactWidth(status: status)
+            )
+            let finalWidth = clampedCardWidth(for: desiredWidth)
+            currentHudWidth = finalWidth
+            widthFloor = finalWidth
+            let fitted = Self.fitPreview(message, hudWidth: finalWidth)
+            currentFittedPreviewText = fitted.text
+            previewLabel.stringValue = fitted.text
+            previewDidScroll = fitted.didScroll
+            updatePreviewFadeMask(scrolled: fitted.didScroll)
+            applyPreviewLineCount(fitted.lineCount, shouldCommitLayout: false)
+            isExpanded = true
         } else {
+            // 紧凑确认胶囊（「已输入」「已取消」等）：不再继承 540pt 展开宽度，优雅收敛为小胶囊（HUD-1）。
+            widthFloor = 0
+            currentHudWidth = clampedCardWidth(for: Self.transientCompactWidth(status: status))
+            currentFittedPreviewText = ""
             previewLabel.stringValue = message
-            setPreviewLineCount(1, animated: false)
-            updateHudWidth(for: "", animated: window?.isVisible == true)
+            previewDidScroll = false
+            updatePreviewFadeMask(scrolled: false)
+            applyPreviewLineCount(1, shouldCommitLayout: false)
+            isExpanded = false
         }
 
+        let targetHeight = isExpanded ? currentExpandedHeight : Self.compactHeight
+        let targetRadius = isExpanded ? Self.expandedCornerRadius : Self.compactCornerRadius
         if window?.isVisible == true {
-            setExpanded(expanded)
+            commitLayout(animated: true)
         } else {
-            isExpanded = expanded
-            present(height: expanded ? currentExpandedHeight : Self.compactHeight)
+            previewLabel.alphaValue = isExpanded ? 1 : 0
+            present(height: targetHeight, cornerRadius: targetRadius)
         }
 
         let item = DispatchWorkItem { [weak self] in
@@ -684,23 +833,30 @@ final class RecordingHUDController: NSWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + autoHideAfter, execute: item)
     }
 
-    // MARK: - 窗口显示 / 定位 / 动画
+    // MARK: - 窗口定位、单事务布局与入场/退场动画（HUD-5 / HUD-6 / HUD-8）
 
-    /// 浮窗出现时确定一次落屏与插入点（R8-E2 / R8-E3）：
-    /// - 「跟随输入位置」：取得到可信的插入点就落在插入点所在屏；取不到回落鼠标所在屏与鼠标位置。
-    /// - 其他位置：落在前台应用焦点窗口所在屏；取不到回落鼠标所在屏。
-    /// 一次性计算并缓存到本次听写结束。
+    /// 浮窗出现时确定一次落屏、插入点及插入点展开方向（R8-E2 / R8-E3 / HUD-6）。
     private func refreshAnchors() {
         anchorScreen = nil
         caretAnchor = nil
+        caretPlacement = .below
         anchorsResolved = true
         let screens = NSScreen.screens
         let frames = screens.map(\.frame)
         if hudPosition == .nearCursor {
             if let caret = FocusGeometry.caretRect(),
                let index = FocusGeometry.screenIndex(for: caret, screenFrames: frames) {
+                let screen = screens[index]
                 caretAnchor = caret
-                anchorScreen = screens[index]
+                anchorScreen = screen
+                // 按最大三行高度一次性决定并锁定展开方向，避免长高时突然上下翻跳。
+                caretPlacement = FocusGeometry.preferredCaretPlacement(
+                    caret: caret,
+                    reservedHeight: Self.expandedHeight(lineCount: Self.previewMaximumLines),
+                    visible: screen.visibleFrame,
+                    gap: Self.caretGap,
+                    margin: Self.screenMargin
+                )
             }
             return
         }
@@ -713,10 +869,10 @@ final class RecordingHUDController: NSWindowController {
     private func clearAnchors() {
         anchorScreen = nil
         caretAnchor = nil
+        caretPlacement = .below
         anchorsResolved = false
     }
 
-    /// 目标屏幕：缓存的焦点窗口 / 插入点所在屏，回退鼠标所在屏，再回退主屏。
     private func targetScreen() -> NSScreen? {
         if let anchorScreen, NSScreen.screens.contains(anchorScreen) { return anchorScreen }
         let mouse = NSEvent.mouseLocation
@@ -725,23 +881,28 @@ final class RecordingHUDController: NSWindowController {
             ?? NSScreen.screens.first
     }
 
-    /// 计算指定尺寸下的窗口宽度与底边左下角锚点，确保 HUD 不越出可见屏幕。
-    /// - Parameter height: 本次要摆放的窗口高度。跟随光标时需要它才能把浮窗放到光标下方。
-    private func layoutMetrics(for requestedWidth: CGFloat, height: CGFloat) -> (origin: CGPoint, width: CGFloat) {
+    private func clampedCardWidth(for requestedWidth: CGFloat) -> CGFloat {
+        let positionCap = Self.maximumWidth(for: hudPosition)
         guard let screen = targetScreen() else {
-            return (CGPoint(x: 0, y: 0), min(requestedWidth, Self.maximumHudWidth))
+            return min(requestedWidth, positionCap)
         }
         let visible = screen.visibleFrame
-        let availableWidth = max(180, visible.width - Self.screenMargin * 2)
-        let maximumWidth = min(Self.maximumHudWidth, visible.width * Self.maximumScreenWidthRatio, availableWidth)
-        // 曾经这里把默认宽度写成了上限，HUD 宽度永远等于上限，按内容选宽度的结果被完全忽略（R3-11）。
-        // 档位由 `targetWidth(status:preview:)` 决定，这里只做屏幕夹逼（窄屏受屏幕宽度一半约束）。
-        let width = min(requestedWidth, maximumWidth)
+        let availableWidth = max(128, visible.width - Self.screenMargin * 2)
+        let maximumWidth = min(positionCap, visible.width * Self.maximumScreenWidthRatio, availableWidth)
+        return min(requestedWidth, maximumWidth)
+    }
+
+    /// 计算可见卡片的最终宽度与左下角原点，确保卡片不越出可见屏幕。
+    private func layoutMetrics(for requestedWidth: CGFloat, height: CGFloat) -> (origin: CGPoint, width: CGFloat) {
+        let width = clampedCardWidth(for: requestedWidth)
+        guard let screen = targetScreen() else {
+            return (CGPoint(x: 0, y: 0), width)
+        }
+        let visible = screen.visibleFrame
 
         let desiredOrigin: CGPoint
         switch hudPosition {
         case .bottomCenter, .hidden:
-            // `.hidden` 只保留错误类提示，那些仍按默认位置摆放。
             desiredOrigin = CGPoint(x: visible.midX - width / 2, y: visible.minY + Self.screenBottomOffset)
         case .bottomRight:
             desiredOrigin = CGPoint(
@@ -750,13 +911,13 @@ final class RecordingHUDController: NSWindowController {
             )
         case .nearCursor:
             if let caretAnchor {
-                // 放在插入点**下方** 8pt（上方会挡住正在输入的行）；下方放不下翻到上方。
                 desiredOrigin = FocusGeometry.originNearCaret(
-                    caret: caretAnchor, size: CGSize(width: width, height: height),
-                    visible: visible, gap: Self.caretGap, margin: Self.screenMargin
+                    caret: caretAnchor,
+                    size: CGSize(width: width, height: height),
+                    placement: caretPlacement,
+                    gap: Self.caretGap
                 )
             } else {
-                // 取不到输入位置：跟随鼠标，放在鼠标下方。贴近屏幕下沿时下面的夹逼会把它顶回可见区。
                 let mouse = NSEvent.mouseLocation
                 desiredOrigin = CGPoint(x: mouse.x - width / 2, y: mouse.y - Self.cursorGap - height)
             }
@@ -775,84 +936,136 @@ final class RecordingHUDController: NSWindowController {
         )
     }
 
-    /// 状态行文案变长（如「校对中… · 再按 X 跳过」）时按需加宽，同样只增不减。
-    private func widenForStatus() {
+    /// 头部状态文案或键帽变长时按需加宽（只增不减）。
+    private func widenForHeaderIfNeeded() {
         guard window?.isVisible == true else { return }
-        updateHudWidth(for: previousPreviewText, animated: true)
+        let desired = max(
+            Self.targetWidth(
+                status: statusLabel.stringValue,
+                preview: previousPreviewText,
+                badge: currentShortcutBadge,
+                position: hudPosition
+            ),
+            widthFloor
+        )
+        let finalWidth = clampedCardWidth(for: desired)
+        guard finalWidth > currentHudWidth else { return }
+        currentHudWidth = finalWidth
+        widthFloor = max(widthFloor, finalWidth)
+        commitLayout(animated: true)
     }
 
-    private func updateHudWidth(for text: String, animated: Bool) {
-        let height = isExpanded ? currentExpandedHeight : Self.compactHeight
-        let requested = max(Self.targetWidth(status: statusLabel.stringValue, preview: text), widthFloor)
-        let metrics = layoutMetrics(for: requested, height: height)
-        currentHudWidth = metrics.width
-        widthFloor = metrics.width
-        anchorOrigin = metrics.origin
+    /// 警告闪现文字较长时放宽至单行可读（封顶当前位置最大宽度）。
+    private func widenForWarning(_ warning: String) {
+        guard window?.isVisible == true else { return }
+        let needed = Self.compactWidth(status: warning, badge: nil)
+        let expandedNeed = ceil((warning as NSString).size(withAttributes: [.font: Self.statusFont]).width)
+            + Self.waveformWidth + Self.topRowSpacing * 3 + 56 + Self.contentHorizontalInset * 2
+        let desired = max(max(needed, expandedNeed), widthFloor)
+        let finalWidth = clampedCardWidth(for: desired)
+        guard finalWidth > currentHudWidth else { return }
+        currentHudWidth = finalWidth
+        widthFloor = max(widthFloor, finalWidth)
+        commitLayout(animated: true)
+    }
 
-        guard let window, window.isVisible else { return }
-        let target = NSRect(x: anchorOrigin.x, y: anchorOrigin.y, width: currentHudWidth, height: height)
-        // 档位没变时每次预览刷新都会走到这里，不必重放动画。
-        guard window.frame != target else { return }
+    /// 单事务提交卡片尺寸、位置、圆角与预览透明度（HUD-5），消除多动画竞争。
+    private func commitLayout(animated: Bool) {
+        guard let window, window.isVisible else {
+            previewLabel.alphaValue = isExpanded ? 1 : 0
+            return
+        }
+        let targetHeight = isExpanded ? currentExpandedHeight : Self.compactHeight
+        let targetRadius = isExpanded ? Self.expandedCornerRadius : Self.compactCornerRadius
+        let metrics = layoutMetrics(for: currentHudWidth, height: targetHeight)
+        anchorOrigin = metrics.origin
+        currentHudWidth = metrics.width
+
+        let cardRect = NSRect(origin: anchorOrigin, size: NSSize(width: currentHudWidth, height: targetHeight))
+        let targetWindowFrame = Self.windowFrame(forCardFrame: cardRect)
+        let targetPreviewAlpha: CGFloat = isExpanded ? 1 : 0
+
+        applyCornerRadius(targetRadius)
+
+        guard window.frame != targetWindowFrame || abs(previewLabel.alphaValue - targetPreviewAlpha) > 0.001 else {
+            return
+        }
+
         guard animated else {
-            window.setFrame(target, display: true)
-            window.invalidateShadow()
+            window.setFrame(targetWindowFrame, display: true)
+            previewLabel.alphaValue = targetPreviewAlpha
             return
         }
 
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.16
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            window.animator().setFrame(target, display: true)
-        } completionHandler: { [weak self] in
-            MainActor.assumeIsolated { self?.window?.invalidateShadow() }
+            ctx.duration = HUDMotion.layoutTransitionDuration
+            ctx.timingFunction = HUDMotion.reduceMotion
+                ? CAMediaTimingFunction(name: .easeOut)
+                : HUDMotion.fluidTimingFunction
+            window.animator().setFrame(targetWindowFrame, display: true)
+            previewLabel.animator().alphaValue = targetPreviewAlpha
         }
     }
 
-    /// 带入场动画呈现窗口（alpha 0→1 + 上移 10pt）。
-    private func present(height: CGFloat) {
+    private func applyCornerRadius(_ radius: CGFloat) {
+        guard currentCornerRadius != radius else { return }
+        currentCornerRadius = radius
+        effectView.layer?.cornerRadius = radius
+        ambientGlowView.cardCornerRadius = radius
+        opticalBorderView.cardCornerRadius = radius
+        shadowView.cardCornerRadius = radius
+    }
+
+    /// 带入场动画呈现窗口（alpha 0→1 + 上移 8pt，流畅减速曲线，HUD-8）。
+    private func present(height: CGFloat, cornerRadius: CGFloat) {
         guard let window else { return }
         if !anchorsResolved { refreshAnchors() }
         let metrics = layoutMetrics(for: currentHudWidth, height: height)
         anchorOrigin = metrics.origin
         currentHudWidth = metrics.width
-        widthFloor = max(widthFloor, currentHudWidth)
-        let endFrame = NSRect(x: anchorOrigin.x, y: anchorOrigin.y, width: currentHudWidth, height: height)
+        if phase == .recording || phase == .recognizing {
+            widthFloor = max(widthFloor, currentHudWidth)
+        }
+        applyCornerRadius(cornerRadius)
 
-        // 已可见（连读：上一次成功/错误提示或其淡出动画还没结束）时直接就位，
-        // 不重放入场动画——否则每次连读 HUD 都会闪黑一下再跳 10pt。
+        let endCardFrame = NSRect(origin: anchorOrigin, size: NSSize(width: currentHudWidth, height: height))
+        let endWindowFrame = Self.windowFrame(forCardFrame: endCardFrame)
+
+        // 已可见（连读：上一次成功/错误提示或其淡出动画还没结束）时平滑过渡就位，不重放入场跳动。
         if window.isVisible {
-            window.setFrame(endFrame, display: true)
-            if window.alphaValue < 1 {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.12
-                    window.animator().alphaValue = 1
-                } completionHandler: { [weak self] in
-                    MainActor.assumeIsolated { self?.window?.invalidateShadow() }
-                }
-            } else {
-                window.invalidateShadow()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = HUDMotion.reduceMotion ? HUDMotion.reducedMotionDuration : 0.16
+                ctx.timingFunction = HUDMotion.fluidTimingFunction
+                window.animator().setFrame(endWindowFrame, display: true)
+                window.animator().alphaValue = 1
+                previewLabel.animator().alphaValue = isExpanded ? 1 : 0
             }
             return
         }
 
         let reduceMotion = HUDMotion.reduceMotion
-        let startFrame = reduceMotion
-            ? endFrame
-            : NSRect(x: anchorOrigin.x, y: anchorOrigin.y - 10, width: currentHudWidth, height: height)
+        let startWindowFrame = reduceMotion
+            ? endWindowFrame
+            : NSRect(
+                x: endWindowFrame.minX,
+                y: endWindowFrame.minY - HUDMotion.presentOffsetY,
+                width: endWindowFrame.width,
+                height: endWindowFrame.height
+            )
 
-        window.setFrame(startFrame, display: false)
+        window.setFrame(startWindowFrame, display: false)
         window.alphaValue = 0
         window.orderFrontRegardless()
 
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = reduceMotion ? HUDMotion.reducedMotionDuration : 0.18
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ctx.duration = reduceMotion ? HUDMotion.reducedMotionDuration : HUDMotion.presentDuration
+            ctx.timingFunction = reduceMotion
+                ? CAMediaTimingFunction(name: .easeOut)
+                : HUDMotion.fluidTimingFunction
             if !reduceMotion {
-                window.animator().setFrame(endFrame, display: true)
+                window.animator().setFrame(endWindowFrame, display: true)
             }
             window.animator().alphaValue = 1
-        } completionHandler: { [weak self] in
-            MainActor.assumeIsolated { self?.window?.invalidateShadow() }
         }
     }
 
@@ -861,10 +1074,24 @@ final class RecordingHUDController: NSWindowController {
             window?.orderOut(nil)
             return
         }
+        let reduceMotion = HUDMotion.reduceMotion
+        let currentFrame = window.frame
+        let endFrame = reduceMotion
+            ? currentFrame
+            : NSRect(
+                x: currentFrame.minX,
+                y: currentFrame.minY - HUDMotion.dismissOffsetY,
+                width: currentFrame.width,
+                height: currentFrame.height
+            )
+
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = HUDMotion.reduceMotion ? HUDMotion.reducedMotionDuration : 0.22
+            ctx.duration = reduceMotion ? HUDMotion.reducedMotionDuration : HUDMotion.dismissDuration
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             window.animator().alphaValue = 0
+            if !reduceMotion {
+                window.animator().setFrame(endFrame, display: true)
+            }
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, let window = self.window else { return }
@@ -877,47 +1104,13 @@ final class RecordingHUDController: NSWindowController {
         }
     }
 
-    /// 在展开 / 紧凑之间切换，保持底边不动向上生长。
-    private func setExpanded(_ expanded: Bool, animated: Bool = true) {
-        guard isExpanded != expanded else {
-            previewLabel.alphaValue = expanded ? 1 : 0
-            return
-        }
-        isExpanded = expanded
-        guard let window, window.isVisible else {
-            previewLabel.alphaValue = expanded ? 1 : 0
-            return
-        }
-        let height = expanded ? currentExpandedHeight : Self.compactHeight
-        let metrics = layoutMetrics(for: currentHudWidth, height: height)
-        anchorOrigin = metrics.origin
-        currentHudWidth = metrics.width
-        let target = NSRect(x: anchorOrigin.x, y: anchorOrigin.y, width: currentHudWidth, height: height)
-
-        guard animated else {
-            window.setFrame(target, display: true)
-            previewLabel.alphaValue = expanded ? 1 : 0
-            window.invalidateShadow()
-            return
-        }
-
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.2
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            window.animator().setFrame(target, display: true)
-            previewLabel.animator().alphaValue = expanded ? 1 : 0
-        } completionHandler: { [weak self] in
-            MainActor.assumeIsolated { self?.window?.invalidateShadow() }
-        }
-    }
-
     private func scheduleCollapse() {
         cancelCollapse()
         let item = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.setExpanded(false)
-            // 收起后才把预览区回到一行，下次展开从一行长起。
-            self.setPreviewLineCount(1, animated: false)
+            guard let self, self.isExpanded else { return }
+            self.isExpanded = false
+            self.applyPreviewLineCount(1, shouldCommitLayout: false)
+            self.commitLayout(animated: true)
         }
         collapseWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: item)
@@ -938,14 +1131,47 @@ final class RecordingHUDController: NSWindowController {
         warningRestoreWorkItem = nil
     }
 
-    // MARK: - 前导指示（点 / 符号）
+    private func scheduleDeviceHintRestore() {
+        cancelDeviceHintRestore()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.phase == .recording else { return }
+            self.deviceHintRestoreWorkItem = nil
+            self.recordingStatusText = L("录音中")
+            if self.warningRestoreWorkItem == nil {
+                self.setStatus(self.recordingStatusText)
+            }
+        }
+        deviceHintRestoreWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.autoSwitchDeviceHintDuration, execute: item)
+    }
 
-    private func showGlyph(_ show: Bool) {
-        glyphView.isHidden = !show
+    private func cancelDeviceHintRestore() {
+        deviceHintRestoreWorkItem?.cancel()
+        deviceHintRestoreWorkItem = nil
+    }
+
+    // MARK: - 前导核心指示器（声波 / 结果图标二选一，HUD-2）
+
+    private enum IndicatorKind {
+        case waveform
+        case glyph
+    }
+
+    private func showIndicator(_ kind: IndicatorKind) {
+        switch kind {
+        case .waveform:
+            waveformView.isHidden = false
+            glyphView.isHidden = true
+        case .glyph:
+            waveformView.isHidden = true
+            glyphView.isHidden = false
+        }
     }
 
     private func setGlyph(symbol: String, color: NSColor) {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        let config = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
         glyphView.image = image
         glyphView.contentTintColor = color
     }
@@ -963,16 +1189,22 @@ final class RecordingHUDController: NSWindowController {
         contentView.wantsLayer = true
         contentView.layer?.backgroundColor = NSColor.clear.cgColor
 
-        // 单层磨砂材质 + 暗色叠层 + 细描边，替代原手绘渐变。
+        shadowView.translatesAutoresizingMaskIntoConstraints = false
+        shadowView.cardInsets = Self.shadowOutset
+        shadowView.cardCornerRadius = currentCornerRadius
+
+        cardContainer.wantsLayer = true
+        cardContainer.layer?.backgroundColor = NSColor.clear.cgColor
+        cardContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        // 磨砂玻璃主体（HUD-4）：绝不对其做 layer.transform。
         effectView.material = .hudWindow
         effectView.blendingMode = .behindWindow
         effectView.state = .active
         effectView.wantsLayer = true
-        effectView.layer?.cornerRadius = Self.cornerRadius
+        effectView.layer?.cornerRadius = currentCornerRadius
         effectView.layer?.cornerCurve = .continuous
         effectView.layer?.masksToBounds = true
-        effectView.layer?.borderWidth = 1
-        effectView.layer?.borderColor = NSColor(white: 1.0, alpha: 0.12).cgColor
         effectView.translatesAutoresizingMaskIntoConstraints = false
 
         dimView.wantsLayer = true
@@ -980,28 +1212,24 @@ final class RecordingHUDController: NSWindowController {
         dimView.translatesAutoresizingMaskIntoConstraints = false
         effectView.addSubview(dimView)
 
-        // 前导指示：呼吸点与符号叠放，二选一显示。
-        let indicator = NSView()
-        indicator.translatesAutoresizingMaskIntoConstraints = false
-        dotView.translatesAutoresizingMaskIntoConstraints = false
+        ambientGlowView.translatesAutoresizingMaskIntoConstraints = false
+        ambientGlowView.cardCornerRadius = currentCornerRadius
+
+        opticalBorderView.translatesAutoresizingMaskIntoConstraints = false
+        opticalBorderView.cardCornerRadius = currentCornerRadius
+
         glyphView.translatesAutoresizingMaskIntoConstraints = false
         glyphView.imageScaling = .scaleProportionallyDown
         glyphView.wantsLayer = true
         glyphView.isHidden = true
-        indicator.addSubview(dotView)
-        indicator.addSubview(glyphView)
 
-        // 层级约定:预览文字是 HUD 的正文(用户实时校对识别结果),用主色;
-        // 状态标签只是装饰性提示(呼吸点/波形已在传达录音状态),降为次级色。
+        waveformView.translatesAutoresizingMaskIntoConstraints = false
+
         statusLabel.font = Self.statusFont
         statusLabel.textColor = Self.statusTextColor
         statusLabel.alignment = .left
-        // 状态行现在会带上输入设备名（"录音中 · MacBook Pro 麦克风"），长度不再可控。
-        // 必须允许它被压缩并截尾——否则窄屏 / 长设备名时它会把右侧的计时挤出可视区。
-        // 压缩阻力低于 timeLabel 的 `.required`，保证被牺牲的总是状态行而不是计时。
         statusLabel.wantsLayer = true
         statusLabel.postsFrameChangedNotifications = true
-        // 使用 selector 观察者（macOS 10.11+ 自动随对象释放注销），避免 block 观察者 token 泄漏。
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleStatusLabelFrameDidChange(_:)),
@@ -1015,7 +1243,7 @@ final class RecordingHUDController: NSWindowController {
         statusLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
 
         timeLabel.font = Self.timeFont
-        timeLabel.textColor = .tertiaryLabelColor
+        timeLabel.textColor = Self.timeTextColor
         timeLabel.alignment = .right
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -1025,62 +1253,106 @@ final class RecordingHUDController: NSWindowController {
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        [indicator, waveformView, statusLabel, spacer, timeLabel].forEach { topRow.addArrangedSubview($0) }
+        // 顶部行：单一核心指示器（声波或图标） + 状态标签 + 弹性空白 + 可选键帽徽章 + 计时。
+        [waveformView, glyphView, statusLabel, spacer, keycapBadgeView, timeLabel].forEach {
+            topRow.addArrangedSubview($0)
+        }
         topRow.wantsLayer = true
         topRow.orientation = .horizontal
         topRow.alignment = .centerY
         topRow.distribution = .fill
         topRow.spacing = Self.topRowSpacing
+        topRow.detachesHiddenViews = true
         topRow.translatesAutoresizingMaskIntoConstraints = false
 
         previewClipView.wantsLayer = true
         previewClipView.layer?.masksToBounds = true
+        previewClipView.postsBoundsChangedNotifications = true
+        previewClipView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handlePreviewClipFrameDidChange(_:)),
+            name: NSView.frameDidChangeNotification,
+            object: previewClipView
+        )
         previewClipView.translatesAutoresizingMaskIntoConstraints = false
+
+        // 顶部渐隐遮罩（非翻转坐标系：y=1 为顶部，y=0 为底部，HUD-7）。
+        previewFadeMask.startPoint = CGPoint(x: 0.5, y: 1.0)
+        previewFadeMask.endPoint = CGPoint(x: 0.5, y: 0.0)
+        previewFadeMask.colors = [
+            NSColor(white: 1.0, alpha: 0.26).cgColor,
+            NSColor.white.cgColor,
+            NSColor.white.cgColor,
+        ]
+        previewFadeMask.locations = [0.0, 0.2, 1.0]
 
         Self.configurePreviewLabel(previewLabel)
         previewLabel.alphaValue = 0
         previewLabel.translatesAutoresizingMaskIntoConstraints = false
         previewClipView.addSubview(previewLabel)
 
-        contentView.addSubview(effectView)
-        contentView.addSubview(topRow)
-        contentView.addSubview(previewClipView)
+        // 录音态脉冲输入光标（纯覆盖层，不改变字符串折行，HUD-7）。
+        previewCaretLayer.backgroundColor = HUDMotion.recordingPeakColor.cgColor
+        previewCaretLayer.cornerRadius = Self.previewCaretSize.width / 2
+        previewCaretLayer.isHidden = true
+        previewClipView.layer?.addSublayer(previewCaretLayer)
+
+        contentView.addSubview(shadowView)
+        contentView.addSubview(cardContainer)
+
+        cardContainer.addSubview(effectView)
+        cardContainer.addSubview(ambientGlowView)
+        cardContainer.addSubview(opticalBorderView)
+        cardContainer.addSubview(topRow)
+        cardContainer.addSubview(previewClipView)
 
         NSLayoutConstraint.activate([
-            effectView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            effectView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            effectView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            effectView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            shadowView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            shadowView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            shadowView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            shadowView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            cardContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.shadowOutset.left),
+            cardContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.shadowOutset.right),
+            cardContainer.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Self.shadowOutset.top),
+            cardContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Self.shadowOutset.bottom),
+
+            effectView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor),
+            effectView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor),
+            effectView.topAnchor.constraint(equalTo: cardContainer.topAnchor),
+            effectView.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor),
 
             dimView.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
             dimView.trailingAnchor.constraint(equalTo: effectView.trailingAnchor),
             dimView.topAnchor.constraint(equalTo: effectView.topAnchor),
             dimView.bottomAnchor.constraint(equalTo: effectView.bottomAnchor),
 
-            indicator.widthAnchor.constraint(equalToConstant: Self.indicatorSize),
-            indicator.heightAnchor.constraint(equalToConstant: Self.indicatorSize),
-            dotView.centerXAnchor.constraint(equalTo: indicator.centerXAnchor),
-            dotView.centerYAnchor.constraint(equalTo: indicator.centerYAnchor),
-            glyphView.leadingAnchor.constraint(equalTo: indicator.leadingAnchor),
-            glyphView.trailingAnchor.constraint(equalTo: indicator.trailingAnchor),
-            glyphView.topAnchor.constraint(equalTo: indicator.topAnchor),
-            glyphView.bottomAnchor.constraint(equalTo: indicator.bottomAnchor),
+            ambientGlowView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor),
+            ambientGlowView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor),
+            ambientGlowView.topAnchor.constraint(equalTo: cardContainer.topAnchor),
+            ambientGlowView.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor),
+
+            opticalBorderView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor),
+            opticalBorderView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor),
+            opticalBorderView.topAnchor.constraint(equalTo: cardContainer.topAnchor),
+            opticalBorderView.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor),
+
+            glyphView.widthAnchor.constraint(equalToConstant: Self.glyphSize),
+            glyphView.heightAnchor.constraint(equalToConstant: Self.glyphSize),
 
             waveformView.widthAnchor.constraint(equalToConstant: Self.waveformWidth),
             waveformView.heightAnchor.constraint(equalToConstant: 22),
 
-            topRow.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.contentHorizontalInset),
-            topRow.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.contentHorizontalInset),
-            topRow.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Self.topInset),
+            topRow.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor, constant: Self.contentHorizontalInset),
+            topRow.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor, constant: -Self.contentHorizontalInset),
+            topRow.topAnchor.constraint(equalTo: cardContainer.topAnchor, constant: Self.topInset),
             topRow.heightAnchor.constraint(equalToConstant: Self.topRowHeight),
 
-            previewClipView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.contentHorizontalInset),
-            previewClipView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.contentHorizontalInset),
+            previewClipView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor, constant: Self.contentHorizontalInset),
+            previewClipView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor, constant: -Self.contentHorizontalInset),
             previewClipView.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: Self.previewTopSpacing),
 
-            // 标签与预览区四边对齐，换行宽度就是预览区宽度。此前左边是 `<=` 且横向强制贴合内容：
-            // 换行标签的固有宽度是「整段排成一行」的宽度，于是标签被撑成一条向左伸出的长行，
-            // 两行预览从未生效，窗口却按两行长高，下方空出一大片。
             previewLabel.leadingAnchor.constraint(equalTo: previewClipView.leadingAnchor),
             previewLabel.trailingAnchor.constraint(equalTo: previewClipView.trailingAnchor),
             previewLabel.topAnchor.constraint(equalTo: previewClipView.topAnchor),
@@ -1096,13 +1368,9 @@ final class RecordingHUDController: NSWindowController {
     }
 
     private func applyDimOpacity() {
-        // hudOpacity 直接作为磨砂背景层的整体不透明度：越低，面板越透、桌面越明显。
-        // 文字与状态行是 contentView 的兄弟视图，不在 effectView 内，不随之变淡，保证可读性。
-        // 之前只在 0.2~0.4 之间调一层黑色叠层的 alpha，磨砂材质本身始终不透明，
-        // 所以滑杆全程看不出任何透明变化（用户反馈的 bug）。下限 40%。
-        let clamped = min(max(hudOpacity, 0.4), 1.0)
-        effectView.alphaValue = CGFloat(clamped)
-        dimView.layer?.opacity = Float(0.35)
+        let layers = Self.opacityLayers(for: hudOpacity)
+        effectView.alphaValue = layers.effectAlpha
+        dimView.layer?.opacity = layers.dimOpacity
     }
 
     private func displayText(for text: String) -> String {
@@ -1114,6 +1382,10 @@ final class RecordingHUDController: NSWindowController {
         syncShimmerFrame()
     }
 
+    @objc private func handlePreviewClipFrameDidChange(_ notification: Notification) {
+        syncPreviewFadeMaskFrame()
+    }
+
     // MARK: - 计时器
 
     private func resetTimeLabel() {
@@ -1123,20 +1395,22 @@ final class RecordingHUDController: NSWindowController {
 
     private func startTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+        let newTimer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
                 guard let self, let startDate = self.startDate else { return }
                 let elapsed = Date().timeIntervalSince(startDate)
                 if let remaining = Self.countdownSeconds(elapsed: elapsed) {
                     self.timeLabel.stringValue = LF("还剩 %d 秒", remaining)
-                    self.timeLabel.textColor = .systemOrange
+                    self.timeLabel.textColor = HUDMotion.recognizingColor
                 } else {
                     self.timeLabel.stringValue = Self.timeString(Int(elapsed))
                     self.timeLabel.textColor = Self.timeTextColor
                 }
             }
         }
-        timer?.tolerance = 0.1
-        timer?.fire()
+        newTimer.tolerance = 0.1
+        RunLoop.main.add(newTimer, forMode: .common)
+        timer = newTimer
+        newTimer.fire()
     }
 }

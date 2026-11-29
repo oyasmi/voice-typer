@@ -208,6 +208,11 @@ final class VoiceTyperController {
         return InsertionNote(message: message, showsWhenHUDHidden: timings.llmFallbackReason == .auth)
     }
 
+    /// 当前录音实际使用的输入设备信息（含是否蓝牙自动切换），供 HUD 按需展示（HUD-3）；`start` 成功后才有值。
+    var recordingInputDevice: ActiveInputDevice? {
+        audioCaptureService.activeInputDevice
+    }
+
     /// 当前录音实际使用的输入设备名，供 HUD 显示；`start` 成功后才有值。
     var recordingInputDeviceName: String? {
         guard let name = audioCaptureService.activeInputDevice?.name.trimmingCharacters(in: .whitespacesAndNewlines),

@@ -1,68 +1,81 @@
 import AppKit
 import Foundation
 
-/// `RecordingHUDController` 的纯排版度量、宽度档位、文本分行与状态格式化逻辑（S-6）。
+/// `RecordingHUDController` 的纯排版度量、宽度档位、文本分行、光标定位与状态格式化逻辑（S-6 / HUD-1~7）。
 /// 与窗口状态机和动画拆分后，几何与文本计算保持无副作用纯函数，供 `HUDLayoutTests` 直接钉死。
 extension RecordingHUDController {
-    // MARK: - 几何与字体常量
+    // MARK: - 几何与字体常量（HUD-1 / HUD-5 / HUD-6）
 
-    /// 宽度策略：浮窗是顺带瞥一眼的辅助信息，尺寸变化要少、跳得干脆、只增不减。
-    /// - 起步宽度 400（约 25 个汉字）；状态行（设备名 + 操作提示）实测更宽时放宽，至多 460。
-    static let compactWidthRange: ClosedRange<CGFloat> = 400...460
-    /// - 预览一行放不下时直接跳到最宽 600（约 40 个汉字一行，中文舒适行长的上限），之后换行。
-    static let maximumHudWidth: CGFloat = 600
+    /// 录音 / 识别紧凑态宽度：起步轻巧小胶囊（~196pt），带键帽提示或自动切换设备名时按实测放宽至多 280pt。
+    static let compactWidthRange: ClosedRange<CGFloat> = 196...280
+    /// 紧凑一次性提示（「已输入」「已取消」「背景预览」等）宽度范围，避免继承展开宽留下大片空白。
+    static let transientCompactWidthRange: ClosedRange<CGFloat> = 128...340
+    /// 展开态短句档位：首段短预览从紧凑胶囊平滑展开到舒适阅读宽，不一步撑到最宽。
+    static let expandedShortWidth: CGFloat = 380
+    /// 展开态最宽档（约 36 个汉字一行，中文舒适行长），之后按整行滚动换行。
+    static let maximumHudWidth: CGFloat = 540
+    /// 跟随插入点模式下的展开上限：收窄宽度减少对光标下方正文/代码的遮挡（HUD-6）。
+    static let nearCursorMaximumHudWidth: CGFloat = 420
     static let maximumScreenWidthRatio: CGFloat = 0.5
     static let screenMargin: CGFloat = 16
+    /// 窗口相对可见卡片的透明外扩阴影边距（HUD-5）。
+    static let shadowOutset = NSEdgeInsets(top: 12, left: 20, bottom: 26, right: 20)
+
     /// 纵向排版：顶部内边距 + 状态行 + 状态行与预览的间距 + 预览 N 行 + 底部内边距。
-    static let topInset: CGFloat = 10
-    static let topRowHeight: CGFloat = 28
+    static let topInset: CGFloat = 8
+    static let topRowHeight: CGFloat = 24
     static let previewTopSpacing: CGFloat = 6
-    /// 比 `topInset` 略大：状态行文字在 28pt 行内垂直居中，视觉上的上边距约 16pt，底部与之相称。
-    static let bottomInset: CGFloat = 14
+    static let bottomInset: CGFloat = 12
     static let compactHeight: CGFloat = topInset + topRowHeight + topInset
-    static let cornerRadius: CGFloat = 24
+    /// 紧凑态全圆角药丸（40 / 2 = 20pt）；展开态微收为 18pt 连续曲率圆角卡片。
+    static let compactCornerRadius: CGFloat = 20
+    static let expandedCornerRadius: CGFloat = 18
+
     /// 预览最多显示的行数（超过三行时按整行滚动，见 `lastLines`）。
     static let previewMaximumLines = 3
     /// 行数减少后要持续这么久才收矮：识别修正常让预览短暂少一行，立刻收矮会一跳一跳。变高则立即生效。
     static let lineShrinkDelay: TimeInterval = 0.6
     static let previewFont = NSFont.systemFont(ofSize: 14, weight: .medium)
-    static let statusFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
-    static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+    static let statusFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+    static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
     /// `NSTextField` 绘制文字时左右各留 2pt 行片段内边距，实际换行宽度比标签窄 4pt。
     static let labelTextPadding: CGFloat = 4
     /// 内容区左右内缩，与 buildUI 里 topRow / previewClipView 的约束常量保持一致。
-    static let contentHorizontalInset: CGFloat = 16
-    /// 状态行各元素的尺寸，buildUI 与 `compactWidth` 共用。
-    static let indicatorSize: CGFloat = 16
+    static let contentHorizontalInset: CGFloat = 14
+    /// 顶部行左侧核心指示器尺寸（录音/识别/校对用 9 柱声波 44pt；结果态用 16pt 图标）。
+    static let glyphSize: CGFloat = 16
     static let waveformWidth: CGFloat = 44
-    static let topRowSpacing: CGFloat = 10
+    static let topRowSpacing: CGFloat = 8
     /// 计时位预留的宽度样本：录音上限 120 秒，最长显示为「2:00」。
     static let timeWidthSample = "0:00"
-    /// 底部落点距屏幕可见区下沿的距离（避开 Dock）。
-    static let screenBottomOffset: CGFloat = 80
-    /// 跟随光标时浮窗与光标之间留出的间距。
-    static let cursorGap: CGFloat = 24
+    /// 底部落点距屏幕可见区下沿的距离（`visibleFrame` 已扣掉 Dock，24pt 贴底不压聊天/终端输入框，HUD-6）。
+    static let screenBottomOffset: CGFloat = 24
+    /// 跟随光标（回退鼠标）时浮窗与鼠标之间留出的间距。
+    static let cursorGap: CGFloat = 20
     /// 跟随插入点时，浮窗与插入点之间留出的间距。
     static let caretGap: CGFloat = 8
     static let leadingEllipsis = "…"
-    /// 状态行里输入设备名的显示上限，超出截断。
-    static let inputDeviceNameLimit = 14
-    /// 状态行带操作提示（「再按 X 结束」「Esc 取消」）时设备名收紧上限（R8-C4）。
-    static let inputDeviceNameLimitWithHint = 8
+    /// 蓝牙自动切换或警告中设备名的显示上限，超出截断。
+    static let inputDeviceNameLimit = 12
+    /// 蓝牙自动切换设备名在录音开头展示的时长（秒），到期后回落为极简「录音中」（HUD-3）。
+    static let autoSwitchDeviceHintDuration: TimeInterval = 1.8
     /// 状态行常规色（次级灰白）。flashWarning 期间临时升为警示色。
-    static let statusTextColor: NSColor = .secondaryLabelColor
-    static let timeTextColor: NSColor = .tertiaryLabelColor
+    static let statusTextColor: NSColor = NSColor(white: 1.0, alpha: 0.72)
+    static let timeTextColor: NSColor = NSColor(white: 1.0, alpha: 0.44)
     /// 录音剩余不足这么多秒时，计时位置改为橙色倒计时（R8-C3）。
     static let countdownWindowSeconds = 15
-    /// 预览尾部变化的淡显时长（R8-D3）。
-    static let previewHighlightDuration: TimeInterval = 0.3
+    /// 预览尾部变化的平滑淡入总时长（R8-D3 / HUD-7）。
+    static let previewHighlightDuration: TimeInterval = 0.26
+    /// 脉冲光标尺寸（HUD-7）。
+    static let previewCaretSize = CGSize(width: 2, height: 13)
+    static let previewCaretLeadingGap: CGFloat = 3
 
     /// 预览字体的单行高度。
     static let previewLineHeight = lineHeight(of: previewFont)
-    /// 预览区上沿距窗口顶边的距离。
+    /// 预览区上沿距卡片顶边的距离。
     static let previewTopOffset: CGFloat = topInset + topRowHeight + previewTopSpacing
 
-    /// 展开态窗口高度：预览区正好容纳 `lineCount` 行，下方只留 `bottomInset`。
+    /// 展开态卡片高度：预览区正好容纳 `lineCount` 行，下方只留 `bottomInset`。
     static func expandedHeight(lineCount: Int) -> CGFloat {
         previewTopOffset + previewHeight(lineCount: lineCount) + bottomInset
     }
@@ -71,10 +84,48 @@ extension RecordingHUDController {
         previewLineHeight * CGFloat(max(1, min(previewMaximumLines, lineCount)))
     }
 
-    // MARK: - 预览分行与前缀比较
+    /// 按位置返回允许的最大卡片宽度（`nearCursor` 窄化避免遮挡正文，HUD-6）。
+    static func maximumWidth(for position: HUDPosition) -> CGFloat {
+        position == .nearCursor ? nearCursorMaximumHudWidth : maximumHudWidth
+    }
 
-    /// 按浮窗宽度排预览：扣掉左右内缩与标签自身的行片段内边距，得到标签真正的换行宽度。
-    static func fitPreview(_ display: String, hudWidth: CGFloat) -> (text: String, lineCount: Int) {
+    // MARK: - 窗口 / 卡片阴影边距换算（HUD-5）
+
+    /// 可见卡片矩形 → 含透明阴影边距的实际窗口 frame。
+    static func windowFrame(forCardFrame card: NSRect) -> NSRect {
+        NSRect(
+            x: card.minX - shadowOutset.left,
+            y: card.minY - shadowOutset.bottom,
+            width: card.width + shadowOutset.left + shadowOutset.right,
+            height: card.height + shadowOutset.top + shadowOutset.bottom
+        )
+    }
+
+    /// 实际窗口 frame → 可见卡片矩形。
+    static func cardFrame(forWindowFrame window: NSRect) -> NSRect {
+        NSRect(
+            x: window.minX + shadowOutset.left,
+            y: window.minY + shadowOutset.bottom,
+            width: max(0, window.width - shadowOutset.left - shadowOutset.right),
+            height: max(0, window.height - shadowOutset.top - shadowOutset.bottom)
+        )
+    }
+
+    /// 不透明度滑杆（0.4…1.0）→ 磨砂层 alpha 与内部深色底膜不透明度映射（HUD-4）。
+    /// 边框层位于磨砂层之外不随之变淡，保证任意滑杆位置下边缘清晰、变化明显。
+    static func opacityLayers(for opacity: Double) -> (effectAlpha: CGFloat, dimOpacity: Float) {
+        let clamped = min(max(opacity, 0.4), 1.0)
+        let t = (clamped - 0.4) / 0.6
+        let effectAlpha = CGFloat(0.58 + 0.42 * t)
+        let dimOpacity = Float(0.12 + 0.56 * t)
+        return (effectAlpha, dimOpacity)
+    }
+
+    // MARK: - 预览分行、滚动检测与前缀比较
+
+    /// 按卡片宽度排预览：扣掉左右内缩与标签自身的行片段内边距，得到标签真正的换行宽度。
+    /// `didScroll` 表示原文超过上限行数、顶部已滚出视野（用于启用顶部渐隐遮罩，HUD-7）。
+    static func fitPreview(_ display: String, hudWidth: CGFloat) -> (text: String, lineCount: Int, didScroll: Bool) {
         let wrapWidth = max(40, hudWidth - contentHorizontalInset * 2) - labelTextPadding
         return lastLines(display, width: wrapWidth, maximumLines: previewMaximumLines, font: previewFont)
     }
@@ -95,18 +146,18 @@ extension RecordingHUDController {
     }
 
     /// 把 `text` 从头按词换行排进 `width`，超过 `maximumLines` 行时只返回最后 `maximumLines` 行
-    /// （原文的一个后缀，从某一行的行首开始），以及实际占用的行数。
+    /// （原文的一个后缀，从某一行的行首开始）、实际占用的行数，以及是否发生了滚出。
     static func lastLines(
         _ text: String,
         width: CGFloat,
         maximumLines: Int,
         font: NSFont
-    ) -> (text: String, lineCount: Int) {
-        guard width > 0, maximumLines >= 1, !text.isEmpty else { return (text, 1) }
+    ) -> (text: String, lineCount: Int, didScroll: Bool) {
+        guard width > 0, maximumLines >= 1, !text.isEmpty else { return (text, 1, false) }
         let lineStarts = lineStartOffsets(text, width: width, font: font)
-        guard lineStarts.count > maximumLines else { return (text, max(1, lineStarts.count)) }
+        guard lineStarts.count > maximumLines else { return (text, max(1, lineStarts.count), false) }
         let start = lineStarts[lineStarts.count - maximumLines]
-        return ((text as NSString).substring(from: start), maximumLines)
+        return ((text as NSString).substring(from: start), maximumLines, true)
     }
 
     /// 每一行行首在 `text` 里的 UTF-16 偏移。换行规则与预览标签一致（按词换行、无行片段内边距的宽度）。
@@ -125,6 +176,42 @@ extension RecordingHUDController {
         return starts
     }
 
+    /// 计算录音态脉冲光标在 `previewClipView` 坐标系（非翻转，左下原点）中的 frame（HUD-7）。
+    /// 不修改字符串本身，因此零影响折行；行满放不下光标时返回 nil。
+    static func previewCaretFrame(
+        for fittedText: String,
+        hudWidth: CGFloat,
+        clipHeight: CGFloat,
+        font: NSFont = previewFont
+    ) -> CGRect? {
+        guard !fittedText.isEmpty, clipHeight > 0 else { return nil }
+        let clipWidth = max(40, hudWidth - contentHorizontalInset * 2)
+        let wrapWidth = max(40, clipWidth - labelTextPadding)
+
+        let storage = NSTextStorage(string: fittedText, attributes: [.font: font])
+        let container = NSTextContainer(size: CGSize(width: wrapWidth, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        let layoutManager = NSLayoutManager()
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+
+        let glyphRange = layoutManager.glyphRange(for: container)
+        guard glyphRange.length > 0 else { return nil }
+        let lastGlyphIndex = glyphRange.location + glyphRange.length - 1
+        var lineEffectiveRange = NSRange(location: 0, length: 0)
+        let lineRect = layoutManager.lineFragmentRect(forGlyphAt: lastGlyphIndex, effectiveRange: &lineEffectiveRange)
+        let lastGlyphRect = layoutManager.boundingRect(
+            forGlyphRange: NSRange(location: lastGlyphIndex, length: 1),
+            in: container
+        )
+
+        let x = labelTextPadding / 2 + lastGlyphRect.maxX + previewCaretLeadingGap
+        guard x + previewCaretSize.width <= clipWidth - 1 else { return nil }
+        let topDownMidY = lineRect.midY
+        let y = clipHeight - topDownMidY - previewCaretSize.height / 2
+        return CGRect(x: x, y: y, width: previewCaretSize.width, height: previewCaretSize.height)
+    }
+
     /// 单行文字的排版高度（14pt 系统字体为 17pt），与标签实际绘制的行距一致。
     static func lineHeight(of font: NSFont) -> CGFloat {
         let height = ("字" as NSString).boundingRect(
@@ -135,47 +222,81 @@ extension RecordingHUDController {
         return max(ceil(height), 1)
     }
 
-    // MARK: - 宽度档位与文案格式化
+    // MARK: - 宽度档位与文案格式化（HUD-1 / HUD-3）
 
-    /// 紧凑态宽度：状态行（指示点、波形、状态文字、计时）实测宽度，夹在 `compactWidthRange` 内。
-    static func compactWidth(status: String) -> CGFloat {
+    /// 录音 / 识别紧凑态宽度：声波 + 状态文字 + 可选键帽徽章 + 计时，夹在 `compactWidthRange`（196…280）内。
+    static func compactWidth(status: String, badge: HUDShortcutBadge? = nil) -> CGFloat {
         func labelWidth(_ text: String, _ font: NSFont) -> CGFloat {
             ceil((text as NSString).size(withAttributes: [.font: font]).width) + labelTextPadding
         }
-        let content = indicatorSize + waveformWidth + topRowSpacing * 4
-            + labelWidth(status, statusFont) + labelWidth(timeWidthSample, timeFont)
+        var content = waveformWidth + topRowSpacing + labelWidth(status, statusFont)
+            + topRowSpacing + labelWidth(timeWidthSample, timeFont) + 8
+        if let badge {
+            content += topRowSpacing + HUDKeycapBadgeView.measuredWidth(for: badge)
+        }
         let total = content + contentHorizontalInset * 2
         return min(max(total, compactWidthRange.lowerBound), compactWidthRange.upperBound)
     }
 
-    /// 让 `text` 恰好排成一行所需的浮窗宽度（未做上限夹逼）。
+    /// 紧凑一次性提示（「已输入」「已取消」「已复制到剪贴板」「背景预览」等）的实测小胶囊宽度。
+    static func transientCompactWidth(status: String) -> CGFloat {
+        let statusWidth = ceil((status as NSString).size(withAttributes: [.font: statusFont]).width) + labelTextPadding
+        let content = glyphSize + topRowSpacing + statusWidth
+        let total = content + contentHorizontalInset * 2 + 4
+        return min(max(total, transientCompactWidthRange.lowerBound), transientCompactWidthRange.upperBound)
+    }
+
+    /// 让 `text` 恰好排成一行所需的卡片宽度（未做上限夹逼）。
     static func singleLineHudWidth(for text: String) -> CGFloat {
         let textWidth = ceil((text as NSString).size(withAttributes: [.font: previewFont]).width)
         return textWidth + labelTextPadding + contentHorizontalInset * 2
     }
 
-    /// 浮窗该用的宽度档位：预览单行放得进紧凑宽度就用紧凑宽度，否则直接用最宽档（之后换行）。
-    static func targetWidth(status: String, preview: String) -> CGFloat {
-        let compact = compactWidth(status: status)
+    /// 卡片目标宽度档位：
+    /// - 无预览文字：用紧凑态宽度（`196…280pt`）；
+    /// - 短预览（单行放得进 `expandedShortWidth`）：展到 `380pt`（避免窄胶囊里十来个字折成 3 行）；
+    /// - 长预览（单行超出 `expandedShortWidth`）：一次跳到上限（常规 `540pt`，`nearCursor` `420pt`），之后换行。
+    static func targetWidth(
+        status: String,
+        preview: String,
+        badge: HUDShortcutBadge? = nil,
+        position: HUDPosition = .bottomCenter
+    ) -> CGFloat {
+        let compact = compactWidth(status: status, badge: badge)
         let trimmed = preview.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, singleLineHudWidth(for: trimmed) > compact else { return compact }
-        return maximumHudWidth
+        guard !trimmed.isEmpty else { return compact }
+        let singleLine = singleLineHudWidth(for: trimmed)
+        let maxW = maximumWidth(for: position)
+        let shortTarget = min(max(expandedShortWidth, compact), maxW)
+        return singleLine <= shortTarget ? shortTarget : maxW
     }
 
-    /// 录音状态行文案（含输入设备名与可选操作提示）。
-    static func recordingStatus(inputDeviceName: String?, hint: String? = nil) -> String {
-        let rawHint = hint?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveHint = (rawHint?.isEmpty == false) ? rawHint : nil
-        guard let name = inputDeviceName?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !name.isEmpty else {
-            return effectiveHint.map { "\(L("录音中")) · \($0)" } ?? L("录音中")
+    /// 录音状态行文案（HUD-3）：
+    /// 常规跟随默认输入时不展示设备名，保持胶囊极简；仅在蓝牙自动切换为内置麦克风时展示设备名。
+    static func recordingStatus(inputDeviceName: String?, switchedByAuto: Bool = false) -> String {
+        guard switchedByAuto, let shortened = shortenedDeviceName(inputDeviceName) else {
+            return L("录音中")
         }
-        let limit = effectiveHint == nil ? Self.inputDeviceNameLimit : Self.inputDeviceNameLimitWithHint
-        let shortened = name.count > limit
-            ? String(name.prefix(limit)) + Self.leadingEllipsis
+        return LF("录音中 · %@", shortened)
+    }
+
+    /// 警告闪现文案：静音探针或设备异常时附加当前实际输入设备名，方便第一时间排障（HUD-3）。
+    static func warningStatus(_ message: String, inputDeviceName: String?) -> String {
+        let base = message.isEmpty ? L("识别提示") : message
+        guard let shortened = shortenedDeviceName(inputDeviceName),
+              !base.contains(shortened) else {
+            return base
+        }
+        return "\(base) · \(shortened)"
+    }
+
+    static func shortenedDeviceName(_ raw: String?) -> String? {
+        guard let name = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+            return nil
+        }
+        return name.count > inputDeviceNameLimit
+            ? String(name.prefix(inputDeviceNameLimit)) + leadingEllipsis
             : name
-        let base = LF("录音中 · %@", shortened)
-        return effectiveHint.map { "\(base) · \($0)" } ?? base
     }
 
     /// 预览标签的排版配置。单独抽出来，让测试能按同一配置验证「算出的行数 = 实际绘制的行数」。

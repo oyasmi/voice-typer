@@ -925,31 +925,41 @@ final class AppCoordinator {
     /// 单独修饰键（右 ⌘ 等）作为组合快捷键使用时也会短暂进入录音，浮窗若立即出现会闪烁，
     /// 因此延迟 150ms 再显示；录音本身不延迟，不影响开头的字。其他热键立即显示。
     private func showRecordingHUD() {
+        let device = voiceTyperController?.recordingInputDevice
         let deviceName = voiceTyperController?.recordingInputDeviceName
+        let switchedByAuto = device?.switchedByAuto ?? false
         guard config.hotkey.isModifierOnly else {
-            recordingHUDController?.showHUD(inputDeviceName: deviceName, hint: nextRecordingHint())
+            recordingHUDController?.showHUD(
+                inputDeviceName: deviceName,
+                switchedByAuto: switchedByAuto,
+                hint: nextRecordingHint()
+            )
             return
         }
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.dictationPhase == .recording else { return }
-            self.recordingHUDController?.showHUD(inputDeviceName: deviceName, hint: self.nextRecordingHint())
+            self.recordingHUDController?.showHUD(
+                inputDeviceName: deviceName,
+                switchedByAuto: switchedByAuto,
+                hint: self.nextRecordingHint()
+            )
         }
         pendingRecordingHUDItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
     }
 
-    /// 录音状态行末尾的操作提示（R8-C4）：toggle 模式每次提示「再按 X 结束」；hold 模式只在前 5 次
-    /// 提示「Esc 取消」，计数存 `UserDefaults`。浮窗设为「不显示」时不计数。
-    private func nextRecordingHint() -> String? {
+    /// 录音状态行右侧的键帽操作提示（R8-C4 / HUD-3）：toggle 模式每次提示 `[X] 结束`；hold 模式只在前 5 次
+    /// 提示 `[Esc] 取消`，计数存 `UserDefaults`。浮窗设为「不显示」时不计数。
+    private func nextRecordingHint() -> HUDShortcutBadge? {
         let defaults = UserDefaults.standard
         let shown = defaults.integer(forKey: RecordingHint.escShownCountDefaultsKey)
-        guard let text = RecordingHint.text(
+        guard let badge = RecordingHint.badge(
             mode: config.hotkey.mode, hotkeyDisplay: config.hotkey.displayString, escShownCount: shown
         ) else { return nil }
         if config.hotkey.mode == .hold, config.ui.hudPosition != .hidden {
             defaults.set(shown + 1, forKey: RecordingHint.escShownCountDefaultsKey)
         }
-        return text
+        return badge
     }
 
     private func handleControllerEvent(_ event: VoiceTyperController.Event) {

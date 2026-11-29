@@ -2,25 +2,25 @@ import AppKit
 import XCTest
 @testable import VoiceTyper
 
-/// HUD 的排版与尺寸：预览只显示最后几行、按整行滚动，宽度按档位只增不减，高度按行数推导。
+/// HUD 的排版、尺寸档位、阴影边距、光标定位与状态收束测试（HUD-1~7）。
 ///
 /// 值得测的理由：`lastLines` 决定了长听写时用户看到的是自己**刚说完**的话还是
-/// 一段话的开头。方向反了不会崩溃、不会报错，只会让预览悄悄变得没用——
-/// 这类"静默退化"正是最需要钉子的地方。
+/// 一段话的开头；行数、宽度档位与阴影边距换算一旦失准，就会静默退化为裁字或跳动。
 @MainActor
 final class HUDLayoutTests: XCTestCase {
-    private let font = NSFont.systemFont(ofSize: 14, weight: .medium)
+    private let font = RecordingHUDController.previewFont
 
-    // MARK: - 预览只显示最后几行
+    // MARK: - 预览只显示最后几行与滚动检测
 
-    func testShortTextIsKeptWholeAndOccupiesOneLine() {
+    func testShortTextIsKeptWholeAndDoesNotScroll() {
         let text = "今天下午三点开会"
-        let fitted = RecordingHUDController.lastLines(text, width: 600, maximumLines: 3, font: font)
+        let fitted = RecordingHUDController.lastLines(text, width: 540, maximumLines: 3, font: font)
         XCTAssertEqual(fitted.text, text)
         XCTAssertEqual(fitted.lineCount, 1)
+        XCTAssertFalse(fitted.didScroll)
     }
 
-    /// 核心不变量：超长文本必须保留**结尾**（最新说出的内容），显示的是原文的后缀，正好占满行数上限。
+    /// 核心不变量：超长文本必须保留**结尾**（最新说出的内容），显示的是原文的后缀，正好占满行数上限并标记已滚动。
     func testOverlongTextKeepsTailAsWholeLines() {
         let text = String(repeating: "语音输入测试文本", count: 60) + "最后这几个字必须留下"
         let fitted = RecordingHUDController.lastLines(text, width: 300, maximumLines: 3, font: font)
@@ -29,6 +29,7 @@ final class HUDLayoutTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix(fitted.text), "显示的必须是原文的后缀——不能凭空改写内容")
         XCTAssertLessThan(fitted.text.count, text.count)
         XCTAssertEqual(fitted.lineCount, 3)
+        XCTAssertTrue(fitted.didScroll, "超出三行滚动时必须标记 didScroll 以启用顶部渐隐遮罩")
         XCTAssertEqual(
             RecordingHUDController.lineStartOffsets(fitted.text, width: 300, font: font).count, 3,
             "显示的部分从某一行的行首开始，自己排版也正好三行"
@@ -49,7 +50,6 @@ final class HUDLayoutTests: XCTestCase {
             let start = (text as NSString).length - (fitted.text as NSString).length
             XCTAssertGreaterThanOrEqual(start, previousStart, "\(length) 字：显示窗口不能往回退")
             if start == previousStart {
-                // 起点没动：上一次显示的首行（已经完整的那一行）原样保留。
                 let previousStarts = RecordingHUDController.lineStartOffsets(previousText, width: width, font: font)
                 if previousStarts.count > 1 {
                     let firstLine = (previousText as NSString).substring(to: previousStarts[1])
@@ -57,6 +57,7 @@ final class HUDLayoutTests: XCTestCase {
                 }
             } else {
                 scrolled = true
+                XCTAssertTrue(fitted.didScroll)
                 let previousLineStarts = RecordingHUDController.lineStartOffsets(
                     String(source.prefix(length - 1)), width: width, font: font
                 )
@@ -71,12 +72,11 @@ final class HUDLayoutTests: XCTestCase {
     func testDegenerateWidthDoesNotHang() {
         let fitted = RecordingHUDController.lastLines("一些文字", width: 0, maximumLines: 3, font: font)
         XCTAssertEqual(fitted.text, "一些文字", "宽度非法时原样返回，不做任何截断")
+        XCTAssertFalse(fitted.didScroll)
     }
 
     // MARK: - 预览排版与实际绘制一致
 
-    /// 用与浮窗相同配置的标签量出 `text` 在预览区里实际占的高度。
-    /// 不限行数：这样多折出来的一行能被量到，而不是被 `maximumNumberOfLines` 悄悄裁掉。
     private func renderedHeight(_ text: String, hudWidth: CGFloat) -> CGFloat {
         let label = NSTextField(labelWithString: "")
         RecordingHUDController.configurePreviewLabel(label)
@@ -86,13 +86,17 @@ final class HUDLayoutTests: XCTestCase {
         return label.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: clipWidth, height: 10_000)).height
     }
 
-    /// 核心不变量：算出几行，标签就画几行。算少了最后一行会被预览区裁掉（看不到刚说的话），
-    /// 算多了预览下方留空。排版用的是 `NSLayoutManager`，绘制用的是标签，两者的断行必须一致。
+    /// 核心不变量：算出几行，标签就画几行（覆盖短展开 380、跟随光标 420、标准最宽 540 三种档位）。
     func testFittedLineCountMatchesRenderedLines() {
         let base = "这是一段 mixed 中英文 VoiceTyper 预览，用来测量换行是否一致。Hello, world! 1234 "
         let source = String(repeating: base, count: 6)
         let lineHeight = RecordingHUDController.previewLineHeight
-        for hudWidth in [RecordingHUDController.compactWidthRange.lowerBound, RecordingHUDController.maximumHudWidth] {
+        let widths: [CGFloat] = [
+            RecordingHUDController.expandedShortWidth,
+            RecordingHUDController.nearCursorMaximumHudWidth,
+            RecordingHUDController.maximumHudWidth,
+        ]
+        for hudWidth in widths {
             for length in stride(from: 1, through: source.count, by: 3) {
                 let text = String(source.prefix(length))
                 let fitted = RecordingHUDController.fitPreview(text, hudWidth: hudWidth)
@@ -130,51 +134,119 @@ final class HUDLayoutTests: XCTestCase {
         }
     }
 
-    // MARK: - 宽度档位
+    // MARK: - 宽度档位、设备名策略与阴影换算（HUD-1 / HUD-3 / HUD-5 / HUD-6）
 
-    func testWidthStepsFollowContent() {
-        let range = RecordingHUDController.compactWidthRange
-        let status = RecordingHUDController.recordingStatus(inputDeviceName: "MacBook Pro 麦克风")
+    func testWidthStepsFollowContentAndNearCursorCap() {
+        let compactRange = RecordingHUDController.compactWidthRange
+        let status = RecordingHUDController.recordingStatus(inputDeviceName: "MacBook Pro 麦克风", switchedByAuto: false)
+        XCTAssertEqual(status, L("录音中"), "常规默认设备录音时不常驻显示设备名")
+
         let compact = RecordingHUDController.compactWidth(status: status)
-        XCTAssertEqual(compact, range.lowerBound, "常见状态行用起步宽度")
+        XCTAssertTrue(compactRange.contains(compact), "无提示起步应落在轻巧胶囊范围 196…280 内")
 
-        let longStatus = RecordingHUDController.recordingStatus(
-            inputDeviceName: "Jabra Evolve2 65 立体声耳机", hint: "再按 Right Command 结束"
-        )
-        XCTAssertTrue(range.contains(RecordingHUDController.compactWidth(status: longStatus)), "状态行再长也不超出紧凑范围")
+        let badge = HUDShortcutBadge(key: "Right ⌘", action: L("结束"))
+        let compactWithBadge = RecordingHUDController.compactWidth(status: status, badge: badge)
+        XCTAssertTrue(compactRange.contains(compactWithBadge))
+        XCTAssertGreaterThanOrEqual(compactWithBadge, compact)
 
+        // 空预览保持紧凑宽度；短句展到 expandedShortWidth；长句跳到上限（nearCursor 收窄至 420）。
         XCTAssertEqual(RecordingHUDController.targetWidth(status: status, preview: ""), compact)
-        XCTAssertEqual(RecordingHUDController.targetWidth(status: status, preview: "好的"), compact)
         XCTAssertEqual(
-            RecordingHUDController.targetWidth(status: status, preview: String(repeating: "一句较长的话", count: 6)),
-            RecordingHUDController.maximumHudWidth,
-            "起步宽度放不下一行就直接跳到最宽，不经过中间档"
+            RecordingHUDController.targetWidth(status: status, preview: "好的，收到"),
+            RecordingHUDController.expandedShortWidth
         )
+        let longText = String(repeating: "一句较长的测试内容", count: 5)
+        XCTAssertEqual(
+            RecordingHUDController.targetWidth(status: status, preview: longText, position: .bottomCenter),
+            RecordingHUDController.maximumHudWidth
+        )
+        XCTAssertEqual(
+            RecordingHUDController.targetWidth(status: status, preview: longText, position: .nearCursor),
+            RecordingHUDController.nearCursorMaximumHudWidth
+        )
+
+        // 紧凑一次性确认胶囊应明显小于展开宽。
+        let successWidth = RecordingHUDController.transientCompactWidth(status: L("已输入"))
+        XCTAssertTrue(RecordingHUDController.transientCompactWidthRange.contains(successWidth))
+        XCTAssertLessThan(successWidth, RecordingHUDController.compactWidthRange.lowerBound)
     }
 
-    /// 真实浮窗：一次听写内宽度只增不减；行数减少时延迟收矮。
-    func testWidthOnlyGrowsAndLineShrinkIsDeferred() throws {
+    func testDeviceNameShownOnlyOnAutoSwitchOrWarning() {
+        XCTAssertEqual(
+            RecordingHUDController.recordingStatus(inputDeviceName: "MacBook Pro 麦克风", switchedByAuto: false),
+            L("录音中")
+        )
+        let autoSwitched = RecordingHUDController.recordingStatus(
+            inputDeviceName: "MacBook Pro 麦克风", switchedByAuto: true
+        )
+        XCTAssertTrue(autoSwitched.contains("MacBook Pro"))
+
+        let warning = RecordingHUDController.warningStatus("没有检测到声音", inputDeviceName: "USB Audio Device Pro")
+        XCTAssertTrue(warning.contains("没有检测到声音"))
+        XCTAssertTrue(warning.contains("USB Audio De…"), "警告中应附带截断后的当前输入设备名")
+    }
+
+    func testWindowAndCardFrameRoundTripWithShadowOutset() {
+        let card = NSRect(x: 320, y: 24, width: 200, height: 40)
+        let win = RecordingHUDController.windowFrame(forCardFrame: card)
+        XCTAssertEqual(win.width, card.width + RecordingHUDController.shadowOutset.left + RecordingHUDController.shadowOutset.right)
+        XCTAssertEqual(win.height, card.height + RecordingHUDController.shadowOutset.top + RecordingHUDController.shadowOutset.bottom)
+        XCTAssertEqual(RecordingHUDController.cardFrame(forWindowFrame: win), card)
+    }
+
+    func testOpacityLayersScaleSmoothlyAcrossSliderRange() {
+        let low = RecordingHUDController.opacityLayers(for: 0.4)
+        let mid = RecordingHUDController.opacityLayers(for: 0.7)
+        let high = RecordingHUDController.opacityLayers(for: 1.0)
+        XCTAssertLessThan(low.effectAlpha, mid.effectAlpha)
+        XCTAssertLessThan(mid.effectAlpha, high.effectAlpha)
+        XCTAssertLessThan(low.dimOpacity, mid.dimOpacity)
+        XCTAssertLessThan(mid.dimOpacity, high.dimOpacity)
+        XCTAssertGreaterThanOrEqual(low.effectAlpha, 0.55, "低透明度仍保留清晰磨砂质感")
+        XCTAssertEqual(high.effectAlpha, 1.0, accuracy: 1e-6)
+    }
+
+    func testPreviewCaretFramePositionsInsideClipAndHidesOnEmpty() {
+        let clipHeight = RecordingHUDController.previewHeight(lineCount: 1)
+        XCTAssertNil(RecordingHUDController.previewCaretFrame(for: "", hudWidth: 380, clipHeight: clipHeight))
+        let caret = RecordingHUDController.previewCaretFrame(for: "你好世界", hudWidth: 380, clipHeight: clipHeight)
+        XCTAssertNotNil(caret)
+        if let caret {
+            XCTAssertGreaterThan(caret.minX, 20)
+            XCTAssertLessThan(caret.maxX, 380 - RecordingHUDController.contentHorizontalInset * 2)
+            XCTAssertGreaterThanOrEqual(caret.minY, 0)
+            XCTAssertLessThanOrEqual(caret.maxY, clipHeight)
+        }
+    }
+
+    /// 真实浮窗：录音中宽度只增不减、行数减少延迟收矮；插入完成后优雅收敛为紧凑确认胶囊。
+    func testWidthOnlyGrowsDuringDictationAndContractsOnCompactSuccess() throws {
         let hud = RecordingHUDController(config: UIConfig())
         defer { hud.hideHUD() }
         hud.showHUD(inputDeviceName: "MacBook Pro 麦克风")
-        let window = try XCTUnwrap(hud.window)
-        spin(0.4)
-        let compactWidth = window.frame.width
+        spin(0.35)
+        let compactCard = hud.visibleCardFrame
 
         hud.showPreview(String(repeating: "我们把这个需求排进下周的迭代里，", count: 6))
-        spin(0.5)
-        let wideWidth = window.frame.width
-        let tallHeight = window.frame.height
-        XCTAssertGreaterThan(wideWidth, compactWidth)
+        spin(0.4)
+        let wideCard = hud.visibleCardFrame
+        XCTAssertGreaterThan(wideCard.width, compactCard.width)
+        XCTAssertGreaterThan(wideCard.height, compactCard.height)
 
         hud.showPreview("好的")
-        spin(0.3)
-        XCTAssertEqual(window.frame.width, wideWidth, "预览变短时宽度不回缩")
-        XCTAssertEqual(window.frame.height, tallHeight, "行数刚减少时先不收矮")
+        spin(0.25)
+        XCTAssertEqual(hud.visibleCardFrame.width, wideCard.width, accuracy: 0.5, "预览变短时宽度不回缩")
+        XCTAssertEqual(hud.visibleCardFrame.height, wideCard.height, accuracy: 0.5, "行数刚减少时先不收矮")
 
-        spin(0.8)
-        XCTAssertLessThan(window.frame.height, tallHeight, "持续变少后收矮")
-        XCTAssertEqual(window.frame.width, wideWidth)
+        spin(0.75)
+        XCTAssertLessThan(hud.visibleCardFrame.height, wideCard.height, "持续变少后收矮")
+        XCTAssertEqual(hud.visibleCardFrame.width, wideCard.width, accuracy: 0.5)
+
+        hud.showSuccess()
+        spin(0.35)
+        let successCard = hud.visibleCardFrame
+        XCTAssertLessThan(successCard.width, compactCard.width, "「已输入」确认应收敛为紧凑小胶囊，不保留 540pt 展开宽度")
+        XCTAssertEqual(successCard.height, RecordingHUDController.compactHeight, accuracy: 0.5)
     }
 
     private func spin(_ seconds: TimeInterval) {

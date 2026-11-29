@@ -27,7 +27,26 @@ final class SecondBatchSupportTests: XCTestCase {
         XCTAssertEqual(speed ?? 0, 5_000_000, accuracy: 1)
     }
 
-    // MARK: - R8-C4 RecordingHint
+    // MARK: - R8-C4 / HUD-3 RecordingHint
+
+    func testRecordingHintProducesKeycapBadge() {
+        XCTAssertEqual(
+            RecordingHint.badge(mode: .toggle, hotkeyDisplay: "Fn🌐", escShownCount: 99),
+            HUDShortcutBadge(key: "Fn🌐", action: L("结束"))
+        )
+        XCTAssertEqual(
+            RecordingHint.badge(mode: .hold, hotkeyDisplay: "Fn🌐", escShownCount: 0),
+            HUDShortcutBadge(key: "Esc", action: L("取消"))
+        )
+        XCTAssertNil(
+            RecordingHint.badge(mode: .hold, hotkeyDisplay: "Fn🌐", escShownCount: RecordingHint.escHintMaximumShows)
+        )
+        XCTAssertEqual(
+            RecordingHint.skipCorrectionBadge(hotkeyDisplay: "Fn🌐"),
+            HUDShortcutBadge(key: "Fn🌐", action: L("跳过"))
+        )
+        XCTAssertNil(RecordingHint.skipCorrectionBadge(hotkeyDisplay: "  "))
+    }
 
     @MainActor
     // MARK: - R8-H1 ReauthorizationNotice

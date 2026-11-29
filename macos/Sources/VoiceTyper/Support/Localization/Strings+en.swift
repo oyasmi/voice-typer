@@ -407,8 +407,8 @@ extension L10n {
         "已下载 %@ / %@ · %d%% · %@/s，约剩 %@": "%@ of %@ downloaded · %d%% · %@/s, about %@ left",
         "%d 秒": "%d s",
         "%d 分 %d 秒": "%d min %d s",
-        "再按 %@ 结束": "Press %@ to finish",
-        "Esc 取消": "Esc to cancel",
+        "结束": "Finish",
+        "跳过": "Skip",
         "智能校对（在设置中配置）": "AI proofreading (configure in Settings)",
         "语音模型已就绪 · 按住 %@ 说话": "Speech model ready · hold %@ to speak",
         "语音模型已就绪 · 按一下 %@ 开始说话": "Speech model ready · press %@ to start speaking",
@@ -418,7 +418,6 @@ extension L10n {
             "Just updated to %@. After an update of a locally signed build, macOS treats it as a new app and needs the permissions granted again: in System Settings → Privacy & Security, first remove the old VoiceTyper entries, then add it again.",
         "已输入 · 未校对": "Inserted · Not proofread",
         "已跳过智能校对": "AI proofreading skipped",
-        "校对中… · 再按 %@ 跳过": "Proofreading… · Press %@ to skip",
         "还剩 %d 秒": "%d s left",
         "智能校对超时，已输入识别原文。": "AI proofreading timed out; the raw transcript was inserted.",
         "无法连接智能校对服务，已输入识别原文。":
