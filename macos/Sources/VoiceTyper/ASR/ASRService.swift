@@ -3,14 +3,14 @@ import Foundation
 /// 空闲卸载的计时器抽象，供测试注入可控实现，避免依赖真实 wall-clock 等待（F-16）。
 protocol IdleUnloadScheduling: AnyObject {
     /// 安排一次性回调；再次调用会取消前一次尚未触发的安排。
-    func schedule(afterSeconds interval: TimeInterval, _ handler: @escaping () -> Void)
+    func schedule(afterSeconds interval: TimeInterval, _ handler: @escaping @Sendable () -> Void)
     func cancel()
 }
 
 final class TimerIdleUnloadScheduler: IdleUnloadScheduling {
     private var timer: Timer?
 
-    func schedule(afterSeconds interval: TimeInterval, _ handler: @escaping () -> Void) {
+    func schedule(afterSeconds interval: TimeInterval, _ handler: @escaping @Sendable () -> Void) {
         cancel()
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { _ in handler() }
     }
@@ -80,7 +80,7 @@ final class ASRService {
     private var reloadRequestedWhileLoading = false
 
     private let modelLocate: (String) -> ModelBundle?
-    private let engineFactory: (ModelBundle, ASRLanguage, Int) throws -> any SenseVoiceRecognizing
+    private let engineFactory: @Sendable (ModelBundle, ASRLanguage, Int) throws -> any SenseVoiceRecognizing
 
     /// - Parameters:
     ///   - idleScheduler: 仅供测试注入可控实现，默认使用真实 Timer。
@@ -89,7 +89,7 @@ final class ASRService {
     init(
         idleScheduler: IdleUnloadScheduling = TimerIdleUnloadScheduler(),
         modelLocate: @escaping (String) -> ModelBundle? = { ModelLocator.locate(explicitDir: $0) },
-        engineFactory: @escaping (ModelBundle, ASRLanguage, Int) throws -> any SenseVoiceRecognizing =
+        engineFactory: @escaping @Sendable (ModelBundle, ASRLanguage, Int) throws -> any SenseVoiceRecognizing =
             { try SenseVoiceEngine(bundle: $0, language: $1, threads: $2) }
     ) {
         self.idleScheduler = idleScheduler

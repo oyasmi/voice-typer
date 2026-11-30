@@ -103,7 +103,7 @@ final class LocalASRSession {
     /// 跳过句前或句间长段死静音时保留的声学前导静音（200ms @ 16kHz）。
     private static let leadingSilenceKeepSamples = 3_200
     /// 语音能量检测子窗（50ms @ 16kHz）：避免 200ms 整块平均把句尾轻声稀释到静音阈值以下。
-    private static let speechSubwindowSamples = 800
+    private nonisolated static let speechSubwindowSamples = 800
     /// 自上一次预览以来，是否收到过能量高于静音阈值的音频。
     ///
     /// SenseVoice 非流式，预览靠"对未固化窗口重跑"实现；停口收尾刷新完成后若继续沉默，

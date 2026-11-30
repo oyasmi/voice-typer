@@ -10,9 +10,9 @@ final class ASRServiceTests: XCTestCase {
         private(set) var scheduleCount = 0
         private(set) var cancelCount = 0
         private(set) var lastInterval: TimeInterval?
-        private var pendingHandler: (() -> Void)?
+        private var pendingHandler: (@Sendable () -> Void)?
 
-        func schedule(afterSeconds interval: TimeInterval, _ handler: @escaping () -> Void) {
+        func schedule(afterSeconds interval: TimeInterval, _ handler: @escaping @Sendable () -> Void) {
             scheduleCount += 1
             lastInterval = interval
             pendingHandler = handler

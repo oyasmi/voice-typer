@@ -41,9 +41,9 @@ struct AudioChunker {
 /// 停止时将剩余不足一帧的尾音通过 `onTailChunk` 发出，随后调用 `onStopped`。
 final class AudioCaptureService: @unchecked Sendable {
     /// 每凑满 `chunkSamples` 个 float32 样本（默认 3200 = 200ms）触发一次
-    var onChunk: (([Float]) -> Void)?
+    var onChunk: (@Sendable ([Float]) -> Void)?
     /// 停止录音时触发一次，传入剩余不足一帧的尾音（可能为空数组）
-    var onTailChunk: (([Float]) -> Void)?
+    var onTailChunk: (@Sendable ([Float]) -> Void)?
     /// 每次音频输入回调触发一次（约 20–60ms），传入该缓冲区的线性 RMS 电平（0…1 量级，
     /// 未做分贝归一化）。在音频线程调用，消费方负责切换线程与平滑。
     var onLevel: ((Float) -> Void)?

@@ -466,7 +466,7 @@ final class SettingsViewModel {
                 self.refreshFnConflictWarning()
                 self.hotkeyMessage = LF("保存失败：%@", error.localizedDescription)
                 self.hotkeyMessageKind = .error
-                self.onSuspendHotkey?(false)
+                _ = self.onSuspendHotkey?(false)
             }
         }
     }
@@ -518,7 +518,7 @@ final class SettingsViewModel {
 
     /// 录制取消：恢复原热键监听。
     func cancelHotkeyRecording() {
-        onSuspendHotkey?(false)
+        _ = onSuspendHotkey?(false)
         hotkeyMessage = ""
     }
 

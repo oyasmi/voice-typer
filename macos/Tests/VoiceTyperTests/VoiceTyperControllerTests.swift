@@ -32,8 +32,8 @@ final class VoiceTyperControllerTests: XCTestCase {
     }
 
     private final class FakeAudioCaptureService: AudioCapturing {
-        var onChunk: (([Float]) -> Void)?
-        var onTailChunk: (([Float]) -> Void)?
+        var onChunk: (@Sendable ([Float]) -> Void)?
+        var onTailChunk: (@Sendable ([Float]) -> Void)?
         var onLevel: ((Float) -> Void)?
         var onDeviceChanged: (() -> Void)?
 
@@ -138,7 +138,7 @@ final class VoiceTyperControllerTests: XCTestCase {
 
     private final class FakeIdleScheduler: IdleUnloadScheduling {
         private(set) var scheduleCount = 0
-        func schedule(afterSeconds interval: TimeInterval, _ handler: @escaping () -> Void) { scheduleCount += 1 }
+        func schedule(afterSeconds interval: TimeInterval, _ handler: @escaping @Sendable () -> Void) { scheduleCount += 1 }
         func cancel() {}
     }
 

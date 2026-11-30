@@ -19,8 +19,8 @@ protocol HotkeyListening: AnyObject {
 
 @MainActor
 protocol AudioCapturing: AnyObject {
-    var onChunk: (([Float]) -> Void)? { get set }
-    var onTailChunk: (([Float]) -> Void)? { get set }
+    var onChunk: (@Sendable ([Float]) -> Void)? { get set }
+    var onTailChunk: (@Sendable ([Float]) -> Void)? { get set }
     var onLevel: ((Float) -> Void)? { get set }
     var onDeviceChanged: (() -> Void)? { get set }
     /// 录音开始后实际使用的输入设备；未在录音或取不到时为 nil。

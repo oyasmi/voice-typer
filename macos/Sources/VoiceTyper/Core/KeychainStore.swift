@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Security
 
 /// LLM API Key 的 Keychain 封装。不落配置文件——配置文件在 Application Support 下
@@ -6,6 +7,13 @@ import Security
 enum KeychainStore {
     private static let service = AppConstants.bundleIdentifier
     private static let account = "llm_api_key"
+
+    /// 构造禁止交互弹窗的认证上下文（替代在 macOS 11 废弃的 `kSecUseAuthenticationUIFail`）。
+    private static func nonInteractiveAuthContext() -> LAContext {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        return context
+    }
 
     /// 读 Keychain 失败的原因。区分"从未保存过"（`.itemNotFound`，正常状态，不是错误）
     /// 与真正的读取失败（`.status`/`.malformedData`）——此前 `loadLLMAPIKey()` 把两者
@@ -28,7 +36,7 @@ enum KeychainStore {
             // 若不显式禁止，SecItemCopyMatching 会在主线程同步弹出系统级 Keychain 授权对话框
             // 阻塞 UI（这正是本项目此前排查到的"读 Keychain 卡住测试宿主"现象的产品态版本，
             // R2-02）。显式禁止 UI 后查询会直接失败返回空字符串，而不是阻塞（R3-06）。
-            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+            kSecUseAuthenticationContext as String: nonInteractiveAuthContext(),
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
@@ -65,7 +73,7 @@ enum KeychainStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             // 禁止阻塞式系统授权弹窗（与 loadLLMAPIKeyResult 保持一致，避免 ad-hoc 重签后卡住主线程）。
-            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+            kSecUseAuthenticationContext as String: nonInteractiveAuthContext(),
         ]
 
         guard !trimmed.isEmpty else {
