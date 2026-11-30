@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using VoiceTyper.Asr;
 using Xunit;
@@ -10,11 +11,13 @@ public class RecognitionBufferTests
     private sealed class FakeEngine : ISenseVoiceRecognizing
     {
         public int CallCount;
+        public readonly List<int> CallLengths = new();
 
         public string Recognize(ReadOnlySpan<float> samples)
         {
             CallCount++;
-            // 用样本长度做一个确定性、可区分的"文本"，足以验证滑窗/finalize 行为，
+            CallLengths.Add(samples.Length);
+            // 用样本长度做一个确定性、可区分的"文本"，足以验证滑窗/固化/finalize 行为，
             // 不需要真实模型。
             return $"[{samples.Length}]";
         }
@@ -46,6 +49,88 @@ public class RecognitionBufferTests
 
         Assert.False(string.IsNullOrEmpty(preview));
         Assert.True(GetCommittedN(buffer) > 0, "超过窗口后应发生滚动固化");
+    }
+
+    [Fact]
+    public void Preview_DefaultWindowRoll_RetainsShortTail()
+    {
+        var engine = new FakeEngine();
+        var buffer = new RecognitionBuffer(engine);
+        int totalSamples = RecognitionBuffer.DefaultPreviewWindowSamples + 10_000; // 154_000 > 144_000 (9s)
+        buffer.Append(new float[totalSamples]);
+
+        var preview = buffer.Preview();
+
+        // 全零音频下，target = 96_000，radius = 8_000，首个候选点 lo = 88_000 获胜，剩余尾段 66_000（约 4.1s）。
+        Assert.Equal(new[] { 88_000, 66_000 }, engine.CallLengths);
+        Assert.Equal("[88000][66000]", preview);
+        Assert.Equal(88_000, buffer.CommittedSampleCount);
+    }
+
+    [Fact]
+    public void CommitCachedPreview_CommitsWithoutExtraInference()
+    {
+        var engine = new FakeEngine();
+        var buffer = new RecognitionBuffer(engine);
+        const int firstSentence = 40_000; // 2.5s >= 2.0s
+        buffer.Append(new float[firstSentence]);
+
+        var outcome = buffer.PreviewWithMetadata();
+        Assert.Equal(firstSentence, outcome.CoveredSampleCount);
+        Assert.Equal(new[] { firstSentence }, engine.CallLengths);
+
+        Assert.True(buffer.CommitCachedPreview(firstSentence));
+        Assert.Equal(new[] { firstSentence }, engine.CallLengths);
+        Assert.Equal(firstSentence, buffer.CommittedSampleCount);
+
+        const int secondSentence = 8_000;
+        buffer.Append(new float[secondSentence]);
+        var next = buffer.Preview();
+        Assert.Equal(new[] { firstSentence, secondSentence }, engine.CallLengths);
+        Assert.Equal("[40000][8000]", next);
+
+        var final = buffer.Finalize();
+        Assert.Equal("[48000]", final);
+    }
+
+    [Fact]
+    public void CommitCachedPreview_RejectsShortSegmentOrMismatchedSample()
+    {
+        var engine = new FakeEngine();
+        var buffer = new RecognitionBuffer(engine);
+        const int shortSegment = 16_000; // 1.0s < 2.0s
+        buffer.Append(new float[shortSegment]);
+
+        _ = buffer.PreviewWithMetadata();
+        Assert.False(buffer.CommitCachedPreview(shortSegment));
+        Assert.Equal(0, buffer.CommittedSampleCount);
+
+        buffer.Append(new float[24_000]); // 合计 40_000
+        var outcome = buffer.PreviewWithMetadata();
+        Assert.Equal(40_000, outcome.CoveredSampleCount);
+        Assert.False(buffer.CommitCachedPreview(43_200));
+        Assert.Equal(0, buffer.CommittedSampleCount);
+    }
+
+    [Fact]
+    public void TrimSilenceRange_OnlyAdvancesFromCommittedCursor()
+    {
+        var engine1 = new FakeEngine();
+        var buffer1 = new RecognitionBuffer(engine1);
+        buffer1.Append(new float[64_000]);
+
+        _ = buffer1.PreviewWithMetadata(trimSilenceStart: 0, trimSilenceEnd: 60_800);
+        Assert.Equal(60_800, buffer1.CommittedSampleCount);
+        Assert.Equal(new[] { 3_200 }, engine1.CallLengths);
+
+        var engine2 = new FakeEngine();
+        var buffer2 = new RecognitionBuffer(engine2);
+        buffer2.Append(new float[64_000]);
+
+        // 未固化音频位于 0..16_000，绝不能跳过。
+        _ = buffer2.PreviewWithMetadata(trimSilenceStart: 16_000, trimSilenceEnd: 48_000);
+        Assert.Equal(0, buffer2.CommittedSampleCount);
+        Assert.Equal(new[] { 64_000 }, engine2.CallLengths);
     }
 
     [Fact]

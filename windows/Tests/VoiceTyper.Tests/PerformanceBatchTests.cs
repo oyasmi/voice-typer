@@ -130,11 +130,12 @@ public class PerformanceBatchTests
     // ─── A2：预览窗口按耗时预算 ──────────────────────────────────
 
     [Theory]
-    [InlineData(0.012, 15)]  // 快机器：上限
-    [InlineData(0.03, 10)]
+    [InlineData(0.012, 9)]   // 快机器：9s 兜底上限（对齐 macOS）
+    [InlineData(0.03, 9)]
+    [InlineData(0.04, 7)]
     [InlineData(0.05, 6)]
     [InlineData(1.0, 6)]
-    [InlineData(0.0, 15)]    // 测不出：取上限
+    [InlineData(0.0, 9)]     // 测不出：取上限
     public void PreviewWindow_FollowsBudgetDividedByRtf(double rtf, int expectedSeconds)
     {
         Assert.Equal(expectedSeconds, AsrService.ChoosePreviewWindowSeconds(rtf));

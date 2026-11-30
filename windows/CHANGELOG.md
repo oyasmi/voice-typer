@@ -5,6 +5,14 @@ Windows 应用（`windows/`）的版本变更，按版本倒序排列，只记�
 真机验证清单见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。macOS 版见
 [`macos/CHANGELOG.md`](../macos/CHANGELOG.md)。
 
+## Unreleased
+
+### 改进
+
+- **优化长听写实时预览的跟嘴度与性能平衡**（与 macOS 同步）：
+  - 说话停顿后自动补刷一次收尾预览，解决停下说话后尾字迟迟不出、直到松开热键才闪现的问题；确认句间停顿后零开销固化已说内容，后续句子不再反复重算前文，兼顾流畅跟嘴与更低 CPU 占用。
+  - 收紧连续不停顿口述时的兜底预览窗口（默认/自校准上限 15s → 9s，滚切后仅保留短尾段）并改为 50ms 子窗检测轻声尾音，消除后半段刷新越来越慢的卡顿感。
+
 ## 3.6.5 — 2026-11-30
 
 > 本批改动尚未在 Windows 真机完成编译与肉眼观感核验，真机验收步骤见 [`docs/HUD_REDESIGN_SPEC.md`](docs/HUD_REDESIGN_SPEC.md)。

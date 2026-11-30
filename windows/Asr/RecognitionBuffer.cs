@@ -3,30 +3,37 @@ using System;
 namespace VoiceTyper.Asr;
 
 /// <summary>
-/// 单次录音会话的音频累积与滑窗预览。C# 直译自
-/// <c>macos/Sources/VoiceTyper/ASR/RecognitionBuffer.swift</c>（移植自服务端
-/// <c>recognizer.SenseVoiceSession</c>），逻辑原样搬运，不做"改进"：
+/// 单次录音会话的音频累积与滑窗预览。与 macOS <c>RecognitionBuffer.swift</c> 保持相同语义：
 ///
-/// SenseVoice 本身非流式，预览靠"对已累积音频整段重跑"实现。用一条滚动窗口规避成本随
-/// 录音时长平方增长：窗口左侧的音频只识别一次、固化进 <see cref="_committedText"/>，
-/// 之后的预览只对窗口右侧（最近 <c>previewWindowSamples</c> 个采样点）重跑。
+/// SenseVoice 本身非流式，预览靠"对未固化音频重跑"实现。为避免成本随录音时长平方增长、
+/// 同时避免长窗口导致后半段越来越迟滞：
+/// 1. 正常多句口述在句间自然停顿处由 <see cref="CommitCachedPreview"/> 复用停口收尾预览的结果零推理固化进
+///    <see cref="_committedText"/>，下一句从轻窗口重新起算；
+/// 2. 句前或句间的长段纯静音经 <c>trimSilenceStart/trimSilenceEnd</c> 安全跳过（仅当已固化游标不落后于静音起点）；
+/// 3. 连续说话不停顿超过 <see cref="_previewWindowSamples"/>（默认 9s，可按自校准或配置调整）时触发兜底硬滚切，
+///    在切点 ±500ms 找能量最低处下刀并仅保留最多 3s 尾段，滚切后立刻回到轻窗口。
 ///
-/// 每次新建、用完即弃；<c>_committedText</c>/<c>_committedN</c> 只应在 <see cref="AsrPump"/> 线程上
+/// 每次新建、用完即弃；<c>_committedText</c>/<c>_committedN</c>/缓存预览只应在 <see cref="AsrPump"/> 线程上
 /// 访问；<see cref="Append"/> 允许从任意线程调用（内部用 <c>lock</c> 保护）。
 ///
-/// 单条持续增长的扁平缓冲：旧实现是 <c>List&lt;float[]&gt; _chunks</c> + <c>_joined</c> 缓存，
-/// <c>Append</c> 每次都会让 <c>_joined</c> 失效——预览节奏约为每 200~600ms 一次，但每次都要把
-/// <b>全部</b>已累积音频重新拼接一遍，开销与总录音时长成正比（R3-08）。改成单条只增不改的
-/// 扁平数组后，<see cref="Append"/> 退化成均摊 O(chunk 大小) 的操作；读取只需要在锁内快照
-/// <c>(_buffer 引用, _count)</c> 这一对值——扩容只会替换 <c>_buffer</c> 字段指向一个新数组，
-/// 从不就地修改旧数组的已提交内容，因此持有旧引用的读者始终能安全读到自己快照时刻的数据，
-/// 不需要再额外复制一份（macOS 侧靠 Swift Array 的写时复制免费获得同样的效果）。
+/// 单条持续增长的扁平缓冲：<see cref="Append"/> 为均摊 O(chunk 大小)；读取只需在锁内快照
+/// <c>(_buffer 引用, _count)</c> 这一对值——扩容只会替换 <c>_buffer</c> 字段指向新数组，
+/// 从不就地修改旧数组的已提交内容，因此读者无需额外拷贝。
 /// </summary>
 internal sealed class RecognitionBuffer
 {
-    /// <summary>窗口滚动时，在目标切点 ±100ms 内挑能量最低的 10ms 处下刀。</summary>
-    private const int SeamSearchRadius = 1600;
+    /// <summary>默认兜底预览窗口（9s @ 16kHz）。正常带句间停顿的口述会提前固化，活跃窗口通常保持在 1~5s。</summary>
+    public const int DefaultPreviewWindowSamples = 9 * 16000;
+    /// <summary>兜底滚切后最多保留在活跃窗口内的尾段长度（3s），避免滚切后窗口仍长时间维持在高位。</summary>
+    public const int FallbackRetainSamples = 3 * 16000;
+    /// <summary>句间停顿固化所需的最小未固化音频长度（2s）：避免把极短的语气词碎片化固化。</summary>
+    public const int PauseCommitMinimumSamples = 2 * 16000;
+    /// <summary>兜底窗口滚动时，在目标切点 ±500ms 内挑能量最低的 10ms 处下刀，尽量落在词间微停顿上。</summary>
+    private const int SeamSearchRadius = 8000;
     private const int SeamStep = 160;
+
+    /// <summary>单次预览的输出与覆盖到的样本终点（供停顿确认后零推理固化）。</summary>
+    public readonly record struct PreviewOutcome(string Text, int CoveredSampleCount);
 
     private readonly ISenseVoiceRecognizing _engine;
     private readonly int _previewWindowSamples;
@@ -34,19 +41,21 @@ internal sealed class RecognitionBuffer
     private float[] _buffer = Array.Empty<float>();
     private int _count;
 
-    /// <summary>窗口左侧已固化的预览文本；只在 AsrPump 线程上读写。</summary>
+    /// <summary>窗口左侧已固化的预览文本与样本游标；只在 AsrPump 线程上读写。</summary>
     private string _committedText = "";
     private int _committedN;
+    /// <summary>最近一次成功 <see cref="PreviewWithMetadata"/> 的完整结果与样本终点；只在 AsrPump 线程上读写。</summary>
+    private string _lastPreviewFullText = "";
+    private int _lastPreviewEndSample;
 
     /// <param name="previewWindowSamples">
-    /// 预览窗口（采样点，16kHz）。默认 15 秒，与服务端/macOS 一致；
-    /// Windows 侧允许按本机实测 RTF 调小（见 windows/DESIGN.md §4.5 的自校准）。
+    /// 兜底预览窗口（采样点，16kHz）。默认 9 秒（对齐 macOS）；
+    /// Windows 侧允许按本机实测 RTF 自校准（6–9s）或由配置覆写。
     /// </param>
     /// <param name="reservedSampleCapacity">
-    /// 预留容量（采样点）。会话有单段上限，按上限一次性预留，避免录音过程中扩容——扩容发生在
-    /// 追加音频的调用线程上，一次 memcpy 就是一次 UI 线程上的卡顿（对齐 macOS R5）。0 表示按需增长。
+    /// 预留容量（采样点）。0 表示按需增长。
     /// </param>
-    public RecognitionBuffer(ISenseVoiceRecognizing engine, int previewWindowSamples = 15 * 16000, int reservedSampleCapacity = 0)
+    public RecognitionBuffer(ISenseVoiceRecognizing engine, int previewWindowSamples = DefaultPreviewWindowSamples, int reservedSampleCapacity = 0)
     {
         _engine = engine;
         _previewWindowSamples = previewWindowSamples;
@@ -79,21 +88,62 @@ internal sealed class RecognitionBuffer
         return n <= 0 ? Array.Empty<float>() : buffer.AsSpan(count - n, n).ToArray();
     }
 
+    /// <summary>当前已固化的样本游标。只应在 AsrPump 线程上读取。</summary>
+    internal int CommittedSampleCount => _committedN;
+
     /// <summary>返回全量预览文本 = 已固化前缀 + 当前窗口的识别结果。只应在 AsrPump 线程上调用。</summary>
-    public string Preview()
+    public string Preview() => PreviewWithMetadata().Text;
+
+    /// <summary>
+    /// 带覆盖终点与前导静音裁剪的预览入口。只应在 AsrPump 线程上调用。
+    /// <paramref name="trimSilenceStart"/>..<paramref name="trimSilenceEnd"/> 是调用方已证实全段静音的样本区间；
+    /// 仅当 <c>trimSilenceStart &lt;= _committedN</c>（说明 <c>_committedN</c> 之前均已固化，且
+    /// <c>_committedN..trimSilenceEnd</c> 严格位于纯静音段内）时才前移 <c>_committedN</c>，绝不会跳过任何未固化的语音。
+    /// </summary>
+    public PreviewOutcome PreviewWithMetadata(int? trimSilenceStart = null, int? trimSilenceEnd = null)
     {
+        // 先失效缓存：本次推理若中途抛错或被中止，后续 CommitCachedPreview 不会误用陈旧结果。
+        _lastPreviewFullText = "";
+        _lastPreviewEndSample = 0;
+
         var (buffer, count) = Snapshot();
-        // 用 while 而不是 if：两次预览之间可能因为跳过静音段（见 LocalAsrSession 的
-        // hasSpeechSinceLastPreview）或单次预览耗时较长而累积超过一个窗口的音频。
-        // 只滚一次会让窗口右侧持续超长，推理耗时随之失控（VW-12，对齐 macOS RecognitionBuffer.preview）。
-        // 循环必然终止：Roll 的切点落在 _committedN + 窗口/2 附近（搜索半径仅 100ms，
-        // 远小于半个窗口），每轮都严格推进 _committedN。
+        if (trimSilenceStart is { } trimStart && trimSilenceEnd is { } trimEnd
+            && trimStart <= _committedN && trimEnd > _committedN)
+        {
+            _committedN = Math.Min(trimEnd, count);
+        }
+
+        // 用 while 而不是 if：静音跳过或慢机积压可能使两次预览之间超过一个窗口。
+        // 每轮切点严格大于 _committedN 且保留不超过 1/3 窗口（上限 3s）的尾段，循环必然终止。
         while (count - _committedN > _previewWindowSamples)
         {
             Roll(buffer, count);
         }
         var tail = buffer.AsSpan(_committedN, count - _committedN);
-        return _committedText + _engine.Recognize(tail);
+        var fullText = _committedText + _engine.Recognize(tail);
+        _lastPreviewFullText = fullText;
+        _lastPreviewEndSample = count;
+        return new PreviewOutcome(fullText, count);
+    }
+
+    /// <summary>
+    /// 停顿持续达到句间固化阈值后调用：直接复用上一次停口收尾预览的结果，零推理成本把当前段
+    /// 固化进 <see cref="_committedText"/> 并将 <see cref="_committedN"/> 推进到 <paramref name="expectedEndSample"/>。
+    /// 只应在 AsrPump 线程上调用。
+    /// </summary>
+    public bool CommitCachedPreview(int expectedEndSample)
+    {
+        if (expectedEndSample <= _committedN
+            || _lastPreviewEndSample != expectedEndSample
+            || expectedEndSample - _committedN < PauseCommitMinimumSamples)
+        {
+            return false;
+        }
+        _committedText = _lastPreviewFullText;
+        _committedN = expectedEndSample;
+        _lastPreviewFullText = "";
+        _lastPreviewEndSample = 0;
+        return true;
     }
 
     /// <summary>
@@ -113,21 +163,25 @@ internal sealed class RecognitionBuffer
         return _engine.RecognizeWithHints(buffer.AsSpan(0, count));
     }
 
-    /// <summary>把窗口前半段识别成文本固化，之后的预览不再重复识别这段音频。</summary>
+    /// <summary>把窗口前半段识别成文本固化，仅保留最近不超过 3s（或窗口 1/3）尾段，之后的预览不再重复识别已固化部分。</summary>
     private void Roll(float[] buffer, int count)
     {
-        int target = _committedN + _previewWindowSamples / 2;
-        int cut = FindSeam(buffer, count, target);
+        int retain = Math.Min(FallbackRetainSamples, _previewWindowSamples / 3);
+        int advance = Math.Max(SeamStep, _previewWindowSamples - retain);
+        int target = _committedN + advance;
+        int radius = Math.Min(SeamSearchRadius, Math.Max(SeamStep, advance / 2));
+        int cut = FindSeam(buffer, count, target, radius);
+        if (cut <= _committedN) cut = Math.Min(count, target);
         var segment = buffer.AsSpan(_committedN, cut - _committedN);
         _committedText += _engine.Recognize(segment);
         _committedN = cut;
     }
 
-    /// <summary>在 target 附近找能量（RMS）最低的一小段作为切点，尽量避免把一个字切在正中间。</summary>
-    private static int FindSeam(float[] buffer, int count, int target)
+    /// <summary>在 target ± radius 内找能量（RMS）最低的一小段作为切点，尽量避免把一个字切在正中间。</summary>
+    private static int FindSeam(float[] buffer, int count, int target, int radius)
     {
-        int lo = Math.Max(0, target - SeamSearchRadius);
-        int hi = Math.Min(count, target + SeamSearchRadius);
+        int lo = Math.Max(0, target - radius);
+        int hi = Math.Min(count, target + radius);
         int span = (hi - lo) / SeamStep * SeamStep;
         if (span <= 0) return target;
 

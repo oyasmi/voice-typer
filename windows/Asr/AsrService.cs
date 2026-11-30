@@ -104,12 +104,12 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
         _pump = pump ?? new AsrPump();
     }
 
-    /// <summary>用户显式配置优先；否则用自校准结果；都没有时取默认 15 秒。每次建会话时现算，
+    /// <summary>用户显式配置优先；否则用自校准结果；都没有时取默认 9 秒（对齐 macOS）。每次建会话时现算，
     /// 所以保存 <c>preview_window</c> 后对下一次会话立即生效。</summary>
     private int EffectivePreviewWindowSamples =>
         _config.PreviewWindowSeconds > 0
             ? _config.PreviewWindowSeconds * AppConstants.TargetSampleRate
-            : _calibratedWindowSamples ?? 15 * AppConstants.TargetSampleRate;
+            : _calibratedWindowSamples ?? PreviewWindowMaxSeconds * AppConstants.TargetSampleRate;
 
     /// <summary>当前生效的预览窗口（秒），诊断信息用。</summary>
     public int PreviewWindowSecondsInUse => EffectivePreviewWindowSamples / AppConstants.TargetSampleRate;
@@ -120,13 +120,13 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
     /// <summary>是否有校准因「会话在用推理线程」而推迟。测试用来确定性地等待让位发生（时序敏感）。</summary>
     internal bool HasPendingCalibration => _pendingCalibration is not null;
 
-    /// <summary>一次满窗预览允许占用的推理时间。窗口越大预览越贴近整段识别，但每次预览越慢、文字出得越晚；
-    /// 浮窗只显示最后两行，缩短窗口几乎看不出区别，终稿则始终整段重跑。</summary>
+    /// <summary>一次满窗预览允许占用的推理时间。正常多句口述会在句间停顿时零推理固化，
+    /// 兜底上限收窄至 9 秒（对齐 macOS），避免连续不停顿口述时窗口拖得过长导致后半段迟滞。</summary>
     internal const double PreviewBudgetSeconds = 0.3;
     internal const int PreviewWindowMinSeconds = 6;
-    internal const int PreviewWindowMaxSeconds = 15;
+    internal const int PreviewWindowMaxSeconds = 9;
 
-    /// <summary>按实时率选预览窗口：<c>预算 ÷ RTF</c>，限制在 6–15 秒。测不出（RTF ≤ 0）取上限。</summary>
+    /// <summary>按实时率选兜底预览窗口：<c>预算 ÷ RTF</c>，限制在 6–9 秒。测不出（RTF ≤ 0）取上限。</summary>
     internal static int ChoosePreviewWindowSeconds(double rtf) =>
         rtf > 0
             ? Math.Clamp((int)(PreviewBudgetSeconds / rtf + 1e-6), PreviewWindowMinSeconds, PreviewWindowMaxSeconds)
@@ -484,7 +484,7 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
             AppLog.Warn("asr", $"预览窗口自校准失败: {ex.Message}");
             if (_calibratedWindowSamples is null)
             {
-                _calibratedWindowSamples = 15 * AppConstants.TargetSampleRate;
+                _calibratedWindowSamples = PreviewWindowMaxSeconds * AppConstants.TargetSampleRate;
                 _calibrationKey = key;
             }
             return;

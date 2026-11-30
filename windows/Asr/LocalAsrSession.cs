@@ -51,11 +51,23 @@ internal sealed class LocalAsrSession : IDictationSession
     private const int MaxSessionSamples = AppConstants.MaxSessionSeconds * AppConstants.TargetSampleRate;
 
     /// <summary>
-    /// 两次预览之间至少要累计这么多新音频（300ms）：采集块只有 200ms，不设下限的话每一块都会触发一次
-    /// 几乎相同的整窗重跑。与 <see cref="_previewNotBefore"/> 一起，把预览节奏交给"上一次跑了多久"决定，
-    /// 而不是固定的 600ms 节拍。
+    /// 连续说话期间，两次预览之间至少要累计这么多新音频（300ms）：采集块只有 200ms，不设下限的话每一块都会触发一次
+    /// 几乎相同的重跑。与 <see cref="_previewNotBefore"/> 一起，把预览节奏交给"上一次跑了多久"决定。
     /// </summary>
     private const int MinPreviewGrowthSamples = AppConstants.TargetSampleRate * 3 / 10;
+
+    /// <summary>说话暂停后累计这么多尾随静音（200ms = 1 块）就触发一次停口收尾刷新，
+    /// 让非流式 SenseVoice 在带尾随静音的上下文下立刻吐出句尾，避免停口不出字。</summary>
+    private const int SilenceFlushSamples = AppConstants.TargetSampleRate * 2 / 10;
+
+    /// <summary>连续静音达到此时长（400ms = 2 块）视为句间自然停顿，零推理固化最近一次收尾预览。</summary>
+    private const int PauseCommitSilenceSamples = AppConstants.TargetSampleRate * 4 / 10;
+
+    /// <summary>跳过句前或句间长段死静音时保留的声学前导静音（200ms）。</summary>
+    private const int LeadingSilenceKeepSamples = AppConstants.TargetSampleRate * 2 / 10;
+
+    /// <summary>语音能量检测子窗（50ms）：避免 200ms 整块平均把句尾轻声稀释到静音阈值以下。</summary>
+    private const int SpeechSubwindowSamples = AppConstants.TargetSampleRate / 20;
 
     /// <summary>松键前最后这么长一段（100ms）是否仍有语音，只用于耗时日志（<c>tail_speech</c>）。</summary>
     private const int TailProbeSamples = AppConstants.TargetSampleRate / 10;
@@ -79,6 +91,10 @@ internal sealed class LocalAsrSession : IDictationSession
     private readonly int _previewWindowSamples;
     /// <summary>会话关闭时调用一次，归还 <see cref="AsrService"/> 的会话租约。</summary>
     private readonly Action? _onClosed;
+    /// <summary>投递回 UI 线程的入口（默认 <see cref="UiDispatcher.Post"/>，测试可注入）。</summary>
+    private readonly Action<Action> _post;
+    /// <summary>单调时钟 tick（默认 <see cref="Stopwatch.GetTimestamp"/>，测试可注入）。</summary>
+    private readonly Func<long> _getTimestamp;
 
     internal int PreviewWindowSamples => _previewWindowSamples;
 
@@ -98,12 +114,20 @@ internal sealed class LocalAsrSession : IDictationSession
     private const int EngineWaitNoticeAttempts = 3;
 
     /// <summary>
-    /// 自上一次预览以来，是否收到过能量高于静音阈值的音频。SenseVoice 非流式，预览靠"对已累积
-    /// 音频重跑"实现；如果这 600ms 全是静音，重跑一遍窗口只会得到和上次一样的结果，纯属浪费 CPU
-    /// （用户思考停顿在口述里占比并不低）。跳过它对结果没有任何影响：松手后的 finalize 永远对完整
-    /// 音频整段重跑（VW-10，对齐 macOS）。
+    /// 自上一次预览以来，是否收到过能量高于静音阈值的音频。停口收尾刷新完成后若继续沉默，
+    /// 跳过重跑可把思考停顿期 CPU 降至零；松手后的 finalize 永远对完整音频整段重跑（VW-10，对齐 macOS）。
     /// </summary>
     private bool _hasSpeechSinceLastPreview;
+    /// <summary>最近一次收到语音后，是否还欠一次带尾随静音的停口收尾预览。</summary>
+    private bool _needsSilenceFlush;
+    /// <summary>当前连续静音段的起始样本下标（相对整段录音 0）；正在说话时为 null。</summary>
+    private int? _contiguousSilenceStartSample = 0;
+    /// <summary>最近一次带尾随静音预览覆盖到的样本终点；静音持续满 <see cref="PauseCommitSilenceSamples"/> 时据此零推理固化。</summary>
+    private int? _pendingPauseCommitSample;
+    /// <summary>紧接在上一轮静音结束后、可安全跳过的死静音区间（由 <see cref="RecognitionBuffer"/> 在 AsrPump 上校验后生效）。</summary>
+    private (int Start, int End)? _pendingLeadingSilenceTrim;
+    /// <summary>占空比冷却到期时的轻量一次性补调度取消源，避免错过 200ms 采集块网格后白等一整块。</summary>
+    private CancellationTokenSource? _previewRetryCts;
 
     private RecognitionBuffer? _buffer;
     /// <summary><see cref="_buffer"/> 所用的引擎，松键时用它中止仍在跑的预览。</summary>
@@ -146,7 +170,8 @@ internal sealed class LocalAsrSession : IDictationSession
 
     public LocalAsrSession(AsrPump pump, Func<IAsrEngine?> engineAccessor, LlmCorrector? llmCorrector,
         int previewWindowSamples, Func<string?>? engineLoadError = null, Action? onClosed = null,
-        VocabularyReplacer? vocabulary = null, bool traceEnabled = false)
+        VocabularyReplacer? vocabulary = null, bool traceEnabled = false,
+        Action<Action>? post = null, Func<long>? getTimestamp = null)
     {
         _onClosed = onClosed;
         _pump = pump;
@@ -156,6 +181,8 @@ internal sealed class LocalAsrSession : IDictationSession
         _traceEnabled = traceEnabled;
         _previewWindowSamples = previewWindowSamples;
         _engineLoadError = engineLoadError;
+        _post = post ?? UiDispatcher.Post;
+        _getTimestamp = getTimestamp ?? Stopwatch.GetTimestamp;
     }
 
     public void SendAudio(byte[] data)
@@ -182,9 +209,15 @@ internal sealed class LocalAsrSession : IDictationSession
             // 引擎仍在加载：先攒着，下次 SendAudio（或 FinalizeStream）时补上。
             // _pendingAudio 同样严格不超过单段上限——引擎长时间不就绪时不能无限积累
             // （R3-03 同源）；单个超大 chunk 也只追加剩余容量内的部分。
-            var pending = AcceptWithinCap(samples, _pendingAudio.Count);
-            _pendingAudio.AddRange(pending);
-            Timings.ReceivedSamples += pending.Length;
+            int pendingStart = _pendingAudio.Count;
+            var pending = AcceptWithinCap(samples, pendingStart);
+            if (pending.Length > 0)
+            {
+                _pendingAudio.AddRange(pending);
+                Timings.ReceivedSamples += pending.Length;
+                // 冷启动阶段同步检测语音活动：引擎在停顿期就绪后，首轮预览与前导静音裁剪都能衔接上。
+                RecordVoiceActivity(pending, pendingStart);
+            }
             // 攒了超过 1 秒还没有引擎可用：告诉用户在等模型而不是识别坏了（对齐松键后
             // WaitForEngineThenFinalize 的提示；HUD 在录音阶段会显示"录音中 · 模型加载中…"）。
             if (!_engineWaitNotified && _pendingAudio.Count >= EngineWaitNoticePendingSamples)
@@ -195,12 +228,14 @@ internal sealed class LocalAsrSession : IDictationSession
             return;
         }
 
-        var accepted = AcceptWithinCap(samples, _buffer.SampleCount);
+        int chunkStart = _buffer.SampleCount;
+        var accepted = AcceptWithinCap(samples, chunkStart);
         if (accepted.Length == 0) return;
         Timings.ReceivedSamples += accepted.Length;
 
-        if (ContainsSpeech(accepted)) _hasSpeechSinceLastPreview = true;
         _buffer.Append(accepted);
+        RecordVoiceActivity(accepted, chunkStart);
+        CommitPausedPreviewIfReady(_buffer);
         SchedulePreview();
     }
 
@@ -228,25 +263,20 @@ internal sealed class LocalAsrSession : IDictationSession
     }
 
     /// <summary>
-    /// 这一段音频里是否有可能是语音（线性 RMS 超过静音阈值）。判断只用于"要不要跑这次预览"，
-    /// 判错的代价上限是多跑或少跑一次预览，最终文本不受影响——因此刻意用最简单的能量门限，
-    /// 不引入真正的 VAD 模型。
+    /// 按 50ms 子窗检测这一段音频里是否有可能是语音（任一子窗线性 RMS 超过静音阈值即视为有语音）。
+    /// 分窗而非整块平均，避免 200ms 块内 50ms 的句尾轻声被 150ms 静音摊薄而漏检。
+    /// 判断只用于"要不要跑这次预览与是否进入句间停顿"，最终文本永远由 finalize 整段重跑决定。
     /// </summary>
     internal static bool ContainsSpeech(ReadOnlySpan<float> samples)
     {
         if (samples.IsEmpty) return false;
-        double sumSquares = 0;
-        foreach (var sample in samples) sumSquares += sample * (double)sample;
-        return Math.Sqrt(sumSquares / samples.Length) >= AppConstants.SilenceRmsThreshold;
-    }
-
-    /// <summary>按 100ms 窗口逐段判断：缓存音频可能很长，整体 RMS 会把一小段语音稀释到阈值以下。</summary>
-    private static bool ContainsSpeechInWindows(ReadOnlySpan<float> samples)
-    {
-        const int window = AppConstants.TargetSampleRate / 10;
-        for (int offset = 0; offset < samples.Length; offset += window)
+        double threshold = AppConstants.SilenceRmsThreshold;
+        for (int offset = 0; offset < samples.Length; offset += SpeechSubwindowSamples)
         {
-            if (ContainsSpeech(samples.Slice(offset, Math.Min(window, samples.Length - offset)))) return true;
+            var slice = samples.Slice(offset, Math.Min(SpeechSubwindowSamples, samples.Length - offset));
+            double sumSquares = 0;
+            foreach (var sample in slice) sumSquares += sample * (double)sample;
+            if (Math.Sqrt(sumSquares / slice.Length) >= threshold) return true;
         }
         return false;
     }
@@ -257,6 +287,7 @@ internal sealed class LocalAsrSession : IDictationSession
         if (_previewsStopped) return;
         if (_buffer is not null) Timings.TailSpeech = ContainsSpeech(_buffer.CopyTail(TailProbeSamples));
         _previewsStopped = true;
+        CancelPreviewRetry();
         if (_previewInFlight)
         {
             Timings.PreviewAborted = true;
@@ -270,9 +301,12 @@ internal sealed class LocalAsrSession : IDictationSession
     public void FinalizeStream(TimeSpan timeout)
     {
         if (_closed || _isFinalizing) return;
+        bool wasPreviewsStopped = _previewsStopped;
         _isFinalizing = true;
         _finalizeRequested = true;
-        Timings.FinalizeStartedAt = Stopwatch.GetTimestamp();
+        _previewsStopped = true;
+        CancelPreviewRetry();
+        Timings.FinalizeStartedAt = _getTimestamp();
         _finalizeWatchdogCts?.Cancel();
         _finalizeWatchdog = timeout > TimeSpan.Zero ? timeout : null;
         // 录音阶段的"在等模型"提示到此为止：HUD 已切到"识别中"，下面的等待重新按自己的阈值提示。
@@ -289,11 +323,11 @@ internal sealed class LocalAsrSession : IDictationSession
         {
             // 引擎仍未就绪（极短录音、模型刚好还没加载完）：等一小段时间重试，而不是立即报错——
             // Preload 已经在后台跑，多数情况下几百毫秒内就绪。
-            _engineWaitStartedAt = Stopwatch.GetTimestamp();
+            _engineWaitStartedAt = _getTimestamp();
             WaitForEngineThenFinalize();
             return;
         }
-        if (!_previewsStopped) Timings.TailSpeech = ContainsSpeech(_buffer.CopyTail(TailProbeSamples));
+        if (!wasPreviewsStopped) Timings.TailSpeech = ContainsSpeech(_buffer.CopyTail(TailProbeSamples));
         RunFinalize(_buffer);
     }
 
@@ -302,6 +336,12 @@ internal sealed class LocalAsrSession : IDictationSession
         if (_closed) return;
         _closed = true;
         _cancelled = true;
+        _previewsStopped = true;
+        CancelPreviewRetry();
+        if (_previewInFlight)
+        {
+            _engine?.Abort();
+        }
         _finalizeWatchdogCts?.Cancel();
         _finalizeWatchdogCts = null;
         try { _sessionCts.Cancel(); } catch (ObjectDisposedException) { }
@@ -322,7 +362,7 @@ internal sealed class LocalAsrSession : IDictationSession
             return; // finalize 已在超时前完成，正常路径。
         }
 
-        UiDispatcher.Post(() =>
+        _post(() =>
         {
             if (_closed) return;
             Timings.FinalizeTimedOut = true;
@@ -347,43 +387,143 @@ internal sealed class LocalAsrSession : IDictationSession
         }
         if (_pendingAudio.Count > 0)
         {
-            // 缓存期间收到的音频没有走过 SendAudio 的语音判定；补上，否则引擎就绪后用户恰好停顿时
-            // 预览会一直被跳过，直到松键。
             var cached = CollectionsMarshal.AsSpan(_pendingAudio);
-            if (ContainsSpeechInWindows(cached)) _hasSpeechSinceLastPreview = true;
             newBuffer.Append(cached.ToArray());
             _pendingAudio.Clear();
             _pendingAudio.TrimExcess();
             _buffer = newBuffer;
+            CommitPausedPreviewIfReady(newBuffer);
             SchedulePreview();
             return;
         }
         _buffer = newBuffer;
     }
 
-    /// <summary>
-    /// 事件驱动的预览调度，触发点是每次 <see cref="SendAudio"/>（录音中每 200ms 一次）。条件全部满足才开始：
-    /// 无预览在跑、自上次预览以来出现过语音、累计了足够的新音频、占空比间隔已过。
-    /// 不需要定时器：录音期间下一个采集块最迟 200ms 后到达，会再检查一次；
-    /// 预览完成时不立即补查，是因为占空比间隔（上一次耗时的一半）此刻必然还没过。
-    /// </summary>
-    private void SchedulePreview()
+    /// <summary>维护语音 / 静音状态转换、停口收尾需求与可跳过的前导死静音区间。</summary>
+    private void RecordVoiceActivity(ReadOnlySpan<float> accepted, int chunkStart)
     {
-        if (_previewsStopped || _isFinalizing || _previewInFlight || _buffer is null) return;
-        // 这一轮没有新的语音：跳过整窗重跑，HUD 保持上一次的预览文本。
-        if (!_hasSpeechSinceLastPreview)
+        if (ContainsSpeech(accepted))
         {
-            Timings.PreviewSkipped++;
+            if (_contiguousSilenceStartSample is { } silenceStart)
+            {
+                int trimEnd = chunkStart - LeadingSilenceKeepSamples;
+                if (trimEnd > silenceStart)
+                {
+                    _pendingLeadingSilenceTrim = (silenceStart, trimEnd);
+                }
+                _contiguousSilenceStartSample = null;
+            }
+            _hasSpeechSinceLastPreview = true;
+            _needsSilenceFlush = true;
+            // 又有新说话：取消尚未确认的句间固化，避免把一句话拦腰切开。
+            _pendingPauseCommitSample = null;
+        }
+        else if (_contiguousSilenceStartSample is null)
+        {
+            _contiguousSilenceStartSample = chunkStart;
+        }
+    }
+
+    /// <summary>静音持续达到 <see cref="PauseCommitSilenceSamples"/>（400ms）后，零推理固化最近一次停口收尾预览。</summary>
+    private void CommitPausedPreviewIfReady(RecognitionBuffer buffer)
+    {
+        if (_isFinalizing || _previewsStopped || _previewInFlight
+            || _pendingPauseCommitSample is not { } commitSample
+            || _contiguousSilenceStartSample is not { } silenceStart
+            || buffer.SampleCount - silenceStart < PauseCommitSilenceSamples)
+        {
             return;
         }
-        var scheduledAt = Stopwatch.GetTimestamp();
-        if (scheduledAt < _previewNotBefore) return;
-        var sampleCount = _buffer.SampleCount;
-        if (sampleCount - _samplesAtLastPreview < MinPreviewGrowthSamples) return;
+        _pendingPauseCommitSample = null;
+        _pump.Post(() =>
+        {
+            if (_cancelled || _previewsStopped || _finalizeRequested) return;
+            _ = buffer.CommitCachedPreview(commitSample);
+        });
+    }
 
+    private void CancelPreviewRetry()
+    {
+        var cts = _previewRetryCts;
+        _previewRetryCts = null;
+        if (cts is null) return;
+        try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        cts.Dispose();
+    }
+
+    private void SchedulePreviewRetryIfNeeded(long remainingTicks)
+    {
+        if (_previewRetryCts is not null || remainingTicks <= 0) return;
+        // 额外留 2ms 余量，避免 Task.Delay 与高精度时钟之间的亚毫秒抖动导致醒来仍略早于 _previewNotBefore。
+        double delayMs = Math.Ceiling(remainingTicks * 1000.0 / Stopwatch.Frequency) + 2.0;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCts.Token);
+        _previewRetryCts = cts;
+        _ = RunPreviewRetryAsync(TimeSpan.FromMilliseconds(delayMs), cts);
+    }
+
+    private async Task RunPreviewRetryAsync(TimeSpan delay, CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(delay, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        _post(() =>
+        {
+            if (_closed || !ReferenceEquals(_previewRetryCts, cts)) return;
+            _previewRetryCts = null;
+            cts.Dispose();
+            SchedulePreview(countSilenceSkip: false, allowRetryTimer: false);
+        });
+    }
+
+    /// <summary>
+    /// 事件驱动的预览调度（对齐 macOS <c>LocalASRSession.schedulePreview</c>）：
+    /// 持续说话期间至少累计 300ms 新样本并遵守 2/3 占空比；说话暂停满 200ms 尾随静音时，
+    /// 绕过 300ms 样本下限强制补跑且仅补跑 1 次收尾预览；冷却到期通过一次性定时器补查，不再白等 200ms 采集块。
+    /// </summary>
+    private void SchedulePreview(bool countSilenceSkip = true, bool allowRetryTimer = true)
+    {
+        if (_previewsStopped || _isFinalizing || _previewInFlight || _buffer is null) return;
+
+        int sampleCount = _buffer.SampleCount;
+        int silenceSamples = _contiguousSilenceStartSample is { } silenceStart
+            ? Math.Max(0, sampleCount - silenceStart)
+            : 0;
+        bool includesTrailingSilence = silenceSamples >= SilenceFlushSamples;
+        bool isSilenceFlush = _needsSilenceFlush && includesTrailingSilence;
+
+        // 这一轮既没有新的语音、也不需要停口收尾刷新：跳过重跑，HUD 保持上一次的预览文本。
+        if (!_hasSpeechSinceLastPreview && !isSilenceFlush)
+        {
+            if (countSilenceSkip) Timings.PreviewSkipped++;
+            return;
+        }
+        // 持续说话期间至少累计 300ms 新样本才重跑；停口收尾刷新不受此限，确保嘴停立刻出齐尾字。
+        if (!isSilenceFlush && sampleCount - _samplesAtLastPreview < MinPreviewGrowthSamples) return;
+
+        long scheduledAt = _getTimestamp();
+        if (scheduledAt < _previewNotBefore)
+        {
+            if (allowRetryTimer) SchedulePreviewRetryIfNeeded(_previewNotBefore - scheduledAt);
+            return;
+        }
+
+        CancelPreviewRetry();
         _hasSpeechSinceLastPreview = false;
+        if (includesTrailingSilence) _needsSilenceFlush = false;
         _samplesAtLastPreview = sampleCount;
         _previewInFlight = true;
+        var trim = _pendingLeadingSilenceTrim;
+        _pendingLeadingSilenceTrim = null;
         var buffer = _buffer;
         var engine = _engine;
 
@@ -391,17 +531,18 @@ internal sealed class LocalAsrSession : IDictationSession
         {
             if (_cancelled || _previewsStopped || _finalizeRequested) return;
             engine?.ResetAbort();
-            string? text = null;
+            if (_cancelled || _previewsStopped || _finalizeRequested) return;
+            RecognitionBuffer.PreviewOutcome? outcome = null;
             Exception? error = null;
-            var startedAt = Stopwatch.GetTimestamp();
-            try { text = buffer.Preview(); }
+            var startedAt = _getTimestamp();
+            try { outcome = buffer.PreviewWithMetadata(trim?.Start, trim?.End); }
             catch (Exception ex) { error = ex; }
-            var elapsed = Stopwatch.GetTimestamp() - startedAt;
+            var elapsed = _getTimestamp() - startedAt;
 
-            UiDispatcher.Post(() =>
+            _post(() =>
             {
                 _previewInFlight = false;
-                var deliveredAt = Stopwatch.GetTimestamp();
+                var deliveredAt = _getTimestamp();
                 Timings.PreviewRuns++;
                 Timings.PreviewMaxTicks = Math.Max(Timings.PreviewMaxTicks, elapsed);
                 Timings.PreviewTotalTicks += deliveredAt - scheduledAt;
@@ -412,13 +553,26 @@ internal sealed class LocalAsrSession : IDictationSession
                 {
                     AppLog.Warn("asr", $"预览识别异常: {error}");
                     OnWarning?.Invoke(error.Message);
-                    return;
                 }
-                if (!string.IsNullOrEmpty(text) && text != _lastPreview)
+                else if (outcome is { } previewOutcome)
                 {
-                    _lastPreview = text!;
-                    OnPartial?.Invoke(text!);
+                    if (includesTrailingSilence
+                        && !_hasSpeechSinceLastPreview
+                        && _contiguousSilenceStartSample is not null)
+                    {
+                        _pendingPauseCommitSample = previewOutcome.CoveredSampleCount;
+                    }
+                    if (!string.IsNullOrEmpty(previewOutcome.Text) && previewOutcome.Text != _lastPreview)
+                    {
+                        _lastPreview = previewOutcome.Text;
+                        OnPartial?.Invoke(previewOutcome.Text);
+                    }
                 }
+                if (_buffer is { } activeBuffer)
+                {
+                    CommitPausedPreviewIfReady(activeBuffer);
+                }
+                SchedulePreview(countSilenceSkip: false);
             });
         });
     }
@@ -456,7 +610,7 @@ internal sealed class LocalAsrSession : IDictationSession
         _ = Task.Run(async () =>
         {
             await Task.Delay(100).ConfigureAwait(false);
-            UiDispatcher.Post(() =>
+            _post(() =>
             {
                 if (_closed) return;
                 EnsureBufferIfPossible();
@@ -464,7 +618,7 @@ internal sealed class LocalAsrSession : IDictationSession
                 {
                     if (_engineWaitStartedAt is { } waitStart)
                     {
-                        Timings.EngineWaitTicks = Stopwatch.GetTimestamp() - waitStart;
+                        Timings.EngineWaitTicks = _getTimestamp() - waitStart;
                     }
                     if (_engineWaitNotified)
                     {
@@ -497,7 +651,8 @@ internal sealed class LocalAsrSession : IDictationSession
             if (_cancelled) return;
             // 松键时可能中止过一次预览（终止标志此时仍置位），终稿开跑前必须清掉。
             _engine?.ResetAbort();
-            Timings.FinalizeRunStartedAt = Stopwatch.GetTimestamp();
+            if (_cancelled) return;
+            Timings.FinalizeRunStartedAt = _getTimestamp();
             RecognitionResult recognition = new("", Array.Empty<AcousticHint>());
             Exception? error = null;
             try
@@ -510,7 +665,7 @@ internal sealed class LocalAsrSession : IDictationSession
             // 同在 AsrPump 上、紧跟终稿推理之后读取，不会被预览覆盖。
             var decodeStats = _engine?.LastDecodeStats;
 
-            UiDispatcher.Post(() =>
+            _post(() =>
             {
                 if (_closed) return;
                 _finalizeWatchdogCts?.Cancel();
@@ -528,7 +683,7 @@ internal sealed class LocalAsrSession : IDictationSession
                     OnError?.Invoke(error.Message);
                     return;
                 }
-                Timings.AsrCompletedAt = Stopwatch.GetTimestamp();
+                Timings.AsrCompletedAt = _getTimestamp();
                 CompleteWithAsrText(recognition.Text ?? "", recognition.Hints);
             });
         });

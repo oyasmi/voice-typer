@@ -360,3 +360,7 @@ R9 的 AX 回读 / 写入超时与 Swift 写时复制优化不适用于 Windows�
 ## 7. 2026-11-28 `<asr_hints>` 与校对诊断记录同步（`feat/asr-hints`）
 
 同步实施 `ASR_HINTS_SPEC.md` 与 `ASR_HINTS_TRACE_SPEC.md`（见 [DESIGN §36](../DESIGN.md#36-局部声学低置信度备选asr_hints与校对效果诊断记录featasr-hints)）。Linux 下 `dotnet build -p:EnableWindowsTargeting=true` 0 warning / 0 error 编译通过；真实 Windows `dotnet test` 与手工验收待真机执行。
+
+## 8. 2026-12-01 实时预览跟嘴度与算力平衡同步（对齐 macOS §11.12）
+
+同步实施停口收尾补刷、句间 400ms 停顿零推理固化、前导/句间死静音安全跳过、50ms 子窗语音检测、冷却期满一次性补调度，以及 9s 兜底滚窗（保留 ≤3s 短尾段，±500ms 切缝搜索）；见 [DESIGN §38](../DESIGN.md#38-实时预览跟嘴度与算力平衡优化对齐-macos-1112)。Linux 下 `dotnet build -p:EnableWindowsTargeting=true` 0 warning / 0 error，非 WinForms ASR 测试 46/46 在 `.NET 10` 运行时通过；Windows x64 / arm64 真机验证待执行。

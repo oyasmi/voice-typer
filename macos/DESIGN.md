@@ -1704,7 +1704,7 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
   3. **长停顿后再开口**：说完第 1 句停顿思考 4–5 秒再说第 2 句，确认第 2 句瞬间出字且不丢失第 1 句内容；松键后终稿完整准确。
   4. **连续不停顿快说 15 秒+**：不换气连说 15 秒以上，确认 HUD 持续流畅刷新、无明显滚切卡顿，日志 `log show --predicate 'subsystem == "com.voicetyper.app" && category == "metrics"' --last 10m` 中 `preview_max`、`preview_avg` 与 `final_wait` 明显下降。
 
-**Windows 同步评估**：本改动不涉及特征前端、解码或模型 I/O 契约；Windows 侧 `LocalAsrSession.cs` 已有 `Abort()` / `ResetAbort()`，但 `RecognitionBuffer.cs`（15s 滚窗）与停口收尾补刷 / 句间零推理固化尚未同步，待 macOS 真机验证体感与指标确认收益后，可按相同状态机对称移植至 `windows/Asr/`。
+**Windows 同步评估**：本改动不涉及特征前端、解码或模型 I/O 契约；Windows 侧已同步实施同一套停口补刷、句间零推理固化、前导静音裁剪、冷却补调度与 9s 兜底滚窗（见 `windows/DESIGN.md` §38）。
 
 ---
 

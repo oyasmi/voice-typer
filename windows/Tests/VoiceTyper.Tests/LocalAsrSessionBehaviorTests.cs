@@ -24,6 +24,217 @@ public class LocalAsrSessionBehaviorTests
         Assert.True(LocalAsrSession.ContainsSpeech(Constant(1600, -0.1f)));
     }
 
+    /// <summary>200ms 块内前 50ms 为轻声尾音（RMS 0.006）、后 150ms 为静音（整块均方根仅 0.003）：
+    /// 按 50ms 子窗检测仍能识别为有语音，避免句尾轻声被稀释漏检。</summary>
+    [Fact]
+    public void ContainsSpeech_DetectsSoftTailSyllableInsideQuietChunk()
+    {
+        var chunk = new float[3200];
+        Array.Fill(chunk, 0.006f, 0, 800);
+        Assert.True(LocalAsrSession.ContainsSpeech(chunk));
+    }
+
+    /// <summary>测试用串行 UI 队列：模拟 WinForms 单线程消息循环，避免后台回调与主调用竞态。</summary>
+    private sealed class TestUiQueue : IDisposable
+    {
+        private readonly System.Collections.Concurrent.BlockingCollection<Action> _queue = new();
+        private readonly Thread _thread;
+
+        public TestUiQueue()
+        {
+            _thread = new Thread(() =>
+            {
+                foreach (var action in _queue.GetConsumingEnumerable()) action();
+            })
+            {
+                IsBackground = true,
+                Name = "VoiceTyper.Test.UiQueue",
+            };
+            _thread.Start();
+        }
+
+        public void Post(Action action)
+        {
+            try { _queue.Add(action); } catch (InvalidOperationException) { }
+        }
+
+        public void Invoke(Action action)
+        {
+            using var done = new ManualResetEventSlim(false);
+            Exception? captured = null;
+            Post(() =>
+            {
+                try { action(); }
+                catch (Exception ex) { captured = ex; }
+                finally { done.Set(); }
+            });
+            if (!done.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("UI 队列执行超时");
+            if (captured is not null) throw captured;
+        }
+
+        public void Dispose()
+        {
+            _queue.CompleteAdding();
+            if (_thread.Join(TimeSpan.FromSeconds(2))) _queue.Dispose();
+        }
+    }
+
+    private sealed class RecordingAsrEngine : IAsrEngine
+    {
+        private readonly object _lock = new();
+        private readonly List<int> _callLengths = new();
+        public Func<int, int, string>? Script { get; set; }
+        public ManualResetEventSlim? Gate { get; set; }
+
+        public int[] SnapshotCallLengths() { lock (_lock) return _callLengths.ToArray(); }
+        public int CallCount { get { lock (_lock) return _callLengths.Count; } }
+
+        public string Recognize(ReadOnlySpan<float> samples)
+        {
+            int index;
+            lock (_lock)
+            {
+                index = _callLengths.Count;
+                _callLengths.Add(samples.Length);
+            }
+            Gate?.Wait(TimeSpan.FromSeconds(5));
+            return Script?.Invoke(index, samples.Length) ?? $"text{index}";
+        }
+
+        public void Abort() { }
+        public void ResetAbort() { }
+        public void SetLanguage(AsrLanguage language) { }
+        public void Dispose() { }
+    }
+
+    private static bool WaitUntil(Func<bool> condition, int timeoutMs = 5000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition() && DateTime.UtcNow < deadline) Thread.Sleep(10);
+        return condition();
+    }
+
+    /// <summary>说话停顿后送入 200ms 尾随静音：即使不足 300ms 新样本，也必须补跑且仅补跑一次收尾预览；
+    /// 随后持续沉默不再重跑推理。</summary>
+    [Fact]
+    public void TrailingSilence_TriggersSingleFlush_ThenStaysIdle()
+    {
+        using var pump = new AsrPump("VoiceTyper.Test.FlushPump");
+        using var ui = new TestUiQueue();
+        var engine = new RecordingAsrEngine { Script = (i, _) => i == 0 ? "你好" : "你好世界。" };
+        var partials = new List<string>();
+        var session = new LocalAsrSession(pump, () => engine, null, RecognitionBuffer.DefaultPreviewWindowSamples, post: ui.Post);
+        session.OnPartial = t => { lock (partials) partials.Add(t); };
+        try
+        {
+            ui.Invoke(() => session.SendAudio(ToBytes(Constant(6400, 0.1f))));
+            Assert.True(WaitUntil(() => { lock (partials) return partials.Count == 1; }));
+            Assert.Equal(new[] { 6400 }, engine.SnapshotCallLengths());
+
+            // 停口 200ms 静音 → 必须补刷一次收尾。
+            ui.Invoke(() => session.SendAudio(ToBytes(new float[3200])));
+            Assert.True(WaitUntil(() => { lock (partials) return partials.Count == 2; }));
+            Assert.Equal(new[] { 6400, 9600 }, engine.SnapshotCallLengths());
+            lock (partials) Assert.Equal(new[] { "你好", "你好世界。" }, partials);
+
+            // 持续沉默：不再触发多余推理。
+            ui.Invoke(() =>
+            {
+                session.SendAudio(ToBytes(new float[3200]));
+                session.SendAudio(ToBytes(new float[3200]));
+                session.SendAudio(ToBytes(new float[3200]));
+            });
+            Thread.Sleep(150);
+            Assert.Equal(2, engine.CallCount);
+            Assert.True(session.Timings.PreviewSkipped >= 2);
+        }
+        finally { ui.Invoke(session.Close); }
+    }
+
+    /// <summary>句间停顿（400ms 静音）零推理固化第一句；思考数秒后再说第二句时跳过句间死静音（保留 200ms 前导），
+    /// 第二句只对新语音推理，松键终稿仍对完整音频整段重跑。</summary>
+    [Fact]
+    public void PauseCommit_ResetsActiveWindow_AndTrimsInterSentenceSilence()
+    {
+        using var pump = new AsrPump("VoiceTyper.Test.PauseCommitPump");
+        using var ui = new TestUiQueue();
+        var engine = new RecordingAsrEngine
+        {
+            Script = (i, _) => i switch
+            {
+                0 => "第一句",
+                1 => "第一句。",
+                2 => "第二句",
+                _ => "第一句。第二句。",
+            }
+        };
+        var partials = new List<string>();
+        string? finalText = null;
+        var session = new LocalAsrSession(pump, () => engine, null, RecognitionBuffer.DefaultPreviewWindowSamples, post: ui.Post);
+        session.OnPartial = t => { lock (partials) partials.Add(t); };
+        session.OnFinal = t => Volatile.Write(ref finalText, t);
+        try
+        {
+            // 第一句：3.0s 语音。
+            ui.Invoke(() => session.SendAudio(ToBytes(Constant(48_000, 0.1f))));
+            Assert.True(WaitUntil(() => { lock (partials) return partials.Count == 1; }));
+
+            // 停顿 200ms → 收尾刷新。
+            ui.Invoke(() => session.SendAudio(ToBytes(new float[3200])));
+            Assert.True(WaitUntil(() => { lock (partials) return partials.Count == 2; }));
+            Assert.Equal(new[] { 48_000, 51_200 }, engine.SnapshotCallLengths());
+
+            // 再静默 200ms（累计 400ms）触发零推理固化，再静默 3.0s 思考。
+            ui.Invoke(() =>
+            {
+                session.SendAudio(ToBytes(new float[3200]));
+                session.SendAudio(ToBytes(new float[48_000]));
+            });
+            Thread.Sleep(150);
+            Assert.Equal(2, engine.CallCount);
+
+            // 第二句：400ms 语音 → 仅对 200ms 前导静音 + 400ms 新语音（9600 样本）推理。
+            ui.Invoke(() => session.SendAudio(ToBytes(Constant(6400, 0.1f))));
+            Assert.True(WaitUntil(() => { lock (partials) return partials.Count == 3; }));
+            Assert.Equal(new[] { 48_000, 51_200, 9600 }, engine.SnapshotCallLengths());
+            lock (partials) Assert.Equal("第一句。第二句", partials[^1]);
+
+            // 松键终稿：依然对全部 108_800 样本整段识别。
+            ui.Invoke(() => session.FinalizeStream(TimeSpan.FromSeconds(5)));
+            Assert.True(WaitUntil(() => Volatile.Read(ref finalText) is not null));
+            Assert.Equal("第一句。第二句。", Volatile.Read(ref finalText));
+            Assert.Equal(108_800, engine.SnapshotCallLengths()[^1]);
+        }
+        finally { ui.Invoke(session.Close); }
+    }
+
+    /// <summary>预览在飞且冷却期内已收到足够新语音时，冷却到期后自动补跑，不必白等下一个采集块。</summary>
+    [Fact]
+    public void CooldownRetry_FiresAutomatically_WithoutWaitingForNextChunk()
+    {
+        using var pump = new AsrPump("VoiceTyper.Test.CooldownPump");
+        using var ui = new TestUiQueue();
+        using var gate = new ManualResetEventSlim(false);
+        var engine = new RecordingAsrEngine { Gate = gate };
+        var session = new LocalAsrSession(pump, () => engine, null, RecognitionBuffer.DefaultPreviewWindowSamples, post: ui.Post);
+        try
+        {
+            ui.Invoke(() => session.SendAudio(ToBytes(Constant(6400, 0.1f))));
+            Assert.True(WaitUntil(() => engine.CallCount == 1));
+
+            // 预览在飞期间持续约 40ms（冷却约 20ms）并送入足够新语音。
+            Thread.Sleep(40);
+            ui.Invoke(() => session.SendAudio(ToBytes(Constant(6400, 0.1f))));
+            engine.Gate = null;
+            gate.Set();
+
+            // 不再送任何新块，冷却到期后应自动发起第 2 次预览。
+            Assert.True(WaitUntil(() => engine.CallCount == 2, timeoutMs: 2000));
+            Assert.Equal(2, engine.CallCount);
+        }
+        finally { gate.Set(); ui.Invoke(session.Close); }
+    }
+
     /// <summary>
     /// 冷恢复：引擎未就绪时缓存的有声音频，在引擎就绪、回灌 buffer 后必须恢复"有语音"标记。
     /// 否则用户恰好停顿（之后只有静音）时，预览会一直被跳过直到松键。

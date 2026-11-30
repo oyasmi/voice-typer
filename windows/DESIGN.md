@@ -2332,3 +2332,37 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
   - **代码审查与静态校验（通过）**：本轮在无 .NET SDK 的 macOS 主机完成编码、更新 `HudTextLayoutTests.cs` 并新增 `HudWaveformModelTests.cs`；静态脚本核验中英双语键 406/406 零漏翻零冗余、占位符全一致、语法括号平衡、GDI+ 资源全部 `using` / `Dispose`、`_useDwmRoundCorners` 反射字段保持不变。
   - **编译 / 自动化测试 / Windows x64 & arm64 真机（未验证）**：尚未在带 .NET 10 SDK 的环境执行 `dotnet build` / `dotnet test`，也尚未在 Windows 10/11 真机按 `docs/HUD_REDESIGN_SPEC.md` §3 `WHUD-8` 清单核验视觉观感与多 DPI 表现。
 
+---
+
+## 38. 实时预览跟嘴度与算力平衡优化（对齐 macOS §11.12）
+
+与 `macos/DESIGN.md` §11.12 对称实施，解决多句口述后半段迟滞以及「停下说话后尾字不出、松键才闪现」的问题。不触及 fbank / LFR-CMVN / CTC / 后处理 / 模型 I/O 契约，终稿仍由 `Finalize()` 对完整音频整段复识别；不违反 `docs/REVIEW_HISTORY.md` §4 的已否决项（如 `Close()` 仅在 `_previewInFlight` 时中止预览，不中止已开始的终稿推理）。
+
+### 38.1 改动要点
+
+- **停口收尾补刷 + 句间零推理固化 + 前导静音裁剪（`Asr/LocalAsrSession.cs`、`Asr/RecognitionBuffer.cs`）**：
+  - `LocalAsrSession.ContainsSpeech` 改为按 **50ms 子窗**（`SpeechSubwindowSamples = 800`）检测，任一子窗超过静音阈值即视为有语音，避免 200ms 块平均把句尾轻声稀释漏检；冷启动 `_pendingAudio` 阶段同步记录语音活动。
+  - 引入 `_needsSilenceFlush` 与 `_contiguousSilenceStartSample`：停下说话累计 **200ms 尾随静音**（`SilenceFlushSamples = 3200`）即绕过 300ms 新样本下限**强制补跑且仅补跑 1 次**收尾预览；之后持续沉默则 0 推理。
+  - 连续静音达到 **400ms**（`PauseCommitSilenceSamples = 6400`）且未固化段 ≥ **2s**（`PauseCommitMinimumSamples = 32000`）时，调用 `RecognitionBuffer.CommitCachedPreview(expectedEndSample)` 直接复用刚完成的收尾预览结果**零推理固化**进 `_committedText` 并推进 `_committedN`。
+  - 句前及句间长段纯静音通过 `PreviewWithMetadata(trimSilenceStart, trimSilenceEnd)` 安全跳过（仅当 `trimSilenceStart <= _committedN` 才生效，保留 200ms 声学前导静音）。
+  - 占空比冷却期满时通过带 `CancellationToken` 的一次性延迟任务 `SchedulePreviewRetryIfNeeded`（附 2ms 余量）自动补调度，不再因错过 200ms 采集块网格而白等一整块；构造函数补齐可选的 `post` / `getTimestamp` 注入点（默认仍为 `UiDispatcher.Post` / `Stopwatch.GetTimestamp`）便于脱离 WinForms 单测。
+- **收紧兜底预览窗口并保留短尾段（`Asr/RecognitionBuffer.cs`、`Asr/AsrService.cs`）**：
+  - `AsrService.PreviewWindowMaxSeconds` 与 `RecognitionBuffer.DefaultPreviewWindowSamples` 由 `15s` 收窄至 **`9s`**（慢机 RTF 自校准仍落在 **6–9s**，用户显式配置 `asr.preview_window` 仍优先生效）。
+  - 兜底硬滚切改为保留不超过 `min(3s, 窗口/3)` 的短尾段，并将切缝搜索半径由 `±100ms` 放宽至 `±500ms`（按步进幅度钳制以兼容极小测试窗口），滚切后立刻回到轻窗口。
+
+### 38.2 验证状态（分栏记录）
+
+| 维度 | 状态 | 说明 |
+| --- | --- | --- |
+| 代码与自动化 | **已通过（Linux .NET 10）** | `dotnet build windows/Tests/VoiceTyper.Tests/VoiceTyper.Tests.csproj -p:EnableWindowsTargeting=true` **0 Warning / 0 Error**；另用临时 `net10.0` Linux 工程链接真实 `Asr/` / `Core/` / `Llm/` 源码运行 `RecognitionBufferTests`（7 项）、`LocalAsrSessionBehaviorTests`（13 项）、`LocalAsrSessionCapTests`（2 项）、`PerformanceBatchTests`（11 项）、`AsrServiceLifecycleTests`（13 项），**46/46 全部通过**（连跑两次无波动） |
+| Windows x64 真机 | **未验证** | 需在真机按 §38.3 核对体感与指标日志 |
+| Windows arm64 真机 | **未验证** | 同上 |
+
+### 38.3 手工验收步骤（待 Windows 真机执行）
+
+1. 在 Windows 上运行 `cd windows && dotnet test`，确认全量测试（含 WinForms 用例）全部通过。
+2. **多句自然停顿**：按住热键连续说 4–5 句（句间自然停顿 ~0.5s），确认第 3–5 句 HUD 跟嘴度与第 1 句一致，每句停口后约 0.25–0.4s 尾字与标点自动出齐；继续沉默 3–5 秒确认任务管理器 CPU 回落至静息。
+3. **长停顿后再说**：说完第 1 句思考停顿 4–5 秒再说第 2 句，确认第 2 句即时出字且不丢第 1 句，松键后终稿完整。
+4. **连续不停顿 15 秒+**：连说 15 秒以上，检查 HUD 刷新流畅度及日志中 `preview_max`、`preview_avg`、`preview_window_s` 与 `final_wait` 的实测表现。
+
+
