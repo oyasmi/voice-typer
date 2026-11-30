@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="design/icon-candidates/candidate-02-speech-drop.png" width="128" height="128" alt="VoiceTyper App Icon" />
+
 # VoiceTyper
 
 **Hold a hotkey, speak, release — text lands right at your cursor.**

@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="design/icon-candidates/candidate-02-speech-drop.png" width="128" height="128" alt="VoiceTyper 图标（语落成章）" />
+
 # VoiceTyper
 
 **按住热键说话，松开，文字就落在光标处。**
