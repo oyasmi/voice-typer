@@ -22,6 +22,11 @@ protocol SenseVoiceRecognizing: AnyObject, Sendable {
     func setLanguage(_ language: ASRLanguage)
     /// 只在 asrQueue 上调用。编译在调用线程同步完成，返回报告供设置页显示（VOC-2）。
     func setVocabulary(_ vocabulary: VocabularyConfig) -> HotwordCompileReport?
+    /// 跨线程中止正在执行的推理（松键或取消时用于打断在飞预览，缩短 `final_wait`）。
+    /// 终止标志会保持到下一次 `resetAbort()`，因此每次新推理开始前须在 `asrQueue` 上先调用后者。
+    func abort()
+    /// 清除 `abort()` 置位的终止标志，只在 `asrQueue` 上新推理开始前调用。
+    func resetAbort()
     /// 最近一次 `recognize` 的解码统计，只在 asrQueue 上读。
     var lastDecodeStats: DecodeStats { get }
 }
@@ -33,6 +38,8 @@ extension SenseVoiceRecognizing {
     /// 默认空实现：并非所有假实现（测试用）都关心语言切换。
     func setLanguage(_ language: ASRLanguage) {}
     func setVocabulary(_ vocabulary: VocabularyConfig) -> HotwordCompileReport? { nil }
+    func abort() {}
+    func resetAbort() {}
     var lastDecodeStats: DecodeStats { .greedy }
 }
 
@@ -45,6 +52,8 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
 
     private let env: ORTEnv
     private let session: ORTSession
+    /// 每次推理共用的运行选项，用于在松键/取消时通过 `RunOptionsSetTerminate` 中止在飞预览。
+    private let runOptions: ORTRunOptions
     private let frontend: FbankFrontend
     private let cmvn: CMVNStats
     private let tokens: [String]
@@ -113,6 +122,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         try options.setLogSeverityLevel(.warning)
 
         session = try ORTSession(env: env, modelPath: bundle.onnxFileURL.path, sessionOptions: options)
+        runOptions = try ORTRunOptions()
 
         let actualInputNames = Set(try session.inputNames())
         let actualOutputNames = Set(try session.outputNames())
@@ -150,6 +160,14 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
 
     func setLanguage(_ language: ASRLanguage) {
         languageID = language.tokenID
+    }
+
+    func abort() {
+        runOptions.setTerminate()
+    }
+
+    func resetAbort() {
+        runOptions.unsetTerminate()
     }
 
     func setVocabulary(_ vocabulary: VocabularyConfig) -> HotwordCompileReport? {
@@ -240,7 +258,8 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
                 ("language", languageValue),
                 ("textnorm", textnormValue),
             ],
-            outputNames: ["ctc_logits", "encoder_out_lens"]
+            outputNames: ["ctc_logits", "encoder_out_lens"],
+            runOptions: runOptions
         )
 
         // 输出缺失是模型契约错误，不是合法静音——用 throw 让两者可区分（R2-09）。

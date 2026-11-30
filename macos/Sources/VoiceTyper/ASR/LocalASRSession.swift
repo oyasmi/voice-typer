@@ -83,6 +83,8 @@ final class LocalASRSession {
     private var engineWaitStartedAt: UInt64?
 
     private var buffer: RecognitionBuffer?
+    /// 与 `buffer` 配对的引擎引用，用于松键或取消时中止正在执行的预览推理。
+    private var engine: (any SenseVoiceRecognizing)?
     /// 引擎尚未加载完成时，音频先攒在这里；引擎就绪后的第一次 sendAudio 会把它们一并灌入 buffer。
     private var pendingAudio: [Float] = []
 
@@ -90,16 +92,33 @@ final class LocalASRSession {
     /// 自上一次预览**开始**以来累计的新样本数（R8-D1）。
     private var samplesSinceLastPreviewStart = 0
     /// 预览的最早允许开始时刻 = 上次预览结束 + 上次耗时 / 2，使稳态推理占空比不超过 2/3。
-    /// 不引入定时器：下一个采集块（最迟 200ms 后）到达时会再检查一次。
     private var previewNotBefore: UInt64 = 0
-    /// 预览之间至少累计这么多新样本（300ms @ 16kHz）。
+    /// 连续说话期间，预览之间至少累计这么多新样本（300ms @ 16kHz；配合 200ms 采集块即 ~400ms 一刷）。
     private static let previewMinimumNewSamples = 4_800
+    /// 说话暂停后累计这么多尾随静音（200ms @ 16kHz = 1 块）就触发一次停口收尾刷新，
+    /// 让非流式 SenseVoice 在带尾随静音的上下文下立刻吐出句尾，避免停口不出字。
+    private static let silenceFlushSamples = 3_200
+    /// 连续静音达到此时长（400ms @ 16kHz = 2 块）视为句间自然停顿，零推理固化最近一次收尾预览。
+    private static let pauseCommitSilenceSamples = 6_400
+    /// 跳过句前或句间长段死静音时保留的声学前导静音（200ms @ 16kHz）。
+    private static let leadingSilenceKeepSamples = 3_200
+    /// 语音能量检测子窗（50ms @ 16kHz）：避免 200ms 整块平均把句尾轻声稀释到静音阈值以下。
+    private static let speechSubwindowSamples = 800
     /// 自上一次预览以来，是否收到过能量高于静音阈值的音频。
     ///
-    /// SenseVoice 非流式，预览靠"对已累积音频重跑"实现；两次预览之间全是静音时，
-    /// 重跑一遍窗口只会得到和上次一样的结果，纯属浪费，而用户思考停顿在口述里占比并不低。
-    /// 跳过它对结果没有任何影响：松手后的 `finalize()` 永远对完整音频整段重跑。
+    /// SenseVoice 非流式，预览靠"对未固化窗口重跑"实现；停口收尾刷新完成后若继续沉默，
+    /// 跳过重跑可把思考停顿期 CPU 降至零；松手后的 `finalize()` 永远对完整音频整段重跑。
     private var hasSpeechSinceLastPreview = false
+    /// 最近一次收到语音后，是否还欠一次带尾随静音的停口收尾预览。
+    private var needsSilenceFlush = false
+    /// 当前连续静音段的起始样本下标（相对整段录音 0）；正在说话时为 nil。
+    private var contiguousSilenceStartSample: Int? = 0
+    /// 最近一次带尾随静音预览覆盖到的样本终点；静音持续满 `pauseCommitSilenceSamples` 时据此零推理固化。
+    private var pendingPauseCommitSample: Int?
+    /// 紧接在上一轮静音结束后、可安全跳过的死静音区间（由 `RecognitionBuffer` 在 `asrQueue` 上校验后生效）。
+    private var pendingLeadingSilenceTrim: Range<Int>?
+    /// 占空比冷却到期时的轻量一次性补调度任务，避免错过 200ms 采集块网格后白等一整块。
+    private var previewRetryTask: Task<Void, Never>?
     private var isFinalizing = false
     /// 用户已松键（或采集已结束），不再发起新的预览：此后的预览结果反正会被丢弃，
     /// 却会占住串行的 asrQueue，让终稿排在它后面（`final_wait`）。
@@ -154,14 +173,13 @@ final class LocalASRSession {
             // 引擎仍在加载：先攒着，下次 sendAudio（或 finalize）时补上。
             // pendingAudio 同样严格不超过单段上限——引擎长时间不就绪时不能无限积累
             // （R3-03 同源）；单个超大 chunk 也只追加剩余容量内的部分。
-            let (accepted, hitCap) = acceptWithinCap(samples, currentCount: pendingAudio.count)
+            let chunkStart = pendingAudio.count
+            let (accepted, hitCap) = acceptWithinCap(samples, currentCount: chunkStart)
             if !accepted.isEmpty {
                 pendingAudio.append(contentsOf: accepted)
                 timings.receivedSamples += accepted.count
-                // 冷启动阶段同步检测语音能量：引擎在停顿期就绪后，首轮预览才不会被静音门控误跳过。
-                if !hasSpeechSinceLastPreview, Self.containsSpeech(accepted) {
-                    hasSpeechSinceLastPreview = true
-                }
+                // 冷启动阶段同步检测语音活动：引擎在停顿期就绪后，首轮预览与前导静音裁剪都能衔接上。
+                recordVoiceActivity(in: accepted, chunkStart: chunkStart)
             }
             if hitCap {
                 triggerCapOnce()
@@ -174,15 +192,13 @@ final class LocalASRSession {
             return
         }
 
-        let (accepted, hitCap) = acceptWithinCap(samples, currentCount: buffer.sampleCount)
+        let chunkStart = buffer.sampleCount
+        let (accepted, hitCap) = acceptWithinCap(samples, currentCount: chunkStart)
         if !accepted.isEmpty {
             timings.receivedSamples += accepted.count
             samplesSinceLastPreviewStart += accepted.count
-
-            if Self.containsSpeech(accepted) {
-                hasSpeechSinceLastPreview = true
-            }
             buffer.append(accepted)
+            recordVoiceActivity(in: accepted, chunkStart: chunkStart)
         }
         if hitCap {
             // 先完成尾样本追加再通知上限，且不再派发无谓的预览推理。
@@ -190,6 +206,7 @@ final class LocalASRSession {
             return
         }
         guard !accepted.isEmpty else { return }
+        commitPausedPreviewIfReady(buffer: buffer)
         schedulePreview()
     }
 
@@ -215,6 +232,7 @@ final class LocalASRSession {
     func finalize(timeout: TimeInterval) {
         guard !closed, !isFinalizing else { return }
         isFinalizing = true
+        stopPreviews()
         timings.finalizeStartedAt = now()
         finalizeWatchdog?.cancel()
         finalizeTimeout = timeout
@@ -231,12 +249,17 @@ final class LocalASRSession {
         runFinalize(on: buffer)
     }
 
-    /// 松键（含补录开始）或采集结束时调用：不再发起新的预览，已入队但还没开跑的那次也跳过。
-    /// 已经在跑的预览无法中断（ORT 绑定没有 `SetTerminate`，见 DESIGN.md §11.1）。
+    /// 松键（含补录开始）或采集结束时调用：不再发起新的预览，已入队但还没开跑的那次跳过，
+    /// 已经在跑的预览通过 ORT `RunOptionsSetTerminate` 尽快中止以缩短 `final_wait`。
     func stopPreviews() {
         guard !previewsStopped else { return }
         previewsStopped = true
         previewStopFlag.set()
+        previewRetryTask?.cancel()
+        previewRetryTask = nil
+        if previewInFlight {
+            engine?.abort()
+        }
     }
 
     func close() {
@@ -244,12 +267,18 @@ final class LocalASRSession {
         closed = true
         cancelFlag.set()
         previewStopFlag.set()
+        previewRetryTask?.cancel()
+        previewRetryTask = nil
+        if previewInFlight || isFinalizing {
+            engine?.abort()
+        }
         finalizeWatchdog?.cancel()
         finalizeWatchdog = nil
         correctionTask?.cancel()
         correctionTask = nil
         isCorrecting = false
         buffer = nil
+        engine = nil
     }
 
     /// 校对中用户选择跳过：取消网络请求，立即以识别原文收尾（R8-C2）。
@@ -269,51 +298,142 @@ final class LocalASRSession {
     // MARK: - 私有实现
 
     private func ensureBufferIfPossible() {
-        guard buffer == nil, let engine = engineAccessor() else { return }
-        let newBuffer = RecognitionBuffer(engine: engine, reservedSampleCapacity: Self.maxSessionSamples)
+        guard buffer == nil, let resolvedEngine = engineAccessor() else { return }
+        let newBuffer = RecognitionBuffer(engine: resolvedEngine, reservedSampleCapacity: Self.maxSessionSamples)
         if !pendingAudio.isEmpty {
             samplesSinceLastPreviewStart += pendingAudio.count
             newBuffer.append(pendingAudio)
             pendingAudio.removeAll()
         }
+        engine = resolvedEngine
         buffer = newBuffer
     }
 
-    /// 这一段音频里是否有可能是语音（线性 RMS 超过静音阈值）。
-    /// 判断只用于"要不要跑这次预览"，判错的代价上限是多跑或少跑一次预览，
-    /// 最终文本不受影响——因此刻意用最简单的能量门限，不引入真正的 VAD 模型。
+    /// 按 50ms 子窗检测这一段音频里是否有可能是语音（任一子窗线性 RMS 超过静音阈值即视为有语音）。
+    /// 分窗而非整块平均，避免 200ms 块内 50ms 的句尾轻声被 150ms 静音摊薄而漏检。
+    /// 判断只用于"要不要跑这次预览与是否进入句间停顿"，最终文本永远由 `finalize()` 整段重跑决定。
     nonisolated static func containsSpeech(_ samples: [Float]) -> Bool {
         guard !samples.isEmpty else { return false }
-        var sumSquares: Float = 0
-        for sample in samples {
-            sumSquares += sample * sample
+        let threshold = AppConstants.silenceRMSThreshold
+        let window = Self.speechSubwindowSamples
+        var offset = 0
+        while offset < samples.count {
+            let end = min(offset + window, samples.count)
+            var sumSquares: Float = 0
+            for index in offset..<end {
+                let sample = samples[index]
+                sumSquares += sample * sample
+            }
+            let rms = (sumSquares / Float(end - offset)).squareRoot()
+            if rms >= threshold {
+                return true
+            }
+            offset = end
         }
-        let rms = (sumSquares / Float(samples.count)).squareRoot()
-        return rms >= AppConstants.silenceRMSThreshold
+        return false
     }
 
-    private func schedulePreview() {
+    /// 维护语音 / 静音状态转换、停口收尾需求与可跳过的前导死静音区间。
+    private func recordVoiceActivity(in accepted: [Float], chunkStart: Int) {
+        if Self.containsSpeech(accepted) {
+            if let silenceStart = contiguousSilenceStartSample {
+                let trimEnd = chunkStart - Self.leadingSilenceKeepSamples
+                if trimEnd > silenceStart {
+                    pendingLeadingSilenceTrim = silenceStart..<trimEnd
+                }
+                contiguousSilenceStartSample = nil
+            }
+            hasSpeechSinceLastPreview = true
+            needsSilenceFlush = true
+            // 又有新说话：取消尚未确认的句间固化，避免把一句话拦腰切开。
+            pendingPauseCommitSample = nil
+        } else if contiguousSilenceStartSample == nil {
+            contiguousSilenceStartSample = chunkStart
+        }
+    }
+
+    /// 静音持续达到 `pauseCommitSilenceSamples`（400ms）后，零推理固化最近一次停口收尾预览。
+    private func commitPausedPreviewIfReady(buffer: RecognitionBuffer) {
+        guard !isFinalizing, !previewsStopped, !previewInFlight,
+              let commitSample = pendingPauseCommitSample,
+              let silenceStart = contiguousSilenceStartSample,
+              buffer.sampleCount - silenceStart >= Self.pauseCommitSilenceSamples
+        else { return }
+        pendingPauseCommitSample = nil
+        let stopFlag = previewStopFlag
+        let cancelFlag = self.cancelFlag
+        asrQueue.async {
+            guard !stopFlag.isSet, !cancelFlag.isSet else { return }
+            _ = buffer.commitCachedPreview(expectedEndSample: commitSample)
+        }
+    }
+
+    private func schedulePreviewRetryIfNeeded(remainingNanos: UInt64) {
+        guard previewRetryTask == nil, remainingNanos > 0 else { return }
+        // 额外留 2ms 余量，避免 `Task.sleep` 与单调时钟之间的亚毫秒抖动导致醒来仍略早于 `previewNotBefore`。
+        let sleepNanos = remainingNanos &+ 2_000_000
+        previewRetryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: sleepNanos)
+            guard !Task.isCancelled, let self else { return }
+            self.previewRetryTask = nil
+            self.schedulePreview(countSilenceSkip: false, allowRetryTimer: false)
+        }
+    }
+
+    private func schedulePreview(countSilenceSkip: Bool = true, allowRetryTimer: Bool = true) {
         guard !isFinalizing, !previewsStopped, !previewInFlight, let buffer else { return }
-        // 这一轮没有新的语音：跳过整窗重跑，HUD 保持上一次的预览文本。
-        guard hasSpeechSinceLastPreview else {
-            timings.previewSkipped += 1
+
+        let silenceSamples: Int
+        if let silenceStart = contiguousSilenceStartSample {
+            silenceSamples = max(0, buffer.sampleCount - silenceStart)
+        } else {
+            silenceSamples = 0
+        }
+        let includesTrailingSilence = silenceSamples >= Self.silenceFlushSamples
+        let isSilenceFlush = needsSilenceFlush && includesTrailingSilence
+
+        // 这一轮既没有新的语音、也不需要停口收尾刷新：跳过重跑，HUD 保持上一次的预览文本。
+        guard hasSpeechSinceLastPreview || isSilenceFlush else {
+            if countSilenceSkip {
+                timings.previewSkipped += 1
+            }
             return
         }
-        // 事件驱动的调度（R8-D1）：新样本不足 300ms、或还没到 `previewNotBefore` 时先不跑，
-        // 保留 `hasSpeechSinceLastPreview`，等下一个采集块到达再检查。
-        guard samplesSinceLastPreviewStart >= Self.previewMinimumNewSamples,
-              now() >= previewNotBefore else { return }
+        // 持续说话期间至少累计 300ms 新样本才重跑；停口收尾刷新不受此限，确保嘴停立刻出齐尾字。
+        if !isSilenceFlush, samplesSinceLastPreviewStart < Self.previewMinimumNewSamples {
+            return
+        }
+        let currentTime = now()
+        if currentTime < previewNotBefore {
+            if allowRetryTimer {
+                schedulePreviewRetryIfNeeded(remainingNanos: previewNotBefore &- currentTime)
+            }
+            return
+        }
+
+        previewRetryTask?.cancel()
+        previewRetryTask = nil
         hasSpeechSinceLastPreview = false
+        if includesTrailingSilence {
+            needsSilenceFlush = false
+        }
         samplesSinceLastPreviewStart = 0
         previewInFlight = true
+        let trimRange = pendingLeadingSilenceTrim
+        pendingLeadingSilenceTrim = nil
+
         let clock = now
         let requestedAt = clock()
         let stopFlag = previewStopFlag
+        let cancelFlag = self.cancelFlag
+        let currentEngine = engine
         asrQueue.async { [weak self] in
-            // 松键后才轮到的预览直接放弃：previewInFlight 不必复位，此后不会再发起预览。
-            if stopFlag.isSet { return }
+            // 松键/取消后才轮到的预览直接放弃：previewInFlight 不必复位，此后不会再发起预览。
+            if stopFlag.isSet || cancelFlag.isSet { return }
+            currentEngine?.resetAbort()
+            if stopFlag.isSet || cancelFlag.isSet { return }
             let startedAt = clock()
-            let result = Result { try buffer.preview() }
+            let result = Result { try buffer.previewWithMetadata(trimSilenceRange: trimRange) }
             let elapsed = clock() &- startedAt
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -326,15 +446,24 @@ final class LocalASRSession {
                 self.timings.previewDeliveredCount += 1
                 guard !self.closed, !self.isFinalizing, !self.previewsStopped else { return }
                 switch result {
-                case .success(let text):
-                    if !text.isEmpty, text != self.lastPreview {
-                        self.lastPreview = text
-                        self.onPartial?(text)
+                case .success(let outcome):
+                    if includesTrailingSilence,
+                       !self.hasSpeechSinceLastPreview,
+                       self.contiguousSilenceStartSample != nil {
+                        self.pendingPauseCommitSample = outcome.coveredSampleCount
+                    }
+                    if !outcome.text.isEmpty, outcome.text != self.lastPreview {
+                        self.lastPreview = outcome.text
+                        self.onPartial?(outcome.text)
                     }
                 case .failure(let error):
                     AppLog.asr.warning("预览识别异常: \(String(describing: error), privacy: .public)")
                     self.onWarning?("\(error.localizedDescription)")
                 }
+                if let activeBuffer = self.buffer {
+                    self.commitPausedPreviewIfReady(buffer: activeBuffer)
+                }
+                self.schedulePreview(countSilenceSkip: false)
             }
         }
     }
@@ -378,9 +507,13 @@ final class LocalASRSession {
         startFinalizeWatchdog()
         let clock = now
         let shouldCollectHints = (llmCorrector != nil)
+        let currentEngine = engine
         timings.finalizeDispatchedAt = clock()
         asrQueue.async { [weak self] in
             guard let self, !self.cancelFlag.isSet else { return }
+            // 松键时可能中止过一次在飞预览（终止标志仍置位），终稿开跑前必须清掉。
+            currentEngine?.resetAbort()
+            guard !self.cancelFlag.isSet else { return }
             let inferenceStartedAt = clock()
             let result = Result<RecognitionResult, Error> {
                 if shouldCollectHints {

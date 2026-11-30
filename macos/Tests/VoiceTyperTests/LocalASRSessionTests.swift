@@ -16,12 +16,16 @@ final class LocalASRSessionTests: XCTestCase {
     private final class GatedFakeEngine: SenseVoiceRecognizing, @unchecked Sendable {
         private let lock = NSLock()
         private var _callSampleCounts: [Int] = []
+        private var _abortCount = 0
+        private var _resetAbortCount = 0
         private let gate = DispatchSemaphore(value: 0)
         var isGated = false
         var textForCall: ((Int) -> String)?
 
         var callCount: Int { lock.lock(); defer { lock.unlock() }; return _callSampleCounts.count }
         var callSampleCounts: [Int] { lock.lock(); defer { lock.unlock() }; return _callSampleCounts }
+        var abortCount: Int { lock.lock(); defer { lock.unlock() }; return _abortCount }
+        var resetAbortCount: Int { lock.lock(); defer { lock.unlock() }; return _resetAbortCount }
 
         func recognize(_ samples: [Float]) throws -> String {
             lock.lock()
@@ -32,6 +36,18 @@ final class LocalASRSessionTests: XCTestCase {
                 _ = gate.wait(timeout: .now() + 5)
             }
             return textForCall?(index) ?? "text\(index)"
+        }
+
+        func abort() {
+            lock.lock()
+            _abortCount += 1
+            lock.unlock()
+        }
+
+        func resetAbort() {
+            lock.lock()
+            _resetAbortCount += 1
+            lock.unlock()
         }
 
         func release() { gate.signal() }
@@ -584,6 +600,134 @@ final class LocalASRSessionTests: XCTestCase {
         session.sendAudio(speech(count: 160)) // 下一个采集块到达，再检查一次
         await poll { engine.callCount == 2 }
         XCTAssertEqual(engine.callCount, 2)
+    }
+
+    // MARK: - 停口收尾补刷、句间停顿固化、子窗语音检测与在飞中止
+
+    /// 说话停止后收到 200ms 尾随静音：即使未攒满 300ms 新样本，也必须补跑且仅补跑一次收尾预览；
+    /// 随后持续沉默不再重跑推理。
+    func testTrailingSilenceTriggersSingleFlushThenStaysIdle() async {
+        let engine = GatedFakeEngine()
+        engine.textForCall = { index in
+            index == 0 ? "你好" : "你好世界。"
+        }
+        let session = LocalASRSession(asrQueue: makeQueue(), engineAccessor: { engine }, llmCorrector: nil)
+        var partials: [String] = []
+        session.onPartial = { partials.append($0) }
+
+        session.sendAudio(speech(count: 6_400)) // 400ms 语音 → 预览 #1
+        await poll { partials == ["你好"] }
+        XCTAssertEqual(engine.callSampleCounts, [6_400])
+
+        // 停下说话，送入 200ms 尾随静音 → 必须补刷一次，把尾字吐出来。
+        session.sendAudio(silence(count: 3_200))
+        await poll { partials == ["你好", "你好世界。"] }
+        XCTAssertEqual(engine.callSampleCounts, [6_400, 9_600])
+
+        // 持续沉默：不再触发多余预览。
+        session.sendAudio(silence(count: 3_200))
+        session.sendAudio(silence(count: 3_200))
+        session.sendAudio(silence(count: 3_200))
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        XCTAssertEqual(engine.callCount, 2, "收尾补刷完成后持续静音不应再重跑预览")
+        XCTAssertGreaterThanOrEqual(session.timings.previewSkipped, 2)
+    }
+
+    /// 句间自然停顿（400ms 静音）零推理固化第一句；继续思考数秒后再说第二句时，
+    /// 跳过句间长静音（保留 200ms 前导），第二句只对新语音推理，终稿仍整段识别。
+    func testPauseCommitResetsActiveWindowAndTrimsInterSentenceSilence() async {
+        let engine = GatedFakeEngine()
+        engine.textForCall = { index in
+            switch index {
+            case 0: return "第一句"
+            case 1: return "第一句。"
+            case 2: return "第二句"
+            default: return "第一句。第二句。"
+            }
+        }
+        let session = LocalASRSession(asrQueue: makeQueue(), engineAccessor: { engine }, llmCorrector: nil)
+        var partials: [String] = []
+        var finalText: String?
+        session.onPartial = { partials.append($0) }
+        session.onFinal = { finalText = $0 }
+
+        // 第一句：3.0s 语音（满足 2.0s 停顿固化下限）。
+        session.sendAudio(speech(count: 48_000))
+        await poll { partials == ["第一句"] }
+
+        // 停顿 200ms → 停口收尾刷新。
+        session.sendAudio(silence(count: 3_200))
+        await poll { partials == ["第一句", "第一句。"] }
+        XCTAssertEqual(engine.callSampleCounts, [48_000, 51_200])
+
+        // 再静默 200ms（累计 400ms）→ 触发零推理固化；再静默 3.0s 思考。
+        session.sendAudio(silence(count: 3_200))
+        session.sendAudio(silence(count: 48_000))
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        XCTAssertEqual(engine.callCount, 2, "停顿固化与思考期静音都不应产生额外推理")
+
+        // 第二句：400ms 语音 → 仅对 200ms 前导静音 + 400ms 新语音（9_600 样本）推理。
+        session.sendAudio(speech(count: 6_400))
+        await poll { partials.last == "第一句。第二句" }
+        XCTAssertEqual(engine.callSampleCounts, [48_000, 51_200, 9_600])
+
+        // 松键终稿：依然对全部 108_800 样本整段重跑。
+        session.finalize(timeout: 2)
+        await poll { finalText != nil }
+        XCTAssertEqual(finalText, "第一句。第二句。")
+        XCTAssertEqual(engine.callSampleCounts.last, 108_800)
+    }
+
+    /// 200ms 块内前 50ms 为轻声尾音（RMS 0.006）、后 150ms 为静音（整块均方根仅 0.003 < 0.004）：
+    /// 按 50ms 子窗检测仍能识别为有语音，避免句尾轻声被稀释漏检。
+    func testContainsSpeechDetectsSoftTailSyllableInsideQuietChunk() {
+        var chunk = [Float](repeating: 0, count: 3_200)
+        for index in 0..<800 {
+            chunk[index] = 0.006
+        }
+        XCTAssertTrue(LocalASRSession.containsSpeech(chunk))
+    }
+
+    /// 预览在飞且冷却期内已收到足够新样本时，占空比冷却到期后自动补跑，不必白等下一个采集块。
+    func testCooldownRetryFiresAutomaticallyAfterPreviewCompletes() async {
+        let engine = GatedFakeEngine()
+        engine.isGated = true
+        let session = LocalASRSession(asrQueue: makeQueue(), engineAccessor: { engine }, llmCorrector: nil)
+
+        session.sendAudio(speech(count: 6_400))
+        await poll { engine.callCount == 1 }
+
+        // 预览在飞期间再送入足够的新语音（持续约 40ms，冷却约 20ms）。
+        try? await Task.sleep(nanoseconds: 40_000_000)
+        session.sendAudio(speech(count: 6_400))
+        engine.isGated = false
+        engine.release()
+
+        // 不再送任何新块，冷却到期后应自动发起第 2 次预览。
+        await poll(timeout: 1) { engine.callCount == 2 }
+        XCTAssertEqual(engine.callCount, 2)
+    }
+
+    /// 松键停止预览时，若已有预览在飞，必须通知引擎中止推理；终稿开跑前须清除中止标志。
+    func testStopPreviewsAbortsInFlightPreviewAndFinalizeResetsAbort() async {
+        let engine = GatedFakeEngine()
+        engine.isGated = true
+        let session = LocalASRSession(asrQueue: makeQueue(), engineAccessor: { engine }, llmCorrector: nil)
+        var finalText: String?
+        session.onFinal = { finalText = $0 }
+
+        session.sendAudio(speech(count: 8_000))
+        await poll { engine.callCount == 1 }
+        XCTAssertEqual(engine.resetAbortCount, 1)
+
+        session.stopPreviews()
+        XCTAssertEqual(engine.abortCount, 1, "存在在飞预览时，stopPreviews 应立即调用 engine.abort()")
+
+        engine.isGated = false
+        engine.release()
+        session.finalize(timeout: 2)
+        await poll { finalText != nil }
+        XCTAssertEqual(engine.resetAbortCount, 2, "终稿推理前必须调用 resetAbort() 清除中止标志")
     }
 
     // MARK: - 松键后不再预览

@@ -180,6 +180,41 @@ final class ORTSessionOptions {
     }
 }
 
+/// ONNX Runtime 单次推理选项封装，支持跨线程设置 / 清除终止标志（用于松键时中止在飞预览）。
+final class ORTRunOptions: @unchecked Sendable {
+    fileprivate let pointer: OpaquePointer
+
+    init() throws {
+        var ptr: OpaquePointer?
+        try ORTRuntime.check(
+            ORTRuntime.api.pointee.CreateRunOptions(&ptr),
+            context: "CreateRunOptions"
+        )
+        guard let ptr else {
+            throw ORTNativeError.nullPointer(context: "CreateRunOptions")
+        }
+        self.pointer = ptr
+    }
+
+    deinit {
+        ORTRuntime.api.pointee.ReleaseRunOptions(pointer)
+    }
+
+    /// 跨线程安全：置位终止标志，迫使正在该选项上运行的 `ORTSession.run` 尽快返回错误。
+    func setTerminate() {
+        if let status = ORTRuntime.api.pointee.RunOptionsSetTerminate(pointer) {
+            ORTRuntime.api.pointee.ReleaseStatus(status)
+        }
+    }
+
+    /// 清除终止标志；应在 `asrQueue` 上新一轮推理开始前调用。
+    func unsetTerminate() {
+        if let status = ORTRuntime.api.pointee.RunOptionsUnsetTerminate(pointer) {
+            ORTRuntime.api.pointee.ReleaseStatus(status)
+        }
+    }
+}
+
 /// ONNX Runtime 张量值封装：输入张量独占底层对齐内存，输出张量持有 ORT 分配的内存并支持零拷贝访问。
 final class ORTValue {
     fileprivate let pointer: OpaquePointer
@@ -372,7 +407,11 @@ final class ORTSession: @unchecked Sendable {
         }
     }
 
-    func run(inputs: [(String, ORTValue)], outputNames: [String]) throws -> [String: ORTValue] {
+    func run(
+        inputs: [(String, ORTValue)],
+        outputNames: [String],
+        runOptions: ORTRunOptions? = nil
+    ) throws -> [String: ORTValue] {
         let cInputNames: [UnsafeMutablePointer<CChar>?] = inputs.map { strdup($0.0) }
         defer { cInputNames.forEach { free($0) } }
         let cOutputNames: [UnsafeMutablePointer<CChar>?] = outputNames.map { strdup($0) }
@@ -384,10 +423,10 @@ final class ORTSession: @unchecked Sendable {
         let inputValuePtrs: [OpaquePointer?] = inputValues.map { Optional($0.pointer) }
         var outputValuePtrs: [OpaquePointer?] = Array(repeating: nil, count: outputNames.count)
 
-        let status: OpaquePointer? = withExtendedLifetime(inputValues) {
+        let status: OpaquePointer? = withExtendedLifetime((inputValues, runOptions)) {
             ORTRuntime.api.pointee.Run(
                 pointer,
-                nil,
+                runOptions?.pointer,
                 inputNamePtrs,
                 inputValuePtrs,
                 inputValues.count,

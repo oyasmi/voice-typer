@@ -1673,6 +1673,41 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 
 ---
 
+### 11.12 实时预览跟嘴度与算力平衡优化（停口补刷 · 句间停顿固化 · ORT 在飞中止）
+
+**起因**：用户反馈多句口述时第 1、2 句预览比较跟嘴，第 3 句以后越来越迟滞，且停下说话后后续文本仍不出现，直到松开热键在 HUD 消失前才闪现。根因由四处叠加导致：
+1. `RecognitionBuffer` 固定 15s 滑窗且只在超过 15s 时才硬切一半（留 7.5s），前两句说完后仍被反复从头重算，满窗滚切更会在单次 `preview()` 中串行跑两次推理；
+2. 占空比冷却 `previewNotBefore = deliveredAt + elapsed / 2` 无补调度定时器、全靠 200ms 采集块轮询，长窗耗时上升后容易错过块边界并被阶梯式放大；
+3. `LocalASRSession` 的静音门控在说话结束后直接置 `hasSpeechSinceLastPreview = false`，缺少「带尾随静音的停口收尾刷新」，且 200ms 整块平均 RMS 容易稀释句尾轻声，导致非流式 SenseVoice 在无尾随静音上下文下迟迟吐不出句尾，直到松键 `finalize()` 带着尾随静音整段重跑才经 `onPartial` 闪现；
+4. 松键时在飞预览未被中止，拖慢 `final_wait`。
+
+**改动与取舍（不触及 fbank / LFR-CMVN / CTC / 后处理 / 模型 I/O 契约，终稿仍由 `finalize()` 整段识别）**：
+
+- **停口收尾补刷 + 句间零推理固化（`LocalASRSession.swift`、`RecognitionBuffer.swift`）**：
+  - `containsSpeech` 改为按 50ms 子窗检测（`speechSubwindowSamples = 800`），任一子窗超阈值即视为有语音，避免句尾轻声被 200ms 块平均稀释；
+  - 引入 `needsSilenceFlush` 与 `contiguousSilenceStartSample`：说话后累计 ≥ 200ms 尾随静音（`silenceFlushSamples = 3_200`）时，绕过 300ms 新样本下限**强制补跑且仅补跑 1 次**收尾预览，使 HUD 在嘴停后立刻出齐尾字与标点；随后若继续沉默思考则彻底静默（0 推理）；
+  - 静音持续达 400ms（`pauseCommitSilenceSamples = 6_400`）且未固化音频 ≥ 2s（`pauseCommitMinimumSamples = 32_000`）时，`RecognitionBuffer.commitCachedPreview(expectedEndSample:)` 直接复用刚完成的收尾预览结果**零推理固化**进 `committedText` 并推进 `committedN`；
+  - 句前与句间长段纯静音通过 `trimSilenceRange`（仅当 `range.lowerBound <= committedN` 才生效，保留 200ms 声学前导静音）安全跳过，防止停顿思考数秒后下一句把死静音一并送进编码器；
+  - 占空比冷却期满时增加轻量一次性补调度 `previewRetryTask`（附 2ms 时钟抖动余量），避免错过 200ms 采集块后白等一整块。
+- **收紧连说不停顿的兜底滚窗（`RecognitionBuffer.swift`）**：
+  - `previewWindowSamples` 由 15s 收窄至 **9s**，滚切后保留尾段 `fallbackRetainSamples = 3s`（切点 `6s ± 500ms`，`seamSearchRadius` 从 ±100ms 放宽至 ±500ms 尽量落在词间微停顿），滚切后窗口立刻回落到轻负载区间。
+- **接入 ORT C API 推理中止（`ORTNative.swift`、`SenseVoiceEngine.swift`、`LocalASRSession.swift`）**：
+  - 依托近期切换至官方 ONNX Runtime C API 的前提，新增 `ORTRunOptions`（`CreateRunOptions` / `ReleaseRunOptions` / `RunOptionsSetTerminate` / `RunOptionsUnsetTerminate`）并在 `SenseVoiceRecognizing` 暴露 `abort()` / `resetAbort()`（对齐 Windows）；
+  - `stopPreviews()`、`finalize()`、`close()` 在有在飞预览时立即调用 `engine.abort()`，每次新预览与终稿推理开跑前在 `asrQueue` 上先 `resetAbort()`。
+
+**验证状态与手工验收清单**：
+
+- 本轮在 Linux 环境完成代码改动、静态审查与新增单元测试编写（`RecognitionBufferTests` 新增 3 项、`LocalASRSessionTests` 新增 5 项；未新增 Swift 文件，无需重跑 `generate_xcodeproj.rb`），**尚未在 macOS 上执行 `xcodebuild test` 与 Apple Silicon 真机验证**。
+- **macOS 验证步骤**：
+  1. 运行 `cd macos && xcodebuild -project VoiceTyper.xcodeproj -scheme VoiceTyper -destination 'platform=macOS' test`，确认全量测试（含 `RecognitionBufferTests`、`LocalASRSessionTests`、`VoiceTyperControllerTests`）全部通过且无 Swift 6 严格并发警告。
+  2. **多句自然停顿听写**：按住热键连续说 4–5 句（句间自然停顿约 0.5s），确认第 3–5 句 HUD 跟嘴度与第 1 句一致，且每句停口后 ~0.3s 内尾字与标点自动出齐；停口保持沉默 3–5 秒观察活动监视器 CPU 降至静息。
+  3. **长停顿后再开口**：说完第 1 句停顿思考 4–5 秒再说第 2 句，确认第 2 句瞬间出字且不丢失第 1 句内容；松键后终稿完整准确。
+  4. **连续不停顿快说 15 秒+**：不换气连说 15 秒以上，确认 HUD 持续流畅刷新、无明显滚切卡顿，日志 `log show --predicate 'subsystem == "com.voicetyper.app" && category == "metrics"' --last 10m` 中 `preview_max`、`preview_avg` 与 `final_wait` 明显下降。
+
+**Windows 同步评估**：本改动不涉及特征前端、解码或模型 I/O 契约；Windows 侧 `LocalAsrSession.cs` 已有 `Abort()` / `ResetAbort()`，但 `RecognitionBuffer.cs`（15s 滚窗）与停口收尾补刷 / 句间零推理固化尚未同步，待 macOS 真机验证体感与指标确认收益后，可按相同状态机对称移植至 `windows/Asr/`。
+
+---
+
 ## 12. 决策记录
 
 | # | 决策 | 结论 | 说明 |

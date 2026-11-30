@@ -4,6 +4,15 @@ macOS 应用（`macos/`）的版本变更，按版本倒序排列，只记录用
 [`DESIGN.md`](DESIGN.md)；Windows 版见 [`windows/CHANGELOG.md`](../windows/CHANGELOG.md)，旧客户端—服务端
 架构见 [`client-server/server/CHANGELOG.md`](../client-server/server/CHANGELOG.md)。
 
+## Unreleased
+
+### 改进
+
+- **优化长听写实时预览的跟嘴度与性能平衡**：
+  - 说话停顿后自动补刷一次收尾预览，解决停下说话后尾字迟迟不出、直到松开热键才闪现的问题；确认句间停顿后零开销固化已说内容，后续句子不再反复重算前文，兼顾流畅跟嘴与更低 CPU 占用。
+  - 收紧连续不停顿口述时的兜底预览窗口并改善句尾轻声检测，消除后半段刷新越来越慢的卡顿感。
+  - 松开热键或取消听写时立即中止进行中的预览推理，缩短松键到出字的等待时间。
+
 ## 3.6.5 — 2026-11-30
 
 ### 改进

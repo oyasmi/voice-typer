@@ -584,9 +584,8 @@ final class VoiceTyperController {
 
     /// 用户按 Esc 主动取消。
     ///
-    /// 录音中与识别中都受理。识别中取消**不会**中断已经在 asrQueue 上跑的那次推理
-    /// （ORT 的 ObjC 绑定没暴露 `SetTerminate`，见 DESIGN.md §11.1），但会丢弃它的
-    /// 结果、不插入任何文本——用户真正要的是"别把这段写进去"，而不是省下几百毫秒 CPU。
+    /// 录音中与识别中都受理。`finish(.cancelled)` 里的 `session.close()` 会通过 ORT
+    /// `RunOptionsSetTerminate` 尽快中止在飞推理并抑制迟到回调、不插入任何文本。
     private func cancelByUser() {
         guard let utterance = active else { return }
         if utterance.phase == .recording {
