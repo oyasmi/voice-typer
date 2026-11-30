@@ -163,8 +163,8 @@ final class HotkeyEventFilterTests: XCTestCase {
         _ = down(&f, space, flags: option)
         XCTAssertEqual(down(&f, escape), HotkeyEventFilter.Decision(actions: [.cancel], consume: true))
         XCTAssertEqual(up(&f, escape).consume, true)
-        // 主键仍按着：松开时照常产生 release 并吞掉。
-        XCTAssertEqual(up(&f, space), HotkeyEventFilter.Decision(actions: [.release], consume: true))
+        // M-14：Esc 取消后已复位激活态，松开主键不再多发 release，但 keyUp 仍配对吞掉。
+        XCTAssertEqual(up(&f, space), HotkeyEventFilter.Decision(actions: [], consume: true))
     }
 
     func testFlagsChangedIsNeverConsumed() {
