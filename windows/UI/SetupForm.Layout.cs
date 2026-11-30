@@ -240,9 +240,9 @@ internal sealed partial class SetupForm
         AddField(fields, "API Key", L10n.T("密钥由 Windows 加密保存。"), _llmApiKeyField, fullWidth: true);
         AddField(fields, L10n.T("模型名称"), L10n.T("填写服务提供方支持的模型名称。"), _llmModelField, fullWidth: true);
         var advanced = Stack();
-        ConfigureNumber(_llmTemperatureField, (decimal)ConfigLimits.TemperatureMin, (decimal)ConfigLimits.TemperatureMax, 2, 0.05m);
+        ConfigureNumber(_llmTemperatureField, ConfigLimits.TemperatureMinDecimal, ConfigLimits.TemperatureMaxDecimal, 2, 0.05m);
         ConfigureNumber(_llmMaxTokensField, ConfigLimits.MaxTokensMin, ConfigLimits.MaxTokensMax, 0, 64);
-        ConfigureNumber(_llmTimeoutField, (decimal)ConfigLimits.TimeoutSecondsMin, (decimal)ConfigLimits.TimeoutSecondsMax, 0, 1);
+        ConfigureNumber(_llmTimeoutField, ConfigLimits.TimeoutSecondsMinDecimal, ConfigLimits.TimeoutSecondsMaxDecimal, 0, 1);
         AddField(advanced, L10n.T("温度"), L10n.T("数值越低，纠错结果越稳定。"), _llmTemperatureField);
         AddField(advanced, L10n.T("最大 Token"), L10n.T("限制纠错回复的长度。"), _llmMaxTokensField);
         AddField(advanced, L10n.T("超时（秒）"), L10n.T("超时后仍使用原识别文本。"), _llmTimeoutField);
@@ -292,7 +292,7 @@ internal sealed partial class SetupForm
         var appearance = Card(page, L10n.T("听写浮窗"));
         ConfigureCombo(_hudPositionCombo, Enum.GetValues<HudPlacement>(), value => ((HudPlacement)value).DisplayName());
         AddField(appearance, L10n.T("浮窗位置"), L10n.T("选择听写反馈在屏幕上的位置；修改时会弹出示例。"), _hudPositionCombo);
-        ConfigureNumber(_opacityField, (decimal)ConfigLimits.OpacityMin, (decimal)ConfigLimits.OpacityMax, 2, 0.05m);
+        ConfigureNumber(_opacityField, ConfigLimits.OpacityMinDecimal, ConfigLimits.OpacityMaxDecimal, 2, 0.05m);
         AddField(appearance, L10n.T("不透明度"), L10n.T("修改时立即预览并弹出示例；撤销后恢复。"), _opacityField);
         _opacityField.ValueChanged += (_, _) => { if (!_loading) OnPreviewHudOpacity?.Invoke((double)_opacityField.Value); };
         _hudPositionCombo.SelectedIndexChanged += (_, _) =>
@@ -454,7 +454,14 @@ internal sealed partial class SetupForm
 
     private static void ConfigureNumber(NumericUpDown number, decimal min, decimal max, int decimals, decimal step)
     {
-        number.Minimum = min; number.Maximum = max; number.DecimalPlaces = decimals; number.Increment = step;
+        number.DecimalPlaces = decimals; number.Minimum = min; number.Maximum = max; number.Increment = step;
+    }
+
+    private static void SetNumberValue(NumericUpDown number, double value)
+    {
+        var clamped = double.IsFinite(value) ? value : (double)number.Minimum;
+        var rounded = Math.Round((decimal)Math.Clamp(clamped, (double)number.Minimum, (double)number.Maximum), number.DecimalPlaces, MidpointRounding.AwayFromZero);
+        number.Value = Math.Clamp(rounded, number.Minimum, number.Maximum);
     }
 
     private static void ConfigureCombo<T>(ComboBox combo, T[] items, Func<object, string> display) where T : notnull

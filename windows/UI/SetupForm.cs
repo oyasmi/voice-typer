@@ -301,9 +301,9 @@ internal sealed partial class SetupForm : Form
         _llmApiKeyField.Text = apiKey;
         _loadedApiKey = apiKey;
         _llmModelField.Text = config.Llm.Model;
-        _llmTemperatureField.Value = (decimal)Math.Clamp(config.Llm.Temperature, ConfigLimits.TemperatureMin, ConfigLimits.TemperatureMax);
+        SetNumberValue(_llmTemperatureField, config.Llm.Temperature);
         _llmMaxTokensField.Value = Math.Clamp(config.Llm.MaxTokens, ConfigLimits.MaxTokensMin, ConfigLimits.MaxTokensMax);
-        _llmTimeoutField.Value = (decimal)Math.Clamp(config.Llm.Timeout, ConfigLimits.TimeoutSecondsMin, ConfigLimits.TimeoutSecondsMax);
+        SetNumberValue(_llmTimeoutField, config.Llm.Timeout);
         _llmTraceLogCheck.Checked = config.Llm.TraceLog;
         _llmTraceLogPathField.Text = config.Llm.TraceLogPath ?? "";
 
@@ -318,7 +318,7 @@ internal sealed partial class SetupForm : Form
 
         _startupCheck.Checked = StartupRegistration.IsEnabled;
         _interfaceLanguageCombo.SelectedItem = config.UI.InterfaceLanguageValue;
-        _opacityField.Value = (decimal)Math.Clamp(config.UI.Opacity, ConfigLimits.OpacityMin, ConfigLimits.OpacityMax);
+        SetNumberValue(_opacityField, config.UI.Opacity);
         _idleUnloadField.Value = Math.Clamp(config.Asr.IdleUnloadMinutes, ConfigLimits.IdleUnloadMinutesMin, ConfigLimits.IdleUnloadMinutesMax);
         _previewWindowField.Value = Math.Clamp(config.Asr.PreviewWindowSeconds, ConfigLimits.PreviewWindowSecondsMin, ConfigLimits.PreviewWindowSecondsMax);
         _preloadCheck.Checked = config.Asr.PreloadOnLaunch;

@@ -186,12 +186,20 @@ internal static class ConfigLimits
     public const int PreviewWindowSecondsMax = 30;
     public const double TemperatureMin = 0;
     public const double TemperatureMax = 2;
+    public const decimal TemperatureMinDecimal = 0m;
+    public const decimal TemperatureMaxDecimal = 2m;
     public const int MaxTokensMin = 64;
     public const int MaxTokensMax = 8192;
     public const double TimeoutSecondsMin = 1;
     public const double TimeoutSecondsMax = 120;
+    public const decimal TimeoutSecondsMinDecimal = 1m;
+    public const decimal TimeoutSecondsMaxDecimal = 120m;
     public const double OpacityMin = 0.1;
     public const double OpacityMax = 1.0;
+    // 供 WinForms NumericUpDown 使用精确十进制边界：避免在 .NET 11+ SDK 上编译期折叠
+    // `(decimal)0.1` 产生 0.1000000000000000055511151231m，与 .NET 10 运行期 0.1m 不一致。
+    public const decimal OpacityMinDecimal = 0.1m;
+    public const decimal OpacityMaxDecimal = 1.0m;
 }
 
 /// <summary>支持的 SenseVoice 识别语言。与 client-server/server/voice_typer_server/recognizer.py 的 _SENSEVOICE_LID 表一一对应。</summary>

@@ -129,7 +129,9 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private func startStatusPoll() {
         guard statusPollTimer == nil else { return }
         let timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            self?.onRefreshStatus?()
+            Task { @MainActor [weak self] in
+                self?.onRefreshStatus?()
+            }
         }
         timer.tolerance = 0.5
         statusPollTimer = timer
