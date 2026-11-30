@@ -4,7 +4,7 @@
 
 [← 项目主页](../README.md) · [下载安装包](https://github.com/oyasmi/voice-typer/releases) · [更新日志](CHANGELOG.md) · [开发说明](DEVELOPMENT.md)
 
-VoiceTyper 是一款轻量菜单栏语音输入应用：在任何窗口里按住 <kbd>Fn</kbd> 说话，松开后文字就会直接写到光标处。语音识别完全在你的 Mac 本机运行，录音绝不上传。
+VoiceTyper 是一款轻量菜单栏语音输入应用：在任何窗口里按住 <kbd>Fn</kbd> 说话，松开后文字就会直接写到光标处，带来「语落成章」的本机听写体验。语音识别完全在你的 Mac 本机运行，录音绝不上传。
 
 ## 安装与系统要求
 

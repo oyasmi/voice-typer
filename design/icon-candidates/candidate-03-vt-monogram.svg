@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>VoiceTyper Icon Candidate 03 — VT Monogram (声轨折印)</title>
+  <defs>
+    <filter id="cardShadow" x="-12%" y="-10%" width="124%" height="126%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="20" result="blur1"/>
+      <feOffset in="blur1" dx="0" dy="18" result="off1"/>
+      <feColorMatrix in="off1" type="matrix" values="0 0 0 0 0.04  0 0 0 0 0.03  0 0 0 0 0.05  0 0 0 0.36 0" result="sh1"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="6" result="blur2"/>
+      <feOffset in="blur2" dx="0" dy="4" result="off2"/>
+      <feColorMatrix in="off2" type="matrix" values="0 0 0 0 0.04  0 0 0 0 0.03  0 0 0 0 0.05  0 0 0 0.20 0" result="sh2"/>
+      <feMerge>
+        <feMergeNode in="sh1"/>
+        <feMergeNode in="sh2"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="ribbonShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14" result="rblur"/>
+      <feOffset in="rblur" dx="0" dy="12" result="roff"/>
+      <feColorMatrix in="roff" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.44 0" result="rsh"/>
+      <feMerge>
+        <feMergeNode in="rsh"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <clipPath id="squircleClip">
+      <path d="M 383.4 100.0 L 640.6 100.0 C 722.2 100.0, 763.0 100.0, 806.9 113.9 C 854.9 131.3, 892.7 169.1, 910.1 217.1 C 924.0 261.0, 924.0 301.8, 924.0 383.4 L 924.0 640.6 C 924.0 722.2, 924.0 763.0, 910.1 806.9 C 892.7 854.9, 854.9 892.7, 806.9 910.1 C 763.0 924.0, 722.2 924.0, 640.6 924.0 L 383.4 924.0 C 301.8 924.0, 261.0 924.0, 217.1 910.1 C 169.1 892.7, 131.3 854.9, 113.9 806.9 C 100.0 763.0, 100.0 722.2, 100.0 640.6 L 100.0 383.4 C 100.0 301.8, 100.0 261.0, 113.9 217.1 C 131.3 169.1, 169.1 131.3, 217.1 113.9 C 261.0 100.0, 301.8 100.0, 383.4 100.0 Z"/>
+    </clipPath>
+
+    <linearGradient id="titaniumBg" x1="0.18" y1="0.06" x2="0.82" y2="0.96">
+      <stop offset="0%" stop-color="#302D32"/>
+      <stop offset="52%" stop-color="#1D1B1F"/>
+      <stop offset="100%" stop-color="#111013"/>
+    </linearGradient>
+
+    <radialGradient id="topSheen" cx="0.50" cy="0.08" r="0.56">
+      <stop offset="0%" stop-color="#FDE68A" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#FDE68A" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="amberGlow" cx="0.46" cy="0.52" r="0.45">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="titaniumRim" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#FFF7ED" stop-opacity="0.26"/>
+      <stop offset="50%" stop-color="#A8A29E" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#FFF7ED" stop-opacity="0.06"/>
+    </linearGradient>
+
+    <!-- 显式使用 userSpaceOnUse 避免垂直线段外包框零宽缺陷 -->
+    <linearGradient id="vLeftGrad" gradientUnits="userSpaceOnUse" x1="252" y1="340" x2="396" y2="684">
+      <stop offset="0%" stop-color="#FDBA74"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+
+    <linearGradient id="vRightToTGrad" gradientUnits="userSpaceOnUse" x1="396" y1="684" x2="772" y2="340">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="48%" stop-color="#FDE68A"/>
+      <stop offset="100%" stop-color="#FFFBEB"/>
+    </linearGradient>
+
+    <linearGradient id="tStemGrad" gradientUnits="userSpaceOnUse" x1="656" y1="340" x2="656" y2="722">
+      <stop offset="0%" stop-color="#FFFBEB"/>
+      <stop offset="65%" stop-color="#F5F5F4"/>
+      <stop offset="100%" stop-color="#D6D3D1"/>
+    </linearGradient>
+  </defs>
+
+  <g filter="url(#cardShadow)">
+    <path d="M 383.4 100.0 L 640.6 100.0 C 722.2 100.0, 763.0 100.0, 806.9 113.9 C 854.9 131.3, 892.7 169.1, 910.1 217.1 C 924.0 261.0, 924.0 301.8, 924.0 383.4 L 924.0 640.6 C 924.0 722.2, 924.0 763.0, 910.1 806.9 C 892.7 854.9, 854.9 892.7, 806.9 910.1 C 763.0 924.0, 722.2 924.0, 640.6 924.0 L 383.4 924.0 C 301.8 924.0, 261.0 924.0, 217.1 910.1 C 169.1 892.7, 131.3 854.9, 113.9 806.9 C 100.0 763.0, 100.0 722.2, 100.0 640.6 L 100.0 383.4 C 100.0 301.8, 100.0 261.0, 113.9 217.1 C 131.3 169.1, 169.1 131.3, 217.1 113.9 C 261.0 100.0, 301.8 100.0, 383.4 100.0 Z" fill="url(#titaniumBg)"/>
+  </g>
+
+  <g clip-path="url(#squircleClip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#topSheen)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#amberGlow)"/>
+  </g>
+
+  <!-- V 声波折轨 + T 光标连字徽章（外包边界严格居中于 [214..810] × [302..722]） -->
+  <g filter="url(#ribbonShadow)">
+    <!-- 1. V 左侧声波下行斜翼 -->
+    <path d="M 252 340 L 396 684" fill="none" stroke="url(#vLeftGrad)" stroke-width="78" stroke-linecap="round"/>
+
+    <!-- 2. T 垂直光标落笔主柱（圆角矩形路径，带柔和阴影过渡） -->
+    <rect x="617" y="316" width="78" height="406" rx="39" fill="url(#tStemGrad)"/>
+
+    <!-- 3. V 右翼跃升并直接拉平为 T 顶部输入基准横梁 -->
+    <path d="M 396 684 L 540 340 L 772 340" fill="none" stroke="url(#vRightToTGrad)" stroke-width="78" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <path d="M 383.4 100.0 L 640.6 100.0 C 722.2 100.0, 763.0 100.0, 806.9 113.9 C 854.9 131.3, 892.7 169.1, 910.1 217.1 C 924.0 261.0, 924.0 301.8, 924.0 383.4 L 924.0 640.6 C 924.0 722.2, 924.0 763.0, 910.1 806.9 C 892.7 854.9, 854.9 892.7, 806.9 910.1 C 763.0 924.0, 722.2 924.0, 640.6 924.0 L 383.4 924.0 C 301.8 924.0, 261.0 924.0, 217.1 910.1 C 169.1 892.7, 131.3 854.9, 113.9 806.9 C 100.0 763.0, 100.0 722.2, 100.0 640.6 L 100.0 383.4 C 100.0 301.8, 100.0 261.0, 113.9 217.1 C 131.3 169.1, 169.1 131.3, 217.1 113.9 C 261.0 100.0, 301.8 100.0, 383.4 100.0 Z" fill="none" stroke="#09090B" stroke-opacity="0.60" stroke-width="2"/>
+  <path d="M 382.4 102.0 L 641.6 102.0 C 722.4 102.0, 762.7 102.0, 806.2 115.7 C 853.6 133.0, 891.0 170.4, 908.3 217.8 C 922.0 261.3, 922.0 301.6, 922.0 382.4 L 922.0 641.6 C 922.0 722.4, 922.0 762.7, 908.3 806.2 C 891.0 853.6, 853.6 891.0, 806.2 908.3 C 762.7 922.0, 722.4 922.0, 641.6 922.0 L 382.4 922.0 C 301.6 922.0, 261.3 922.0, 217.8 908.3 C 170.4 891.0, 133.0 853.6, 115.7 806.2 C 102.0 762.7, 102.0 722.4, 102.0 641.6 L 102.0 382.4 C 102.0 301.6, 102.0 261.3, 115.7 217.8 C 133.0 170.4, 170.4 133.0, 217.8 115.7 C 261.3 102.0, 301.6 102.0, 382.4 102.0 Z" fill="none" stroke="url(#titaniumRim)" stroke-width="3"/>
+</svg>

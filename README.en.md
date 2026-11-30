@@ -19,7 +19,7 @@ Local, offline voice typing for macOS & Windows · Audio never leaves your devic
 
 ---
 
-VoiceTyper lives quietly in your macOS menu bar or Windows system tray. Reply to messages, draft documents, write code comments, or capture a fleeting thought — no web page to open, no audio to upload, and no copying and pasting between a transcription window and your active app. It never replaces your system input method; **anywhere you can type, you can speak**.
+VoiceTyper lives quietly in your macOS menu bar or Windows system tray, built around one simple idea: **spoken words turn straight into clean, punctuated text**. Reply to messages, draft documents, write code comments, or capture a fleeting thought — no web page to open, no audio to upload, and no copying and pasting between a transcription window and your active app. It never replaces your system input method; **anywhere you can type, you can speak**.
 
 ## Download
 

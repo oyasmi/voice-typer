@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoiceTyper 应用图标候选总览（Candidates 01–04）</title>
+  <style>
+    :root {
+      --bg: #0f141c;
+      --panel: #161d29;
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+      background: #0b0f17;
+      color: var(--text);
+      padding: 40px 44px 48px;
+      line-height: 1.5;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      margin-bottom: 28px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .header h1 {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: #f8fafc;
+    }
+    .header p {
+      color: var(--muted);
+      font-size: 14px;
+      margin-top: 6px;
+    }
+    .badge {
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.30);
+      color: #7dd3fc;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 22px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .card-head {
+      padding: 18px 20px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .num {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #94a3b8;
+    }
+    .title {
+      font-size: 18px;
+      font-weight: 700;
+      margin-top: 3px;
+      color: #f8fafc;
+    }
+    .sub {
+      font-size: 12.5px;
+      color: #94a3b8;
+      margin-top: 2px;
+    }
+    .stage-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+    .stage {
+      padding: 22px 12px 18px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .stage.light {
+      background: #ffffff;
+      color: #475569;
+      border-right: 1px solid #e2e8f0;
+    }
+    .stage.dark {
+      background: #0d1117;
+      color: #94a3b8;
+    }
+    .stage img.hero {
+      width: 148px;
+      height: 148px;
+      display: block;
+    }
+    .stage-label {
+      font-size: 11px;
+      font-weight: 600;
+      opacity: 0.85;
+    }
+    .scales {
+      padding: 16px 20px;
+      background: #111722;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+    .scales-title {
+      font-size: 11px;
+      color: #94a3b8;
+      margin-bottom: 12px;
+      font-weight: 600;
+    }
+    .scale-strip {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .scale-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .scale-item span {
+      font-size: 10.5px;
+      color: #64748b;
+      font-variant-numeric: tabular-nums;
+    }
+    .meta {
+      padding: 16px 20px 20px;
+      font-size: 12.5px;
+      color: #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+    }
+    .swatches {
+      display: flex;
+      gap: 7px;
+      align-items: center;
+      margin-top: 2px;
+    }
+    .swatch {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: #94a3b8;
+      background: rgba(255,255,255,0.04);
+      padding: 3px 8px 3px 5px;
+      border-radius: 999px;
+      border: 1px solid rgba(255,255,255,0.08);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.22);
+    }
+    .context-bar {
+      margin-top: 24px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 22px;
+    }
+    .mock {
+      border-radius: 16px;
+      padding: 16px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border: 1px solid var(--border);
+    }
+    .mock.macos {
+      background: linear-gradient(135deg, #dbeafe 0%, #eff6ff 52%, #e0e7ff 100%);
+      color: #1e293b;
+    }
+    .mock.win11 {
+      background: linear-gradient(135deg, #111827 0%, #1e293b 100%);
+      color: #e2e8f0;
+    }
+    .mock-label {
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .mock-sub {
+      font-size: 11.5px;
+      opacity: 0.72;
+      margin-top: 2px;
+    }
+    .dock {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 14px;
+      border-radius: 18px;
+      background: rgba(255, 255, 255, 0.58);
+      border: 1px solid rgba(255, 255, 255, 0.75);
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
+    }
+    .taskbar {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 9px 18px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>VoiceTyper 应用图标候选总览</h1>
+      <p>本地离线语音输入 · 按住热键说话，松开文字落在光标处 · 适用于 macOS / Windows / GitHub</p>
+    </div>
+    <div class="badge">候选设计稿 · 未替换正式 AppIcon.icns / icon.ico</div>
+  </div>
+
+  <div class="grid">
+    <!-- Candidate 01 -->
+    <div class="card">
+      <div class="card-head">
+        <div class="num">Candidate 01</div>
+        <div class="title">声波凝针 · Wave to Caret</div>
+        <div class="sub">candidate-01-wave-to-caret</div>
+      </div>
+      <div class="stage-row">
+        <div class="stage light">
+          <img class="hero" src="candidate-01-wave-to-caret.png" alt="Candidate 01 Light" />
+          <span class="stage-label">浅色桌面 / GitHub Light</span>
+        </div>
+        <div class="stage dark">
+          <img class="hero" src="candidate-01-wave-to-caret.png" alt="Candidate 01 Dark" />
+          <span class="stage-label">深色桌面 / GitHub Dark</span>
+        </div>
+      </div>
+      <div class="scales">
+        <div class="scales-title">多尺寸实寸预览（64 / 48 / 32 / 16 px）</div>
+        <div class="scale-strip">
+          <div class="scale-item"><img src="sizes/candidate-01-wave-to-caret-64.png" width="64" height="64" alt="64"/><span>64px</span></div>
+          <div class="scale-item"><img src="sizes/candidate-01-wave-to-caret-48.png" width="48" height="48" alt="48"/><span>48px</span></div>
+          <div class="scale-item"><img src="sizes/candidate-01-wave-to-caret-32.png" width="32" height="32" alt="32"/><span>32px</span></div>
+          <div class="scale-item"><img src="sizes/candidate-01-wave-to-caret-16.png" width="16" height="16" alt="16"/><span>16px</span></div>
+        </div>
+      </div>
+      <div class="meta">
+        <div><strong>隐喻：</strong>左半三柱冷青声波向右收敛，定格为一枚暖珊瑚色编辑器 I-Beam 光标，直指「话音即刻落入光标」。</div>
+        <div class="swatches">
+          <span class="swatch"><i class="dot" style="background:#0F172A"></i>#0F172A</span>
+          <span class="swatch"><i class="dot" style="background:#38BDF8"></i>#38BDF8</span>
+          <span class="swatch"><i class="dot" style="background:#FF6448"></i>#FF6448</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Candidate 02 -->
+    <div class="card">
+      <div class="card-head">
+        <div class="num">Candidate 02</div>
+        <div class="title">语落成章 · Speech Drop</div>
+        <div class="sub">candidate-02-speech-drop</div>
+      </div>
+      <div class="stage-row">
+        <div class="stage light">
+          <img class="hero" src="candidate-02-speech-drop.png" alt="Candidate 02 Light" />
+          <span class="stage-label">浅色桌面 / GitHub Light</span>
+        </div>
+        <div class="stage dark">
+          <img class="hero" src="candidate-02-speech-drop.png" alt="Candidate 02 Dark" />
+          <span class="stage-label">深色桌面 / GitHub Dark</span>
+        </div>
+      </div>
+      <div class="scales">
+        <div class="scales-title">多尺寸实寸预览（64 / 48 / 32 / 16 px）</div>
+        <div class="scale-strip">
+          <div class="scale-item"><img src="sizes/candidate-02-speech-drop-64.png" width="64" height="64" alt="64"/><span>64px</span></div>
+          <div class="scale-item"><img src="sizes/candidate-02-speech-drop-48.png" width="48" height="48" alt="48"/><span>48px</span></div>
+          <div class="scale-item"><img src="sizes/candidate-02-speech-drop-32.png" width="32" height="32" alt="32"/><span>32px</span></div>
+          <div class="scale-item"><img src="sizes/candidate-02-speech-drop-16.png" width="16" height="16" alt="16"/><span>16px</span></div>
+        </div>
+      </div>
+      <div class="meta">
+        <div><strong>隐喻：</strong>白瓷底板承载指向右下插入点的蓝青水滴气泡，内部由柔和语音曲线化为整齐文本横条与光标竖拍。</div>
+        <div class="swatches">
+          <span class="swatch"><i class="dot" style="background:#F4F7FC"></i>#F4F7FC</span>
+          <span class="swatch"><i class="dot" style="background:#2563EB"></i>#2563EB</span>
+          <span class="swatch"><i class="dot" style="background:#0D9488"></i>#0D9488</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Candidate 03 -->
+    <div class="card">
+      <div class="card-head">
+        <div class="num">Candidate 03</div>
+        <div class="title">声轨折印 · VT Monogram</div>
+        <div class="sub">candidate-03-vt-monogram</div>
+      </div>
+      <div class="stage-row">
+        <div class="stage light">
+          <img class="hero" src="candidate-03-vt-monogram.png" alt="Candidate 03 Light" />
+          <span class="stage-label">浅色桌面 / GitHub Light</span>
+        </div>
+        <div class="stage dark">
+          <img class="hero" src="candidate-03-vt-monogram.png" alt="Candidate 03 Dark" />
+          <span class="stage-label">深色桌面 / GitHub Dark</span>
+        </div>
+      </div>
+      <div class="scales">
+        <div class="scales-title">多尺寸实寸预览（64 / 48 / 32 / 16 px）</div>
+        <div class="scale-strip">
+          <div class="scale-item"><img src="sizes/candidate-03-vt-monogram-64.png" width="64" height="64" alt="64"/><span>64px</span></div>
+          <div class="scale-item"><img src="sizes/candidate-03-vt-monogram-48.png" width="48" height="48" alt="48"/><span>48px</span></div>
+          <div class="scale-item"><img src="sizes/candidate-03-vt-monogram-32.png" width="32" height="32" alt="32"/><span>32px</span></div>
+          <div class="scale-item"><img src="sizes/candidate-03-vt-monogram-16.png" width="16" height="16" alt="16"/><span>16px</span></div>
+        </div>
+      </div>
+      <div class="meta">
+        <div><strong>隐喻：</strong>暖钛石墨底上，琥珀色 V 形声波折线一笔跃升并拉平为暖象牙白 T 形输入横梁与竖直落笔中轴。</div>
+        <div class="swatches">
+          <span class="swatch"><i class="dot" style="background:#1D1B1F"></i>#1D1B1F</span>
+          <span class="swatch"><i class="dot" style="background:#F59E0B"></i>#F59E0B</span>
+          <span class="swatch"><i class="dot" style="background:#FFFBEB"></i>#FFFBEB</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Candidate 04 -->
+    <div class="card">
+      <div class="card-head">
+        <div class="num">Candidate 04</div>
+        <div class="title">静默声舱 · Local Capsule</div>
+        <div class="sub">candidate-04-local-capsule</div>
+      </div>
+      <div class="stage-row">
+        <div class="stage light">
+          <img class="hero" src="candidate-04-local-capsule.png" alt="Candidate 04 Light" />
+          <span class="stage-label">浅色桌面 / GitHub Light</span>
+        </div>
+        <div class="stage dark">
+          <img class="hero" src="candidate-04-local-capsule.png" alt="Candidate 04 Dark" />
+          <span class="stage-label">深色桌面 / GitHub Dark</span>
+        </div>
+      </div>
+      <div class="scales">
+        <div class="scales-title">多尺寸实寸预览（64 / 48 / 32 / 16 px）</div>
+        <div class="scale-strip">
+          <div class="scale-item"><img src="sizes/candidate-04-local-capsule-64.png" width="64" height="64" alt="64"/><span>64px</span></div>
+          <div class="scale-item"><img src="sizes/candidate-04-local-capsule-48.png" width="48" height="48" alt="48"/><span>48px</span></div>
+          <div class="scale-item"><img src="sizes/candidate-04-local-capsule-32.png" width="32" height="32" alt="32"/><span>32px</span></div>
+          <div class="scale-item"><img src="sizes/candidate-04-local-capsule-16.png" width="16" height="16" alt="16"/><span>16px</span></div>
+        </div>
+      </div>
+      <div class="meta">
+        <div><strong>隐喻：</strong>立体物理键帽顶面内嵌薄荷翠绿中心对称三柱声波与输入底线，凸显「按住热键 · 100% 本机离线安全」。</div>
+        <div class="swatches">
+          <span class="swatch"><i class="dot" style="background:#0F2E29"></i>#0F2E29</span>
+          <span class="swatch"><i class="dot" style="background:#34D399"></i>#34D399</span>
+          <span class="swatch"><i class="dot" style="background:#ECFDF5"></i>#ECFDF5</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="context-bar">
+    <div class="mock macos">
+      <div>
+        <div class="mock-label">macOS Dock 浅色壁纸环境模拟（64px）</div>
+        <div class="mock-sub">检验连续曲率超椭圆轮廓、底板层次与相邻图标并列辨识度</div>
+      </div>
+      <div class="dock">
+        <img src="sizes/candidate-01-wave-to-caret-64.png" width="56" height="56" alt="01"/>
+        <img src="sizes/candidate-02-speech-drop-64.png" width="56" height="56" alt="02"/>
+        <img src="sizes/candidate-03-vt-monogram-64.png" width="56" height="56" alt="03"/>
+        <img src="sizes/candidate-04-local-capsule-64.png" width="56" height="56" alt="04"/>
+      </div>
+    </div>
+
+    <div class="mock win11">
+      <div>
+        <div class="mock-label">Windows 11 任务栏与系统托盘模拟（32px + 16px）</div>
+        <div class="mock-sub">检验小尺寸像素锐度、暗色任务栏边界对比与托盘常驻可读性</div>
+      </div>
+      <div class="taskbar">
+        <img src="sizes/candidate-01-wave-to-caret-32.png" width="32" height="32" alt="01-32"/>
+        <img src="sizes/candidate-02-speech-drop-32.png" width="32" height="32" alt="02-32"/>
+        <img src="sizes/candidate-03-vt-monogram-32.png" width="32" height="32" alt="03-32"/>
+        <img src="sizes/candidate-04-local-capsule-32.png" width="32" height="32" alt="04-32"/>
+        <span style="width:1px;height:20px;background:rgba(148,163,184,0.28)"></span>
+        <img src="sizes/candidate-01-wave-to-caret-16.png" width="16" height="16" alt="01-16"/>
+        <img src="sizes/candidate-02-speech-drop-16.png" width="16" height="16" alt="02-16"/>
+        <img src="sizes/candidate-03-vt-monogram-16.png" width="16" height="16" alt="03-16"/>
+        <img src="sizes/candidate-04-local-capsule-16.png" width="16" height="16" alt="04-16"/>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

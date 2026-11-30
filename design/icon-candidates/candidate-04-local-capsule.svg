@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>VoiceTyper Icon Candidate 04 — Local Capsule (静默声舱)</title>
+  <defs>
+    <filter id="cardShadow" x="-12%" y="-10%" width="124%" height="126%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="20" result="blur1"/>
+      <feOffset in="blur1" dx="0" dy="18" result="off1"/>
+      <feColorMatrix in="off1" type="matrix" values="0 0 0 0 0.01  0 0 0 0 0.06  0 0 0 0 0.05  0 0 0 0.36 0" result="sh1"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="6" result="blur2"/>
+      <feOffset in="blur2" dx="0" dy="4" result="off2"/>
+      <feColorMatrix in="off2" type="matrix" values="0 0 0 0 0.01  0 0 0 0 0.06  0 0 0 0 0.05  0 0 0 0.20 0" result="sh2"/>
+      <feMerge>
+        <feMergeNode in="sh1"/>
+        <feMergeNode in="sh2"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="capShadow" x="-15%" y="-12%" width="130%" height="132%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="12" result="cblur"/>
+      <feOffset in="cblur" dx="0" dy="14" result="coff"/>
+      <feColorMatrix in="coff" type="matrix" values="0 0 0 0 0  0 0 0 0 0.04  0 0 0 0 0.03  0 0 0 0.50 0" result="csh"/>
+      <feMerge>
+        <feMergeNode in="csh"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="mintGlow" x="-22%" y="-22%" width="144%" height="144%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="12" result="mblur"/>
+      <feOffset in="mblur" dx="0" dy="8" result="moff"/>
+      <feColorMatrix in="moff" type="matrix" values="0 0 0 0 0.02  0 0 0 0 0.14  0 0 0 0 0.11  0 0 0 0.45 0" result="msh"/>
+      <feMerge>
+        <feMergeNode in="msh"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <linearGradient id="skirtGrad" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#133832"/>
+      <stop offset="55%" stop-color="#0A201D"/>
+      <stop offset="100%" stop-color="#051210"/>
+    </linearGradient>
+
+    <linearGradient id="keycapTop" x1="0.25" y1="0.05" x2="0.75" y2="0.95">
+      <stop offset="0%" stop-color="#16423B"/>
+      <stop offset="50%" stop-color="#0F2E29"/>
+      <stop offset="100%" stop-color="#0B221F"/>
+    </linearGradient>
+
+    <radialGradient id="emeraldGlow" cx="0.50" cy="0.46" r="0.42">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="capRim" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#A7F3D0" stop-opacity="0.34"/>
+      <stop offset="60%" stop-color="#34D399" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#A7F3D0" stop-opacity="0.05"/>
+    </linearGradient>
+
+    <linearGradient id="outerRim" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#D1FAE5" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0.08"/>
+    </linearGradient>
+
+    <linearGradient id="sideWave" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#5EEAD4"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="centerWave" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="60%" stop-color="#A7F3D0"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="baseLineGrad" x1="0" y1="0.5" x2="1" y2="0.5">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="50%" stop-color="#ECFDF5"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+  </defs>
+
+  <g filter="url(#cardShadow)">
+    <path d="M 383.4 100.0 L 640.6 100.0 C 722.2 100.0, 763.0 100.0, 806.9 113.9 C 854.9 131.3, 892.7 169.1, 910.1 217.1 C 924.0 261.0, 924.0 301.8, 924.0 383.4 L 924.0 640.6 C 924.0 722.2, 924.0 763.0, 910.1 806.9 C 892.7 854.9, 854.9 892.7, 806.9 910.1 C 763.0 924.0, 722.2 924.0, 640.6 924.0 L 383.4 924.0 C 301.8 924.0, 261.0 924.0, 217.1 910.1 C 169.1 892.7, 131.3 854.9, 113.9 806.9 C 100.0 763.0, 100.0 722.2, 100.0 640.6 L 100.0 383.4 C 100.0 301.8, 100.0 261.0, 113.9 217.1 C 131.3 169.1, 169.1 131.3, 217.1 113.9 C 261.0 100.0, 301.8 100.0, 383.4 100.0 Z" fill="url(#skirtGrad)"/>
+  </g>
+
+  <g stroke="#34D399" stroke-opacity="0.09" stroke-width="2.5" stroke-linecap="round">
+    <line x1="176" y1="172" x2="218" y2="208"/>
+    <line x1="848" y1="172" x2="806" y2="208"/>
+    <line x1="176" y1="848" x2="218" y2="796"/>
+    <line x1="848" y1="848" x2="806" y2="796"/>
+  </g>
+
+  <g filter="url(#capShadow)">
+    <path d="M 395.2 162.0 L 628.8 162.0 C 693.1 162.0, 725.2 162.0, 759.8 172.9 C 797.6 186.7, 827.3 216.4, 841.1 254.2 C 852.0 288.8, 852.0 320.9, 852.0 385.2 L 852.0 618.8 C 852.0 683.1, 852.0 715.2, 841.1 749.8 C 827.3 787.6, 797.6 817.3, 759.8 831.1 C 725.2 842.0, 693.1 842.0, 628.8 842.0 L 395.2 842.0 C 330.9 842.0, 298.8 842.0, 264.2 831.1 C 226.4 817.3, 196.7 787.6, 182.9 749.8 C 172.0 715.2, 172.0 683.1, 172.0 618.8 L 172.0 385.2 C 172.0 320.9, 172.0 288.8, 182.9 254.2 C 196.7 216.4, 226.4 186.7, 264.2 172.9 C 298.8 162.0, 330.9 162.0, 395.2 162.0 Z" fill="url(#keycapTop)"/>
+  </g>
+
+  <circle cx="512" cy="492" r="300" fill="url(#emeraldGlow)"/>
+  <path d="M 395.2 162.0 L 628.8 162.0 C 693.1 162.0, 725.2 162.0, 759.8 172.9 C 797.6 186.7, 827.3 216.4, 841.1 254.2 C 852.0 288.8, 852.0 320.9, 852.0 385.2 L 852.0 618.8 C 852.0 683.1, 852.0 715.2, 841.1 749.8 C 827.3 787.6, 797.6 817.3, 759.8 831.1 C 725.2 842.0, 693.1 842.0, 628.8 842.0 L 395.2 842.0 C 330.9 842.0, 298.8 842.0, 264.2 831.1 C 226.4 817.3, 196.7 787.6, 182.9 749.8 C 172.0 715.2, 172.0 683.1, 172.0 618.8 L 172.0 385.2 C 172.0 320.9, 172.0 288.8, 182.9 254.2 C 196.7 216.4, 226.4 186.7, 264.2 172.9 C 298.8 162.0, 330.9 162.0, 395.2 162.0 Z" fill="none" stroke="url(#capRim)" stroke-width="3"/>
+
+  <!-- 中心对称三柱声波 + 底部热键/落字基准线（在键帽面内紧凑居中） -->
+  <g filter="url(#mintGlow)">
+    <rect x="348" y="362" width="72" height="196" rx="36" fill="url(#sideWave)"/>
+    <rect x="604" y="362" width="72" height="196" rx="36" fill="url(#sideWave)"/>
+    <rect x="476" y="280" width="72" height="324" rx="36" fill="url(#centerWave)"/>
+    <rect x="348" y="650" width="328" height="56" rx="28" fill="url(#baseLineGrad)"/>
+  </g>
+
+  <path d="M 383.4 100.0 L 640.6 100.0 C 722.2 100.0, 763.0 100.0, 806.9 113.9 C 854.9 131.3, 892.7 169.1, 910.1 217.1 C 924.0 261.0, 924.0 301.8, 924.0 383.4 L 924.0 640.6 C 924.0 722.2, 924.0 763.0, 910.1 806.9 C 892.7 854.9, 854.9 892.7, 806.9 910.1 C 763.0 924.0, 722.2 924.0, 640.6 924.0 L 383.4 924.0 C 301.8 924.0, 261.0 924.0, 217.1 910.1 C 169.1 892.7, 131.3 854.9, 113.9 806.9 C 100.0 763.0, 100.0 722.2, 100.0 640.6 L 100.0 383.4 C 100.0 301.8, 100.0 261.0, 113.9 217.1 C 131.3 169.1, 169.1 131.3, 217.1 113.9 C 261.0 100.0, 301.8 100.0, 383.4 100.0 Z" fill="none" stroke="#020D0B" stroke-opacity="0.65" stroke-width="2"/>
+  <path d="M 382.4 102.0 L 641.6 102.0 C 722.4 102.0, 762.7 102.0, 806.2 115.7 C 853.6 133.0, 891.0 170.4, 908.3 217.8 C 922.0 261.3, 922.0 301.6, 922.0 382.4 L 922.0 641.6 C 922.0 722.4, 922.0 762.7, 908.3 806.2 C 891.0 853.6, 853.6 891.0, 806.2 908.3 C 762.7 922.0, 722.4 922.0, 641.6 922.0 L 382.4 922.0 C 301.6 922.0, 261.3 922.0, 217.8 908.3 C 170.4 891.0, 133.0 853.6, 115.7 806.2 C 102.0 762.7, 102.0 722.4, 102.0 641.6 L 102.0 382.4 C 102.0 301.6, 102.0 261.3, 115.7 217.8 C 133.0 170.4, 170.4 133.0, 217.8 115.7 C 261.3 102.0, 301.6 102.0, 382.4 102.0 Z" fill="none" stroke="url(#outerRim)" stroke-width="3"/>
+</svg>

@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>VoiceTyper Icon Candidate 01 — Wave to Caret (声波凝针)</title>
+  <defs>
+    <filter id="cardShadow" x="-12%" y="-10%" width="124%" height="126%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="20" result="blur1"/>
+      <feOffset in="blur1" dx="0" dy="18" result="off1"/>
+      <feColorMatrix in="off1" type="matrix" values="0 0 0 0 0.02  0 0 0 0 0.04  0 0 0 0 0.10  0 0 0 0.34 0" result="sh1"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="6" result="blur2"/>
+      <feOffset in="blur2" dx="0" dy="4" result="off2"/>
+      <feColorMatrix in="off2" type="matrix" values="0 0 0 0 0.02  0 0 0 0 0.04  0 0 0 0 0.10  0 0 0 0.20 0" result="sh2"/>
+      <feMerge>
+        <feMergeNode in="sh1"/>
+        <feMergeNode in="sh2"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="glyphGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14" result="gblur"/>
+      <feOffset in="gblur" dx="0" dy="10" result="goff"/>
+      <feColorMatrix in="goff" type="matrix" values="0 0 0 0 0  0 0 0 0 0.02  0 0 0 0 0.06  0 0 0 0.42 0" result="gsh"/>
+      <feMerge>
+        <feMergeNode in="gsh"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <clipPath id="squircleClip">
+      <path d="M 383.4 100.0 L 640.6 100.0 C 722.2 100.0, 763.0 100.0, 806.9 113.9 C 854.9 131.3, 892.7 169.1, 910.1 217.1 C 924.0 261.0, 924.0 301.8, 924.0 383.4 L 924.0 640.6 C 924.0 722.2, 924.0 763.0, 910.1 806.9 C 892.7 854.9, 854.9 892.7, 806.9 910.1 C 763.0 924.0, 722.2 924.0, 640.6 924.0 L 383.4 924.0 C 301.8 924.0, 261.0 924.0, 217.1 910.1 C 169.1 892.7, 131.3 854.9, 113.9 806.9 C 100.0 763.0, 100.0 722.2, 100.0 640.6 L 100.0 383.4 C 100.0 301.8, 100.0 261.0, 113.9 217.1 C 131.3 169.1, 169.1 131.3, 217.1 113.9 C 261.0 100.0, 301.8 100.0, 383.4 100.0 Z"/>
+    </clipPath>
+
+    <linearGradient id="bgGrad" x1="0.15" y1="0.04" x2="0.85" y2="0.96">
+      <stop offset="0%" stop-color="#1B2642"/>
+      <stop offset="52%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#080C17"/>
+    </linearGradient>
+
+    <radialGradient id="topSheen" cx="0.50" cy="0.08" r="0.58">
+      <stop offset="0%" stop-color="#94A3B8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#94A3B8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ambientWave" cx="0.36" cy="0.50" r="0.44">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ambientCaret" cx="0.70" cy="0.50" r="0.40">
+      <stop offset="0%" stop-color="#FF6B4A" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#FF6B4A" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="rimGrad" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="45%" stop-color="#94A3B8" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.07"/>
+    </linearGradient>
+
+    <linearGradient id="wave1" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+    <linearGradient id="wave2" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#BAE6FD"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="wave3" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#F0F9FF"/>
+      <stop offset="55%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+
+    <linearGradient id="caretGrad" x1="0.3" y1="0.05" x2="0.7" y2="0.95">
+      <stop offset="0%" stop-color="#FFA06A"/>
+      <stop offset="48%" stop-color="#FF6448"/>
+      <stop offset="100%" stop-color="#E13D2D"/>
+    </linearGradient>
+  </defs>
+
+  <g filter="url(#cardShadow)">
+    <path d="M 383.4 100.0 L 640.6 100.0 C 722.2 100.0, 763.0 100.0, 806.9 113.9 C 854.9 131.3, 892.7 169.1, 910.1 217.1 C 924.0 261.0, 924.0 301.8, 924.0 383.4 L 924.0 640.6 C 924.0 722.2, 924.0 763.0, 910.1 806.9 C 892.7 854.9, 854.9 892.7, 806.9 910.1 C 763.0 924.0, 722.2 924.0, 640.6 924.0 L 383.4 924.0 C 301.8 924.0, 261.0 924.0, 217.1 910.1 C 169.1 892.7, 131.3 854.9, 113.9 806.9 C 100.0 763.0, 100.0 722.2, 100.0 640.6 L 100.0 383.4 C 100.0 301.8, 100.0 261.0, 113.9 217.1 C 131.3 169.1, 169.1 131.3, 217.1 113.9 C 261.0 100.0, 301.8 100.0, 383.4 100.0 Z" fill="url(#bgGrad)"/>
+  </g>
+
+  <g clip-path="url(#squircleClip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#topSheen)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#ambientWave)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#ambientCaret)"/>
+  </g>
+
+  <!-- 主图形：左半 3 根收敛声波胶囊 + 右半圆角内倒角编辑光标 (I-Beam Caret) -->
+  <g filter="url(#glyphGlow)">
+    <rect x="242" y="410" width="70" height="204" rx="35" fill="url(#wave1)" fill-opacity="0.86"/>
+    <rect x="364" y="310" width="74" height="404" rx="37" fill="url(#wave2)"/>
+    <rect x="490" y="376" width="70" height="272" rx="35" fill="url(#wave3)"/>
+
+    <!-- 精致内圆角过渡的现代编辑器 I-Beam 光标（中心 x=698，总高 440） -->
+    <path fill="url(#caretGrad)" d="
+      M 644 292
+      H 752
+      A 25 25 0 0 1 777 317
+      A 25 25 0 0 1 752 342
+      H 738
+      Q 726 342 726 354
+      V 670
+      Q 726 682 738 682
+      H 752
+      A 25 25 0 0 1 777 707
+      A 25 25 0 0 1 752 732
+      H 644
+      A 25 25 0 0 1 619 707
+      A 25 25 0 0 1 644 682
+      H 658
+      Q 670 682 670 670
+      V 354
+      Q 670 342 658 342
+      H 644
+      A 25 25 0 0 1 619 317
+      A 25 25 0 0 1 644 292
+      Z
+    "/>
+  </g>
+
+  <path d="M 383.4 100.0 L 640.6 100.0 C 722.2 100.0, 763.0 100.0, 806.9 113.9 C 854.9 131.3, 892.7 169.1, 910.1 217.1 C 924.0 261.0, 924.0 301.8, 924.0 383.4 L 924.0 640.6 C 924.0 722.2, 924.0 763.0, 910.1 806.9 C 892.7 854.9, 854.9 892.7, 806.9 910.1 C 763.0 924.0, 722.2 924.0, 640.6 924.0 L 383.4 924.0 C 301.8 924.0, 261.0 924.0, 217.1 910.1 C 169.1 892.7, 131.3 854.9, 113.9 806.9 C 100.0 763.0, 100.0 722.2, 100.0 640.6 L 100.0 383.4 C 100.0 301.8, 100.0 261.0, 113.9 217.1 C 131.3 169.1, 169.1 131.3, 217.1 113.9 C 261.0 100.0, 301.8 100.0, 383.4 100.0 Z" fill="none" stroke="#020617" stroke-opacity="0.55" stroke-width="2"/>
+  <path d="M 382.4 102.0 L 641.6 102.0 C 722.4 102.0, 762.7 102.0, 806.2 115.7 C 853.6 133.0, 891.0 170.4, 908.3 217.8 C 922.0 261.3, 922.0 301.6, 922.0 382.4 L 922.0 641.6 C 922.0 722.4, 922.0 762.7, 908.3 806.2 C 891.0 853.6, 853.6 891.0, 806.2 908.3 C 762.7 922.0, 722.4 922.0, 641.6 922.0 L 382.4 922.0 C 301.6 922.0, 261.3 922.0, 217.8 908.3 C 170.4 891.0, 133.0 853.6, 115.7 806.2 C 102.0 762.7, 102.0 722.4, 102.0 641.6 L 102.0 382.4 C 102.0 301.6, 102.0 261.3, 115.7 217.8 C 133.0 170.4, 170.4 133.0, 217.8 115.7 C 261.3 102.0, 301.6 102.0, 382.4 102.0 Z" fill="none" stroke="url(#rimGrad)" stroke-width="3"/>
+</svg>

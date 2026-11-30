@@ -4,7 +4,7 @@
 
 [← Project Home](../README.en.md) · [Download](https://github.com/oyasmi/voice-typer/releases) · [Changelog](CHANGELOG.md) · [Development](DEVELOPMENT.md)
 
-VoiceTyper is a lightweight menu bar voice typing app for Mac: hold <kbd>Fn</kbd> in any window, speak, and release — punctuated text lands right at your cursor. Speech recognition runs 100% locally on your Mac; audio is never uploaded.
+VoiceTyper is a lightweight menu bar voice typing app for Mac: hold <kbd>Fn</kbd> in any window, speak, and release — spoken words turn straight into punctuated text right at your cursor. Speech recognition runs 100% locally on your Mac; audio is never uploaded.
 
 ## Installation & Requirements
 

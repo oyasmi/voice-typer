@@ -4,7 +4,7 @@
 
 [← Project Home](../README.en.md) · [Download](https://github.com/oyasmi/voice-typer/releases) · [Changelog](CHANGELOG.md) · [Development](DEVELOPMENT.md)
 
-VoiceTyper is a lightweight system tray voice typing app for Windows: hold the right-hand <kbd>Ctrl</kbd> key in any window, speak, and release — punctuated text lands right at your cursor. Speech recognition runs 100% locally on your PC; audio is never uploaded.
+VoiceTyper is a lightweight system tray voice typing app for Windows: hold the right-hand <kbd>Ctrl</kbd> key in any window, speak, and release — spoken words turn straight into punctuated text right at your cursor. Speech recognition runs 100% locally on your PC; audio is never uploaded.
 
 > [!NOTE]
 > **Current status**: The Windows edition is ready for everyday dictation and stays in feature parity with macOS across core capabilities. Inference currently runs on CPU only; if you run into anything unexpected on arm64 laptops or multi-monitor DPI setups, please [report an issue](#reporting-issues).
