@@ -149,6 +149,7 @@ test_target.build_configurations.each do |config|
   settings['CODE_SIGN_STYLE'] = 'Automatic'
   settings['BUNDLE_LOADER'] = '$(TEST_HOST)'
   settings['TEST_HOST'] = "$(BUILT_PRODUCTS_DIR)/#{TARGET_NAME}.app/Contents/MacOS/#{TARGET_NAME}"
+  settings['HEADER_SEARCH_PATHS'] = ['$(inherited)', '$(SRCROOT)/Vendor/onnxruntime/include']
 end
 
 tests_root_group = main_group.find_subpath('Tests', true)

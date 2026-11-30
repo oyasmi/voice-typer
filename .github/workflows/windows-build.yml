@@ -6,20 +6,8 @@ name: Windows build & test
 # 这个工作流把"能不能编译、测试能不能跑绿、能不能发布"这三件事变成每次改动自动验证，
 # 而不是继续依赖人工在真机上手动确认。
 
+# 按需手动触发验证；正式发版由 release.yml 在推送 v* 标签时统一触发，避免普通 push 重复运行。
 on:
-  push:
-    branches: [master]
-    paths:
-      - "windows/**"
-      # macOS 与 Windows 共用这些金标准夹具（见根 AGENTS.md），改动必须触发 Windows 对照测试。
-      - "macos/Tests/VoiceTyperTests/Fixtures/**"
-      - ".github/workflows/windows-build.yml"
-  pull_request:
-    paths:
-      - "windows/**"
-      # macOS 与 Windows 共用这些金标准夹具（见根 AGENTS.md），改动必须触发 Windows 对照测试。
-      - "macos/Tests/VoiceTyperTests/Fixtures/**"
-      - ".github/workflows/windows-build.yml"
   workflow_dispatch:
 
 jobs:

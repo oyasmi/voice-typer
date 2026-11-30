@@ -71,7 +71,7 @@ chinesesimplified.DesktopRuntimeRequired=VoiceTyper 需要已安装的 .NET 10 �
 english.DesktopRuntimeRequired=VoiceTyper requires an installed .NET 10 Desktop Runtime ({#TargetArch}).%n%nInstall Microsoft .NET Desktop Runtime 10.0, then run this installer again. The regular .NET Runtime, .NET 8/9, or a runtime for another architecture is insufficient.%n%nDownload: https://dotnet.microsoft.com/download/dotnet/10.0%n%nThis installer does not bundle or download .NET.
 
 [Code]
-function HasNet10FrameworkInView(RootKey: HKEY; Framework: String): Boolean;
+function HasNet10FrameworkInView(RootKey: Integer; Framework: String): Boolean;
 var
   Versions: TArrayOfString;
   Index: Integer;
