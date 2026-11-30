@@ -113,6 +113,10 @@ jobs:
           xcodebuild -version
           swift --version
 
+      - name: Fetch ONNX Runtime 1.24.2 (osx-arm64)
+        working-directory: macos
+        run: ./scripts/fetch_onnxruntime.sh
+
       - name: Run unit tests
         working-directory: macos
         run: |

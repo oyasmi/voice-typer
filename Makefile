@@ -74,7 +74,7 @@ macos-project:
 
 macos-test:
 	@command -v xcodebuild >/dev/null 2>&1 || { echo "错误: 未找到 xcodebuild，macOS 测试只能在 Mac 上运行。" >&2; exit 1; }
-	cd macos && xcodebuild -project VoiceTyper.xcodeproj -scheme VoiceTyper -destination 'platform=macOS' test
+	cd macos && ./scripts/fetch_onnxruntime.sh && xcodebuild -project VoiceTyper.xcodeproj -scheme VoiceTyper -destination 'platform=macOS' test
 
 macos-model:
 	cd macos && ./scripts/fetch_model.sh

@@ -11,10 +11,12 @@ TARGET_NAME = 'VoiceTyper'
 PRODUCT_BUNDLE_IDENTIFIER = 'com.voicetyper.app'
 YAMS_REPOSITORY_URL = 'https://github.com/jpsim/Yams.git'
 YAMS_MINIMUM_VERSION = '6.2.1'
-# 已实测验证：xcframework 含 macos-arm64_x86_64 通用切片、C API 契约、
-# session.disable_prepacking 配置项均可用。见 macos/DESIGN.md §4.1。
-ORT_REPOSITORY_URL = 'https://github.com/microsoft/onnxruntime-swift-package-manager'
-ORT_EXACT_VERSION = '1.24.2'
+# ONNX Runtime 原生动态库与 C 头文件由 scripts/fetch_onnxruntime.sh 从微软官方 NuGet
+# 1.24.2 包提取到 Vendor/onnxruntime/（不入库，与 Windows 端同版本同源），不再依赖
+# 上游 microsoft/onnxruntime-swift-package-manager。
+ORT_VERSION = '1.24.2'
+ORT_DYLIB_NAME = "libonnxruntime.#{ORT_VERSION}.dylib"
+ORT_DYLIB_REL_PATH = "Vendor/onnxruntime/lib/#{ORT_DYLIB_NAME}"
 
 FileUtils.rm_rf(PROJECT_PATH)
 
@@ -42,19 +44,6 @@ yams_product.package = yams_package
 yams_product.product_name = 'Yams'
 app_target.package_product_dependencies << yams_product
 
-ort_package = project.new(Xcodeproj::Project::Object::XCRemoteSwiftPackageReference)
-ort_package.repositoryURL = ORT_REPOSITORY_URL
-ort_package.requirement = {
-  'kind' => 'exactVersion',
-  'version' => ORT_EXACT_VERSION,
-}
-project.root_object.package_references << ort_package
-
-ort_product = project.new(Xcodeproj::Project::Object::XCSwiftPackageProductDependency)
-ort_product.package = ort_package
-ort_product.product_name = 'onnxruntime'
-app_target.package_product_dependencies << ort_product
-
 app_target.build_configurations.each do |config|
   settings = config.build_settings
   settings['PRODUCT_NAME'] = TARGET_NAME
@@ -75,6 +64,10 @@ app_target.build_configurations.each do |config|
   settings['ARCHS'] = 'arm64'
   settings['ONLY_ACTIVE_ARCH'] = 'NO'
   settings['LD_RUNPATH_SEARCH_PATHS'] = ['$(inherited)', '@executable_path/../Frameworks']
+  settings['SWIFT_OBJC_BRIDGING_HEADER'] = 'Sources/VoiceTyper/VoiceTyper-Bridging-Header.h'
+  settings['HEADER_SEARCH_PATHS'] = ['$(inherited)', '$(SRCROOT)/Vendor/onnxruntime/include']
+  settings['LIBRARY_SEARCH_PATHS'] = ['$(inherited)', '$(SRCROOT)/Vendor/onnxruntime/lib']
+  settings['OTHER_LDFLAGS'] = ['$(inherited)', "-lonnxruntime.#{ORT_VERSION}"]
   settings['SWIFT_EMIT_LOC_STRINGS'] = 'NO'
   settings['ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS'] = 'NO'
 
@@ -105,6 +98,19 @@ Dir.glob(File.join(ROOT, 'Sources/VoiceTyper/**/*.swift')).sort.each do |absolut
   file_ref ||= current_group.new_file(relative_path)
   app_target.add_file_references([file_ref], '-')
 end
+
+bridging_header_ref = source_app_group.new_file('Sources/VoiceTyper/VoiceTyper-Bridging-Header.h')
+bridging_header_ref.last_known_file_type = 'sourcecode.c.h'
+
+ort_dylib_ref = project.frameworks_group.new_file(ORT_DYLIB_REL_PATH, :project)
+ort_dylib_ref.name = ORT_DYLIB_NAME
+ort_dylib_ref.last_known_file_type = 'compiled.mach-o.dylib'
+
+embed_frameworks_phase = app_target.new_copy_files_build_phase('Embed Frameworks')
+embed_frameworks_phase.dst_subfolder_spec = '10'
+embed_frameworks_phase.dst_path = ''
+ort_embed_file = embed_frameworks_phase.add_file_reference(ort_dylib_ref)
+ort_embed_file.settings = { 'ATTRIBUTES' => ['CodeSignOnCopy'] }
 
 info_plist_ref = resources_group.new_file('Resources/Info.plist')
 info_plist_ref.include_in_index = '0'

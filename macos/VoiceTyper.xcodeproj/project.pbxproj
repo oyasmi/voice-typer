@@ -139,8 +139,24 @@
 		F6D158C1EEA53BFD5D1606FF /* SystemKeyboardSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFAD1D53E69B6FF520091C4B /* SystemKeyboardSettings.swift */; settings = {COMPILER_FLAGS = "-"; }; };
 		F96870A6A166030C8F735D36 /* RecognitionBufferTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C662BBFB583C5B4A65EF8D89 /* RecognitionBufferTests.swift */; settings = {COMPILER_FLAGS = "-"; }; };
 		FA6215737C0236F138ED10C4 /* ModifierTapRecognizerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D95D7AC664D336BB2B23AEFC /* ModifierTapRecognizerTests.swift */; settings = {COMPILER_FLAGS = "-"; }; };
+		A10100010000000000000002 /* ORTNative.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10100010000000000000001 /* ORTNative.swift */; settings = {COMPILER_FLAGS = "-"; }; };
+		A10100010000000000000005 /* libonnxruntime.1.24.2.dylib in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A10100010000000000000004 /* libonnxruntime.1.24.2.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		FEE25D9046E4D544AB7FA189 /* LaunchAtLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E762E32FA540707B220092CB /* LaunchAtLogin.swift */; settings = {COMPILER_FLAGS = "-"; }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A10100010000000000000006 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				A10100010000000000000005 /* libonnxruntime.1.24.2.dylib in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXContainerItemProxy section */
 		14CC9474AC7E0FDE48DE5521 /* PBXContainerItemProxy */ = {
@@ -288,6 +304,9 @@
 		F7BC80F18FEAD963C838B84E /* FbankParityTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FbankParityTests.swift; path = Tests/VoiceTyperTests/FbankParityTests.swift; sourceTree = "<group>"; };
 		F8F4893330102F1C95C3DF65 /* KeychainStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KeychainStore.swift; path = Sources/VoiceTyper/Core/KeychainStore.swift; sourceTree = "<group>"; };
 		FB727C97A0BB7998F3FF8F1C /* SetupWindowController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SetupWindowController.swift; path = Sources/VoiceTyper/UI/SetupWindowController.swift; sourceTree = "<group>"; };
+		A10100010000000000000001 /* ORTNative.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ORTNative.swift; path = Sources/VoiceTyper/ASR/ORTNative.swift; sourceTree = "<group>"; };
+		A10100010000000000000003 /* VoiceTyper-Bridging-Header.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; name = "VoiceTyper-Bridging-Header.h"; path = "Sources/VoiceTyper/VoiceTyper-Bridging-Header.h"; sourceTree = "<group>"; };
+		A10100010000000000000004 /* libonnxruntime.1.24.2.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libonnxruntime.1.24.2.dylib"; path = "Vendor/onnxruntime/lib/libonnxruntime.1.24.2.dylib"; sourceTree = SOURCE_ROOT; };
 		FFEE321D4045BEEBBCE004BF /* speech_zh_en_mixed.wav */ = {isa = PBXFileReference; includeInIndex = 1; name = speech_zh_en_mixed.wav; path = Tests/VoiceTyperTests/Fixtures/speech_zh_en_mixed.wav; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -470,6 +489,7 @@
 				08F16D7DB0092BC779F4EDCE /* Support */,
 				97F059D2DDF2C88090E58DCA /* Text */,
 				06E4AA394246C283CA804A59 /* UI */,
+				A10100010000000000000003 /* VoiceTyper-Bridging-Header.h */,
 			);
 			name = VoiceTyper;
 			sourceTree = "<group>";
@@ -549,6 +569,7 @@
 			isa = PBXGroup;
 			children = (
 				97D4FC4F04F28F50DD37CB04 /* OS X */,
+				A10100010000000000000004 /* libonnxruntime.1.24.2.dylib */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -614,6 +635,7 @@
 				68E0C11F69C9BA744890D5DE /* ModelDownloadCoordinator.swift */,
 				1DF6FCF40FE4748A7C265DB7 /* ModelDownloader.swift */,
 				E6DB9413C121ED99F378301F /* ModelLocator.swift */,
+				A10100010000000000000001 /* ORTNative.swift */,
 				D906405DDC5C2741906E4050 /* RecognitionBuffer.swift */,
 				BF90DAA48C64A4C8B96BE9EB /* SenseVoiceEngine.swift */,
 				56D233E6BD38BA303CF41E59 /* TextPostprocessor.swift */,
@@ -649,6 +671,7 @@
 				345AD6464124F281500FFAF2 /* Sources */,
 				7563CC7F55FAAD543AFA2C13 /* Frameworks */,
 				1720742CF7867DD5DD096A11 /* Resources */,
+				A10100010000000000000006 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -657,7 +680,6 @@
 			name = VoiceTyper;
 			packageProductDependencies = (
 				3B93888541AECEAF3445BF72 /* Yams */,
-				F30C75DA0FEA6FA9634AFA92 /* onnxruntime */,
 			);
 			productName = VoiceTyper;
 			productReference = 151FCFCF06DC01B7875C0FE7 /* VoiceTyper.app */;
@@ -684,7 +706,6 @@
 			minimizedProjectReferenceProxies = 0;
 			packageReferences = (
 				BB572C559DA2C25C5F7A9C76 /* XCRemoteSwiftPackageReference "Yams" */,
-				82C2288161C6FAD7880B9EC4 /* XCRemoteSwiftPackageReference "onnxruntime-swift-package-manager" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = BF22A2F06FE90A3D29E9362B /* Products */;
@@ -744,6 +765,7 @@
 				4371DFE1723D406E363004CB /* ModelDownloadCoordinator.swift in Sources */,
 				403863FD732FDB0CC001328D /* ModelDownloader.swift in Sources */,
 				75835B773F7F70C29FB39929 /* ModelLocator.swift in Sources */,
+				A10100010000000000000002 /* ORTNative.swift in Sources */,
 				577151539C061279E8072A1A /* RecognitionBuffer.swift in Sources */,
 				CE2AAFA8C39240637C82130B /* SenseVoiceEngine.swift in Sources */,
 				69A8E45C852525454CE151A1 /* TextPostprocessor.swift in Sources */,
@@ -885,15 +907,28 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Vendor/onnxruntime/include",
+				);
 				INFOPLIST_FILE = Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Vendor/onnxruntime/lib",
+				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 3.6.5;
 				ONLY_ACTIVE_ARCH = NO;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lonnxruntime.1.24.2",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.voicetyper.app;
 				PRODUCT_NAME = VoiceTyper;
 				SDKROOT = macosx;
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "Sources/VoiceTyper/VoiceTyper-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 6.0;
 			};
@@ -985,15 +1020,28 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Vendor/onnxruntime/include",
+				);
 				INFOPLIST_FILE = Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Vendor/onnxruntime/lib",
+				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 3.6.5;
 				ONLY_ACTIVE_ARCH = NO;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lonnxruntime.1.24.2",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.voicetyper.app;
 				PRODUCT_NAME = VoiceTyper;
 				SDKROOT = macosx;
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "Sources/VoiceTyper/VoiceTyper-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
 			};
@@ -1112,14 +1160,6 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		82C2288161C6FAD7880B9EC4 /* XCRemoteSwiftPackageReference "onnxruntime-swift-package-manager" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/microsoft/onnxruntime-swift-package-manager";
-			requirement = {
-				kind = exactVersion;
-				version = 1.24.2;
-			};
-		};
 		BB572C559DA2C25C5F7A9C76 /* XCRemoteSwiftPackageReference "Yams" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/jpsim/Yams.git";
@@ -1135,11 +1175,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = BB572C559DA2C25C5F7A9C76 /* XCRemoteSwiftPackageReference "Yams" */;
 			productName = Yams;
-		};
-		F30C75DA0FEA6FA9634AFA92 /* onnxruntime */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 82C2288161C6FAD7880B9EC4 /* XCRemoteSwiftPackageReference "onnxruntime-swift-package-manager" */;
-			productName = onnxruntime;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

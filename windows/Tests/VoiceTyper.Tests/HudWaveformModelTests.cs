@@ -35,12 +35,13 @@ public class HudWaveformModelTests
     }
 
     [Theory]
-    [InlineData(HudWaveformModel.Mode.Recognizing, 6.0f)]
-    [InlineData(HudWaveformModel.Mode.Correcting, 6.0f)]
-    [InlineData(HudWaveformModel.Mode.Inserting, 4.0f)]
-    [InlineData(HudWaveformModel.Mode.Preparing, 1.5f)]
-    public void ActiveWaveModes_StayInBoundsAndHaveVisibleAmplitude(HudWaveformModel.Mode mode, float minExpectedSwing)
+    [InlineData(nameof(HudWaveformModel.Mode.Recognizing), 6.0f)]
+    [InlineData(nameof(HudWaveformModel.Mode.Correcting), 6.0f)]
+    [InlineData(nameof(HudWaveformModel.Mode.Inserting), 4.0f)]
+    [InlineData(nameof(HudWaveformModel.Mode.Preparing), 1.5f)]
+    public void ActiveWaveModes_StayInBoundsAndHaveVisibleAmplitude(string modeName, float minExpectedSwing)
     {
+        var mode = Enum.Parse<HudWaveformModel.Mode>(modeName);
         var model = new HudWaveformModel();
         model.Reset(mode, nowSeconds: 0.0);
         float minH = float.MaxValue;

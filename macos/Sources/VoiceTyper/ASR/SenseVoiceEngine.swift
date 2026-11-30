@@ -1,5 +1,4 @@
 import Foundation
-import OnnxRuntimeBindings
 
 /// SenseVoice-Small ONNX 推理封装：fbank → LFR/CMVN → ORT session → CTC 解码（无词汇时贪心，有词汇时带热词偏置的束搜索）。
 /// 对外只有一个方法 `recognize`，非线程安全——只应在 `ASRService.asrQueue` 上使用
@@ -225,36 +224,23 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
 
         let featsLen = normalized.frameCount
         let dim = normalized.featureDim
-        var flatFeats = normalized.features
 
-        let speechData = NSMutableData(bytes: &flatFeats, length: flatFeats.count * MemoryLayout<Float>.size)
-        let speechValue = try ORTValue(
-            tensorData: speechData,
-            elementType: .float,
-            shape: [1, NSNumber(value: featsLen), NSNumber(value: dim)]
+        let speechValue = try ORTValue.floatTensor(
+            normalized.features,
+            shape: [1, Int64(featsLen), Int64(dim)]
         )
-
-        var lengthScalar: Int32 = Int32(featsLen)
-        let lengthData = NSMutableData(bytes: &lengthScalar, length: MemoryLayout<Int32>.size)
-        let lengthValue = try ORTValue(tensorData: lengthData, elementType: .int32, shape: [1])
-
-        var languageScalar: Int32 = languageID
-        let languageData = NSMutableData(bytes: &languageScalar, length: MemoryLayout<Int32>.size)
-        let languageValue = try ORTValue(tensorData: languageData, elementType: .int32, shape: [1])
-
-        var textnormScalar: Int32 = Self.textNormWithITN
-        let textnormData = NSMutableData(bytes: &textnormScalar, length: MemoryLayout<Int32>.size)
-        let textnormValue = try ORTValue(tensorData: textnormData, elementType: .int32, shape: [1])
+        let lengthValue = try ORTValue.int32Tensor([Int32(featsLen)], shape: [1])
+        let languageValue = try ORTValue.int32Tensor([languageID], shape: [1])
+        let textnormValue = try ORTValue.int32Tensor([Self.textNormWithITN], shape: [1])
 
         let outputs = try session.run(
-            withInputs: [
-                "speech": speechValue,
-                "speech_lengths": lengthValue,
-                "language": languageValue,
-                "textnorm": textnormValue,
+            inputs: [
+                ("speech", speechValue),
+                ("speech_lengths", lengthValue),
+                ("language", languageValue),
+                ("textnorm", textnormValue),
             ],
-            outputNames: ["ctc_logits", "encoder_out_lens"],
-            runOptions: nil
+            outputNames: ["ctc_logits", "encoder_out_lens"]
         )
 
         // 输出缺失是模型契约错误，不是合法静音——用 throw 让两者可区分（R2-09）。
@@ -266,18 +252,20 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         guard lensInfo.elementType == .int32 else {
             throw ConfigurationError.inconsistentDimensions("encoder_out_lens 张量类型非 int32")
         }
-        let lensData = try lensValue.tensorData()
-        guard lensData.length >= MemoryLayout<Int32>.size else {
-            throw ConfigurationError.inconsistentDimensions("encoder_out_lens 输出为空")
+        let validFrames: Int32 = try lensValue.withTensorBytes { bytes in
+            guard bytes.count >= MemoryLayout<Int32>.size, let base = bytes.baseAddress else {
+                throw ConfigurationError.inconsistentDimensions("encoder_out_lens 输出为空")
+            }
+            return base.loadUnaligned(as: Int32.self)
         }
-        let validFrames = lensData.bytes.loadUnaligned(as: Int32.self)
         guard validFrames > 0 else { return emptyValue }
 
         let shapeInfo = try logitsValue.tensorTypeAndShapeInfo()
         guard shapeInfo.elementType == .float else {
             throw ConfigurationError.inconsistentDimensions("ctc_logits 张量类型非 float32")
         }
-        guard let vocabSize = shapeInfo.shape.last?.intValue, vocabSize > 0 else { return emptyValue }
+        guard let rawVocabSize = shapeInfo.shape.last, rawVocabSize > 0 else { return emptyValue }
+        let vocabSize = Int(rawVocabSize)
         // 只有拿到推理输出的实际 shape 才能知道 vocabSize；此前不匹配时 CTCDecoder 会
         // 静默跳过越界 id，表现为"识别成功但缺字"，比报错更难排查（R2-09）。
         guard vocabSize == tokens.count else {
@@ -286,14 +274,14 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
             )
         }
 
-        // 保留 NSMutableData，不桥接为值类型 Data：后者为保证不可变语义会对整块 logits 做深拷贝
-        // （120s 约 200MB / 300s 约 500MB），直接读 ORT 底层内存才能兑现 F-07a 零拷贝。
-        let logitsData = try logitsValue.tensorData()
+        // 通过 withTensorBytes 零拷贝直读 ORT 底层内存（120s 约 200MB / 300s 约 500MB，兑现 F-07a）。
         let numFrames = Int(validFrames)
         let neededFloats = numFrames * vocabSize
-        guard logitsData.length >= neededFloats * MemoryLayout<Float>.size else { return emptyValue }
-        return withExtendedLifetime(logitsData) {
-            let base = logitsData.bytes.assumingMemoryBound(to: Float.self)
+        return try logitsValue.withTensorBytes { bytes in
+            guard bytes.count >= neededFloats * MemoryLayout<Float>.size, let rawBase = bytes.baseAddress else {
+                return emptyValue
+            }
+            let base = rawBase.assumingMemoryBound(to: Float.self)
             return decodeFn(base, numFrames, vocabSize)
         }
     }

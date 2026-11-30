@@ -91,16 +91,17 @@ public class HudTextLayoutTests
     // ─── 宽度档位与单行确认收束（WHUD-1 / WHUD-5）──────────────────
 
     [Theory]
-    [InlineData(160f, 0f, 0, HudPlacement.BottomCenter, 196)]   // 状态行很短：起步小胶囊
-    [InlineData(230f, 0f, 0, HudPlacement.BottomCenter, 230)]   // 状态行带键帽：按实测放宽
-    [InlineData(340f, 0f, 0, HudPlacement.BottomCenter, 280)]   // 再长也不超出紧凑上限
-    [InlineData(200f, 260f, 0, HudPlacement.BottomCenter, 380)] // 短预览：展到短句舒适宽 380
-    [InlineData(200f, 381f, 0, HudPlacement.BottomCenter, 540)] // 长预览：跳到常规最宽 540
-    [InlineData(200f, 381f, 0, HudPlacement.NearCursor, 420)]   // 跟随光标长预览：限缩到 420
-    [InlineData(200f, 0f, 540, HudPlacement.BottomCenter, 540)] // 只增不减：预览变短或清空也不回缩
+    [InlineData(160f, 0f, 0, nameof(HudPlacement.BottomCenter), 196)]   // 状态行很短：起步小胶囊
+    [InlineData(230f, 0f, 0, nameof(HudPlacement.BottomCenter), 230)]   // 状态行带键帽：按实测放宽
+    [InlineData(340f, 0f, 0, nameof(HudPlacement.BottomCenter), 280)]   // 再长也不超出紧凑上限
+    [InlineData(200f, 260f, 0, nameof(HudPlacement.BottomCenter), 380)] // 短预览：展到短句舒适宽 380
+    [InlineData(200f, 381f, 0, nameof(HudPlacement.BottomCenter), 540)] // 长预览：跳到常规最宽 540
+    [InlineData(200f, 381f, 0, nameof(HudPlacement.NearCursor), 420)]   // 跟随光标长预览：限缩到 420
+    [InlineData(200f, 0f, 540, nameof(HudPlacement.BottomCenter), 540)] // 只增不减：预览变短或清空也不回缩
     public void ChooseWidth_FollowsContent_AndRespectsPlacementCap(
-        float status, float preview, int floor, HudPlacement placement, int expected)
+        float status, float preview, int floor, string placementName, int expected)
     {
+        var placement = Enum.Parse<HudPlacement>(placementName);
         Assert.Equal(expected, HudTextLayout.ChooseWidth(status, preview, floor, placement));
     }
 

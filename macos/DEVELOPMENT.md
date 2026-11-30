@@ -27,12 +27,13 @@ VocabularyReplacer（词汇替换层，LocalASRSession 与 OutputFormatter 各�
 
 ## 构建
 
-依赖：Xcode、Ruby（生成工程用）。SwiftPM 依赖为 [Yams](https://github.com/jpsim/Yams) 与
-[onnxruntime-swift-package-manager](https://github.com/microsoft/onnxruntime-swift-package-manager)
-（精确锁定 `1.24.2`）。
+依赖：Xcode、Ruby（生成工程用）。SwiftPM 依赖为 [Yams](https://github.com/jpsim/Yams)；ONNX Runtime
+（精确锁定 `1.24.2`，与 Windows 端同版本同源）由 `scripts/fetch_onnxruntime.sh` 从微软官方 NuGet 拉取并校验固定
+SHA-256，提取纯 arm64 动态库与 C API 头文件到 `Vendor/onnxruntime/`（不入库，由 `ASR/ORTNative.swift` 薄封装调用）。
 
 ```bash
 cd macos
+./scripts/fetch_onnxruntime.sh       # 拉取 ONNX Runtime 1.24.2 原生库与头文件（build_xcode.sh 也会自动执行）
 ruby scripts/generate_xcodeproj.rb   # 新增、删除或移动 Swift 文件后必须重跑
 open VoiceTyper.xcodeproj
 

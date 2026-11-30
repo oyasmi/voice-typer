@@ -8,7 +8,7 @@ DIST_DIR="$ROOT_DIR/dist"
 APP_NAME="VoiceTyper"
 INSTALL_GUIDE_PATH="$ROOT_DIR/packaging/INSTALL.txt"
 ENTITLEMENTS_PATH="$ROOT_DIR/Resources/VoiceTyper.entitlements"
-ORT_FRAMEWORK_REL="Contents/Frameworks/onnxruntime.framework/Versions/A/onnxruntime"
+ORT_DYLIB_REL="Contents/Frameworks/libonnxruntime.1.24.2.dylib"
 
 # 签名与公证（可选，见 macos/README.md「签名与公证」一节）：
 #
@@ -33,7 +33,10 @@ NOTARY_PROFILE="${VOICETYPER_NOTARY_PROFILE:-}"
 rm -rf "$BUILD_DIR" "$DIST_DIR"
 mkdir -p "$BUILD_DIR" "$DIST_DIR"
 
-# 解析依赖（Yams + onnxruntime-swift-package-manager）
+# 确保 ONNX Runtime 1.24.2 (osx-arm64) 动态库与 C 头文件就绪（幂等、带固定 SHA-256 校验）
+"$ROOT_DIR/scripts/fetch_onnxruntime.sh"
+
+# 解析 SwiftPM 依赖（Yams）
 xcodebuild \
   -resolvePackageDependencies \
   -project "$PROJECT_PATH" \
@@ -65,19 +68,18 @@ fi
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Contents/Info.plist")
 echo "检测到版本号: $VERSION"
 
-# ONNX Runtime 的 xcframework 只提供 macos-arm64_x86_64 通用切片，Xcode 会原样拷进
-# Contents/Frameworks/；瘦成单 arm64 能把这部分从 90MB 降到 45MB，占最终包体积近一半。
-# lipo 会破坏签名，必须在 lipo 之后才签名（下面统一处理）。
-ORT_BINARY="$APP_PATH/$ORT_FRAMEWORK_REL"
-if [ -f "$ORT_BINARY" ]; then
-  ARCHS_IN_BINARY=$(lipo -archs "$ORT_BINARY")
-  if [ "$ARCHS_IN_BINARY" != "arm64" ]; then
-    echo "瘦身 onnxruntime.framework: $ARCHS_IN_BINARY -> arm64"
-    lipo "$ORT_BINARY" -thin arm64 -output "$ORT_BINARY.thin"
-    mv "$ORT_BINARY.thin" "$ORT_BINARY"
-  fi
-else
-  echo "警告: 未找到 onnxruntime 二进制，跳过瘦身: $ORT_BINARY" >&2
+# 确认内嵌的 libonnxruntime.1.24.2.dylib 存在且仅含 arm64 切片（来自微软官方 NuGet
+# osx-arm64 包，原生即单 arm64；若未来换用通用包则在此自动瘦身，且务必在签名之前完成）。
+ORT_BINARY="$APP_PATH/$ORT_DYLIB_REL"
+if [ ! -f "$ORT_BINARY" ]; then
+  echo "错误: 未找到内嵌的 ONNX Runtime 动态库: $ORT_BINARY" >&2
+  exit 1
+fi
+ARCHS_IN_BINARY=$(lipo -archs "$ORT_BINARY")
+if [ "$ARCHS_IN_BINARY" != "arm64" ]; then
+  echo "瘦身 $(basename "$ORT_BINARY"): $ARCHS_IN_BINARY -> arm64"
+  lipo "$ORT_BINARY" -thin arm64 -output "$ORT_BINARY.thin"
+  mv "$ORT_BINARY.thin" "$ORT_BINARY"
 fi
 
 sign_app_bundle() {
@@ -198,30 +200,35 @@ if [ -n "$NOTARY_PROFILE" ] && [ "$SIGN_IDENTITY" != "-" ]; then
   xcrun stapler staple "$DIST_DIR/$DMG_NAME" || true
 fi
 
-# 结构自检（不依赖签名/公证环境）：把刚打好的 ZIP 解开，确认 framework bundle 的符号
-# 链接都还在且不悬空。普通 `zip -r`（不带 -y）打出来的包在这里会因"没有任何符号链接"而失败。
-# 用 Info-ZIP `unzip` 而不是 `ditto -x` 解包：既不依赖可能被安全软件拦截的 ditto，
-# 也让打包与校验分别走两套独立实现。
-verify_zip_symlinks() {
+# 结构自检（不依赖签名/公证环境）：把刚打好的 ZIP 解开，确认主程序与内嵌动态库完整、
+# 且若包内存在符号链接则无悬空链接。用 Info-ZIP `unzip` 而不是 `ditto -x` 解包，
+# 让打包与校验走两套独立实现。
+verify_zip_bundle() {
   local zip_path="$1"
   local check_dir
   check_dir=$(mktemp -d)
   /usr/bin/unzip -q "$zip_path" -d "$check_dir"
+  if [ ! -x "$check_dir/$APP_NAME.app/Contents/MacOS/$APP_NAME" ]; then
+    echo "错误: 最终 ZIP 中缺少可执行主程序: $APP_NAME.app/Contents/MacOS/$APP_NAME" >&2
+    rm -rf "$check_dir"
+    return 1
+  fi
+  if [ ! -s "$check_dir/$APP_NAME.app/$ORT_DYLIB_REL" ]; then
+    echo "错误: 最终 ZIP 中缺少内嵌 ONNX Runtime 动态库: $APP_NAME.app/$ORT_DYLIB_REL" >&2
+    rm -rf "$check_dir"
+    return 1
+  fi
   local link_count broken=0
   link_count=$(find "$check_dir" -type l | wc -l | tr -d ' ')
   while IFS= read -r link; do
     [ -e "$link" ] || { echo "  悬空符号链接: ${link#"$check_dir"/}" >&2; broken=1; }
   done < <(find "$check_dir" -type l)
   rm -rf "$check_dir"
-  if [ "$link_count" -eq 0 ]; then
-    echo "错误: 最终 ZIP 中没有任何符号链接，framework bundle 结构已被破坏" >&2
-    return 1
-  fi
   if [ "$broken" -ne 0 ]; then
     echo "错误: 最终 ZIP 中存在悬空符号链接" >&2
     return 1
   fi
-  echo "ZIP 结构自检通过（$link_count 个符号链接完整保留）"
+  echo "ZIP 结构自检通过（主程序与 $(basename "$ORT_DYLIB_REL") 完整，$link_count 个符号链接无悬空）"
 }
 
 # VOICETYPER_SKIP_ZIP=1 可完全跳过 ZIP。打包失败只告警（DMG 已产出）；但打出来的 ZIP
@@ -229,7 +236,7 @@ verify_zip_symlinks() {
 if [ "${VOICETYPER_SKIP_ZIP:-0}" = "1" ]; then
   echo "已设置 VOICETYPER_SKIP_ZIP=1，跳过 ZIP 打包"
 elif create_app_zip "$DIST_DIR/$ZIP_NAME"; then
-  verify_zip_symlinks "$DIST_DIR/$ZIP_NAME"
+  verify_zip_bundle "$DIST_DIR/$ZIP_NAME"
 else
   rm -f "$DIST_DIR/$ZIP_NAME"
   echo "警告: ZIP 打包失败，本次只产出 DMG；可设置 VOICETYPER_SKIP_ZIP=1 跳过这一步" >&2
