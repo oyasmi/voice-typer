@@ -1,0 +1,359 @@
+name: Release
+
+# 推送 v* 标签（或手动触发）时，自动在原生 Apple Silicon macOS 与 Windows runner 上
+# 完成双端单元测试、打包与产物校验，并汇总生成 SHA-256 校验和与 GitHub Release。
+# 签名/公证默认保持未签名模式（与 README 说明一致）；未来如需启用，可按各平台
+# DEVELOPMENT.md 配置 GitHub Secrets 注入对应环境变量。
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag（例如 v3.6.5）。留空则默认使用 v<当前代码版本>。"
+        required: false
+        type: string
+      prerelease:
+        description: "标记为 Pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Verify versions & tag
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check version consistency across macOS, Windows, and tag
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+
+          # 1. 读取 macOS MARKETING_VERSION（来自 project.pbxproj）
+          with open("macos/VoiceTyper.xcodeproj/project.pbxproj", "r", encoding="utf-8") as f:
+              pbxproj = f.read()
+          mac_versions = sorted(set(re.findall(r"MARKETING_VERSION\s*=\s*([^;]+);", pbxproj)))
+          if len(mac_versions) != 1:
+              sys.exit(f"macOS MARKETING_VERSION 不唯一或未找到: {mac_versions}")
+          mac_version = mac_versions[0].strip().strip('"')
+
+          # 2. 读取 Windows <Version>（来自 VoiceTyper.csproj）
+          tree = ET.parse("windows/VoiceTyper.csproj")
+          win_ver_el = tree.getroot().find(".//Version")
+          if win_ver_el is None or not (win_ver_el.text and win_ver_el.text.strip()):
+              sys.exit("windows/VoiceTyper.csproj 中未找到 <Version>")
+          win_version = win_ver_el.text.strip()
+
+          if mac_version != win_version:
+              sys.exit(f"两端版本号不一致: macOS={mac_version}, Windows={win_version}")
+
+          version = mac_version
+          event_name = os.environ["EVENT_NAME"]
+          if event_name == "push":
+              tag = os.environ["REF_NAME"]
+          elif os.environ.get("INPUT_TAG", "").strip():
+              tag = os.environ["INPUT_TAG"].strip()
+          else:
+              tag = f"v{version}"
+
+          if not re.fullmatch(rf"v{re.escape(version)}(-[0-9A-Za-z.-]+)?", tag):
+              sys.exit(
+                  f"Tag ({tag}) 与代码版本号 ({version}) 不匹配；"
+                  f"期望 v{version} 或 v{version}-<prerelease>"
+              )
+
+          is_prerelease = (
+              "-" in tag
+              or os.environ.get("INPUT_PRERELEASE", "").lower() == "true"
+          )
+
+          print(f"Verified version={version}, tag={tag}, is_prerelease={is_prerelease}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={version}\n")
+              out.write(f"tag={tag}\n")
+              out.write(f"is_prerelease={'true' if is_prerelease else 'false'}\n")
+          PY
+
+  build-macos:
+    name: Build & package macOS (arm64)
+    needs: prepare
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & Swift environment
+        run: |
+          uname -m
+          xcodebuild -version
+          swift --version
+
+      - name: Run unit tests
+        working-directory: macos
+        run: |
+          xcodebuild \
+            -project VoiceTyper.xcodeproj \
+            -scheme VoiceTyper \
+            -destination 'platform=macOS,arch=arm64' \
+            test
+
+      - name: Build & package DMG / ZIP
+        working-directory: macos
+        run: ./build_xcode.sh
+
+      - name: Verify macOS release artifacts
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          for f in \
+            "macos/dist/VoiceTyper-${VERSION}-macOS-arm64.dmg" \
+            "macos/dist/VoiceTyper-${VERSION}-macOS-arm64.zip"; do
+            if [ ! -s "$f" ]; then
+              echo "缺少或空产物: $f" >&2
+              exit 1
+            fi
+          done
+          ls -lh macos/dist/
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            macos/dist/VoiceTyper-${{ needs.prepare.outputs.version }}-macOS-arm64.dmg
+            macos/dist/VoiceTyper-${{ needs.prepare.outputs.version }}-macOS-arm64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  build-windows:
+    name: Build & package Windows (x64 & arm64)
+    needs: prepare
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+          dotnet-quality: "ga"
+
+      - name: Setup Inno Setup 6 & ChineseSimplified language file
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $innoCandidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6",
+            "${env:ProgramFiles}\Inno Setup 6"
+          )
+          $innoDir = $innoCandidates | Where-Object { Test-Path (Join-Path $_ "ISCC.exe") } | Select-Object -First 1
+          if (-not $innoDir) {
+            Write-Host "Inno Setup 6 not found, installing via Chocolatey..."
+            choco install innosetup -y --no-progress
+            $innoDir = $innoCandidates | Where-Object { Test-Path (Join-Path $_ "ISCC.exe") } | Select-Object -First 1
+          }
+          if (-not $innoDir) {
+            throw "无法定位 Inno Setup 6 (ISCC.exe)。"
+          }
+          Write-Host "Using Inno Setup at: $innoDir"
+          Add-Content -Path $env:GITHUB_PATH -Value $innoDir
+
+          # installer/VoiceTyper.iss 引用了 compiler:Languages\ChineseSimplified.isl，
+          # 若 runner 预装版本未自带，则从 Inno Setup 官方仓库补齐。
+          $islPath = Join-Path $innoDir "Languages\ChineseSimplified.isl"
+          if (-not (Test-Path $islPath)) {
+            Write-Host "Downloading ChineseSimplified.isl to $islPath..."
+            New-Item -ItemType Directory -Force -Path (Split-Path $islPath) | Out-Null
+            Invoke-WebRequest -UseBasicParsing `
+              -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl" `
+              -OutFile $islPath
+          }
+
+      - name: Restore & run unit tests
+        run: |
+          dotnet restore VoiceTyper.sln
+          dotnet test VoiceTyper.sln -c Release --no-restore --logger "console;verbosity=normal"
+
+      - name: Build & package installers and portable zips
+        shell: cmd
+        run: build.bat nopause < NUL
+
+      - name: Verify Windows release artifacts
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $expected = @(
+            "dist\VoiceTyper-$env:VERSION-win-x64-setup.exe",
+            "dist\VoiceTyper-$env:VERSION-win-x64-portable.zip",
+            "dist\VoiceTyper-$env:VERSION-win-arm64-setup.exe",
+            "dist\VoiceTyper-$env:VERSION-win-arm64-portable.zip"
+          )
+          foreach ($f in $expected) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf) -or (Get-Item -LiteralPath $f).Length -le 0) {
+              throw "缺少或空产物: $f"
+            }
+          }
+          Get-ChildItem dist\VoiceTyper-$env:VERSION-* | Format-Table Name, Length
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            windows/dist/VoiceTyper-${{ needs.prepare.outputs.version }}-win-x64-setup.exe
+            windows/dist/VoiceTyper-${{ needs.prepare.outputs.version }}-win-x64-portable.zip
+            windows/dist/VoiceTyper-${{ needs.prepare.outputs.version }}-win-arm64-setup.exe
+            windows/dist/VoiceTyper-${{ needs.prepare.outputs.version }}-win-arm64-portable.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt & release notes
+        id: notes
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum \
+            "VoiceTyper-${VERSION}-macOS-arm64.dmg" \
+            "VoiceTyper-${VERSION}-macOS-arm64.zip" \
+            "VoiceTyper-${VERSION}-win-x64-setup.exe" \
+            "VoiceTyper-${VERSION}-win-x64-portable.zip" \
+            "VoiceTyper-${VERSION}-win-arm64-setup.exe" \
+            "VoiceTyper-${VERSION}-win-arm64-portable.zip" \
+            > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cd ..
+
+          python3 - <<'PY'
+          import os
+          import re
+
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+
+          def extract_changelog_section(path: str, ver: str) -> str:
+              if not os.path.exists(path):
+                  return ""
+              with open(path, "r", encoding="utf-8") as f:
+                  text = f.read()
+              m = re.search(rf"^##\s+{re.escape(ver)}\b[^\n]*\n(.*?)(?=^##\s+|\Z)", text, re.M | re.S)
+              return m.group(1).strip() if m else ""
+
+          mac_notes = extract_changelog_section("macos/CHANGELOG.md", version)
+          win_notes = extract_changelog_section("windows/CHANGELOG.md", version)
+          with open("release-assets/SHA256SUMS.txt", "r", encoding="utf-8") as f:
+              checksums = f.read().strip()
+
+          parts = []
+
+          if mac_notes:
+              parts += ["## macOS 变更", "", mac_notes, ""]
+          if win_notes:
+              parts += ["## Windows 变更", "", win_notes, ""]
+
+          parts += [
+              "## 下载与安装说明",
+              "",
+              "| 平台 | 推荐安装包 | 压缩包 / 便携版 | 系统要求 |",
+              "| --- | --- | --- | --- |",
+              f"| **macOS (Apple Silicon)** | `VoiceTyper-{version}-macOS-arm64.dmg` | `VoiceTyper-{version}-macOS-arm64.zip` | macOS 14+（M 系列芯片） |",
+              f"| **Windows (x64)** | `VoiceTyper-{version}-win-x64-setup.exe` | `VoiceTyper-{version}-win-x64-portable.zip` | Windows 10 (1809+) / 11，需 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0) |",
+              f"| **Windows (arm64)** | `VoiceTyper-{version}-win-arm64-setup.exe` | `VoiceTyper-{version}-win-arm64-portable.zip` | Windows 11 arm64，需 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0) |",
+              "",
+              "- 语音识别模型（约 240 MB）不随安装包分发，首次启动时由应用自动引导下载并校验。",
+              "- 当前版本未做 Apple 公证与 Windows 代码签名：首次打开如遇系统拦截，macOS 请前往「系统设置 → 隐私与安全性」点击 **仍要打开**，Windows 请在弹窗中点击 **更多信息 → 仍要运行**。",
+              "",
+              "## 校验和（SHA-256）",
+              "",
+              "```text",
+              checksums,
+              "```",
+              "",
+          ]
+
+          with open("RELEASE_NOTES.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(parts))
+
+          has_changelog = bool(mac_notes or win_notes)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"has_changelog={'true' if has_changelog else 'false'}\n")
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          HAS_CHANGELOG: ${{ steps.notes.outputs.has_changelog }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+            gh release edit "${TAG}" \
+              --title "VoiceTyper ${TAG}" \
+              --notes-file RELEASE_NOTES.md
+          else
+            ARGS=(
+              "${TAG}"
+              release-assets/*
+              --title "VoiceTyper ${TAG}"
+              --notes-file RELEASE_NOTES.md
+            )
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              ARGS+=(--prerelease)
+            fi
+            if [ "${HAS_CHANGELOG}" != "true" ]; then
+              ARGS+=(--generate-notes)
+            fi
+            gh release create "${ARGS[@]}"
+          fi

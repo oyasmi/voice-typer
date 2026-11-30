@@ -169,13 +169,28 @@ mkdir -p "$DMG_STAGE"
 cp -R "$APP_PATH" "$DMG_STAGE/"
 ln -s /Applications "$DMG_STAGE/Applications"
 cp "$INSTALL_GUIDE_PATH" "$DMG_STAGE/INSTALL.txt"
-/usr/bin/hdiutil create \
-  -volname "$APP_NAME" \
-  -srcfolder "$DMG_STAGE" \
-  -ov \
-  -format UDZO \
-  "$DIST_DIR/$DMG_NAME" >/dev/null
+# GitHub Actions 等虚拟化 macOS 环境中 Spotlight 偶发占用临时镜像导致 hdiutil 报 Resource busy，
+# 短间隔重试可稳定避开瞬态争抢。
+DMG_CREATED=0
+for attempt in 1 2 3 4 5; do
+  rm -f "$DIST_DIR/$DMG_NAME"
+  if /usr/bin/hdiutil create \
+    -volname "$APP_NAME" \
+    -srcfolder "$DMG_STAGE" \
+    -ov \
+    -format UDZO \
+    "$DIST_DIR/$DMG_NAME" >/dev/null; then
+    DMG_CREATED=1
+    break
+  fi
+  echo "警告: hdiutil create 第 ${attempt} 次失败，3 秒后重试…" >&2
+  sleep 3
+done
 rm -rf "$DMG_STAGE"
+if [ "$DMG_CREATED" -ne 1 ]; then
+  echo "错误: hdiutil create 连续重试失败，无法生成 DMG" >&2
+  exit 1
+fi
 
 if [ -n "$NOTARY_PROFILE" ] && [ "$SIGN_IDENTITY" != "-" ]; then
   # DMG 本身也支持单独装订；.app 内已装订，这一步是锦上添花，失败不影响发布

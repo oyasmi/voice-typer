@@ -53,6 +53,10 @@ open VoiceTyper.xcodeproj
 
 改版本号：`scripts/generate_xcodeproj.rb` 里的 `MARKETING_VERSION`（两处），改完重新生成工程。
 
+自动发布：推送与两端版本号一致的 `v*` 标签（如 `git tag v3.6.5 && git push origin v3.6.5`），或在 GitHub Actions
+手动触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)，会在原生 Apple Silicon macOS 与
+Windows runner 上自动执行单元测试、双端打包并创建/更新 GitHub Release（含 `SHA256SUMS.txt`）。
+
 ## 签名与公证（可选）
 
 默认构建是 **ad-hoc 本机签名**，代价有两个：

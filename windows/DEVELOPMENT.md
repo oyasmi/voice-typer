@@ -61,6 +61,9 @@ VoiceTyper-<版本>-win-arm64-portable.zip
 - 模型不随包分发。离线预置：`powershell -ExecutionPolicy Bypass -File scripts\fetch_model.ps1`。
 - 改版本号：`VoiceTyper.csproj` 的 `<Version>` / `<AssemblyVersion>` / `<FileVersion>`、`app.manifest`，
   并同步 `build.bat` 与 `installer/VoiceTyper.iss` 的版本回退值。
+- 自动发布：推送与两端版本号一致的 `v*` 标签（如 `v3.6.5`），或在 GitHub Actions 手动触发
+  [`.github/workflows/release.yml`](../.github/workflows/release.yml)，会自动在 Windows runner 上运行单测并调用
+  `build.bat nopause` 打出 `x64` / `arm64` 安装包与便携版，连同 macOS 产物一起发布到 GitHub Release。
 
 ### 签名（可选）
 

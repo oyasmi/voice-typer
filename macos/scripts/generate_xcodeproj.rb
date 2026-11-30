@@ -171,4 +171,12 @@ end
 
 project.save
 
+# 显式保存共享 scheme，确保干净的 CI 环境（未打开过 Xcode GUI）也能通过
+# `xcodebuild -scheme VoiceTyper test/build` 正确发现应用与测试 target。
+scheme = Xcodeproj::XCScheme.new
+scheme.add_build_target(app_target)
+scheme.add_test_target(test_target)
+scheme.set_launch_target(app_target)
+scheme.save_as(PROJECT_PATH, TARGET_NAME, true)
+
 puts "Generated #{PROJECT_PATH}"

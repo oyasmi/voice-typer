@@ -18,7 +18,7 @@ if errorlevel 1 (
     echo [ERROR] .NET SDK not found
     echo Please install .NET 10 SDK:
     echo   https://dotnet.microsoft.com/download/dotnet/10.0
-    pause
+    if "%~1"=="" pause
     exit /b 1
 )
 
@@ -43,7 +43,7 @@ echo [1/4] Restoring NuGet packages...
 dotnet restore VoiceTyper.csproj --nologo -v q
 if errorlevel 1 (
     echo [ERROR] NuGet restore failed.
-    pause
+    if "%~1"=="" pause
     exit /b 1
 )
 echo       OK
@@ -60,7 +60,7 @@ for %%R in (win-x64 win-arm64) do (
     dotnet clean VoiceTyper.csproj -c Release -r %%R --nologo -v q
     if errorlevel 1 (
         echo [ERROR] Clean %%R failed.
-        pause
+        if "%~1"=="" pause
         exit /b 1
     )
     dotnet publish VoiceTyper.csproj -c Release -r %%R ^
@@ -70,7 +70,7 @@ for %%R in (win-x64 win-arm64) do (
         --nologo -v q
     if errorlevel 1 (
         echo [ERROR] Publish %%R failed.
-        pause
+        if "%~1"=="" pause
         exit /b 1
     )
     REM -ExecutionPolicy Bypass applies to this child process only: most Windows
@@ -79,7 +79,7 @@ for %%R in (win-x64 win-arm64) do (
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify_publish.ps1 -PublishDirectory dist\%%R
     if errorlevel 1 (
         echo [ERROR] Publish output verification failed for %%R.
-        pause
+        if "%~1"=="" pause
         exit /b 1
     )
     echo       OK
@@ -97,7 +97,7 @@ if not "%VOICETYPER_SIGN_THUMBPRINT%"=="" (
         signtool.exe sign /sha1 %VOICETYPER_SIGN_THUMBPRINT% /fd SHA256 /tr %VOICETYPER_TIMESTAMP_URL% /td SHA256 "dist\%%R\VoiceTyper.exe"
         if errorlevel 1 (
             echo [ERROR] signtool failed for dist\%%R\VoiceTyper.exe
-            pause
+            if "%~1"=="" pause
             exit /b 1
         )
     )
@@ -112,7 +112,7 @@ for %%R in (win-x64 win-arm64) do (
     powershell -NoProfile -Command "$ErrorActionPreference='Stop'; try { Compress-Archive -Path 'dist\%%R\*' -DestinationPath 'dist\!ZIP_NAME!' -Force } catch { Write-Error $_; exit 1 }"
     if errorlevel 1 (
         echo [ERROR] Compress-Archive failed for %%R.
-        pause
+        if "%~1"=="" pause
         exit /b 1
     )
 )
@@ -130,14 +130,14 @@ if errorlevel 1 (
         iscc.exe /DAppVersion=%VERSION% /DTargetRid=win-%%R /DTargetArch=%%R installer\VoiceTyper.iss
         if errorlevel 1 (
             echo [ERROR] Inno Setup build failed for %%R.
-            pause
+            if "%~1"=="" pause
             exit /b 1
         )
         if not "%VOICETYPER_SIGN_THUMBPRINT%"=="" (
             signtool.exe sign /sha1 %VOICETYPER_SIGN_THUMBPRINT% /fd SHA256 /tr %VOICETYPER_TIMESTAMP_URL% /td SHA256 "dist\VoiceTyper-%VERSION%-win-%%R-setup.exe"
             if errorlevel 1 (
                 echo [ERROR] signtool failed for the win-%%R installer.
-                pause
+                if "%~1"=="" pause
                 exit /b 1
             )
         )
