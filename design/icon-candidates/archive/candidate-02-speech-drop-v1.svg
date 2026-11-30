@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>VoiceTyper Icon Candidate 02 — Speech Drop (语落成章)</title>
+  <defs>
+    <filter id="cardShadow" x="-12%" y="-10%" width="124%" height="126%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="20" result="blur1"/>
+      <feOffset in="blur1" dx="0" dy="18" result="off1"/>
+      <feColorMatrix in="off1" type="matrix" values="0 0 0 0 0.06  0 0 0 0 0.09  0 0 0 0 0.16  0 0 0 0.22 0" result="sh1"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5" result="blur2"/>
+      <feOffset in="blur2" dx="0" dy="3" result="off2"/>
+      <feColorMatrix in="off2" type="matrix" values="0 0 0 0 0.06  0 0 0 0 0.09  0 0 0 0 0.16  0 0 0 0.12 0" result="sh2"/>
+      <feMerge>
+        <feMergeNode in="sh1"/>
+        <feMergeNode in="sh2"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="dropShadow" x="-22%" y="-18%" width="144%" height="148%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="18" result="dblur"/>
+      <feOffset in="dblur" dx="0" dy="16" result="doff"/>
+      <feColorMatrix in="doff" type="matrix" values="0 0 0 0 0.05  0 0 0 0 0.24  0 0 0 0 0.58  0 0 0 0.28 0" result="dsh"/>
+      <feMerge>
+        <feMergeNode in="dsh"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <linearGradient id="ceramicBg" x1="0.2" y1="0.02" x2="0.8" y2="0.98">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#F4F7FC"/>
+      <stop offset="100%" stop-color="#E4ECF7"/>
+    </linearGradient>
+
+    <linearGradient id="ceramicBorder" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#CBD5E1" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#94A3B8" stop-opacity="0.95"/>
+    </linearGradient>
+
+    <linearGradient id="bubbleGrad" x1="0.18" y1="0.12" x2="0.88" y2="0.90">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="48%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+
+    <linearGradient id="bubbleHighlight" x1="0.3" y1="0" x2="0.7" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.36"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <g filter="url(#cardShadow)">
+    <path d="M 383.4 100.0 L 640.6 100.0 C 722.2 100.0, 763.0 100.0, 806.9 113.9 C 854.9 131.3, 892.7 169.1, 910.1 217.1 C 924.0 261.0, 924.0 301.8, 924.0 383.4 L 924.0 640.6 C 924.0 722.2, 924.0 763.0, 910.1 806.9 C 892.7 854.9, 854.9 892.7, 806.9 910.1 C 763.0 924.0, 722.2 924.0, 640.6 924.0 L 383.4 924.0 C 301.8 924.0, 261.0 924.0, 217.1 910.1 C 169.1 892.7, 131.3 854.9, 113.9 806.9 C 100.0 763.0, 100.0 722.2, 100.0 640.6 L 100.0 383.4 C 100.0 301.8, 100.0 261.0, 113.9 217.1 C 131.3 169.1, 169.1 131.3, 217.1 113.9 C 261.0 100.0, 301.8 100.0, 383.4 100.0 Z" fill="url(#ceramicBg)"/>
+  </g>
+
+  <!-- 饱满水滴气泡印章（中心 (500, 500)，半径 260，右下平滑指向落字尖角） -->
+  <g filter="url(#dropShadow)">
+    <path d="
+      M 500 240
+      A 260 260 0 0 1 760 500
+      L 760 708
+      A 52 52 0 0 1 708 760
+      L 500 760
+      A 260 260 0 1 1 500 240
+      Z
+    " fill="url(#bubbleGrad)"/>
+
+    <path d="
+      M 500 243
+      A 257 257 0 0 1 757 500
+      L 757 708
+      A 49 49 0 0 1 708 757
+      L 500 757
+      A 257 257 0 1 1 500 243
+      Z
+    " fill="none" stroke="url(#bubbleHighlight)" stroke-width="4"/>
+
+    <!-- 上层：流利的人声柔波曲线；下层：成稿文本横线 + 亮青绿光标竖线 -->
+    <path d="M 366 432 C 414 368, 456 368, 504 432 C 552 496, 594 496, 642 432"
+          fill="none" stroke="#E0F2FE" stroke-opacity="0.92" stroke-width="50" stroke-linecap="round"/>
+
+    <rect x="358" y="548" width="212" height="54" rx="27" fill="#FFFFFF"/>
+    <rect x="610" y="520" width="46" height="110" rx="23" fill="#5EEAD4"/>
+  </g>
+
+  <path d="M 382.4 102.0 L 641.6 102.0 C 722.4 102.0, 762.7 102.0, 806.2 115.7 C 853.6 133.0, 891.0 170.4, 908.3 217.8 C 922.0 261.3, 922.0 301.6, 922.0 382.4 L 922.0 641.6 C 922.0 722.4, 922.0 762.7, 908.3 806.2 C 891.0 853.6, 853.6 891.0, 806.2 908.3 C 762.7 922.0, 722.4 922.0, 641.6 922.0 L 382.4 922.0 C 301.6 922.0, 261.3 922.0, 217.8 908.3 C 170.4 891.0, 133.0 853.6, 115.7 806.2 C 102.0 762.7, 102.0 722.4, 102.0 641.6 L 102.0 382.4 C 102.0 301.6, 102.0 261.3, 115.7 217.8 C 133.0 170.4, 170.4 133.0, 217.8 115.7 C 261.3 102.0, 301.6 102.0, 382.4 102.0 Z" fill="none" stroke="#FFFFFF" stroke-width="3"/>
+  <path d="M 383.4 100.0 L 640.6 100.0 C 722.2 100.0, 763.0 100.0, 806.9 113.9 C 854.9 131.3, 892.7 169.1, 910.1 217.1 C 924.0 261.0, 924.0 301.8, 924.0 383.4 L 924.0 640.6 C 924.0 722.2, 924.0 763.0, 910.1 806.9 C 892.7 854.9, 854.9 892.7, 806.9 910.1 C 763.0 924.0, 722.2 924.0, 640.6 924.0 L 383.4 924.0 C 301.8 924.0, 261.0 924.0, 217.1 910.1 C 169.1 892.7, 131.3 854.9, 113.9 806.9 C 100.0 763.0, 100.0 722.2, 100.0 640.6 L 100.0 383.4 C 100.0 301.8, 100.0 261.0, 113.9 217.1 C 131.3 169.1, 169.1 131.3, 217.1 113.9 C 261.0 100.0, 301.8 100.0, 383.4 100.0 Z" fill="none" stroke="url(#ceramicBorder)" stroke-width="2.5"/>
+</svg>

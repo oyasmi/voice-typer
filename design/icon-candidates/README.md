@@ -1,6 +1,6 @@
 # VoiceTyper 应用图标候选方案（Candidates 01–04）
 
-> **定稿说明**：已选定 **Candidate 02「语落成章 · Speech Drop」**（[`candidate-02-speech-drop.svg`](candidate-02-speech-drop.svg) / [`candidate-02-speech-drop.png`](candidate-02-speech-drop.png)）作为正式应用图标来源，并落地为 `macos/Resources/AppIcon.icns` 与 `windows/Assets/icon.ico`。本目录完整保留 01–04 全部候选资产，作为设计决策的可追溯归档。
+> **定稿说明**：已选定 **Candidate 02「语落成章 · Speech Drop」**（[`candidate-02-speech-drop.svg`](candidate-02-speech-drop.svg) / [`candidate-02-speech-drop.png`](candidate-02-speech-drop.png)）作为正式应用图标来源，并根据真实 macOS 打包反馈完成 **V2 优化**（去掉外层白瓷圆角方底、外描边与大面积外投影，四角与主体外部保持真正透明，将蓝青水滴气泡主体放大至画布跨度 `87.5%`，解决白色/浅色背景下有效图形偏小、辨识不清的问题），同步更新 `macos/Resources/AppIcon.icns` 与 `windows/Assets/icon.ico`。V1 初版源稿与预览已完整归档至 [`archive/candidate-02-speech-drop-v1.svg`](archive/candidate-02-speech-drop-v1.svg) 与 [`archive/candidate-02-speech-drop-v1.png`](archive/candidate-02-speech-drop-v1.png)，其余 01 / 03 / 04 候选保持原样留档。
 
 ![VoiceTyper 应用图标候选总览](overview-comparison.png)
 
@@ -11,27 +11,28 @@
 
 ## 交付清单与目录结构
 
-所有主源稿采用 `1024 × 1024` 画布（透明 RGBA 背景 + Apple 连续曲率超椭圆主体 `[100..924]`，纯 SVG 1.1 滤镜与矢量路径）：
+所有主源稿采用 `1024 × 1024` 透明 RGBA 画布（纯矢量路径与 SVG 滤镜，不含 `<text>` 节点；Candidates 01 / 03 / 04 采用 `[100..924]` 连续曲率超椭圆底板，定稿 **Candidate 02 V2** 采用去底板自由轮廓 `[64..960]` 放大主体）：
 
 | 候选编号 | 方案名称 | SVG 矢量源稿 | 1024×1024 主预览图 | 多尺寸预览（`sizes/`） |
 | --- | --- | --- | --- | --- |
 | **01** | **声波凝针 · Wave to Caret** | [`candidate-01-wave-to-caret.svg`](candidate-01-wave-to-caret.svg) | [`candidate-01-wave-to-caret.png`](candidate-01-wave-to-caret.png) | `512 / 256 / 128 / 64 / 48 / 32 / 16` px |
-| **02** | **语落成章 · Speech Drop** | [`candidate-02-speech-drop.svg`](candidate-02-speech-drop.svg) | [`candidate-02-speech-drop.png`](candidate-02-speech-drop.png) | `512 / 256 / 128 / 64 / 48 / 32 / 16` px |
+| **02（定稿 V2）** | **语落成章 · Speech Drop** | [`candidate-02-speech-drop.svg`](candidate-02-speech-drop.svg) | [`candidate-02-speech-drop.png`](candidate-02-speech-drop.png) | `512 / 256 / 128 / 64 / 48 / 32 / 16` px |
+| **02（归档 V1）** | **语落成章 · 白瓷底初版** | [`archive/candidate-02-speech-drop-v1.svg`](archive/candidate-02-speech-drop-v1.svg) | [`archive/candidate-02-speech-drop-v1.png`](archive/candidate-02-speech-drop-v1.png) | 初版留档 |
 | **03** | **声轨折印 · VT Monogram** | [`candidate-03-vt-monogram.svg`](candidate-03-vt-monogram.svg) | [`candidate-03-vt-monogram.png`](candidate-03-vt-monogram.png) | `512 / 256 / 128 / 64 / 48 / 32 / 16` px |
 | **04** | **静默声舱 · Local Capsule** | [`candidate-04-local-capsule.svg`](candidate-04-local-capsule.svg) | [`candidate-04-local-capsule.png`](candidate-04-local-capsule.png) | `512 / 256 / 128 / 64 / 48 / 32 / 16` px |
 
-> 注：`sizes/` 目录已覆盖 macOS `AppIcon.icns`（`16, 32, 64, 128, 256, 512` + 根目录 `1024`）与 Windows `icon.ico`（`16, 32, 48, 64, 128, 256`）所需的全套位图预览尺寸，本阶段**未打包生成最终 `.icns` / `.ico` 容器**。
+> 注：`sizes/` 目录覆盖 `512 / 256 / 128 / 64 / 48 / 32 / 16` 多尺寸 PNG 预览；定稿 Candidate 02 V2 已正式打包更新至 `macos/Resources/AppIcon.icns` 与 `windows/Assets/icon.ico`。
 
 ---
 
 ## 四套候选横向对比
 
-| 维度 | 01 · 声波凝针 | 02 · 语落成章 | 03 · 声轨折印 | 04 · 静默声舱 |
+| 维度 | 01 · 声波凝针 | 02 · 语落成章（定稿 V2） | 03 · 声轨折印 | 04 · 静默声舱 |
 | --- | --- | --- | --- | --- |
 | **视觉隐喻** | 从左至右：声波收敛化作编辑光标 | 对话气泡化作右下落字笔尖 | V 声波折线一笔连入 T 光标横梁 | 物理热键键帽 + 本机对称声波舱 |
-| **底板调性** | 深曜石午夜蓝黑（暗色玻璃风） | 日光白瓷（清爽亮色生产力风） | 暖钛石墨金属（专业硬核工具风） | 苍松深翡翠立体键帽（离线安全风） |
+| **底板调性** | 深曜石午夜蓝黑（暗色玻璃风） | 全透明去底板，高饱和水滴主体直出 | 暖钛石墨金属（专业硬核工具风） | 苍松深翡翠立体键帽（离线安全风） |
 | **主色搭配** | 电光青蓝 `#38BDF8` + 珊瑚橙 `#FF6448` | 宝石靛蓝 `#2563EB` → 青碧 `#0D9488` | 琥珀金橙 `#F59E0B` → 暖象牙白 `#FFFBEB` | 薄荷翠绿 `#34D399` → 冰白 `#ECFDF5` |
-| **推荐首选场景** | 与新版暗色桌面 HUD 视觉完全统一的主力桌面图标 | 偏爱 Apple 原生亮色体系、亲和轻快的日常写作群体 | GitHub 仓库/组织品牌徽标、跨平台强识别符号 | 突出「按住热键 + 100% 本地离线零上传」产品特质 |
+| **推荐首选场景** | 与新版暗色桌面 HUD 视觉完全统一的主力桌面图标 | 纯白/浅灰/深色全背景通吃、亲和明快的跨平台主力图标 | GitHub 仓库/组织品牌徽标、跨平台强识别符号 | 突出「按住热键 + 100% 本地离线零上传」产品特质 |
 
 ---
 
@@ -51,17 +52,19 @@
 
 ---
 
-### Candidate 02：语落成章（`candidate-02-speech-drop`）
+### Candidate 02：语落成章（`candidate-02-speech-drop`，定稿 V2）
 
-<img src="candidate-02-speech-drop.png" width="180" alt="Candidate 02 Speech Drop" />
+<img src="candidate-02-speech-drop.png" width="180" alt="Candidate 02 Speech Drop V2" />
 
-- **核心隐喻**：三圆角一落尖的「水滴气泡印章」右下角自然收束为 45° 插入尖角；内部上方为柔和流动的人声曲线（`∿`），下方化为整齐成稿的纯白横条与青绿光标竖拍（`— |`），象征口述自然整理成带标点的书面文字并落入当前焦点。
-- **配色方案**：
-  - 底板：日光白瓷渐变（`#FFFFFF` → `#E4ECF7`）配中性冷灰蓝外沿描边（`#CBD5E1` → `#94A3B8`）；
-  - 主体：宝石靛蓝至青碧斜向渐变（`#3B82F6` → `#2563EB` → `#0D9488`）；
-  - 内部符号：冰蓝白声线 `#E0F2FE`、纯白文本条 `#FFFFFF`、亮薄荷光标 `#5EEAD4`。
-- **适用理由**：四套中唯一的明快亮色底板方案，亲和力强、无技术压迫感；外沿灰阶收边保证在 GitHub 纯白背景（`#FFFFFF`）下轮廓依然干净利落，在深色桌面与 Windows 深色任务栏上更是一眼跳出。
-- **缩小与跨平台注意点**：`32×32` 及以上能完整辨识内部声线与文本横条；在 `16×16` 极小尺寸下，内部细节退居为白色微横纹，整体依靠高饱和蓝青水滴剪影保持辨识度。若用于 macOS 顶部菜单栏单色状态图标（Template Image），建议单独提取水滴轮廓与内部负空间镂空。
+- **核心隐喻**：三圆角一落尖的「水滴气泡印章」右下角自然收束为指向插入点的落字尖角；内部上方为柔和流动的人声曲线（`∿`），下方化为整齐成稿的纯白横条与青绿光标竖拍（`— |`），象征口述自然整理成带标点的书面文字并落入当前焦点。
+- **V2 去背景放大优化（基于真实 macOS 打包反馈）**：
+  - **旧版问题与归档**：初版 V1（已归档于 [`archive/candidate-02-speech-drop-v1.svg`](archive/candidate-02-speech-drop-v1.svg) / [`archive/candidate-02-speech-drop-v1.png`](archive/candidate-02-speech-drop-v1.png)）在外层包裹了白色陶瓷圆角方底，导致在白色/浅色背景下外底板与背景融为一体，中间有效蓝青气泡跨度仅占画布 `50.8%`（有效气泡像素面积仅占 `21.6%`），小尺寸辨识不清。
+  - **V2 改进措施**：彻底移除外层白瓷圆角方底、外描边与大面积外投影，保持四角与主体外部真正透明；将蓝青水滴气泡主体放大至 `[64..960]`（跨度 `896×896 px`，占画布宽高 `87.5%`，有效主体面积提升至 V1 气泡的约 `3.0×`），四周保留 `64px`（`6.25%`）透明安全边距，完整保留右下落字尖角与圆润水滴轮廓。
+- **配色与边界层次**：
+  - 主体：宝石靛蓝至青碧斜向渐变（`#3B82F6` → `#2563EB` → `#0D9488`）叠加左上柔光与右下内景深；
+  - 轮廓收边：严格裁剪在气泡内部的深蓝青边缘收束环与微内高光（无外部大投影），确保在纯白、浅灰与深色背景上轮廓均锐利分明，不会糊成无边界色块；
+  - 内部符号：冰白声线 `#F0F9FF`（笔宽加粗至 `92px`）、纯白文本条 `#FFFFFF`（高 `96px`）、薄荷青绿光标 `#99F6E4` → `#5EEAD4`（`84×208 px`）。
+- **缩小与跨平台像素对齐**：主体外框 `[64..960]` 在 `512 / 256 / 128 / 64 / 48 / 32 / 16` 全尺寸下均精确落于整数像素边界（`16×16` 下为 `1px` 透明边距 + `14×14` 主体），Windows `icon.ico` 的 `24×24` 帧同步做 `1px` 整数边距对齐（`22×22` 主体），使 `16 / 24 / 32 px` 下水滴尖角、声波曲线、文本横条与光标竖线依然清晰可辨。
 
 ---
 
@@ -103,7 +106,7 @@
 
 ## 定稿与落地记录
 
-最终选定 **Candidate 02：语落成章（`candidate-02-speech-drop`）** 正式接入两端工程：
+最终选定 **Candidate 02：语落成章（`candidate-02-speech-drop`）** 正式接入两端工程，并根据真实 macOS 打包反馈升级至 **V2（去白瓷底板、全透明外部边距、放大蓝青水滴主体至 `87.5%` 画布跨度）**；初版 V1 归档于 `design/icon-candidates/archive/candidate-02-speech-drop-v1.{svg,png}`：
 
-1. **macOS (`macos/Resources/AppIcon.icns`)**：包含 `16 / 32 / 64 / 128 / 256 / 512 / 1024` 全尺寸层（`ic04`、`ic05` ARGB PackBits 层及 `ic11`、`ic12`、`ic07`、`ic13`、`ic08`、`ic14`、`ic09`、`ic10` Retina PNG 层，保留圆角与透明通道）。
-2. **Windows (`windows/Assets/icon.ico`)**：包含 `16 / 24 / 32 / 48 / 64 / 128 / 256` 七层 32-bit RGBA 图标资源（`256×256` PNG 压缩帧与其余尺寸 32-bit DIB 帧）。
+1. **macOS (`macos/Resources/AppIcon.icns`)**：包含 `16 / 32 / 64 / 128 / 256 / 512 / 1024` 全尺寸层（`TOC ` 索引 + `ic04`、`ic05` ARGB PackBits 平面压缩层及 `ic11`、`ic12`、`ic07`、`ic13`、`ic08`、`ic14`、`ic09`、`ic10` 32-bit RGBA Retina PNG 层，四角与主体外完全透明）。
+2. **Windows (`windows/Assets/icon.ico`)**：包含 `16 / 24 / 32 / 48 / 64 / 128 / 256` 七层 32-bit RGBA 图标资源（`256×256` PNG 压缩帧与其余尺寸 32-bit BGRA DIB + AND 透明掩码帧，其中 `24×24` 帧针对托盘/任务栏做整数像素安全边距对齐）。
