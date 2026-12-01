@@ -5,55 +5,83 @@
 VoiceTyper 的主体是**前后端一体的本地桌面应用**：识别引擎直接运行在应用进程内，不依赖独立
 服务端，也不经过网络传输音频。
 
-- `macos/`：macOS 主力实现，Swift + AppKit/SwiftUI + ONNX Runtime，仅支持 Apple Silicon。
-- `windows/`：Windows 主力实现，.NET 10 + WinForms + ONNX Runtime，支持 x64/arm64。
-- `client-server/`：旧客户端—服务端架构，保留用于 Linux、远程部署和共享服务端场景。修改该目录
-  时还必须遵守 `client-server/AGENTS.md`。
+- `macos/`：macOS 主力实现，Swift 6 + AppKit/SwiftUI + ONNX Runtime（C API），仅支持 Apple Silicon（macOS 14+）。
+- `windows/`：Windows 主力实现，.NET 10 + WinForms + ONNX Runtime（框架依赖 `.NET 10 Desktop Runtime`），支持 x64/arm64（Windows 10 1809+ / 11）。
+- `client-server/`：旧客户端—服务端架构，保留用于 Linux、Intel Mac、远程部署与共享服务端场景。修改该目录时还必须遵守 `client-server/AGENTS.md`。
+- `design/`：应用图标源稿与归档（正式采用 Candidate 02「语落成章」V2）。
 
 Linux 一体化版本尚未实现。不要把 `client-server/client_linux/` 描述成新的本地一体化实现。
 
 ## 核心架构约定
 
+### 录音、状态机与实时预览
+
 - 客户端录音统一为 **16kHz、float32、单声道 PCM**。
-- 主流程为 `Idle → Recording → Recognizing → Inserting`；短于 300ms 的录音直接丢弃。
-- macOS 与 Windows 的本地 ASR 会话保持相同语义：录音中返回可回溯修正的完整预览，松开热键后
-  返回最终文本。
-- 默认模型是 SenseVoice-Small，自带标点与 ITN；不要额外叠加标点模型。
-- 文本插入使用剪贴板加系统级输入模拟。必须尽可能恢复用户原剪贴板，并明确处理权限失败。
-- LLM 纠错默认关闭，只发送识别文本、不发送音频；密钥必须存入 Keychain/DPAPI，不得写入 YAML
-  或日志。
-- 模型文件与构建产物不得提交。模型由首次启动下载器获取，并校验固定 sha256。
+- 主流程为 `Idle → Recording → Recognizing → Inserting`（Windows 在后台打开麦克风时有前置 `Preparing` 展示态）；短于 300ms 的录音直接丢弃。
+- 双端本地 ASR 会话保持相同语义：录音中返回可回溯修正的完整预览，松开热键后由 `finalize()` 对完整音频做终稿识别；均已落地 50ms 子窗语音检测、停口 200ms 补刷、句间 400ms 零推理固化、前导静音裁剪、9s 兜底滚窗，以及松键/取消时中止在飞预览推理。
 
-Windows 的识别管线是 macOS Swift 实现的 C# 对应版本。修改 fbank、LFR/CMVN、CTC 解码、文本后处理
-或模型输入输出契约时，必须同步评估两个平台，并继续共用
-`macos/Tests/VoiceTyperTests/Fixtures/` 下的金标准夹具。
+### 模型、ONNX Runtime 与文本管线
 
-## 常用命令
+- 默认且唯一内置模型是 **SenseVoice-Small**（ONNX int8），自带标点与 ITN；不要额外叠加标点模型。`FUN_ASR_NANO_EVALUATION.md` 已记录暂缓引入 Fun-ASR-Nano 的决定，不要擅自新增可选模型或下载入口。
+- 双端统一钉死 **ONNX Runtime 1.24.2**（同源微软官方 NuGet：macOS 由 `macos/scripts/fetch_onnxruntime.sh` 拉取并校验 SHA-256 到 `macos/Vendor/onnxruntime/`；Windows 引用 `Microsoft.ML.OnnxRuntime`），以消除不同 ORT 版本导致的 argmax 翻转差异。升级 ORT 须双端同步并附金标准复测。
+- 模型文件、`macos/Vendor/onnxruntime/` 与构建产物不得提交；模型由首次启动下载器获取并校验固定 SHA-256。
+- 端到端识别与后处理分层：
+  `FbankFrontend → LFR/CMVN → ORT → CTC 解码（无词汇贪心 / 有词汇热词偏置前缀束搜索）→ TextPostprocessor → VocabularyReplacer → [可选 LLM 校对] → OutputFormatter（中英文自动加空格）`。
+  不要为了中英文空格或词汇替换修改 `TextPostprocessor`，以免破坏识别金标准契约。
 
-仓库根目录的 `Makefile` 是统一入口，只做转发，实际逻辑仍在各平台脚本里：
+### 插入、隐私与智能校对
+
+- 文本插入：macOS 优先辅助功能写入（网页内容区 `AXWebArea` 跳过 AX 直走粘贴兜底），不可用时退回剪贴板 + 模拟粘贴；Windows 使用剪贴板 + `SendInput` 模拟粘贴。必须尽可能恢复用户原剪贴板，明确处理权限/提权失败，并保留结果到内存历史供找回。
+- 密码框保护：macOS 自动跳过安全输入/密码框；Windows 已明确回滚输入框类型检测（`windows/DESIGN.md` §35），不要重提。
+- LLM 校对默认关闭，只发送识别文本（以及可选的自定义词汇表与低置信度局部声学备选 `<asr_hints>`），绝不发送音频；API Key 必须存入 Keychain / DPAPI，不得写入 YAML 或日志。
+- 修改校对提示词时同步评估三份文件：`macos/Resources/correction.md`、`windows/Resources/correction.md` 与 `client-server/server/voice_typer_server/prompts/correction.md`。
+- **日志零文本红线**：常规日志（OSLog / `app.log`）与 `DictationMetrics` 严禁记录 API Key、完整敏感配置、自定义词汇或用户识别文本；用户显式开启的本机校对诊断记录（`llm.trace_log`，默认关闭）仅独立落盘到临时目录或自定义路径，绝不混入常规日志或上传。
+
+### 跨平台同步与共享夹具
+
+Windows 的识别、热词、声学备选与文本格式化管线是 macOS Swift 实现的 C# 对应版本。凡修改以下模块或契约，**必须同步评估两个平台**：
+
+- fbank、LFR/CMVN、CTC 解码与热词前缀束搜索、`<asr_hints>` 提取、文本后处理、词汇替换、中英文空格格式化、模型输入输出契约。
+- 两端共用 `macos/Tests/VoiceTyperTests/Fixtures/`（Windows 测试工程以 `Link` 直接引用）：
+  - 数值金标准：`fbank_*`、`lfrcmvn_reference.f32`、`speech_zh_en_mixed.wav`
+  - 共享规则用例：`text_format_cases.json`、`vocabulary_cases.json`、`ctc_hotword_cases.json`、`asr_hints_cases.json`
+- 规则变更先更新对应规格文档；既有用例的期望值不得擅自删改，新增用例须在两平台同时通过。
+
+## 常用命令与发布
+
+### 根 Makefile（统一入口）
+
+仓库根目录 `Makefile` 只做转发，实际逻辑仍在各平台脚本里（新增或修改平台构建命令时同步更新）：
 
 ```bash
-make              # 按本机系统构建；无法识别（含 Linux）时按 macos 处理
-make macos        # = macos/build_xcode.sh
-make windows      # Windows 上 = windows/build.bat；其他系统交叉发布到 windows/dist-cross/
-make test         # 本机平台的测试
-make clean        # 删除两个平台的构建产物
-make help         # 列出全部目标
-```
+make                  # 按本机系统构建；无法识别（含 Linux）时按 macos 处理
+make test             # 运行本机平台测试
+make clean            # 清理双端构建产物
+make help             # 列出全部目标
 
-新增或修改平台构建命令时，同步更新根 `Makefile`。
+make macos            # = macos/build_xcode.sh（自动拉取 ORT）
+make macos-project    # = ruby macos/scripts/generate_xcodeproj.rb（增删移 Swift 文件后必跑）
+make macos-test       # 拉取 ORT 后运行 macOS 单元测试
+make macos-model      # 预置语音模型（供金标准测试或跳过首启下载）
+
+make windows          # Windows 上运行 build.bat；其他系统交叉发布到 windows/dist-cross/
+                      # 可传 WINDOWS_RID=win-x64 或 win-arm64 只发布单个架构
+make windows-check    # 仅编译检查（非 Windows 上自动开启 EnableWindowsTargeting）
+make windows-test     # 运行 Windows 单元测试（仅限 Windows；非 Windows 变通法见 windows/DEVELOPMENT.md）
+```
 
 ### macOS
 
 ```bash
 cd macos
-ruby scripts/generate_xcodeproj.rb  # 新增、删除或移动 Swift 文件后必须执行
+./scripts/fetch_onnxruntime.sh       # 首次或清理后必须先拉取 ORT 1.24.2（build_xcode.sh / make macos-test 会自动执行）
+ruby scripts/generate_xcodeproj.rb   # 新增、删除或移动 Swift 文件后必须执行
 ./build_xcode.sh
 xcodebuild -project VoiceTyper.xcodeproj -scheme VoiceTyper \
   -destination 'platform=macOS' test
 ```
 
-需要真实模型的测试在模型不存在时会跳过。可运行 `macos/scripts/fetch_model.sh` 预置模型。
+需要真实模型的测试在模型缺失时自动跳过（可运行 `macos/scripts/fetch_model.sh` 预置）。热词离线评估（`HotwordEvaluationTests`）与 `<asr_hints>` 离线评测（`macos/scripts/eval_asr_hints.py`）用法见 `macos/DEVELOPMENT.md`。
 
 ### Windows
 
@@ -65,36 +93,47 @@ dotnet test
 build.bat
 ```
 
-Windows 实现尚未完成真实 Windows 硬件验证。涉及发布、性能或平台 API 的结论必须区分“代码审查
-通过”和“真机验证通过”，不得把估算写成实测。
+在 macOS / Linux 上可通过 `make windows-check` / `make windows` 做交叉编译与产物结构校验，并参考 `windows/DEVELOPMENT.md` 运行非 WinForms 纯逻辑测试。Windows 已接入 GitHub Actions 自动编译与测试，但**尚未完成系统性的整体真机验收**（尤其是近期 3.6.x 改动、arm64 与多 DPI 场景）。
+
+### CI、版本号与发版
+
+- `.github/workflows/release.yml`：推送 `v*` 标签或手动触发时，强制校验 **macOS `MARKETING_VERSION` 与 Windows `<Version>` 完全一致**，并在原生 Apple Silicon macOS 与 Windows runner 上执行测试、打包、生成 `SHA256SUMS.txt` 并发布 GitHub Release。
+- `.github/workflows/windows-build.yml`：Windows 端编译/测试/发布验证，仅 `workflow_dispatch` 按需手动触发，不随普通 push 运行。
+- 升级版本号时必须双端同步修改并重跑工程生成：
+  - macOS：`macos/scripts/generate_xcodeproj.rb`（两处 `MARKETING_VERSION`）→ 重新生成 `macos/VoiceTyper.xcodeproj/project.pbxproj`
+  - Windows：`windows/VoiceTyper.csproj`（`<Version>` / `<AssemblyVersion>` / `<FileVersion>`）、`windows/app.manifest`、`windows/build.bat`、`windows/installer/VoiceTyper.iss`
+  - 同步更新 `macos/CHANGELOG.md`、`windows/CHANGELOG.md` 与两端 `DESIGN.md`。
 
 ## 修改要求
 
-- 代码注释、用户文档和开发文档使用中文；标识符遵循各语言惯例。
-- Swift UI 更新必须在主线程；ASR 推理继续通过串行队列执行。
-- C# 开启 nullable，异步 API 接受并传播 `CancellationToken`；UI 更新必须回到 WinForms UI 线程。
-- Python 代码使用 4 空格、类型提示、`snake_case` 函数/变量和 `PascalCase` 类。
-- 不静默吞掉异常。沿用平台现有日志设施，日志不得包含 API Key、完整敏感配置或不必要的用户文本。
-- 优先补充或更新自动化测试；涉及热键、权限、麦克风、剪贴板和真实推理的改动，还要给出手工验证步骤。
-- 修改目录结构、命令、配置字段、平台支持范围或发布方式时，同步更新根 README、对应平台 README
-  与设计文档中的链接和说明。
+- **语言**：代码注释、用户文档与开发文档使用中文；标识符遵循各语言惯例。
+- **Swift**：工程启用 **Swift 6 严格并发**；UI 更新必须在主线程（`@MainActor`）；ASR 推理继续通过串行队列（`asrQueue`）执行；禁止对 `NSVisualEffectView` 做 transform。
+- **C#**：开启 `nullable`；异步 API 接受并传播 `CancellationToken`；UI 更新必须回到 WinForms UI 线程（`UiDispatcher`）；严守 Windows HUD 圆角互斥不变量（半透明分层窗口走 Region 并禁用 DWM 圆角，不透明走 Win11 DWM 圆角，不引入 `UpdateLayeredWindow`）。
+- **Python**：用于 `client-server/` 与离线评估/夹具脚本，使用 4 空格、类型提示、`snake_case` 函数/变量和 `PascalCase` 类。
+- **双语本地化**：双端均支持中英双语；增改用户可见文案时同步更新 `macos/Sources/VoiceTyper/Support/Localization/Strings+en.swift` 或 `windows/Support/Localization/Strings.en.cs`，确保键数与占位符一致并通过 `LocalizationTests`。
+- **异常与日志**：不静默吞掉异常；沿用平台现有日志设施并严格遵守上述日志零文本红线。
+- **测试与验证口径**：
+  - 优先补充或更新自动化测试；涉及热键、权限、麦克风、剪贴板、HUD 观感/多 DPI 与真实推理的改动，必须给出手工验证步骤。
+  - 交付结论必须严格区分**代码审查/静态检查、交叉编译、自动化测试、CI 与真机实测**，不得把估算或交叉环境结果写成真机已验证。
+- **改动前先查历史约束**：改 Windows 代码前先核对 `windows/docs/REVIEW_HISTORY.md` 中的遗留项与已否决方案；改 macOS 代码前核对 `macos/DESIGN.md` §11.1（已知不修限制）与 §12（决策记录），避免重复提案。
+- **同步文档**：修改目录结构、命令、配置字段、平台支持范围或发布方式时，同步更新根 `README.md` / `README.en.md`、对应平台 README / `DEVELOPMENT.md` 与 `DESIGN.md`。
 
 ## 文档边界
 
-- 根 `README.md` 描述当前一体化产品与仓库入口。
-- `macos/README.md`、`windows/README.md`（及 `.en.md`）面向各平台用户：安装、使用、设置、隐私与常见问题，
-  不写实现细节。构建、签名、测试、配置文件字段与日志字段放在 `macos/DEVELOPMENT.md`、`windows/DEVELOPMENT.md`。
-- `CHANGELOG.md` 只记录用户能感知的变化（新增 / 改进 / 修复），实施细节与验证步骤放 `DESIGN.md`。
-- `macos/DESIGN.md`、`windows/DESIGN.md` 记录架构决策、验证证据与待办风险。
-- `windows/docs/` 保存历轮代码评审的沉淀：`REVIEW_HISTORY.md`（评审轮次索引、WR/VW/WT 等编号
-  对照、未完成遗留项与已否决方案）、`VERIFICATION.md`（真机验证清单与性能测量方法）、
-  `PACKAGING.md`（分发体积记录）。改 Windows 代码前先核对遗留项与否决项，不要重复提案；
-  代码注释里的评审编号在 `REVIEW_HISTORY.md` 反查。历轮评审的原文已删除，需要时从 git 历史找回。
-- `macos/docs/` 保存 macOS 待实施的规格：`UX_R8_SPEC.md`（R8 用户体验打磨，`R8-xx` 编号）、
-  `VOCABULARY_SPEC.md`（自定义词汇与 CTC 热词偏置，`VOC-xx` 编号，取代 R8-F1）、
-  `ASR_HINTS_SPEC.md`（局部声学低置信度备选 `<asr_hints>`，`HINT-xx` 编号，探索验证中）及其附加规格
-  `ASR_HINTS_TRACE_SPEC.md`（默认关闭的本机校对诊断记录，`TRACE-xx` 编号）、
-  `HUD_REDESIGN_SPEC.md`（桌面 HUD 视觉与动效重设计，`HUD-xx` 编号）。实施结果分别
-  回写 `macos/DESIGN.md` 与 `macos/CHANGELOG.md`。
-- `client-server/README.md` 和 `client-server/PROTOCOL.md` 只描述旧客户端—服务端架构；协议文件不
-  约束 `macos/` 或 `windows/` 的进程内接口。
+- 根 `README.md` / `README.en.md`：面向当前一体化产品与仓库入口。
+- `macos/README.md`、`windows/README.md`（及 `.en.md`）：面向终端用户（安装、使用、设置、隐私与常见问题），不写实现细节。
+- `macos/DEVELOPMENT.md`、`windows/DEVELOPMENT.md`：构建、签名、测试、配置文件字段、日志字段与交叉开发说明。
+- `macos/CHANGELOG.md`、`windows/CHANGELOG.md`：只记录用户能感知的变化（新增 / 改进 / 修复）；实施细节与验证步骤放 `DESIGN.md`。
+- `macos/DESIGN.md`、`windows/DESIGN.md`：架构决策、各批次实施记录、验证证据与待办风险的权威记录。
+- `FUN_ASR_NANO_EVALUATION.md`：ASR 模型选型调研与暂缓引入决定。
+- `macos/docs/`：功能规格文档（实施结果均已回写 `macos/DESIGN.md` 与 `macos/CHANGELOG.md`，后续调整对应规则时先同步规格）：
+  - `UX_R8_SPEC.md`（`R8-xx`，核心批次已于 3.5.2 实施，`R8-F1` 已由 `VOCABULARY_SPEC.md` 取代）
+  - `VOCABULARY_SPEC.md`（`VOC-xx`，自定义词汇与 CTC 热词偏置，3.6.0 双端实施，四档参数待真实录音校准）
+  - `ASR_HINTS_SPEC.md`（`HINT-xx`）与 `ASR_HINTS_TRACE_SPEC.md`（`TRACE-xx`）（局部声学备选与校对诊断记录，3.6.3 双端实施，待真实录音离线评测与参数微调）
+  - `HUD_REDESIGN_SPEC.md`（`HUD-xx`，桌面 HUD 视觉与动效重设计，3.6.5 实施，待真机观感核验）
+- `windows/docs/`：
+  - `REVIEW_HISTORY.md`：历轮评审索引、WR/VW/WT/W5 等编号反查、未完成遗留项与已否决方案（历轮原文可从 git 历史找回）
+  - `VERIFICATION.md`：真机验证清单与性能测量方法
+  - `PACKAGING.md`：分发体积检查与瘦身记录
+  - `HUD_REDESIGN_SPEC.md`（`WHUD-xx`，Windows Fluent HUD 视觉与动效重设计，3.6.5 实施，待真机观感核验）
+- `client-server/README.md` 与 `client-server/PROTOCOL.md`：只描述旧客户端—服务端架构；协议文件不约束 `macos/` 或 `windows/` 的进程内接口。
