@@ -1725,3 +1725,13 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 | D11 | 分段下载的失败处理 | ✅ **任何异常都永久回落单连接** | 分段是优化，单连接是经过多轮修复的可靠路径。首次安装是唯一必经之路，优化绝不能把它带崩（§11.3 R6-09） |
 | D12 | 输入设备默认策略 | ✅ **`auto`：仅蓝牙输出 + 蓝牙输入时改用内置麦克风** | 蓝牙耳机麦克风走通话模式，音质差且拖垮耳机里的音乐；输出不是蓝牙时蓝牙麦克风是有意的选择，合盖或无可用内置输入时也不切。可改为 `system` 严格跟随（§11.4 R7-A2） |
 | D13 | 单独修饰键热键的采集时机 | ✅ **hold 模式按下即开始采集，作为组合快捷键使用时静默丢弃** | 不丢开头的字；代价是麦克风指示点闪烁，用 150ms 延迟浮窗与 toggle 模式（只有干净单击才开始）缓解（§11.4 R7-A3） |
+
+---
+
+## 13. 测试分层与发版模型门禁（2026-12-02）
+
+日常套件仍然不下载模型。夹具在仓库里，缺失直接失败。依赖 SenseVoice 的用例在模型缺失时跳过；设置 `VOICETYPER_REQUIRE_MODEL=1` 时改为失败。`release.yml` 的 macOS 任务先跑完整测试（跳过可接受），再执行 `scripts/fetch_model.sh`（固定 SHA-256），然后只跑 `EndToEndRecognitionTests`、`StreamingRecognitionTests`、`FbankParityTests/testLFRCMVNMatchesPythonReference`、`HotwordCompilerTests/testRealTokensSplitHanPerCharacterAndEnglishIntoRealPieces`。`xcodebuild` 在用例跳过时进程仍为 0，因此该步再检查日志里的 `skipped (`。`HotwordEvaluationTests` 继续只看 `VT_HOTWORD_EVAL_DIR`，不进这层。
+
+`StreamingRecognitionTests` 把 `speech_zh_en_mixed.wav` 按 200ms 送进真实 `LocalASRSession`，并再用假热键、假采集、假插入走一遍控制器。不打开麦克风、不注册热键、不碰剪贴板。终稿与同一引擎的整段贪心经词汇替换后的文本比较，不和 Python 参考文本比编辑距离。
+
+本机是 Linux，上述 XCTest 没有在这里执行。发版 runner 也还没有跑过加入模型步骤之后的工作流。

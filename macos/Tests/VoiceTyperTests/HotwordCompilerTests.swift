@@ -138,9 +138,10 @@ final class HotwordCompilerTests: XCTestCase {
     // MARK: - 真实词表（无模型时跳过）
 
     func testRealTokensSplitHanPerCharacterAndEnglishIntoRealPieces() throws {
-        guard let bundle = ModelLocator.locate(explicitDir: "") else {
-            throw XCTSkip("本机未找到 SenseVoice 模型，跳过真实词表测试")
-        }
+        let bundle = try TestRequirements.requireModel(
+            ModelLocator.locate(explicitDir: ""),
+            "本机未找到 SenseVoice 模型，跳过真实词表测试"
+        )
         let tokens = try ModelLocator.loadTokens(from: bundle.tokensURL)
         let trie = TokenTrie(tokens: tokens)
 

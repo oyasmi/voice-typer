@@ -81,7 +81,7 @@ xcodebuild -project VoiceTyper.xcodeproj -scheme VoiceTyper \
   -destination 'platform=macOS' test
 ```
 
-需要真实模型的测试在模型缺失时自动跳过（可运行 `macos/scripts/fetch_model.sh` 预置）。热词离线评估（`HotwordEvaluationTests`）与 `<asr_hints>` 离线评测（`macos/scripts/eval_asr_hints.py`）用法见 `macos/DEVELOPMENT.md`。
+需要真实模型的测试在模型缺失时自动跳过；`VOICETYPER_REQUIRE_MODEL=1` 时缺模型记为失败。热词离线评估（`HotwordEvaluationTests`）不随该变量强制运行。用法见 `macos/DEVELOPMENT.md`。
 
 ### Windows
 
@@ -97,8 +97,8 @@ build.bat
 
 ### CI、版本号与发版
 
-- `.github/workflows/release.yml`：推送 `v*` 标签或手动触发时，强制校验 **macOS `MARKETING_VERSION` 与 Windows `<Version>` 完全一致**，并在原生 Apple Silicon macOS 与 Windows runner 上执行测试、打包、生成 `SHA256SUMS.txt` 并发布 GitHub Release。
-- `.github/workflows/windows-build.yml`：Windows 端编译/测试/发布验证，仅 `workflow_dispatch` 按需手动触发，不随普通 push 运行。
+- `.github/workflows/release.yml`：推送 `v*` 标签或手动触发时，强制校验 **macOS `MARKETING_VERSION` 与 Windows `<Version>` 完全一致**，并在原生 Apple Silicon macOS 与 Windows runner 上先跑不含模型的测试，再下载固定 SHA-256 的 SenseVoice 并强制模型用例不得跳过，然后打包、生成 `SHA256SUMS.txt` 并发布 GitHub Release。
+- `.github/workflows/windows-build.yml`：Windows Fast 套件（排除 `Category=Model` 与 `Category=OptIn`）在 push `master` 与 pull_request 上按路径运行（`windows/**`、共享夹具、本工作流），也可 `workflow_dispatch`。不监听标签。设置页预览仍在这条 Fast 任务里。
 - 升级版本号时必须双端同步修改并重跑工程生成：
   - macOS：`macos/scripts/generate_xcodeproj.rb`（两处 `MARKETING_VERSION`）→ 重新生成 `macos/VoiceTyper.xcodeproj/project.pbxproj`
   - Windows：`windows/VoiceTyper.csproj`（`<Version>` / `<AssemblyVersion>` / `<FileVersion>`）、`windows/app.manifest`、`windows/build.bat`、`windows/installer/VoiceTyper.iss`

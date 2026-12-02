@@ -55,8 +55,9 @@ open VoiceTyper.xcodeproj
 改版本号：`scripts/generate_xcodeproj.rb` 里的 `MARKETING_VERSION`（两处），改完重新生成工程。
 
 自动发布：推送与两端版本号一致的 `v*` 标签（如 `git tag v3.6.5 && git push origin v3.6.5`），或在 GitHub Actions
-手动触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)，会在原生 Apple Silicon macOS 与
-Windows runner 上自动执行单元测试、双端打包并创建/更新 GitHub Release（含 `SHA256SUMS.txt`）。
+手动触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)。Runner 上先跑日常测试（无模型时相关用例跳过），
+再执行 `scripts/fetch_model.sh`，并以 `VOICETYPER_REQUIRE_MODEL=1` 只跑模型层；日志里若仍出现 `skipped (` 则整步失败。
+通过后双端打包并创建/更新 GitHub Release（含 `SHA256SUMS.txt`）。
 
 ## 签名与公证（可选）
 
@@ -89,9 +90,14 @@ VOICETYPER_NOTARY_PROFILE="voicetyper-notary" \
 xcodebuild -project VoiceTyper.xcodeproj -scheme VoiceTyper -destination 'platform=macOS' test
 ```
 
-- 绝大多数用例是纯逻辑测试，不需要模型、麦克风或网络。
-- `FbankParityTests`、`EndToEndRecognitionTests` 需要本机已有模型，缺失时自动 `XCTSkip`。
-  夹具由 `scripts/dump_reference_fixtures.py` 生成（需要 `client-server/server/` 的 Python 环境）。
+- 绝大多数用例是纯逻辑测试，不需要模型、麦克风或网络。夹具已入库，缺失直接失败。
+- 模型层：`EndToEndRecognitionTests`、`StreamingRecognitionTests`、`FbankParityTests.testLFRCMVNMatchesPythonReference`、
+  `HotwordCompilerTests.testRealTokensSplitHanPerCharacterAndEnglishIntoRealPieces`。无模型时 `XCTSkip`；
+  `VOICETYPER_REQUIRE_MODEL=1` 时同一情况记为失败。发版任务用下面的 `-only-testing` 列表，并拒绝日志中的 `skipped (`。
+  热词离线评估不在这层里，见下文。
+- 夹具由 `scripts/dump_reference_fixtures.py` 生成（需要 `client-server/server/` 的 Python 环境）。
+- `StreamingRecognitionTests` 把 `speech_zh_en_mixed.wav` 按 200ms 送进真实 `LocalASRSession`，并再走一次
+  假热键 / 假采集 / 假插入的控制器接缝。终稿对照的是同一进程里同一引擎的整段贪心，不对照 Python 参考文本。
 - 端到端测试用编辑距离而非逐字相等验收：Python 与 macOS 使用两套独立编译的 ONNX Runtime，
   个别模棱两可的 token 可能因浮点求和顺序翻转（如英文大小写），详见 [`DESIGN.md`](DESIGN.md) §8。
 - 中英文空格规则读共享夹具 `Fixtures/text_format_cases.json`，修改规则时两个平台同步。

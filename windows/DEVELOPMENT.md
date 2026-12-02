@@ -62,8 +62,13 @@ VoiceTyper-<版本>-win-arm64-portable.zip
 - 改版本号：`VoiceTyper.csproj` 的 `<Version>` / `<AssemblyVersion>` / `<FileVersion>`、`app.manifest`，
   并同步 `build.bat` 与 `installer/VoiceTyper.iss` 的版本回退值。
 - 自动发布：推送与两端版本号一致的 `v*` 标签（如 `v3.6.5`），或在 GitHub Actions 手动触发
-  [`.github/workflows/release.yml`](../.github/workflows/release.yml)，会自动在 Windows runner 上运行单测并调用
-  `build.bat nopause` 打出 `x64` / `arm64` 安装包与便携版，连同 macOS 产物一起发布到 GitHub Release。
+  [`.github/workflows/release.yml`](../.github/workflows/release.yml)。Windows runner 先跑 Fast 套件
+  （`--filter "Category!=Model&Category!=OptIn"`），再执行 `scripts/fetch_model.ps1`，并以
+  `VOICETYPER_REQUIRE_MODEL=1` 跑 `--filter "Category=Model"`。通过后调用 `build.bat nopause` 打出
+  `x64` / `arm64` 安装包与便携版，连同 macOS 产物一起发布到 GitHub Release。
+- 日常门禁：[`.github/workflows/windows-build.yml`](../.github/workflows/windows-build.yml) 在 push `master`
+  与 pull_request（仅 `windows/**`、共享夹具与该工作流本身）上跑同一套 Fast 测试，并保留设置页预览产物。
+  不在打标签时重复跑；真实模型只在发版工作流里强制。
 
 ### 签名（可选）
 
@@ -110,9 +115,17 @@ cd windows
 dotnet test
 ```
 
-- 绝大多数用例是纯逻辑测试，不需要模型、麦克风或网络。
-- `FbankParityTests`（LFR/CMVN 部分）与 `EndToEndRecognitionTests` 需要本机模型，缺失时通过
-  `Xunit.SkippableFact` 显示为「已跳过」并写明原因，不会变成假通过。
+- 绝大多数用例是纯逻辑测试，不需要模型、麦克风或网络。夹具已入库，缺失直接失败。
+- 模型层打了 `Category=Model`：`EndToEndRecognitionTests`、`StreamingRecognitionTests`、
+  `FbankParityTests.LfrCmvn_MatchesPythonReference`、`HotwordDecodingTests.IrrelevantVocabularyKeepsOutputIdentical`。
+  无模型时跳过；`VOICETYPER_REQUIRE_MODEL=1` 时记为失败。Fast 过滤：
+  `dotnet test --filter "Category!=Model&Category!=OptIn"`。模型过滤：`--filter "Category=Model"`。
+  `ModelDownloaderTests.RealNetwork_AllPinnedFilesDownloadAndVerify` 是 `Category=OptIn`，只在
+  `VOICETYPER_VERIFY_DOWNLOAD=1` 时联网，不进入 Fast 或发版模型任务。
+- `StreamingRecognitionTests` 把共享 wav 按 200ms 送进真实 `LocalAsrSession`，并经假热键 / 假采集 / 假插入走到控制器。
+  终稿对照同一引擎的整段贪心加词汇替换，不打开麦克风、不注册热键、不碰剪贴板。
+- `LocalAsrSessionParityTests` 补上与 macOS 会话测试对齐、且不需要模型的语义：静音仍终稿、看门狗起算点、
+  引擎不可用立即失败、关闭后丢弃迟到回调、词汇替换与解码统计、引擎已就绪时的上限裁剪、校对 500 回落原文。
 - 中英文空格规则读与 macOS 共享的 `text_format_cases.json`（从 `macos/` 链接）；自定义词汇的替换层与束搜索读共享的
   `vocabulary_cases.json`、`ctc_hotword_cases.json`（`VocabularyTests`、`HotwordDecodingTests`），规则变更先改
   `macos/docs/VOCABULARY_SPEC.md`。

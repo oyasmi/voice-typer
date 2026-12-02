@@ -3,18 +3,24 @@ import XCTest
 
 /// 完整识别链路（fbank → LFR/CMVN → 真实 ONNX 推理 → CTC 解码 → 文本后处理）
 /// 对真实语音样本的逐字校验——这是 G2「与 client-server/server/ 输出逐字相同」的正式验收。
-/// 需要本机已下载 SenseVoice 模型，无模型环境下用 XCTSkip 跳过。
+/// 需要本机已下载 SenseVoice 模型。无模型时跳过；`VOICETYPER_REQUIRE_MODEL=1` 时失败。
+/// 语音夹具在仓库里，缺失直接失败。
 final class EndToEndRecognitionTests: XCTestCase {
     func testMatchesPythonReferenceOnRealSpeech() throws {
-        guard let bundle_ = ModelLocator.locate(explicitDir: "") else {
-            throw XCTSkip("本机未找到 SenseVoice 模型，跳过端到端识别测试")
-        }
+        let bundle_ = try TestRequirements.requireModel(
+            ModelLocator.locate(explicitDir: ""),
+            "本机未找到 SenseVoice 模型，跳过端到端识别测试"
+        )
 
         let testBundle = Bundle(for: Self.self)
-        guard let wavURL = testBundle.url(forResource: "speech_zh_en_mixed", withExtension: "wav"),
-              let refURL = testBundle.url(forResource: "speech_zh_en_mixed.reference", withExtension: "txt") else {
-            throw XCTSkip("缺少语音夹具，先运行 macos/scripts/dump_reference_fixtures.py")
-        }
+        let wavURL = try XCTUnwrap(
+            testBundle.url(forResource: "speech_zh_en_mixed", withExtension: "wav"),
+            "缺少语音夹具，先运行 macos/scripts/dump_reference_fixtures.py"
+        )
+        let refURL = try XCTUnwrap(
+            testBundle.url(forResource: "speech_zh_en_mixed.reference", withExtension: "txt"),
+            "缺少语音夹具，先运行 macos/scripts/dump_reference_fixtures.py"
+        )
 
         let (samples, sampleRate) = try WavLoader.loadMonoFloat32(wavURL)
         XCTAssertEqual(sampleRate, 16000)
@@ -44,13 +50,15 @@ final class EndToEndRecognitionTests: XCTestCase {
     /// 50 条与音频内容无关的词汇、最强档：无热词命中时，输出与同一引擎的贪心结果逐字相同
     /// （VOC-D4 / §10.3）。比对象是本机贪心而非 Python 参考，避免跨构建 ORT 的浮点差异混进来。
     func testIrrelevantVocabularyKeepsOutputIdentical() throws {
-        guard let bundle = ModelLocator.locate(explicitDir: "") else {
-            throw XCTSkip("本机未找到 SenseVoice 模型，跳过端到端识别测试")
-        }
+        let bundle = try TestRequirements.requireModel(
+            ModelLocator.locate(explicitDir: ""),
+            "本机未找到 SenseVoice 模型，跳过端到端识别测试"
+        )
         let testBundle = Bundle(for: Self.self)
-        guard let wavURL = testBundle.url(forResource: "speech_zh_en_mixed", withExtension: "wav") else {
-            throw XCTSkip("缺少语音夹具")
-        }
+        let wavURL = try XCTUnwrap(
+            testBundle.url(forResource: "speech_zh_en_mixed", withExtension: "wav"),
+            "缺少语音夹具"
+        )
         let (samples, _) = try WavLoader.loadMonoFloat32(wavURL)
         let engine = try SenseVoiceEngine(bundle: bundle, language: .auto, threads: 4)
 
@@ -93,5 +101,179 @@ final class EndToEndRecognitionTests: XCTestCase {
             previous = current
         }
         return b.isEmpty ? a.count : previous[b.count]
+    }
+}
+
+/// 进程内听写管线：200ms 分块进真实 `LocalASRSession`，再经控制器的假采集 / 假插入。
+/// 不打开麦克风、不注册热键、不碰剪贴板。比对象是同一引擎的整段贪心，避开跨 ORT 构建的浮点差。
+@MainActor
+final class StreamingRecognitionTests: XCTestCase {
+    private static let chunkSamples = 3200
+
+    func testChunkedSessionPreviewAndFinalMatchWholeRecognition() async throws {
+        let (engine, samples, replacer, greedy) = try loadFixture()
+        let replaced = replacer.apply(greedy)
+        XCTAssertNotEqual(replaced, greedy, "词汇替换应改写识别文本，否则没有覆盖替换层")
+
+        let session = LocalASRSession(
+            asrQueue: DispatchQueue(label: "test.streaming.session.\(UUID().uuidString)"),
+            engineAccessor: { engine },
+            llmCorrector: nil,
+            vocabulary: replacer
+        )
+        var partials: [String] = []
+        var finalText: String?
+        session.onPartial = { if !$0.isEmpty { partials.append($0) } }
+        session.onFinal = { finalText = $0 }
+
+        for chunk in Self.chunks(samples) {
+            session.sendAudio(chunk)
+        }
+        await poll { !partials.isEmpty }
+        XCTAssertFalse(partials.isEmpty, "分块送入后应至少出现一次预览")
+
+        session.finalize(timeout: 120)
+        await poll { finalText != nil }
+        XCTAssertEqual(finalText, replaced, "终稿应是同一引擎整段贪心再经过词汇替换的结果")
+        XCTAssertEqual(
+            OutputFormatter.formatForOutput(finalText ?? "", vocabulary: replacer),
+            OutputFormatter.formatForOutput(replaced, vocabulary: replacer)
+        )
+        session.close()
+    }
+
+    func testControllerInsertsFormattedTextFromRealSession() async throws {
+        let (engine, samples, replacer, greedy) = try loadFixture()
+        let replaced = replacer.apply(greedy)
+        let expected = OutputFormatter.formatForOutput(replaced, vocabulary: replacer)
+
+        let asr = ASRService(
+            modelLocate: { _ in ModelLocator.locate(explicitDir: "") },
+            engineFactory: { _, _, _ in engine }
+        )
+        await asr.preload()
+        guard asr.state == .ready else {
+            XCTFail("预加载后引擎应为就绪，实际 \(asr.state)")
+            return
+        }
+
+        let hotkey = PipeHotkey()
+        let audio = PipeAudio()
+        let insertion = PipeInsertion()
+        let controller = VoiceTyperController(
+            config: AppConfig(vocabulary: VocabularyConfig(entries: [
+                VocabularyEntry(term: "VT", aliases: [String(greedy.prefix(2))]),
+            ])),
+            asrService: asr,
+            hotkeyService: hotkey,
+            audioCaptureService: audio,
+            textInsertionService: insertion,
+            focusInspector: OpenFocus(),
+            finalizeWatchdogTimeout: { _ in 120 },
+            releaseTailCapture: 0,
+            silenceProbeDelays: [],
+            physicalHotkeyFlags: { 0x800000 },
+            stuckKeyPollInterval: 60
+        )
+        var previews: [String] = []
+        controller.onEvent = { event in
+            if case .preview(let text) = event, !text.isEmpty { previews.append(text) }
+        }
+        try controller.start()
+
+        hotkey.onPress?()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        for chunk in Self.chunks(samples) {
+            audio.onChunk?(chunk)
+        }
+        // onChunk 再投递回主队列；先排空这些块，再等预览，避免松键时音频还在队列里被终稿丢弃。
+        try await Task.sleep(nanoseconds: 500_000_000)
+        await poll { !previews.isEmpty }
+        XCTAssertFalse(previews.isEmpty, "录音中应至少收到一次格式化预览")
+
+        hotkey.onRelease?()
+        await poll { !insertion.inserted.isEmpty }
+        XCTAssertEqual(insertion.inserted, [expected])
+        controller.stop()
+    }
+
+    private func loadFixture() throws -> (
+        SenseVoiceEngine, [Float], VocabularyReplacer, String
+    ) {
+        let bundle = try TestRequirements.requireModel(
+            ModelLocator.locate(explicitDir: ""),
+            "本机未找到 SenseVoice 模型"
+        )
+        let wavURL = try XCTUnwrap(
+            Bundle(for: Self.self).url(forResource: "speech_zh_en_mixed", withExtension: "wav"),
+            "缺少语音夹具 speech_zh_en_mixed.wav"
+        )
+        let (samples, sampleRate) = try WavLoader.loadMonoFloat32(wavURL)
+        XCTAssertEqual(sampleRate, 16000)
+        XCTAssertGreaterThan(samples.count, Self.chunkSamples)
+
+        let engine = try SenseVoiceEngine(bundle: bundle, language: .auto, threads: 4)
+        let greedy = try engine.recognize(samples)
+        XCTAssertGreaterThanOrEqual(greedy.count, 2, "夹具识别结果过短，无法构造替换别名")
+        let replacer = VocabularyReplacer(VocabularyConfig(entries: [
+            VocabularyEntry(term: "VT", aliases: [String(greedy.prefix(2))]),
+        ]))
+        return (engine, samples, replacer, greedy)
+    }
+
+    private static func chunks(_ samples: [Float]) -> [[Float]] {
+        var offset = 0
+        var pieces: [[Float]] = []
+        while offset < samples.count {
+            let end = min(offset + chunkSamples, samples.count)
+            pieces.append(Array(samples[offset..<end]))
+            offset = end
+        }
+        return pieces
+    }
+
+    private func poll(timeout: TimeInterval = 180, _ condition: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
+    private final class OpenFocus: FocusInspecting {
+        func isFocusedElementSecure() -> Bool { false }
+    }
+
+    private final class PipeHotkey: HotkeyListening {
+        var onPress: (() -> Void)?
+        var onRelease: (() -> Void)?
+        var onCancel: (() -> Void)?
+        var onGestureCancelled: (() -> Void)?
+        var acceptsCancelWhenInactive = false
+        func start(with hotkey: HotkeyConfig) throws {}
+        func stop() { acceptsCancelWhenInactive = false }
+        func resetActiveState() {}
+    }
+
+    private final class PipeAudio: AudioCapturing {
+        var onChunk: (@Sendable ([Float]) -> Void)?
+        var onTailChunk: (@Sendable ([Float]) -> Void)?
+        var onLevel: ((Float) -> Void)?
+        var onDeviceChanged: (() -> Void)?
+        var activeInputDevice: ActiveInputDevice? { nil }
+        func start(inputPolicy: AudioInputPolicy) throws {}
+        func stop() { onTailChunk?([]) }
+        func stopWithoutResult() {}
+    }
+
+    private final class PipeInsertion: TextInserting {
+        private(set) var inserted: [String] = []
+        func insert(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult {
+            inserted.append(text)
+            return .inserted(.accessibility)
+        }
+        func copyToClipboard(text: String) {}
+        func verifyLastInsertion(_ completion: @escaping (InsertionVerification?) -> Void) { completion(nil) }
+        func prepareForInsert() -> UInt64? { nil }
+        func discardPreparedBackup() {}
     }
 }

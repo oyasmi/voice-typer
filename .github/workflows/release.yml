@@ -126,6 +126,30 @@ jobs:
             -destination 'platform=macOS,arch=arm64' \
             test
 
+      - name: Fetch SenseVoice model
+        working-directory: macos
+        run: ./scripts/fetch_model.sh
+
+      - name: Run model tests
+        working-directory: macos
+        env:
+          VOICETYPER_REQUIRE_MODEL: "1"
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project VoiceTyper.xcodeproj \
+            -scheme VoiceTyper \
+            -destination 'platform=macOS,arch=arm64' \
+            -only-testing:VoiceTyperTests/EndToEndRecognitionTests \
+            -only-testing:VoiceTyperTests/StreamingRecognitionTests \
+            -only-testing:VoiceTyperTests/FbankParityTests/testLFRCMVNMatchesPythonReference \
+            -only-testing:VoiceTyperTests/HotwordCompilerTests/testRealTokensSplitHanPerCharacterAndEnglishIntoRealPieces \
+            test 2>&1 | tee /tmp/voicetyper-model-tests.log
+          if grep -q 'skipped (' /tmp/voicetyper-model-tests.log; then
+            echo "模型任务出现跳过，按失败处理" >&2
+            exit 1
+          fi
+
       - name: Build & package DMG / ZIP
         working-directory: macos
         run: ./build_xcode.sh
@@ -203,10 +227,19 @@ jobs:
               -OutFile $islPath
           }
 
-      - name: Restore & run unit tests
+      - name: Restore & run fast tests
         run: |
           dotnet restore VoiceTyper.sln
-          dotnet test VoiceTyper.sln -c Release --no-restore --logger "console;verbosity=normal"
+          dotnet test VoiceTyper.sln -c Release --no-restore --filter "Category!=Model&Category!=OptIn" --logger "console;verbosity=normal"
+
+      - name: Fetch SenseVoice model
+        shell: pwsh
+        run: ./scripts/fetch_model.ps1
+
+      - name: Run model tests
+        env:
+          VOICETYPER_REQUIRE_MODEL: "1"
+        run: dotnet test VoiceTyper.sln -c Release --no-build --filter "Category=Model" --logger "console;verbosity=normal"
 
       - name: Build & package installers and portable zips
         shell: cmd

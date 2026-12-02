@@ -219,7 +219,7 @@ C5 逐像素 alpha、E1 引导加选择热键、E3 布局重构按 §24.4 否决
 | 项 | 说明 |
 | --- | --- |
 | packages.lock.json | VW-22/WT-20 两轮提出，至今未生成（需 Windows/带 SDK 环境跑 `dotnet restore --lock-mode`）；DESIGN §11 已改口径为「尚未启用」 |
-| 真实模型 CI 专项 job | 普通 CI 无模型，CMVN/端到端推理跳过；应有带模型缓存与固定哈希的 job 显式要求不跳过 |
+| 真实模型 CI 专项 job | 已落地（2026-12-02）：`release.yml` 双端发版时下载固定 SHA-256 的 SenseVoice，并禁止模型用例跳过。Windows Fast 套件在 `windows-build.yml` 的 push `master` / pull_request 上按路径运行。热词离线评估与真实下载验收仍是显式开关 |
 | 高对比度/读屏/键盘审计 | WR-020 降级项，历轮均未做，需真机且应在主功能可用后 |
 | 24h/72h 常驻测试自动化 | 见 L2 |
 

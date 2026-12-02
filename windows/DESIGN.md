@@ -2365,4 +2365,18 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 3. **长停顿后再说**：说完第 1 句思考停顿 4–5 秒再说第 2 句，确认第 2 句即时出字且不丢第 1 句，松键后终稿完整。
 4. **连续不停顿 15 秒+**：连说 15 秒以上，检查 HUD 刷新流畅度及日志中 `preview_max`、`preview_avg`、`preview_window_s` 与 `final_wait` 的实测表现。
 
+---
+
+## 39. 测试分层、会话补齐与发版模型门禁（2026-12-02）
+
+与 macOS §13 同一口径，不改既有夹具期望值，也不把 `TextPostprocessor` 的编辑距离契约改成逐字相等。
+
+- **Fast**：`Category!=Model&Category!=OptIn`。夹具缺失失败；无模型的识别用例跳过。`windows-build.yml` 在 push `master` 与 pull_request（路径含 `windows/**`、共享夹具、该工作流）上跑这层，设置页预览仍在其中。不监听标签。
+- **Model**：`Category=Model`，包括 `EndToEndRecognitionTests`、`StreamingRecognitionTests`、LFR/CMVN 与无关热词那一条。`VOICETYPER_REQUIRE_MODEL=1` 时缺模型失败。`release.yml` 先跑 Fast，再 `scripts/fetch_model.ps1`，再跑这层。
+- **OptIn**：`ModelDownloaderTests.RealNetwork_AllPinnedFilesDownloadAndVerify` 仍要 `VOICETYPER_VERIFY_DOWNLOAD=1`，不进 Fast，也不进发版模型任务。
+- **会话补齐**：`LocalAsrSessionParityTests` 锁住静音仍终稿、看门狗不把等引擎的时间算进去、引擎确定不可用时立即失败、`Close` 丢掉迟到回调、终稿词汇替换与解码统计、引擎已就绪时跨上限只裁剪并触发一次、LLM 500 回落原文并给出既有警告文案。
+- **进程内管线**：`StreamingRecognitionTests` 用真实引擎按 200ms 分块走 `LocalAsrSession`，再经假热键 / 假采集 / 假插入进入控制器。尾音为空，注入时钟推进到超过 300ms 才松键。不打开麦克风、不注册热键、不碰剪贴板。
+
+验证：Linux 上 `EnableWindowsTargeting` 交叉编译测试工程，0 warning / 0 error。去掉运行时配置中的 WindowsDesktop 后，`LocalAsrSessionParityTests` 8/8 通过；同一次运行里 fbank 与热词等不依赖 WinForms 的用例通过。无模型时模型层 7 条跳过；`VOICETYPER_REQUIRE_MODEL=1` 时缺模型的流式用例失败而不是跳过。macOS XCTest、Windows 真机与发版 runner 都还没跑过这套改动。
+
 

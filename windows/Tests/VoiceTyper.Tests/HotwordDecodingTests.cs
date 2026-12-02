@@ -350,13 +350,14 @@ public class HotwordDecodingTests
     // ─── 真实模型（无模型时跳过）────────────────────────────────
 
     /// <summary>50 条与音频内容无关的词汇、最强档：输出与同一引擎的贪心结果逐字相同（VOC-D4 / §10.3）。</summary>
+    [Trait("Category", TestRequirements.ModelCategory)]
     [SkippableFact]
     public void IrrelevantVocabularyKeepsOutputIdentical()
     {
-        var bundle = ModelLocator.Locate("");
-        Skip.If(bundle is null, "本机未找到 SenseVoice 模型");
         var wav = Path.Combine(AppContext.BaseDirectory, "Fixtures", "speech_zh_en_mixed.wav");
-        Skip.IfNot(File.Exists(wav), "缺少语音夹具");
+        Assert.True(File.Exists(wav), "缺少语音夹具");
+        var bundle = ModelLocator.Locate("");
+        TestRequirements.RequireModel(bundle is not null, "本机未找到 SenseVoice 模型");
         var (samples, _) = EndToEndRecognitionTests.LoadMonoWav(wav);
 
         using var engine = new SenseVoiceEngine(bundle!, AsrLanguage.Auto, 4);

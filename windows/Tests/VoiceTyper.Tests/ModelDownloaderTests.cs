@@ -366,6 +366,7 @@ public class ModelDownloaderTests : IDisposable
         Assert.DoesNotContain("signature=secret", error.Diagnostics);
     }
 
+    [Trait("Category", TestRequirements.OptInCategory)]
     [SkippableFact]
     public async Task RealNetwork_AllPinnedFilesDownloadAndVerify()
     {

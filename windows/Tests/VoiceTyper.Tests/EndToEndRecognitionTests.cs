@@ -12,8 +12,10 @@ namespace VoiceTyper.Tests;
 /// 两个平台共用同一份夹具（<c>macos/Tests/VoiceTyperTests/Fixtures/</c>）。
 ///
 /// 需要本机已有 SenseVoice 模型（首启下载过，或跑过 client-server/server/ 留下 ModelScope 缓存，
-/// 或运行 <c>windows/scripts/fetch_model.ps1</c>）；缺失时明确跳过并写清原因，不会变成假通过。
+/// 或运行 <c>windows/scripts/fetch_model.ps1</c>）。夹具缺失永远失败；模型缺失时日常套件跳过，
+/// <c>VOICETYPER_REQUIRE_MODEL=1</c> 时记为失败。
 /// </summary>
+[Trait("Category", TestRequirements.ModelCategory)]
 public class EndToEndRecognitionTests
 {
     private static string FixturePath(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
@@ -93,15 +95,22 @@ public class EndToEndRecognitionTests
         return previous[b.Length];
     }
 
+    private static ModelBundle RequireBundle()
+    {
+        var bundle = ModelLocator.Locate("");
+        TestRequirements.RequireModel(
+            bundle is not null,
+            "本机未找到 SenseVoice 模型（运行 windows/scripts/fetch_model.ps1 后重试）");
+        return bundle!;
+    }
+
     [SkippableFact]
     public void MatchesPythonReferenceOnRealSpeech()
     {
-        var bundle = ModelLocator.Locate("");
-        Skip.If(bundle is null, "本机未找到 SenseVoice 模型，跳过端到端识别测试（运行 windows/scripts/fetch_model.ps1 后重试）");
-
         var wavPath = FixturePath("speech_zh_en_mixed.wav");
         var referencePath = FixturePath("speech_zh_en_mixed.reference.txt");
-        Skip.IfNot(File.Exists(wavPath) && File.Exists(referencePath), "缺少语音夹具");
+        Assert.True(File.Exists(wavPath) && File.Exists(referencePath), "缺少语音夹具");
+        var bundle = RequireBundle();
 
         var (samples, sampleRate) = LoadMonoWav(wavPath);
         Assert.Equal(16000, sampleRate);
@@ -124,13 +133,12 @@ public class EndToEndRecognitionTests
     [SkippableFact]
     public void AbortTerminatesRun_AndResetAbortRestoresNormalRecognition()
     {
-        var bundle = ModelLocator.Locate("");
-        Skip.If(bundle is null, "本机未找到 SenseVoice 模型");
         var wavPath = FixturePath("speech_zh_en_mixed.wav");
-        Skip.IfNot(File.Exists(wavPath), "缺少语音夹具");
+        Assert.True(File.Exists(wavPath), "缺少语音夹具");
+        var bundle = RequireBundle();
 
         var (samples, _) = LoadMonoWav(wavPath);
-        using var engine = new SenseVoiceEngine(bundle!, AsrLanguage.Auto, threads: 4);
+        using var engine = new SenseVoiceEngine(bundle, AsrLanguage.Auto, threads: 4);
         var expected = engine.Recognize(samples);
 
         engine.Abort();
@@ -143,13 +151,12 @@ public class EndToEndRecognitionTests
     [SkippableFact]
     public void ChunkedPreviewFlow_ConvergesToTheSameFinalText()
     {
-        var bundle = ModelLocator.Locate("");
-        Skip.If(bundle is null, "本机未找到 SenseVoice 模型");
         var wavPath = FixturePath("speech_zh_en_mixed.wav");
-        Skip.IfNot(File.Exists(wavPath), "缺少语音夹具");
+        Assert.True(File.Exists(wavPath), "缺少语音夹具");
+        var bundle = RequireBundle();
 
         var (samples, _) = LoadMonoWav(wavPath);
-        using var engine = new SenseVoiceEngine(bundle!, AsrLanguage.Auto, threads: 4);
+        using var engine = new SenseVoiceEngine(bundle, AsrLanguage.Auto, threads: 4);
         var whole = engine.Recognize(samples);
 
         // 模拟录音：每 600ms 一块送进 RecognitionBuffer，中途做预览，最后 Finalize——

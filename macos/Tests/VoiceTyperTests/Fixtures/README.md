@@ -14,6 +14,9 @@
   Swift 侧 `EndToEndRecognitionTests` 据此比对。验收标准是**编辑距离 ≤ 2** 而非逐字相等：
   Python 与 macOS 用的是两套独立编译的 ONNX Runtime 二进制，个别模棱两可的 token 可能因
   浮点求和顺序不同而翻转（详见 `macos/DESIGN.md` §8 的实测结论）。
+- 同一份 wav 还被双端的进程内管线测试使用（macOS `StreamingRecognitionTests`、Windows
+  `StreamingRecognitionTests`）：按 200ms 分块送进真实会话，终稿与**同一引擎**的整段贪心比较，不使用这份参考文本。
+  无模型时这些用例跳过；`VOICETYPER_REQUIRE_MODEL=1` 时缺模型失败。
 
 ## fbank_input.f32 / fbank_reference.f32 / lfrcmvn_reference.f32 / fbank_parity_shapes.json
 

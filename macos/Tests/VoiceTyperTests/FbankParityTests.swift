@@ -2,16 +2,23 @@ import XCTest
 @testable import VoiceTyper
 
 /// fbank / LFR+CMVN 逐帧比对服务端（Python `WavFrontend`）产出的金标准特征。
-/// 夹具由 `macos/scripts/dump_reference_fixtures.py` 生成，需要本机已下载
-/// SenseVoice 模型（含 am.mvn）——CI/无模型环境下用 XCTSkip 跳过。
+/// 夹具由 `macos/scripts/dump_reference_fixtures.py` 生成。fbank 本身不需要模型；
+/// LFR/CMVN 需要本机 `am.mvn`，无模型时跳过，`VOICETYPER_REQUIRE_MODEL=1` 时失败。
 final class FbankParityTests: XCTestCase {
     func testFbankMatchesPythonReference() throws {
         let bundle = Bundle(for: Self.self)
-        guard let inputURL = bundle.url(forResource: "fbank_input", withExtension: "f32"),
-              let refURL = bundle.url(forResource: "fbank_reference", withExtension: "f32"),
-              let shapesURL = bundle.url(forResource: "fbank_parity_shapes", withExtension: "json") else {
-            throw XCTSkip("缺少 fbank 金标准夹具，先运行 macos/scripts/dump_reference_fixtures.py")
-        }
+        let inputURL = try XCTUnwrap(
+            bundle.url(forResource: "fbank_input", withExtension: "f32"),
+            "缺少 fbank 金标准夹具，先运行 macos/scripts/dump_reference_fixtures.py"
+        )
+        let refURL = try XCTUnwrap(
+            bundle.url(forResource: "fbank_reference", withExtension: "f32"),
+            "缺少 fbank 金标准夹具，先运行 macos/scripts/dump_reference_fixtures.py"
+        )
+        let shapesURL = try XCTUnwrap(
+            bundle.url(forResource: "fbank_parity_shapes", withExtension: "json"),
+            "缺少 fbank 金标准夹具，先运行 macos/scripts/dump_reference_fixtures.py"
+        )
 
         let waveform = try loadFloats(inputURL)
         let shapes = try JSONDecoder().decode(Shapes.self, from: Data(contentsOf: shapesURL))
@@ -39,12 +46,22 @@ final class FbankParityTests: XCTestCase {
 
     func testLFRCMVNMatchesPythonReference() throws {
         let bundle = Bundle(for: Self.self)
-        guard let inputURL = bundle.url(forResource: "fbank_input", withExtension: "f32"),
-              let refURL = bundle.url(forResource: "lfrcmvn_reference", withExtension: "f32"),
-              let shapesURL = bundle.url(forResource: "fbank_parity_shapes", withExtension: "json"),
-              let cmvnURL = ModelLocator.locate(explicitDir: "")?.cmvnURL else {
-            throw XCTSkip("缺少 LFR/CMVN 金标准夹具或本机模型（am.mvn），先运行 dump_reference_fixtures.py / 确保模型已下载")
-        }
+        let inputURL = try XCTUnwrap(
+            bundle.url(forResource: "fbank_input", withExtension: "f32"),
+            "缺少 LFR/CMVN 金标准夹具，先运行 dump_reference_fixtures.py"
+        )
+        let refURL = try XCTUnwrap(
+            bundle.url(forResource: "lfrcmvn_reference", withExtension: "f32"),
+            "缺少 LFR/CMVN 金标准夹具，先运行 dump_reference_fixtures.py"
+        )
+        let shapesURL = try XCTUnwrap(
+            bundle.url(forResource: "fbank_parity_shapes", withExtension: "json"),
+            "缺少 LFR/CMVN 金标准夹具，先运行 dump_reference_fixtures.py"
+        )
+        let cmvnURL = try TestRequirements.requireModel(
+            ModelLocator.locate(explicitDir: ""),
+            "本机未找到 SenseVoice 模型（am.mvn），无法比对 CMVN"
+        ).cmvnURL
 
         let waveform = try loadFloats(inputURL)
         let shapes = try JSONDecoder().decode(Shapes.self, from: Data(contentsOf: shapesURL))

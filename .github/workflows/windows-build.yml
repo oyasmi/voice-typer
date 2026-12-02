@@ -6,8 +6,21 @@ name: Windows build & test
 # 这个工作流把"能不能编译、测试能不能跑绿、能不能发布"这三件事变成每次改动自动验证，
 # 而不是继续依赖人工在真机上手动确认。
 
-# 按需手动触发验证；正式发版由 release.yml 在推送 v* 标签时统一触发，避免普通 push 重复运行。
+# Fast 套件（不含真实模型、不含显式联网下载）在 push master 与 pull_request 上跑，
+# 且只在 Windows 工程、共享夹具或本工作流改动时触发。不监听标签：发版由 release.yml 负责，
+# 那里会再拉模型并强制模型用例不得跳过。仍可 workflow_dispatch 手动跑同一套 Fast 验证。
 on:
+  push:
+    branches: [master]
+    paths:
+      - "windows/**"
+      - "macos/Tests/VoiceTyperTests/Fixtures/**"
+      - ".github/workflows/windows-build.yml"
+  pull_request:
+    paths:
+      - "windows/**"
+      - "macos/Tests/VoiceTyperTests/Fixtures/**"
+      - ".github/workflows/windows-build.yml"
   workflow_dispatch:
 
 jobs:
@@ -34,10 +47,10 @@ jobs:
       - name: Build (Release)
         run: dotnet build VoiceTyper.sln -c Release --no-restore
 
-      - name: Test
+      - name: Test (Fast)
         env:
           VOICETYPER_SETTINGS_PREVIEW: ${{ runner.temp }}/voicetyper-settings-preview
-        run: dotnet test VoiceTyper.sln -c Release --no-build --logger "console;verbosity=normal" --logger "trx;LogFileName=windows-tests.trx" --results-directory TestResults
+        run: dotnet test VoiceTyper.sln -c Release --no-build --filter "Category!=Model&Category!=OptIn" --logger "console;verbosity=normal" --logger "trx;LogFileName=windows-tests.trx" --results-directory TestResults
 
       - name: Upload UI previews and test results
         if: always()

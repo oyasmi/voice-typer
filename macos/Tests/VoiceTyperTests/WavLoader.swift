@@ -1,4 +1,5 @@
 import Foundation
+import XCTest
 
 /// 极简 WAV 读取：只支持本项目测试夹具用到的形态（PCM float32 或 int16，单声道）。
 /// 不依赖 AVFoundation，纯按 RIFF chunk 结构解析，避免系统解码器的隐式重采样掩盖问题。
@@ -68,4 +69,26 @@ enum WavLoader {
         let bytes = data[offset..<(offset + 2)]
         return bytes.withUnsafeBytes { $0.loadUnaligned(as: UInt16.self) }
     }
+}
+
+/// 测试分层。夹具在仓库里，缺失永远是失败。模型不在仓库里：日常套件跳过，
+/// `VOICETYPER_REQUIRE_MODEL=1`（发版模型任务）记为失败，避免跳过被当成通过。
+enum TestRequirements {
+    static var modelRequired: Bool {
+        ProcessInfo.processInfo.environment["VOICETYPER_REQUIRE_MODEL"] == "1"
+    }
+
+    static func requireModel(_ bundle: ModelBundle?, _ message: String) throws -> ModelBundle {
+        if let bundle { return bundle }
+        if modelRequired {
+            XCTFail(message)
+            throw TestRequirementError(message: message)
+        }
+        throw XCTSkip(message)
+    }
+}
+
+struct TestRequirementError: Error, CustomStringConvertible {
+    let message: String
+    var description: String { message }
 }
