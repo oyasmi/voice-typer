@@ -535,5 +535,10 @@ internal static partial class L10n
             "Delete all locally saved proofreading logs? This action cannot be undone.",
         ["已清空本机校对日志。"] = "Local proofreading log cleared.",
         ["智能纠错（记录中）"] = "AI proofreading (logging)",
+
+        // ── P2 流式校对开关 ──────────────────────────────────
+        ["流式显示校对进度"] = "Stream proofreading progress",
+        ["开启后通过流式接口在浮窗实时预览校对进度，待整段校验通过后再一次性上屏；默认关闭以兼容所有接口网关。"] =
+            "Streams incremental proofreading progress in the HUD via SSE and inserts only after full validation. Off by default for broad gateway compatibility.",
     };
 }

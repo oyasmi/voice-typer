@@ -118,6 +118,7 @@ internal sealed partial class SetupForm : Form
     private readonly NumericUpDown _llmTemperatureField = new();
     private readonly NumericUpDown _llmMaxTokensField = new();
     private readonly NumericUpDown _llmTimeoutField = new();
+    private readonly CheckBox _llmStreamCheck = new();
     private readonly CheckBox _llmTraceLogCheck = new();
     private readonly TextBox _llmTraceLogPathField = new();
     private readonly Button _revealTraceLogButton = new();
@@ -304,6 +305,7 @@ internal sealed partial class SetupForm : Form
         SetNumberValue(_llmTemperatureField, config.Llm.Temperature);
         _llmMaxTokensField.Value = Math.Clamp(config.Llm.MaxTokens, ConfigLimits.MaxTokensMin, ConfigLimits.MaxTokensMax);
         SetNumberValue(_llmTimeoutField, config.Llm.Timeout);
+        _llmStreamCheck.Checked = config.Llm.Stream;
         _llmTraceLogCheck.Checked = config.Llm.TraceLog;
         _llmTraceLogPathField.Text = config.Llm.TraceLogPath ?? "";
 
@@ -540,6 +542,7 @@ internal sealed partial class SetupForm : Form
             Temperature = (double)_llmTemperatureField.Value,
             MaxTokens = (int)_llmMaxTokensField.Value,
             Timeout = (double)_llmTimeoutField.Value,
+            Stream = _llmStreamCheck.Checked,
         };
 
         _llmTestButton.Enabled = false;

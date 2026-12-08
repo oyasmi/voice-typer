@@ -1,0 +1,193 @@
+import AppKit
+import Foundation
+
+/// 负责 HUD 落屏选择、插入点 / 鼠标锚点快照与安全区夹逼计算（P2-1）：
+/// 将屏幕几何与状态解耦出 `RecordingHUDController`，并把核心坐标计算收拢为可脱离 `NSScreen` 独立测试的纯函数。
+@MainActor
+final class HUDAnchorResolver {
+    private(set) var anchorScreen: NSScreen?
+    private(set) var caretAnchor: CGRect?
+    private(set) var mouseAnchor: CGPoint?
+    private(set) var caretPlacement: FocusGeometry.CaretPlacement = .below
+    private(set) var isResolved = false
+
+    /// 浮窗出现时确定一次落屏、插入点、鼠标快照及插入点展开方向（R8-E2 / R8-E3 / HUD-6 / P1-C2）。
+    func refresh(for position: HUDPosition) {
+        anchorScreen = nil
+        caretAnchor = nil
+        mouseAnchor = nil
+        caretPlacement = .below
+        isResolved = true
+
+        let screens = NSScreen.screens
+        let frames = screens.map(\.frame)
+        if position == .nearCursor {
+            if let caret = FocusGeometry.caretRect(),
+               let index = FocusGeometry.screenIndex(for: caret, screenFrames: frames) {
+                let screen = screens[index]
+                caretAnchor = caret
+                anchorScreen = screen
+                // 按最大三行高度一次性决定并锁定展开方向，避免长高时突然上下翻跳。
+                caretPlacement = FocusGeometry.preferredCaretPlacement(
+                    caret: caret,
+                    reservedHeight: RecordingHUDController.expandedHeight(lineCount: RecordingHUDController.previewMaximumLines),
+                    visible: screen.visibleFrame,
+                    gap: RecordingHUDController.caretGap,
+                    margin: RecordingHUDController.screenMargin
+                )
+                return
+            }
+            // 取不到插入点时一次性快照当前鼠标坐标，并回退聚焦窗口锁屏，避免录音途中误碰触控板导致 HUD 跳动（P1-C2）。
+            let mouse = NSEvent.mouseLocation
+            mouseAnchor = mouse
+            if let window = FocusGeometry.focusedWindowFrame(),
+               let index = FocusGeometry.screenIndex(for: window, screenFrames: frames) {
+                anchorScreen = screens[index]
+            } else if let screen = screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
+                anchorScreen = screen
+            }
+            return
+        }
+        if let window = FocusGeometry.focusedWindowFrame(),
+           let index = FocusGeometry.screenIndex(for: window, screenFrames: frames) {
+            anchorScreen = screens[index]
+        }
+    }
+
+    func clear() {
+        anchorScreen = nil
+        caretAnchor = nil
+        mouseAnchor = nil
+        caretPlacement = .below
+        isResolved = false
+    }
+
+    /// 仅标记锚点失效（例如用户切了浮窗位置偏好）。
+    func markUnresolved() {
+        isResolved = false
+    }
+
+    /// 显示器拓扑变化时剔除已拔出的旧屏幕引用，避免浮窗落在失效坐标。
+    func invalidateIfScreenDisconnected() {
+        if let anchorScreen, !NSScreen.screens.contains(anchorScreen) {
+            self.anchorScreen = nil
+            self.caretAnchor = nil
+        }
+    }
+
+    func targetScreen() -> NSScreen? {
+        if let anchorScreen, NSScreen.screens.contains(anchorScreen) { return anchorScreen }
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+    }
+
+    func clampedCardWidth(for requestedWidth: CGFloat, position: HUDPosition) -> CGFloat {
+        let screenVisibleWidth = targetScreen()?.visibleFrame.width
+        return Self.clampedCardWidth(
+            requestedWidth: requestedWidth,
+            position: position,
+            visibleWidth: screenVisibleWidth
+        )
+    }
+
+    func layoutMetrics(
+        for requestedWidth: CGFloat,
+        height: CGFloat,
+        position: HUDPosition
+    ) -> (origin: CGPoint, width: CGFloat) {
+        guard let screen = targetScreen() else {
+            return (CGPoint(x: 0, y: 0), clampedCardWidth(for: requestedWidth, position: position))
+        }
+        return Self.computeLayout(
+            position: position,
+            requestedWidth: requestedWidth,
+            height: height,
+            visibleFrame: screen.visibleFrame,
+            topSafeAreaInset: screen.safeAreaInsets.top,
+            caretAnchor: caretAnchor,
+            caretPlacement: caretPlacement,
+            mouseAnchor: mouseAnchor ?? NSEvent.mouseLocation
+        )
+    }
+
+    // MARK: - 纯几何计算（可脱离 NSScreen 独立测试）
+
+    static func clampedCardWidth(
+        requestedWidth: CGFloat,
+        position: HUDPosition,
+        visibleWidth: CGFloat?
+    ) -> CGFloat {
+        let positionCap = RecordingHUDController.maximumWidth(for: position)
+        guard let visibleWidth else {
+            return min(requestedWidth, positionCap)
+        }
+        let availableWidth = max(128, visibleWidth - RecordingHUDController.screenMargin * 2)
+        let maximumWidth = min(
+            positionCap,
+            visibleWidth * RecordingHUDController.maximumScreenWidthRatio,
+            availableWidth
+        )
+        return min(requestedWidth, maximumWidth)
+    }
+
+    static func computeLayout(
+        position: HUDPosition,
+        requestedWidth: CGFloat,
+        height: CGFloat,
+        visibleFrame visible: NSRect,
+        topSafeAreaInset: CGFloat,
+        caretAnchor: CGRect?,
+        caretPlacement: FocusGeometry.CaretPlacement,
+        mouseAnchor: CGPoint
+    ) -> (origin: CGPoint, width: CGFloat) {
+        let width = clampedCardWidth(
+            requestedWidth: requestedWidth,
+            position: position,
+            visibleWidth: visible.width
+        )
+
+        let desiredOrigin: CGPoint
+        switch position {
+        case .bottomCenter, .hidden:
+            desiredOrigin = CGPoint(
+                x: visible.midX - width / 2,
+                y: visible.minY + RecordingHUDController.screenBottomOffset
+            )
+        case .bottomRight:
+            desiredOrigin = CGPoint(
+                x: visible.maxX - RecordingHUDController.screenMargin - width,
+                y: visible.minY + RecordingHUDController.screenBottomOffset
+            )
+        case .nearCursor:
+            if let caretAnchor {
+                desiredOrigin = FocusGeometry.originNearCaret(
+                    caret: caretAnchor,
+                    size: CGSize(width: width, height: height),
+                    placement: caretPlacement,
+                    gap: RecordingHUDController.caretGap
+                )
+            } else {
+                desiredOrigin = CGPoint(
+                    x: mouseAnchor.x - width / 2,
+                    y: mouseAnchor.y - RecordingHUDController.cursorGap - height
+                )
+            }
+        }
+
+        let minX = visible.minX + RecordingHUDController.screenMargin
+        let maxX = max(minX, visible.maxX - RecordingHUDController.screenMargin - width)
+        let minY = visible.minY + RecordingHUDController.screenMargin
+        // 尊重刘海屏顶部安全区（全屏模式下 `visibleFrame` 可能延伸至屏幕顶沿，P1-C2）。
+        let topSafeInset = max(RecordingHUDController.screenMargin, topSafeAreaInset + 8)
+        let maxY = max(minY, visible.maxY - topSafeInset - height)
+        return (
+            CGPoint(
+                x: min(max(desiredOrigin.x, minX), maxX),
+                y: min(max(desiredOrigin.y, minY), maxY)
+            ),
+            width
+        )
+    }
+}

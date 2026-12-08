@@ -122,13 +122,15 @@ final class VoiceTyperController {
         case interrupted
     }
 
-    private let config: AppConfig
+    private var config: AppConfig
     private let asrService: ASRService
-    private let llmCorrector: LLMCorrector?
+    private var llmCorrector: LLMCorrector?
+    /// 仅供单测注入外部打桩校对器；非 nil 时热更新不会覆盖该测试桩。
+    private let hasLLMCorrectorOverride: Bool
     /// 独立本机校对效果诊断记录器（TRACE-4）；仅在 `config.llm.traceLog == true` 时启用。
     private let traceLogger: CorrectionTraceLogger?
-    /// 由 `config.vocabulary` 编译；词汇变化会重建控制器（`AppCoordinator.requiresControllerRebuild`）。
-    private let vocabularyReplacer: VocabularyReplacer
+    /// 由 `config.vocabulary` 编译；词汇变化时通过 `applyConfigInPlace` 原地热更新，无需重启热键监听（P2-1）。
+    private var vocabularyReplacer: VocabularyReplacer
     private let hotkeyService: HotkeyListening
     private let audioCaptureService: AudioCapturing
     /// 内部可见仅为测试断言「协调器重建控制器后仍是同一个插入服务」（R8-A2）。
@@ -264,20 +266,55 @@ final class VoiceTyperController {
         if let llmCorrectorOverride {
             // 仅测试注入：让校对请求可被桩替换。
             self.llmCorrector = llmCorrectorOverride
-        } else if config.llm.enabled, let chatURL = LLMEndpoint.chatCompletionsURL(from: config.llm.baseURL) {
-            self.llmCorrector = LLMCorrector(config: LLMCorrector.Config(
-                chatCompletionsURL: chatURL,
-                apiKey: llmAPIKey ?? KeychainStore.loadLLMAPIKey(),
-                model: config.llm.model,
-                temperature: config.llm.temperature,
-                maxTokens: config.llm.maxTokens,
-                timeout: config.llm.timeout
-            ))
+            self.hasLLMCorrectorOverride = true
         } else {
-            if config.llm.enabled {
-                AppLog.llm.error("LLM Base URL 无法解析为合法请求地址，本次运行禁用智能校对")
+            self.hasLLMCorrectorOverride = false
+            self.llmCorrector = Self.makeLLMCorrector(from: config, apiKey: llmAPIKey)
+        }
+    }
+
+    private static func makeLLMCorrector(from config: AppConfig, apiKey: String?) -> LLMCorrector? {
+        guard config.llm.enabled else { return nil }
+        guard let chatURL = LLMEndpoint.chatCompletionsURL(from: config.llm.baseURL) else {
+            AppLog.llm.error("LLM Base URL 无法解析为合法请求地址，本次运行禁用智能校对")
+            return nil
+        }
+        return LLMCorrector(config: LLMCorrector.Config(
+            chatCompletionsURL: chatURL,
+            apiKey: apiKey ?? KeychainStore.loadLLMAPIKey(),
+            model: config.llm.model,
+            temperature: config.llm.temperature,
+            maxTokens: config.llm.maxTokens,
+            timeout: config.llm.timeout,
+            stream: config.llm.stream
+        ))
+    }
+
+    /// 原地热更新运行期配置（P2-1）：
+    /// - 修改音频策略、ASR 语言/卸载参数、自定义词汇或 LLM 配置/API Key 时原地生效，**绝不重启 `CGEventTap`**；
+    /// - 仅在 `scope.requiresHotkeyRestart`（即热键本身变化）且当前处于监听态时重启 `hotkeyService`。
+    /// 调用方须先确保当前没有进行中的听写。
+    func applyConfigInPlace(
+        _ newConfig: AppConfig,
+        llmAPIKey: String?,
+        scope: ConfigChangeScope
+    ) throws {
+        let validated = newConfig.validated()
+        config = validated
+        if scope.contains(.vocabulary) {
+            vocabularyReplacer = VocabularyReplacer(validated.vocabulary)
+        }
+        if scope.contains(.llm), !hasLLMCorrectorOverride {
+            llmCorrector = Self.makeLLMCorrector(from: validated, apiKey: llmAPIKey)
+        }
+        if scope.requiresHotkeyRestart, isRunning {
+            hotkeyService.stop()
+            do {
+                try hotkeyService.start(with: validated.hotkey)
+            } catch {
+                isRunning = false
+                throw error
             }
-            self.llmCorrector = nil
         }
     }
 
@@ -635,10 +672,13 @@ final class VoiceTyperController {
     // MARK: - 识别路径
 
     private func beginDictationSession(pressedAt: UInt64) {
+        let frontmostApp = NSWorkspace.shared.frontmostApplication
+        let scene = AppSceneCategory.from(bundleIdentifier: frontmostApp?.bundleIdentifier)
         let traceEnabled = config.llm.traceLog && traceLogger != nil
         let session = asrService.makeSession(
             llmCorrector: llmCorrector,
             vocabulary: vocabularyReplacer,
+            scene: scene,
             traceEnabled: traceEnabled,
             canRunCorrection: { [weak self] in
                 guard let self else { return false }
@@ -652,7 +692,7 @@ final class VoiceTyperController {
         let utterance = Utterance(
             id: id,
             session: session,
-            expectedFrontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            expectedFrontmostPID: frontmostApp?.processIdentifier,
             metrics: DictationMetrics(
                 sessionID: UInt16.random(in: .min ... .max),
                 mode: config.hotkey.mode,
@@ -667,6 +707,11 @@ final class VoiceTyperController {
             guard let self, let utterance = self.activeUtterance(id) else { return }
             // previewText 保存原始文本（供识别失败时兜底）；浮窗显示的是上屏用的格式化文本（R8-F2）。
             utterance.previewText = text
+            self.emit(.preview(OutputFormatter.formatForOutput(text, vocabulary: self.vocabularyReplacer)))
+        }
+        // 流式校对中间预览只刷新 HUD，不覆盖完整 ASR 原文兜底（取消/失败仍保留完整原文）。
+        session.onCorrectionPartial = { [weak self] text in
+            guard let self, self.activeUtterance(id) != nil else { return }
             self.emit(.preview(OutputFormatter.formatForOutput(text, vocabulary: self.vocabularyReplacer)))
         }
         session.onFinal = { [weak self] text in

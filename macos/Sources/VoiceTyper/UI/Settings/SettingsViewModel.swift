@@ -164,6 +164,7 @@ final class SettingsViewModel {
     var llmModel = "gpt-4o-mini"
     var llmTemperature = 0.0
     var llmTimeout = 5.0
+    var llmStream = false
     var llmTraceLog = false
     var llmTraceLogPath = ""
     var recognitionMessage = ""
@@ -255,6 +256,7 @@ final class SettingsViewModel {
             || draft.model != saved.model
             || abs(draft.temperature - saved.temperature) > 1e-6
             || abs(draft.timeout - saved.timeout) > 1e-6
+            || draft.stream != saved.stream
             || draft.traceLog != saved.traceLog
             || draft.traceLogPath != saved.traceLogPath
             || llmAPIKey != loadedLLMAPIKey
@@ -268,6 +270,7 @@ final class SettingsViewModel {
         llmModel = saved.model
         llmTemperature = saved.temperature
         llmTimeout = saved.timeout
+        llmStream = saved.stream
         llmTraceLog = saved.traceLog
         llmTraceLogPath = saved.traceLogPath
         llmAPIKey = loadedLLMAPIKey
@@ -394,6 +397,7 @@ final class SettingsViewModel {
         llmModel = config.llm.model
         llmTemperature = config.llm.temperature
         llmTimeout = config.llm.timeout
+        llmStream = config.llm.stream
         llmTraceLog = config.llm.traceLog
         llmTraceLogPath = config.llm.traceLogPath
         hotkeyConfig = config.hotkey
@@ -466,6 +470,9 @@ final class SettingsViewModel {
         }
         if previous.llm.timeout != config.llm.timeout {
             llmTimeout = config.llm.timeout
+        }
+        if previous.llm.stream != config.llm.stream {
+            llmStream = config.llm.stream
         }
         if previous.llm.traceLog != config.llm.traceLog {
             llmTraceLog = config.llm.traceLog
@@ -567,6 +574,7 @@ final class SettingsViewModel {
                 self.llmModel = applied.llm.model
                 self.llmTemperature = applied.llm.temperature
                 self.llmTimeout = applied.llm.timeout
+                self.llmStream = applied.llm.stream
                 self.llmTraceLog = applied.llm.traceLog
                 self.llmTraceLogPath = applied.llm.traceLogPath
                 self.recognitionMessage = L("设置已保存并生效。")
@@ -598,6 +606,7 @@ final class SettingsViewModel {
             temperature: llmTemperature,
             maxTokens: loadedConfig.llm.maxTokens,
             timeout: llmTimeout,
+            stream: llmStream,
             traceLog: llmTraceLog,
             traceLogPath: llmTraceLogPath.trimmingCharacters(in: .whitespacesAndNewlines)
         )

@@ -83,6 +83,8 @@ struct RecognitionSettingsView: View {
                             .accessibilityLabel(L("调整超时秒数"))
                     }
                     .help(L("建议 5–15 秒；较长口述会自动适当放宽上限，避免无谓超时。"))
+                    Toggle(L("流式显示校对进度"), isOn: $vm.llmStream)
+                        .help(L("开启后通过流式接口在浮窗实时预览校对进度，待整段校验通过后再一次性上屏；默认关闭以兼容所有接口网关。"))
                     Toggle(L("记录校对日志（用于效果评估）"), isOn: $vm.llmTraceLog)
                     if vm.llmTraceLog {
                         TextField(

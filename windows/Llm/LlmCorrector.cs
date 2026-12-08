@@ -51,6 +51,8 @@ internal sealed class LlmCorrector : IDisposable
         public required double Temperature { get; init; }
         public required int MaxTokens { get; init; }
         public required double Timeout { get; init; }
+        /// <summary>是否使用 SSE 流式响应实时推送校对预览（P2-3）；默认关闭。</summary>
+        public bool Stream { get; init; } = false;
     }
 
     private readonly Config _config;
@@ -62,11 +64,16 @@ internal sealed class LlmCorrector : IDisposable
     /// <summary>把待校对文本包裹在标签内，与指令结构性隔离，降低被当成对话/指令的概率。</summary>
     private static string Wrap(string text) => $"<asr_text>\n{text}\n</asr_text>";
 
-    /// <summary>最后一条 user 消息：顺序为 <c>&lt;glossary&gt;</c>（可选）→ <c>&lt;asr_hints&gt;</c>（可选）→ <c>&lt;asr_text&gt;</c>（必选）（VOC-8 / HINT-6）。
-    /// system prompt 与 few-shot 固定，保住前缀缓存；空词表且空 hints 时与现状逐字节相同。</summary>
-    internal static string UserMessage(string text, IReadOnlyList<string>? glossary, IReadOnlyList<AcousticHint>? hints = null)
+    /// <summary>最后一条 user 消息：顺序为 <c>&lt;scene&gt;</c>（可选）→ <c>&lt;glossary&gt;</c>（可选）→ <c>&lt;asr_hints&gt;</c>（可选）→ <c>&lt;asr_text&gt;</c>（必选）（VOC-8 / HINT-6 / P2-3）。
+    /// system prompt 与 few-shot 固定，保住前缀缓存；通用场景且空词表、空 hints 时与现状逐字节相同。</summary>
+    internal static string UserMessage(string text, IReadOnlyList<string>? glossary,
+        IReadOnlyList<AcousticHint>? hints = null, AppSceneCategory scene = AppSceneCategory.General)
     {
         var sb = new StringBuilder();
+        if (scene.ToPromptTag() is { } sceneTag)
+        {
+            sb.Append("<scene>").Append(sceneTag).Append("</scene>\n");
+        }
         if (glossary is { Count: > 0 })
         {
             var safeTerms = new List<string>(glossary.Count);
@@ -294,14 +301,23 @@ internal sealed class LlmCorrector : IDisposable
 
     /// <param name="glossary">用户词汇表的 term（VOC-8），只放 term、不放 aliases（aliases 已被替换层处理）。</param>
     /// <param name="hints">经词汇表一致性过滤后的局部声学低置信度备选（HINT-5 / HINT-6）。</param>
+    public Task<CorrectionReport> CorrectWithReportAsync(string text, IReadOnlyList<string> glossary,
+        IReadOnlyList<AcousticHint>? hints, CancellationToken cancellationToken = default) =>
+        CorrectWithReportAsync(text, glossary, hints, AppSceneCategory.General, null, cancellationToken);
+
+    /// <param name="glossary">用户词汇表的 term（VOC-8），只放 term、不放 aliases（aliases 已被替换层处理）。</param>
+    /// <param name="hints">经词汇表一致性过滤后的局部声学低置信度备选（HINT-5 / HINT-6）。</param>
+    /// <param name="scene">零隐私粗粒度前台应用语境（P2-3），默认 <see cref="AppSceneCategory.General"/> 不追加 <c>&lt;scene&gt;</c>。</param>
+    /// <param name="onDelta">启用流式（<see cref="Config.Stream"/> 为 true）时推送已过滤 <c>&lt;think&gt;</c>/协议标签的实时累积预览文本。</param>
     public async Task<CorrectionReport> CorrectWithReportAsync(string text, IReadOnlyList<string> glossary,
-        IReadOnlyList<AcousticHint>? hints, CancellationToken cancellationToken = default)
+        IReadOnlyList<AcousticHint>? hints, AppSceneCategory scene, Action<string>? onDelta,
+        CancellationToken cancellationToken = default)
     {
         var usage = ThinkingParameterUsage.Sent;
         try
         {
             var (outcome, tokenUsage) = await CorrectOrThrowAsync(
-                text, glossary, hints, probeFresh: false, cancellationToken, u => usage = u).ConfigureAwait(false);
+                text, glossary, hints, scene, probeFresh: false, onDelta, cancellationToken, u => usage = u).ConfigureAwait(false);
             string? reason = outcome.DidFallBack ? "empty" : null;
             return new CorrectionReport(outcome, usage, reason, tokenUsage);
         }
@@ -343,7 +359,8 @@ internal sealed class LlmCorrector : IDisposable
     {
         var usage = ThinkingParameterUsage.Sent;
         var (outcome, _) = await CorrectOrThrowAsync(
-            text, Array.Empty<string>(), null, probeFresh: true, CancellationToken.None, u => usage = u).ConfigureAwait(false);
+            text, Array.Empty<string>(), null, AppSceneCategory.General, probeFresh: true, null,
+            CancellationToken.None, u => usage = u).ConfigureAwait(false);
         return new TestResult(outcome.Text, usage);
     }
 
@@ -354,7 +371,8 @@ internal sealed class LlmCorrector : IDisposable
     /// 关闭深度思考的写法；不支持的服务会以 400/422 拒绝，由 <see cref="CorrectOrThrowAsync"/> 去掉字段重发。
     /// </summary>
     internal static Dictionary<string, object> BuildPayload(Config config, string systemPrompt, string text, bool includeThinking,
-        IReadOnlyList<string>? glossary = null, IReadOnlyList<AcousticHint>? hints = null)
+        IReadOnlyList<string>? glossary = null, IReadOnlyList<AcousticHint>? hints = null,
+        AppSceneCategory scene = AppSceneCategory.General, bool stream = false)
     {
         // 纠错输出长度与输入相当，按输入动态放大上限，防止长听写被默认 max_tokens 截断。
         var dynamicMaxTokens = Math.Max(config.MaxTokens, text.Length * 2 + 128);
@@ -364,7 +382,7 @@ internal sealed class LlmCorrector : IDisposable
         {
             messages.Add(new { role, content });
         }
-        messages.Add(new { role = "user", content = UserMessage(text, glossary, hints) });
+        messages.Add(new { role = "user", content = UserMessage(text, glossary, hints, scene) });
 
         var payload = new Dictionary<string, object>
         {
@@ -376,6 +394,10 @@ internal sealed class LlmCorrector : IDisposable
         if (includeThinking)
         {
             payload["thinking"] = new Dictionary<string, string> { ["type"] = "disabled" };
+        }
+        if (stream)
+        {
+            payload["stream"] = true;
         }
         return payload;
     }
@@ -391,7 +413,7 @@ internal sealed class LlmCorrector : IDisposable
     /// </summary>
     private async Task<(CorrectionOutcome Outcome, TokenUsage? TokenUsage)> CorrectOrThrowAsync(
         string text, IReadOnlyList<string> glossary, IReadOnlyList<AcousticHint>? hints,
-        bool probeFresh, CancellationToken cancellationToken,
+        AppSceneCategory scene, bool probeFresh, Action<string>? onDelta, CancellationToken cancellationToken,
         Action<ThinkingParameterUsage> reportUsage)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -399,41 +421,51 @@ internal sealed class LlmCorrector : IDisposable
         var fingerprint = LlmCapabilityFingerprint.Make(_config.ChatCompletionsUrl, _config.Model);
         var startedAt = Stopwatch.GetTimestamp();
         var timeout = EffectiveTimeout(text, _config.Timeout);
-        string body;
 
         if (!probeFresh && _capabilityStore.IsThinkingParameterUnsupported(fingerprint))
         {
             reportUsage(ThinkingParameterUsage.OmittedByCache);
-            body = await SendAsync(text, glossary, hints, includeThinking: false, timeout, cancellationToken).ConfigureAwait(false);
+            return await SendAndParseAsync(text, glossary, hints, scene, includeThinking: false, timeout, onDelta, cancellationToken).ConfigureAwait(false);
         }
-        else
+
+        reportUsage(ThinkingParameterUsage.Sent);
+        try
         {
-            reportUsage(ThinkingParameterUsage.Sent);
-            try
-            {
-                body = await SendAsync(text, glossary, hints, includeThinking: true, timeout, cancellationToken).ConfigureAwait(false);
-                if (probeFresh) _capabilityStore.SetThinkingParameterUnsupported(false, fingerprint);
-            }
-            catch (ThinkingParameterRejectedException)
-            {
-                _capabilityStore.SetThinkingParameterUnsupported(true, fingerprint);
-                reportUsage(ThinkingParameterUsage.RejectedThenOmitted);
-                // 重发只吃"剩余预算"，保证整体不会比用户设置的超时多出太多。
-                var remaining = Math.Max(1, timeout - Stopwatch.GetElapsedTime(startedAt).TotalSeconds);
-                body = await SendAsync(text, glossary, hints, includeThinking: false, remaining, cancellationToken).ConfigureAwait(false);
-            }
+            var result = await SendAndParseAsync(text, glossary, hints, scene, includeThinking: true, timeout, onDelta, cancellationToken).ConfigureAwait(false);
+            if (probeFresh) _capabilityStore.SetThinkingParameterUnsupported(false, fingerprint);
+            return result;
         }
+        catch (ThinkingParameterRejectedException)
+        {
+            _capabilityStore.SetThinkingParameterUnsupported(true, fingerprint);
+            reportUsage(ThinkingParameterUsage.RejectedThenOmitted);
+            // 重发只吃"剩余预算"，保证整体不会比用户设置的超时多出太多。
+            var remaining = Math.Max(1, timeout - Stopwatch.GetElapsedTime(startedAt).TotalSeconds);
+            return await SendAndParseAsync(text, glossary, hints, scene, includeThinking: false, remaining, onDelta, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<(CorrectionOutcome Outcome, TokenUsage? TokenUsage)> SendAndParseAsync(
+        string text, IReadOnlyList<string> glossary, IReadOnlyList<AcousticHint>? hints,
+        AppSceneCategory scene, bool includeThinking, double timeoutSeconds,
+        Action<string>? onDelta, CancellationToken cancellationToken)
+    {
+        if (_config.Stream)
+        {
+            return await SendStreamingAsync(text, glossary, hints, scene, includeThinking, timeoutSeconds, onDelta, cancellationToken).ConfigureAwait(false);
+        }
+        var body = await SendAsync(text, glossary, hints, scene, includeThinking, timeoutSeconds, cancellationToken).ConfigureAwait(false);
         return ParseOutcome(body, text);
     }
 
     /// <summary>
-    /// 发送一次请求并返回 2xx 响应体。400/422 且响应体提到 <c>thinking</c>（只在本次确实带了该字段时判定）
+    /// 发送一次非流式请求并返回 2xx 响应体。400/422 且响应体提到 <c>thinking</c>（只在本次确实带了该字段时判定）
     /// → <see cref="ThinkingParameterRejectedException"/>。响应体只用于判定，绝不写日志（W-02）。
     /// </summary>
     private async Task<string> SendAsync(string text, IReadOnlyList<string> glossary, IReadOnlyList<AcousticHint>? hints,
-        bool includeThinking, double timeoutSeconds, CancellationToken cancellationToken)
+        AppSceneCategory scene, bool includeThinking, double timeoutSeconds, CancellationToken cancellationToken)
     {
-        var payload = BuildPayload(_config, _systemPrompt, text, includeThinking, glossary, hints);
+        var payload = BuildPayload(_config, _systemPrompt, text, includeThinking, glossary, hints, scene, stream: false);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, _config.ChatCompletionsUrl);
         request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
@@ -493,6 +525,178 @@ internal sealed class LlmCorrector : IDisposable
         }
     }
 
+    private const int MaxStreamingResponseChars = 256 * 1024;
+
+    /// <summary>
+    /// 发送一次 SSE 流式请求（P2-3，对齐 macOS <c>LLMCorrector.sendStreaming</c>）：
+    /// 400/422 拒绝 thinking 时照常触发降级重试；网关忽略 stream:true 返回 application/json 时透明降级；
+    /// 实时增量经 <see cref="SanitizedStreamingPreview"/> 过滤后回调 <paramref name="onDelta"/>，终稿统一走 <see cref="FinalizeContent"/>。
+    /// </summary>
+    private async Task<(CorrectionOutcome Outcome, TokenUsage? TokenUsage)> SendStreamingAsync(
+        string text, IReadOnlyList<string> glossary, IReadOnlyList<AcousticHint>? hints,
+        AppSceneCategory scene, bool includeThinking, double timeoutSeconds,
+        Action<string>? onDelta, CancellationToken cancellationToken)
+    {
+        var payload = BuildPayload(_config, _systemPrompt, text, includeThinking, glossary, hints, scene, stream: true);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, _config.ChatCompletionsUrl);
+        request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.ApiKey);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token, cancellationToken);
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw new LlmException(LlmErrorKind.RequestFailed, L10n.T("LLM 请求超时"));
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new LlmException(LlmErrorKind.RequestFailed, L10n.F("LLM 服务连接失败: {0}", ex.Message));
+        }
+
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                var code = (int)response.StatusCode;
+                if (includeThinking && code is 400 or 422)
+                {
+                    string errBody = "";
+                    try { errBody = await response.Content.ReadAsStringAsync(linkedCts.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                    catch (OperationCanceledException) { throw new LlmException(LlmErrorKind.RequestFailed, L10n.T("LLM 请求超时")); }
+                    catch { /* 忽略错误正文读取失败，退回 HTTP 状态码异常 */ }
+                    if (IsThinkingRejectionBody(errBody))
+                    {
+                        throw new ThinkingParameterRejectedException();
+                    }
+                }
+                throw new LlmException(LlmErrorKind.HttpStatus, L10n.F("LLM API 错误 ({0})", code));
+            }
+
+            var mediaType = response.Content.Headers.ContentType?.MediaType ?? "";
+            if (mediaType.Contains("application/json", StringComparison.OrdinalIgnoreCase))
+            {
+                string jsonBody;
+                try { jsonBody = await response.Content.ReadAsStringAsync(linkedCts.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (OperationCanceledException) { throw new LlmException(LlmErrorKind.RequestFailed, L10n.T("LLM 请求超时")); }
+                catch (HttpRequestException ex) { throw new LlmException(LlmErrorKind.RequestFailed, L10n.F("LLM 服务连接失败: {0}", ex.Message)); }
+                return ParseOutcome(jsonBody, text);
+            }
+
+            var accumulated = new StringBuilder();
+            var rawFallback = new StringBuilder();
+            string lastEmittedPreview = "";
+            string? finishReason = null;
+            TokenUsage? tokenUsage = null;
+            bool sawSseDataEvent = false;
+            bool sawValidSseChunk = false;
+            int totalCharsRead = 0;
+
+            try
+            {
+                await using var stream = await response.Content.ReadAsStreamAsync(linkedCts.Token).ConfigureAwait(false);
+                using var reader = new StreamReader(stream, Encoding.UTF8);
+                while (true)
+                {
+                    var line = await reader.ReadLineAsync(linkedCts.Token).ConfigureAwait(false);
+                    if (line is null) break;
+                    totalCharsRead += line.Length + 1;
+                    if (totalCharsRead > MaxStreamingResponseChars)
+                    {
+                        throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
+                    }
+                    if (!sawSseDataEvent && rawFallback.Length < MaxStreamingResponseChars)
+                    {
+                        rawFallback.AppendLine(line);
+                    }
+                    var trimmed = line.Trim();
+                    if (trimmed.Length == 0 || trimmed[0] == ':') continue;
+                    if (!trimmed.StartsWith("data:", StringComparison.Ordinal)) continue;
+
+                    sawSseDataEvent = true;
+                    var dataText = trimmed[5..].Trim();
+                    if (dataText == "[DONE]") break;
+
+                    JsonDocument? chunkDoc = null;
+                    try { chunkDoc = JsonDocument.Parse(dataText); }
+                    catch (JsonException) { continue; }
+
+                    using (chunkDoc)
+                    {
+                        if (chunkDoc.RootElement.ValueKind != JsonValueKind.Object) continue;
+                        sawValidSseChunk = true;
+                        if (ParseTokenUsage(chunkDoc.RootElement) is { } chunkUsage)
+                        {
+                            tokenUsage = chunkUsage;
+                        }
+                        if (chunkDoc.RootElement.TryGetProperty("choices", out var choices)
+                            && choices.ValueKind == JsonValueKind.Array
+                            && choices.GetArrayLength() > 0)
+                        {
+                            var first = choices[0];
+                            if (first.ValueKind == JsonValueKind.Object)
+                            {
+                                if (first.TryGetProperty("finish_reason", out var reasonEl)
+                                    && reasonEl.ValueKind == JsonValueKind.String
+                                    && reasonEl.GetString() is { Length: > 0 } reason)
+                                {
+                                    finishReason = reason;
+                                }
+                                if (first.TryGetProperty("delta", out var deltaEl)
+                                    && deltaEl.ValueKind == JsonValueKind.Object
+                                    && deltaEl.TryGetProperty("content", out var contentEl)
+                                    && contentEl.ValueKind == JsonValueKind.String
+                                    && contentEl.GetString() is { Length: > 0 } piece)
+                                {
+                                    accumulated.Append(piece);
+                                    if (onDelta is not null)
+                                    {
+                                        var preview = SanitizedStreamingPreview(accumulated.ToString());
+                                        if (preview is not null && preview != lastEmittedPreview)
+                                        {
+                                            lastEmittedPreview = preview;
+                                            onDelta(preview);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (LlmException) { throw; }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (OperationCanceledException) { throw new LlmException(LlmErrorKind.RequestFailed, L10n.T("LLM 请求超时")); }
+            catch (HttpRequestException ex) { throw new LlmException(LlmErrorKind.RequestFailed, L10n.F("LLM 服务连接失败: {0}", ex.Message)); }
+            catch (IOException ex) { throw new LlmException(LlmErrorKind.RequestFailed, L10n.F("LLM 服务连接失败: {0}", ex.Message)); }
+
+            if (!sawSseDataEvent)
+            {
+                var fallbackBody = rawFallback.ToString().Trim();
+                if (fallbackBody.Length > 0) return ParseOutcome(fallbackBody, text);
+                throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
+            }
+            if (!sawValidSseChunk)
+            {
+                throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
+            }
+            return FinalizeContent(accumulated.ToString(), text, finishReason, tokenUsage);
+        }
+    }
+
     private static readonly string[] ThinkingRejectionKeywords =
     {
         "thinking",
@@ -521,13 +725,73 @@ internal sealed class LlmCorrector : IDisposable
         @"<think>[\s\S]*?</think>",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex EchoBlockPattern = new(
-        @"<(?:asr_hints|glossary)>[\s\S]*?</(?:asr_hints|glossary)>",
-        RegexOptions.Compiled);
+        @"<(?:asr_hints|glossary|scene)>[\s\S]*?</(?:asr_hints|glossary|scene)>",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly string[] LeakedTagMarkers =
     {
         "<asr_hints", "</asr_hints>", "<glossary", "</glossary>",
-        "<think", "</think>",
+        "<scene", "</scene>", "<think", "</think>",
     };
+    private static readonly string[] StreamingHiddenOpenTags =
+    {
+        "<think", "<scene", "<glossary", "<asr_hints",
+    };
+    private static readonly string[] StreamingKnownTags =
+    {
+        "<think>", "</think>",
+        "<asr_text>", "</asr_text>",
+        "<scene>", "</scene>",
+        "<glossary>", "</glossary>",
+        "<asr_hints>", "</asr_hints>",
+    };
+
+    /// <summary>流式输出期间的实时安全预览过滤器（P2-3，对齐 macOS <c>LLMCorrector.sanitizedStreamingPreview</c>）。</summary>
+    internal static string? SanitizedStreamingPreview(string raw)
+    {
+        var text = ThinkBlockPattern.Replace(raw, "");
+        text = EchoBlockPattern.Replace(text, "");
+
+        int earliestOpen = -1;
+        foreach (var tag in StreamingHiddenOpenTags)
+        {
+            int idx = text.IndexOf(tag, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0 && (earliestOpen < 0 || idx < earliestOpen))
+            {
+                earliestOpen = idx;
+            }
+        }
+        if (earliestOpen >= 0)
+        {
+            text = text[..earliestOpen];
+        }
+
+        var trimmedLeading = text.Trim();
+        if (trimmedLeading.StartsWith("<asr_text>", StringComparison.OrdinalIgnoreCase))
+        {
+            text = trimmedLeading["<asr_text>".Length..];
+        }
+        if (text.EndsWith("</asr_text>", StringComparison.OrdinalIgnoreCase))
+        {
+            text = text[..^"</asr_text>".Length];
+        }
+
+        int lastLt = text.LastIndexOf('<');
+        if (lastLt >= 0 && text.IndexOf('>', lastLt) < 0)
+        {
+            var tail = text[lastLt..];
+            foreach (var known in StreamingKnownTags)
+            {
+                if (known.StartsWith(tail, StringComparison.OrdinalIgnoreCase))
+                {
+                    text = text[..lastLt];
+                    break;
+                }
+            }
+        }
+
+        var cleaned = text.Trim();
+        return cleaned.Length == 0 ? null : cleaned;
+    }
 
     private static TokenUsage? ParseTokenUsage(JsonElement root)
     {
@@ -583,56 +847,63 @@ internal sealed class LlmCorrector : IDisposable
             }
 
             var tokenUsage = ParseTokenUsage(doc.RootElement);
-
-            if (first.TryGetProperty("finish_reason", out var finishReasonEl)
+            string? finishReason = first.TryGetProperty("finish_reason", out var finishReasonEl)
                 && finishReasonEl.ValueKind == JsonValueKind.String
-                && finishReasonEl.GetString() == "length")
-            {
-                AppLog.Warn("llm", "LLM 输出被 max_tokens 截断，放弃修正并返回原文");
-                return (CorrectionOutcome.FellBack(text), tokenUsage);
-            }
-
-            content = content.Trim();
-            // 防御（P0-8）：若推理模型忽略 `thinking: disabled` 并在正文输出 `<think>...</think>`，先剥离。
-            content = ThinkBlockPattern.Replace(content, "").Trim();
-            // 防御（HINT-6.4）：剥离意外回显的成对 <asr_hints>...</asr_hints> / <glossary>...</glossary> 块。
-            content = EchoBlockPattern.Replace(content, "").Trim();
-
-            // 防御：个别模型可能把输入包裹标签一并回显。
-            if (content.StartsWith("<asr_text>", StringComparison.Ordinal)
-                && content.EndsWith("</asr_text>", StringComparison.Ordinal)
-                && content.Length >= "<asr_text></asr_text>".Length)
-            {
-                content = content["<asr_text>".Length..^"</asr_text>".Length].Trim();
-            }
-            // 剥离后若仍残留未闭合的内部协议或思考标签片段，说明模型输出已跑偏，直接回落原文（HINT-6.4 / P0-8）。
-            foreach (var marker in LeakedTagMarkers)
-            {
-                if (content.Contains(marker, StringComparison.OrdinalIgnoreCase))
-                {
-                    AppLog.Warn("llm", "LLM 输出残留内部协议或思考标签，放弃修正并返回原文");
-                    return (CorrectionOutcome.FellBack(text), tokenUsage);
-                }
-            }
-            // 剥标签之后再判空：tags-only 响应（如 "<asr_text>\n</asr_text>"）剥离前非空、
-            // 剥离后才变空，若判空放在剥标签前会漏判这种情况，导致整段听写文本被吞（R2-08）。
-            if (string.IsNullOrEmpty(content))
-            {
-                return (CorrectionOutcome.FellBack(text), tokenUsage);
-            }
-            // 输出长度比熔断（P0-8）：防止小模型把口述问句当对话长篇回答或严重吞字删减。
-            if (text.Length >= 8)
-            {
-                int maxAllowed = text.Length * 2 + 24;
-                int minAllowed = Math.Max(1, (int)(text.Length * 0.35));
-                if (content.Length > maxAllowed || content.Length < minAllowed)
-                {
-                    AppLog.Warn("llm", $"LLM 输出长度比例异常（in={text.Length}, out={content.Length}），回落原文");
-                    return (CorrectionOutcome.FellBack(text), tokenUsage);
-                }
-            }
-            return (CorrectionOutcome.Corrected(content), tokenUsage);
+                ? finishReasonEl.GetString()
+                : null;
+            return FinalizeContent(content, text, finishReason, tokenUsage);
         }
+    }
+
+    private static (CorrectionOutcome Outcome, TokenUsage? TokenUsage) FinalizeContent(
+        string rawContent, string text, string? finishReason, TokenUsage? tokenUsage)
+    {
+        if (finishReason == "length")
+        {
+            AppLog.Warn("llm", "LLM 输出被 max_tokens 截断，放弃修正并返回原文");
+            return (CorrectionOutcome.FellBack(text), tokenUsage);
+        }
+
+        var content = rawContent.Trim();
+        // 防御（P0-8）：若推理模型忽略 `thinking: disabled` 并在正文输出 `<think>...</think>`，先剥离。
+        content = ThinkBlockPattern.Replace(content, "").Trim();
+        // 防御（HINT-6.4 / P2-3）：剥离意外回显的成对 <asr_hints> / <glossary> / <scene> 块。
+        content = EchoBlockPattern.Replace(content, "").Trim();
+
+        // 防御：个别模型可能把输入包裹标签一并回显。
+        if (content.StartsWith("<asr_text>", StringComparison.Ordinal)
+            && content.EndsWith("</asr_text>", StringComparison.Ordinal)
+            && content.Length >= "<asr_text></asr_text>".Length)
+        {
+            content = content["<asr_text>".Length..^"</asr_text>".Length].Trim();
+        }
+        // 剥离后若仍残留未闭合的内部协议或思考标签片段，说明模型输出已跑偏，直接回落原文（HINT-6.4 / P0-8）。
+        foreach (var marker in LeakedTagMarkers)
+        {
+            if (content.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                AppLog.Warn("llm", "LLM 输出残留内部协议或思考标签，放弃修正并返回原文");
+                return (CorrectionOutcome.FellBack(text), tokenUsage);
+            }
+        }
+        // 剥标签之后再判空：tags-only 响应（如 "<asr_text>\n</asr_text>"）剥离前非空、
+        // 剥离后才变空，若判空放在剥标签前会漏判这种情况，导致整段听写文本被吞（R2-08）。
+        if (string.IsNullOrEmpty(content))
+        {
+            return (CorrectionOutcome.FellBack(text), tokenUsage);
+        }
+        // 输出长度比熔断（P0-8）：防止小模型把口述问句当对话长篇回答或严重吞字删减。
+        if (text.Length >= 8)
+        {
+            int maxAllowed = text.Length * 2 + 24;
+            int minAllowed = Math.Max(1, (int)(text.Length * 0.35));
+            if (content.Length > maxAllowed || content.Length < minAllowed)
+            {
+                AppLog.Warn("llm", $"LLM 输出长度比例异常（in={text.Length}, out={content.Length}），回落原文");
+                return (CorrectionOutcome.FellBack(text), tokenUsage);
+            }
+        }
+        return (CorrectionOutcome.Corrected(content), tokenUsage);
     }
 
     public void Dispose()

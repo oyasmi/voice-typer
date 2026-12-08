@@ -5,6 +5,17 @@ Windows 应用（`windows/`）的版本变更，按版本倒序排列，只记�
 真机验证清单见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。macOS 版见
 [`macos/CHANGELOG.md`](../macos/CHANGELOG.md)。
 
+## 未发布（Unreleased）
+
+### 新增
+
+- **LLM 流式校对进度预览开关**（与 macOS 同步）：在「设置 → 智能纠错」新增「流式显示校对进度」开关（对应 `llm.stream`，默认关闭）。开启后通过 SSE 在浮窗实时滚动展示纠错进度并屏蔽 `<think>` 与协议标签，整段校验通过后再一次性上屏；兼容网关返回普通 JSON 时自动透明降级。同时补齐 `config.yaml` 中 `stream` / `trace_log` / `trace_log_path` 的序列化落盘。
+- **零隐私粗粒度场景感知**（与 macOS 同步）：启用智能纠错时仅依据前台进程可执行文件名映射为 `code` / `chat` / `document` / `general` 四类粗粒度语境（不读取窗口标题或光标文本），微调代码、聊天与文档场景下的标点与书写风格。
+
+### 改进
+
+- **Fbank SIMD 向量化与零分配热词束搜索**（与 macOS 同步）：`FbankFrontend` 利用 `System.Numerics.Vector<float>` 向量化功率谱计算与梅尔滤波点积；`CtcPrefixBeamSearch` 复用双缓冲与排序缓存，大幅降低长听写期间的堆分配与 GC 压力。
+
 ## 3.6.7 — 2026-12-08
 
 ### 改进

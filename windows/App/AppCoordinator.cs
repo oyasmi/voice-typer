@@ -915,6 +915,7 @@ internal sealed class AppCoordinator : IDisposable
             Temperature = llmConfig.Temperature,
             MaxTokens = llmConfig.MaxTokens,
             Timeout = llmConfig.Timeout,
+            Stream = llmConfig.Stream,
         }, capabilityStore: FileLlmCapabilityStore.Shared);
         const string sample = "呃，这个功能和并之后应该可以用了吧";
         try

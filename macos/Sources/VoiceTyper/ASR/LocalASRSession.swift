@@ -138,6 +138,9 @@ enum EngineWaitStage: Equatable {
 @MainActor
 final class LocalASRSession {
     var onPartial: ((String) -> Void)?
+    /// 流式 LLM 校对期间推送的中间预览文本（P2-3）：仅供 HUD 实时展示进度，
+    /// 不应覆盖完整 ASR 原文的兜底缓存（取消/失败找回仍保留完整原文）。
+    var onCorrectionPartial: ((String) -> Void)?
     var onFinal: ((String) -> Void)?
     var onWarning: ((String) -> Void)?
     var onError: ((String) -> Void)?
@@ -170,6 +173,8 @@ final class LocalASRSession {
     private let llmCorrector: LLMCorrector?
     /// 词汇替换层快照（VOC-7）。听写中不会改配置（`applyConfig` 会拒绝重建控制器），快照即可。
     private let vocabulary: VocabularyReplacer
+    /// 零隐私粗粒度前台应用语境（P2-3），仅在录音开始时从静态 Bundle ID 映射。
+    private let scene: AppSceneCategory
     /// 是否采集本机校对效果诊断快照（TRACE-4）；默认 false，关闭时零额外内存拷贝。
     private let traceEnabled: Bool
     /// 发起云端 LLM 校对前由控制器执行的二次守卫（例如检查 toggle 中途焦点是否移至密码框），
@@ -245,6 +250,10 @@ final class LocalASRSession {
     private var notifiedRecordingWait = false
     private var notifiedFinalizingWait = false
     private var correctionTask: Task<Void, Never>?
+    private var correctionDeltaFlushTask: Task<Void, Never>?
+    private var pendingCorrectionDelta: String?
+    private var lastCorrectionDeltaAt: UInt64 = 0
+    private static let correctionDeltaMinIntervalNanos: UInt64 = 80_000_000 // 80ms 节流（P2-3）
     private var correctionOriginalText = ""
     /// 正在等 LLM 校对。控制器据此决定再按热键是否跳过校对（R8-C2）。
     private(set) var isCorrecting = false
@@ -254,6 +263,7 @@ final class LocalASRSession {
         engineAccessor: @escaping () -> (any SenseVoiceRecognizing)?,
         llmCorrector: LLMCorrector?,
         vocabulary: VocabularyReplacer = .empty,
+        scene: AppSceneCategory = .general,
         traceEnabled: Bool = false,
         canRunCorrection: @escaping () -> Bool = { true },
         engineUnavailable: @escaping () -> Bool = { false },
@@ -263,6 +273,7 @@ final class LocalASRSession {
         self.engineAccessor = engineAccessor
         self.llmCorrector = llmCorrector
         self.vocabulary = vocabulary
+        self.scene = scene
         self.traceEnabled = traceEnabled
         self.canRunCorrection = canRunCorrection
         self.engineUnavailable = engineUnavailable
@@ -385,6 +396,9 @@ final class LocalASRSession {
         finalizeWatchdog = nil
         correctionTask?.cancel()
         correctionTask = nil
+        correctionDeltaFlushTask?.cancel()
+        correctionDeltaFlushTask = nil
+        pendingCorrectionDelta = nil
         isCorrecting = false
         buffer = nil
         engine = nil
@@ -398,6 +412,9 @@ final class LocalASRSession {
         isCorrecting = false
         correctionTask?.cancel()
         correctionTask = nil
+        correctionDeltaFlushTask?.cancel()
+        correctionDeltaFlushTask = nil
+        pendingCorrectionDelta = nil
         timings.llmCompletedAt = now()
         timings.llmResult = .skipped
         onFinal?(correctionOriginalText)
@@ -692,16 +709,30 @@ final class LocalASRSession {
         onCorrectionStarted?()
         timings.llmStartedAt = now()
         correctionOriginalText = text
+        lastCorrectionDeltaAt = 0
+        pendingCorrectionDelta = nil
         isCorrecting = true
+        let activeScene = scene
         correctionTask = Task { @MainActor [weak self] in
             guard let self, !self.closed else { return }
             let report = await llmCorrector.correctWithReport(
-                text, glossary: self.vocabulary.terms, hints: activeHints
+                text,
+                glossary: self.vocabulary.terms,
+                hints: activeHints,
+                scene: activeScene,
+                onDelta: { [weak self] partial in
+                    Task { @MainActor [weak self] in
+                        self?.deliverCorrectionDelta(partial)
+                    }
+                }
             )
             // 已被用户跳过（skipCorrection 已用原文收尾）或会话已关闭：迟到的结果一律忽略。
             guard !self.closed, self.isCorrecting else { return }
             self.isCorrecting = false
             self.correctionTask = nil
+            self.correctionDeltaFlushTask?.cancel()
+            self.correctionDeltaFlushTask = nil
+            self.pendingCorrectionDelta = nil
             let outcome = report.outcome
             self.timings.llmCompletedAt = self.now()
             self.timings.llmRetriedWithoutThinking = (report.thinkingParameter == .rejectedThenOmitted)
@@ -721,6 +752,34 @@ final class LocalASRSession {
             }
             if case .corrected = outcome { self.timings.llmResult = .corrected }
             self.onFinal?(outcome.text)
+        }
+    }
+
+    /// 节流推送流式校对中间预览（≥ 80ms 一帧），避免高频 SSE 分片洪泛 HUD 布局重排。
+    private func deliverCorrectionDelta(_ text: String) {
+        guard !closed, isCorrecting else { return }
+        let current = now()
+        let elapsed = lastCorrectionDeltaAt == 0 ? Self.correctionDeltaMinIntervalNanos : (current &- lastCorrectionDeltaAt)
+        if elapsed >= Self.correctionDeltaMinIntervalNanos {
+            correctionDeltaFlushTask?.cancel()
+            correctionDeltaFlushTask = nil
+            pendingCorrectionDelta = nil
+            lastCorrectionDeltaAt = current
+            onCorrectionPartial?(text)
+            return
+        }
+        pendingCorrectionDelta = text
+        guard correctionDeltaFlushTask == nil else { return }
+        let waitNanos = Self.correctionDeltaMinIntervalNanos &- elapsed
+        correctionDeltaFlushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: waitNanos)
+            guard !Task.isCancelled, let self, !self.closed, self.isCorrecting else { return }
+            self.correctionDeltaFlushTask = nil
+            if let latest = self.pendingCorrectionDelta {
+                self.pendingCorrectionDelta = nil
+                self.lastCorrectionDeltaAt = self.now()
+                self.onCorrectionPartial?(latest)
+            }
         }
     }
 }

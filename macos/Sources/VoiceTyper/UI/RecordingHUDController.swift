@@ -8,12 +8,14 @@ final class RecordingHUDController: NSWindowController {
 
     private let shadowView = HUDShadowView()
     private let cardContainer = NSView()
-    private let effectView = NSVisualEffectView()
-    private let dimView = NSView()
+    /// 底面玻璃材质宿主（macOS 14–15 为 `VibrantGlassHUDSurface`，macOS 26+ 为 `LiquidGlassHUDSurface`，P2-1）。
+    private let surface: any HUDSurfaceHosting = HUDSurfaceFactory.makeDefault(
+        initialCornerRadius: RecordingHUDController.compactCornerRadius
+    )
     private let ambientGlowView = HUDAmbientGlowView()
     private let opticalBorderView = HUDOpticalBorderView()
     /// 前景内容裁剪层（与卡片同步圆角并开启 `masksToBounds`）：防止展开/收起过渡期间
-    /// 预览文字或脉冲光标越出卡片轮廓（P0-4）。独立于 `effectView`，绝不影响磨砂渲染。
+    /// 预览文字或脉冲光标越出卡片轮廓（P0-4）。独立于材质底面，绝不影响磨砂/玻璃渲染。
     private let foregroundClipView = NSView()
 
     private let waveformView = WaveformView()
@@ -83,12 +85,8 @@ final class RecordingHUDController: NSWindowController {
 
     /// 浮窗落点。`.hidden` 时只保留错误类提示，见 `HUDPosition.hidden` 的说明。
     private var hudPosition: HUDPosition = .bottomCenter
-    /// 本次听写（或一次性提示）期间固定的落屏、插入点、鼠标快照与展开方向（R8-E2 / R8-E3 / HUD-6 / P1-C2）。
-    private var anchorScreen: NSScreen?
-    private var caretAnchor: CGRect?
-    private var mouseAnchor: CGPoint?
-    private var caretPlacement: FocusGeometry.CaretPlacement = .below
-    private var anchorsResolved = false
+    /// 本次听写（或一次性提示）期间的屏幕、插入点与安全区定位器（P2-1）。
+    private let anchorResolver = HUDAnchorResolver()
 
     /// 屏幕参数与无障碍显示选项观察者（RAII 析构自动反注册，兼容 Swift 6 nonisolated deinit）。
     private final class ObserverBag: @unchecked Sendable {
@@ -546,7 +544,7 @@ final class RecordingHUDController: NSWindowController {
     func updateConfig(_ config: UIConfig) {
         ensureUIBuilt()
         hudOpacity = config.opacity
-        if hudPosition != config.hudPosition { anchorsResolved = false }
+        if hudPosition != config.hudPosition { anchorResolver.markUnresolved() }
         hudPosition = config.hudPosition
         applyDimOpacity()
         if suppressesProgressHUD, phase == .recording || phase == .recognizing {
@@ -875,120 +873,22 @@ final class RecordingHUDController: NSWindowController {
 
     // MARK: - 窗口定位、单事务布局与入场/退场动画（HUD-5 / HUD-6 / HUD-8）
 
-    /// 浮窗出现时确定一次落屏、插入点、鼠标快照及插入点展开方向（R8-E2 / R8-E3 / HUD-6 / P1-C2）。
+    /// 浮窗出现时确定一次落屏、插入点、鼠标快照及插入点展开方向（委托给 `HUDAnchorResolver`，P2-1）。
     private func refreshAnchors() {
-        anchorScreen = nil
-        caretAnchor = nil
-        mouseAnchor = nil
-        caretPlacement = .below
-        anchorsResolved = true
-        let screens = NSScreen.screens
-        let frames = screens.map(\.frame)
-        if hudPosition == .nearCursor {
-            if let caret = FocusGeometry.caretRect(),
-               let index = FocusGeometry.screenIndex(for: caret, screenFrames: frames) {
-                let screen = screens[index]
-                caretAnchor = caret
-                anchorScreen = screen
-                // 按最大三行高度一次性决定并锁定展开方向，避免长高时突然上下翻跳。
-                caretPlacement = FocusGeometry.preferredCaretPlacement(
-                    caret: caret,
-                    reservedHeight: Self.expandedHeight(lineCount: Self.previewMaximumLines),
-                    visible: screen.visibleFrame,
-                    gap: Self.caretGap,
-                    margin: Self.screenMargin
-                )
-                return
-            }
-            // 取不到插入点时一次性快照当前鼠标坐标，并回退聚焦窗口锁屏，避免录音途中误碰触控板导致 HUD 跳动（P1-C2）。
-            let mouse = NSEvent.mouseLocation
-            mouseAnchor = mouse
-            if let window = FocusGeometry.focusedWindowFrame(),
-               let index = FocusGeometry.screenIndex(for: window, screenFrames: frames) {
-                anchorScreen = screens[index]
-            } else if let screen = screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
-                anchorScreen = screen
-            }
-            return
-        }
-        if let window = FocusGeometry.focusedWindowFrame(),
-           let index = FocusGeometry.screenIndex(for: window, screenFrames: frames) {
-            anchorScreen = screens[index]
-        }
+        anchorResolver.refresh(for: hudPosition)
     }
 
     private func clearAnchors() {
-        anchorScreen = nil
-        caretAnchor = nil
-        mouseAnchor = nil
-        caretPlacement = .below
-        anchorsResolved = false
-    }
-
-    private func targetScreen() -> NSScreen? {
-        if let anchorScreen, NSScreen.screens.contains(anchorScreen) { return anchorScreen }
-        let mouse = NSEvent.mouseLocation
-        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
+        anchorResolver.clear()
     }
 
     private func clampedCardWidth(for requestedWidth: CGFloat) -> CGFloat {
-        let positionCap = Self.maximumWidth(for: hudPosition)
-        guard let screen = targetScreen() else {
-            return min(requestedWidth, positionCap)
-        }
-        let visible = screen.visibleFrame
-        let availableWidth = max(128, visible.width - Self.screenMargin * 2)
-        let maximumWidth = min(positionCap, visible.width * Self.maximumScreenWidthRatio, availableWidth)
-        return min(requestedWidth, maximumWidth)
+        anchorResolver.clampedCardWidth(for: requestedWidth, position: hudPosition)
     }
 
     /// 计算可见卡片的最终宽度与左下角原点，确保卡片不越出可见屏幕。
     private func layoutMetrics(for requestedWidth: CGFloat, height: CGFloat) -> (origin: CGPoint, width: CGFloat) {
-        let width = clampedCardWidth(for: requestedWidth)
-        guard let screen = targetScreen() else {
-            return (CGPoint(x: 0, y: 0), width)
-        }
-        let visible = screen.visibleFrame
-
-        let desiredOrigin: CGPoint
-        switch hudPosition {
-        case .bottomCenter, .hidden:
-            desiredOrigin = CGPoint(x: visible.midX - width / 2, y: visible.minY + Self.screenBottomOffset)
-        case .bottomRight:
-            desiredOrigin = CGPoint(
-                x: visible.maxX - Self.screenMargin - width,
-                y: visible.minY + Self.screenBottomOffset
-            )
-        case .nearCursor:
-            if let caretAnchor {
-                desiredOrigin = FocusGeometry.originNearCaret(
-                    caret: caretAnchor,
-                    size: CGSize(width: width, height: height),
-                    placement: caretPlacement,
-                    gap: Self.caretGap
-                )
-            } else {
-                // 使用本次听写开始时快照的鼠标位置，避免录音中途误触触控板引发浮窗跳移。
-                let mouse = mouseAnchor ?? NSEvent.mouseLocation
-                desiredOrigin = CGPoint(x: mouse.x - width / 2, y: mouse.y - Self.cursorGap - height)
-            }
-        }
-
-        let minX = visible.minX + Self.screenMargin
-        let maxX = max(minX, visible.maxX - Self.screenMargin - width)
-        let minY = visible.minY + Self.screenMargin
-        // 尊重刘海屏顶部安全区（全屏模式下 `visibleFrame` 可能延伸至屏幕顶沿，P1-C2）。
-        let topSafeInset = max(Self.screenMargin, screen.safeAreaInsets.top + 8)
-        let maxY = max(minY, visible.maxY - topSafeInset - height)
-        return (
-            CGPoint(
-                x: min(max(desiredOrigin.x, minX), maxX),
-                y: min(max(desiredOrigin.y, minY), maxY)
-            ),
-            width
-        )
+        anchorResolver.layoutMetrics(for: requestedWidth, height: height, position: hudPosition)
     }
 
     /// 头部状态文案或键帽变长时按需加宽（只增不减）。
@@ -1074,7 +974,7 @@ final class RecordingHUDController: NSWindowController {
     private func applyCornerRadius(_ radius: CGFloat) {
         guard currentCornerRadius != radius else { return }
         currentCornerRadius = radius
-        effectView.layer?.cornerRadius = radius
+        surface.cornerRadius = radius
         foregroundClipView.layer?.cornerRadius = radius
         ambientGlowView.cardCornerRadius = radius
         opticalBorderView.cardCornerRadius = radius
@@ -1084,7 +984,7 @@ final class RecordingHUDController: NSWindowController {
     /// 带入场动画呈现窗口（alpha 0→1 + 上移 8pt，流畅减速曲线，HUD-8）。
     private func present(height: CGFloat, cornerRadius: CGFloat) {
         guard let window else { return }
-        if !anchorsResolved { refreshAnchors() }
+        if !anchorResolver.isResolved { refreshAnchors() }
         let metrics = layoutMetrics(for: currentHudWidth, height: height)
         anchorOrigin = metrics.origin
         currentHudWidth = metrics.width
@@ -1286,20 +1186,9 @@ final class RecordingHUDController: NSWindowController {
         cardContainer.layer?.backgroundColor = NSColor.clear.cgColor
         cardContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        // 磨砂玻璃主体（HUD-4）：绝不对其做 layer.transform。
-        effectView.material = .hudWindow
-        effectView.blendingMode = .behindWindow
-        effectView.state = .active
-        effectView.wantsLayer = true
-        effectView.layer?.cornerRadius = currentCornerRadius
-        effectView.layer?.cornerCurve = .continuous
-        effectView.layer?.masksToBounds = true
-        effectView.translatesAutoresizingMaskIntoConstraints = false
-
-        dimView.wantsLayer = true
-        dimView.layer?.backgroundColor = NSColor.black.cgColor
-        dimView.translatesAutoresizingMaskIntoConstraints = false
-        effectView.addSubview(dimView)
+        // 玻璃材质主体（HUD-4 / P2-1）：绝不对其做 layer.transform。
+        let surfaceView = surface.hostView
+        surface.cornerRadius = currentCornerRadius
 
         ambientGlowView.translatesAutoresizingMaskIntoConstraints = false
         ambientGlowView.cardCornerRadius = currentCornerRadius
@@ -1397,7 +1286,7 @@ final class RecordingHUDController: NSWindowController {
         contentView.addSubview(shadowView)
         contentView.addSubview(cardContainer)
 
-        cardContainer.addSubview(effectView)
+        cardContainer.addSubview(surfaceView)
         cardContainer.addSubview(ambientGlowView)
         cardContainer.addSubview(foregroundClipView)
         cardContainer.addSubview(opticalBorderView)
@@ -1415,15 +1304,10 @@ final class RecordingHUDController: NSWindowController {
             cardContainer.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Self.shadowOutset.top),
             cardContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Self.shadowOutset.bottom),
 
-            effectView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor),
-            effectView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor),
-            effectView.topAnchor.constraint(equalTo: cardContainer.topAnchor),
-            effectView.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor),
-
-            dimView.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
-            dimView.trailingAnchor.constraint(equalTo: effectView.trailingAnchor),
-            dimView.topAnchor.constraint(equalTo: effectView.topAnchor),
-            dimView.bottomAnchor.constraint(equalTo: effectView.bottomAnchor),
+            surfaceView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor),
+            surfaceView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor),
+            surfaceView.topAnchor.constraint(equalTo: cardContainer.topAnchor),
+            surfaceView.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor),
 
             ambientGlowView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor),
             ambientGlowView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor),
@@ -1495,10 +1379,7 @@ final class RecordingHUDController: NSWindowController {
     }
 
     private func handleScreenParametersDidChange() {
-        if let anchorScreen, !NSScreen.screens.contains(anchorScreen) {
-            self.anchorScreen = nil
-            self.caretAnchor = nil
-        }
+        anchorResolver.invalidateIfScreenDisconnected()
         if window?.isVisible == true {
             commitLayout(animated: false)
         }
@@ -1518,13 +1399,11 @@ final class RecordingHUDController: NSWindowController {
     }
 
     private func applyDimOpacity() {
-        let layers = Self.opacityLayers(
-            for: hudOpacity,
+        surface.updateAppearance(
+            opacity: hudOpacity,
             reduceTransparency: HUDMotion.reduceTransparency,
             increaseContrast: HUDMotion.increaseContrast
         )
-        effectView.alphaValue = layers.effectAlpha
-        dimView.layer?.opacity = layers.dimOpacity
     }
 
     private func postVoiceOverAnnouncement(_ message: String) {

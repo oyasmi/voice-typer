@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace VoiceTyper.Asr;
 
@@ -139,6 +140,9 @@ internal sealed class FbankFrontend
 
         var real = new float[_fftSize];
         var imag = new float[_fftSize];
+        int numFFTBins = _fftSize / 2;
+        // 每帧预计算一次功率谱并使用 SIMD 向量化点积，消除 80 个重叠梅尔滤波器间的重复平方和（P2-4）。
+        var power = new float[numFFTBins];
 
         for (int f = 0; f < numFrames; f++)
         {
@@ -172,23 +176,65 @@ internal sealed class FbankFrontend
 
             _fft.Forward(real, imag);
 
+            ComputePowerSpectrum(real, imag, power);
+
             var melEnergies = new float[_opts.NumMelBins];
-            int numFFTBins = _fftSize / 2;
             for (int bin = 0; bin < _opts.NumMelBins; bin++)
             {
                 var (lo, hi) = _melBinRanges[bin];
-                if (hi < lo) continue;
-                var weights = _melFilters[bin];
-                float sum = 0;
-                for (int k = lo; k <= hi; k++)
+                if (hi < lo)
                 {
-                    float power = real[k] * real[k] + imag[k] * imag[k];
-                    sum += power * weights[k - lo];
+                    melEnergies[bin] = MathF.Log(LogFloor);
+                    continue;
                 }
+                var weights = _melFilters[bin];
+                float sum = DotProduct(power.AsSpan(lo, hi - lo + 1), weights);
                 melEnergies[bin] = MathF.Log(MathF.Max(sum, LogFloor));
             }
             result[f] = melEnergies;
         }
         return result;
+    }
+
+    private static void ComputePowerSpectrum(float[] real, float[] imag, float[] power)
+    {
+        int n = power.Length;
+        int i = 0;
+        if (Vector.IsHardwareAccelerated && n >= Vector<float>.Count)
+        {
+            int vecLen = Vector<float>.Count;
+            for (; i <= n - vecLen; i += vecLen)
+            {
+                var vr = new Vector<float>(real, i);
+                var vi = new Vector<float>(imag, i);
+                (vr * vr + vi * vi).CopyTo(power, i);
+            }
+        }
+        for (; i < n; i++)
+        {
+            power[i] = real[i] * real[i] + imag[i] * imag[i];
+        }
+    }
+
+    private static float DotProduct(ReadOnlySpan<float> lhs, ReadOnlySpan<float> rhs)
+    {
+        float sum = 0f;
+        int i = 0;
+        int n = lhs.Length;
+        if (Vector.IsHardwareAccelerated && n >= Vector<float>.Count)
+        {
+            int vecLen = Vector<float>.Count;
+            var acc = Vector<float>.Zero;
+            for (; i <= n - vecLen; i += vecLen)
+            {
+                acc += new Vector<float>(lhs.Slice(i, vecLen)) * new Vector<float>(rhs.Slice(i, vecLen));
+            }
+            sum = Vector.Sum(acc);
+        }
+        for (; i < n; i++)
+        {
+            sum += lhs[i] * rhs[i];
+        }
+        return sum;
     }
 }

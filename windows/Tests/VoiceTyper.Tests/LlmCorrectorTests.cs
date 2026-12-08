@@ -36,10 +36,10 @@ public class LlmCorrectorTests
             => Task.FromException<HttpResponseMessage>(_exception);
     }
 
-    private static LlmCorrector MakeCorrector(Func<HttpRequestMessage, HttpResponseMessage> responder, double timeout = 5) =>
-        MakeCorrectorWithHandler(new StubHandler(responder), timeout);
+    private static LlmCorrector MakeCorrector(Func<HttpRequestMessage, HttpResponseMessage> responder, double timeout = 5, bool stream = false) =>
+        MakeCorrectorWithHandler(new StubHandler(responder), timeout, stream);
 
-    private static LlmCorrector MakeCorrectorWithHandler(HttpMessageHandler handler, double timeout = 5)
+    private static LlmCorrector MakeCorrectorWithHandler(HttpMessageHandler handler, double timeout = 5, bool stream = false)
     {
         var client = new HttpClient(handler);
         return new LlmCorrector(new LlmCorrector.Config
@@ -50,6 +50,7 @@ public class LlmCorrectorTests
             Temperature = 0,
             MaxTokens = 800,
             Timeout = timeout,
+            Stream = stream,
         }, client);
     }
 
@@ -309,5 +310,62 @@ public class LlmCorrectorTests
         var msg = LlmCorrector.UserMessage("测试", new[] { "Vector<float>\nHack", "VoiceTyper" });
         Assert.Contains("<glossary>Vector＜float＞ Hack、VoiceTyper</glossary>", msg);
         Assert.DoesNotContain("Vector<float>", msg);
+    }
+
+    [Fact]
+    public void SceneCategory_MapsProcessNamesAndOnlyInjectsTagForNonGeneral()
+    {
+        Assert.Equal(AppSceneCategory.Code, AppSceneCategoryClassifier.FromProcessName("Code.exe"));
+        Assert.Equal(AppSceneCategory.Code, AppSceneCategoryClassifier.FromProcessName("WindowsTerminal"));
+        Assert.Equal(AppSceneCategory.Chat, AppSceneCategoryClassifier.FromProcessName("WeChat"));
+        Assert.Equal(AppSceneCategory.Document, AppSceneCategoryClassifier.FromProcessName("WINWORD.EXE"));
+        Assert.Equal(AppSceneCategory.General, AppSceneCategoryClassifier.FromProcessName("msedge"));
+        Assert.Equal("<asr_text>\n原文\n</asr_text>", LlmCorrector.UserMessage("原文", null, null, AppSceneCategory.General));
+        Assert.Equal("<scene>code</scene>\n<asr_text>\n原文\n</asr_text>", LlmCorrector.UserMessage("原文", null, null, AppSceneCategory.Code));
+    }
+
+    [Fact]
+    public void SanitizedStreamingPreview_HidesThinkAndPartialTagsWithoutHurtingAngleBrackets()
+    {
+        Assert.Null(LlmCorrector.SanitizedStreamingPreview("<th"));
+        Assert.Null(LlmCorrector.SanitizedStreamingPreview("<think>思考中"));
+        Assert.Equal("你好世界", LlmCorrector.SanitizedStreamingPreview("<think>思考</think>\n你好世界"));
+        Assert.Equal("你好", LlmCorrector.SanitizedStreamingPreview("<asr_text>\n你好</asr_t"));
+        Assert.Equal("a < b", LlmCorrector.SanitizedStreamingPreview("a < b"));
+    }
+
+    [Fact]
+    public async Task StreamingSse_EmitsFilteredDeltasAndFallsBackToJsonWhenGatewayIgnoresStream()
+    {
+        var sse = string.Join("\n",
+            ": ping",
+            """data: {"choices":[{"delta":{"content":"<think>思"}}]}""",
+            """data: {"choices":[{"delta":{"content":"考</think>修正"}}]}""",
+            """data: {"choices":[{"delta":{"content":"结果"},"finish_reason":"stop"}]}""",
+            "data: [DONE]",
+            "");
+
+        var corrector = MakeCorrector(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(sse, System.Text.Encoding.UTF8, "text/event-stream"),
+        }, stream: true);
+
+        var deltas = new System.Collections.Generic.List<string>();
+        var report = await corrector.CorrectWithReportAsync(
+            "原文", Array.Empty<string>(), null, AppSceneCategory.Chat, delta => deltas.Add(delta));
+
+        Assert.False(report.Outcome.DidFallBack);
+        Assert.Equal("修正结果", report.Outcome.Text);
+        Assert.Equal(new[] { "修正", "修正结果" }, deltas);
+
+        // 网关忽略 stream:true 返回 application/json 时透明降级。
+        var jsonFallback = MakeCorrector(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"choices":[{"message":{"content":"普通回复"},"finish_reason":"stop"}]}""",
+                System.Text.Encoding.UTF8, "application/json"),
+        }, stream: true);
+        var fallbackReport = await jsonFallback.CorrectWithReportAsync("原文");
+        Assert.False(fallbackReport.Outcome.DidFallBack);
+        Assert.Equal("普通回复", fallbackReport.Outcome.Text);
     }
 }

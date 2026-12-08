@@ -65,6 +65,8 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     private static let contentWidth: CGFloat = 720
     /// 以展开智能校对后的“识别”页为准，完整容纳最长页面且不留下过多空白（TRACE-1）。
     private static let contentHeight: CGFloat = 580
+    private static let minimumContentSize = NSSize(width: 720, height: 520)
+    private static let maximumContentSize = NSSize(width: 960, height: 960)
     /// 内容左右边距。grouped Form 在 NSHostingController 中自动边距会塌陷为 0、且会忽略
     /// SwiftUI 层的 padding，故在 AppKit 层给 hosting 视图加物理内缩，确保内容不贴边。
     private static let contentHInset: CGFloat = 20
@@ -72,12 +74,14 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     convenience init() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: Self.contentWidth, height: Self.contentHeight),
-            styleMask: [.titled, .closable, .miniaturizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         self.init(window: window)
         window.title = LF("%@ 设置", AppConstants.appName)
+        window.contentMinSize = Self.minimumContentSize
+        window.contentMaxSize = Self.maximumContentSize
         window.isReleasedWhenClosed = false
         window.delegate = self
         ensureUIBuilt()
@@ -242,6 +246,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         wireViewModelCallbacks()
         buildTabs()
         window?.contentViewController = tabController
+        window?.setContentSize(NSSize(width: Self.contentWidth, height: Self.contentHeight))
     }
 
     private func wireViewModelCallbacks() {
@@ -300,8 +305,10 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         let hosting = NSHostingController(rootView: page(for: tab))
 
         let container = NSViewController()
-        container.view = NSView(frame: NSRect(x: 0, y: 0, width: Self.contentWidth, height: Self.contentHeight))
-        container.preferredContentSize = NSSize(width: Self.contentWidth, height: Self.contentHeight)
+        let rootView = NSView(frame: NSRect(x: 0, y: 0, width: Self.contentWidth, height: Self.contentHeight))
+        rootView.autoresizingMask = [.width, .height]
+        container.view = rootView
+        // 不固定 `container.preferredContentSize`，防止用户手动拉大「词汇」等页面后切页被 AppKit 自动弹回初始尺寸（P2-1）。
         container.addChild(hosting)
         hosting.view.translatesAutoresizingMaskIntoConstraints = false
         container.view.addSubview(hosting.view)

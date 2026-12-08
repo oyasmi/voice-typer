@@ -156,4 +156,30 @@ final class AppCoordinatorReadinessTests: XCTestCase {
             XCTAssertTrue(AppCoordinator.requiresControllerRebuild(from: AppConfig(), to: updated, llmAPIKeyChanged: false))
         }
     }
+
+    // MARK: - P2-1：ConfigChangeScope 细粒度热更新判定
+
+    func testOnlyHotkeyChangeRequiresHotkeyRestart() {
+        var audioChanged = AppConfig()
+        audioChanged.audio.inputDevice = "system"
+        let audioScope = ConfigChangeScope.diff(from: AppConfig(), to: audioChanged, llmAPIKeyChanged: false)
+        XCTAssertEqual(audioScope, [.audio])
+        XCTAssertTrue(audioScope.blocksDuringDictation)
+        XCTAssertTrue(audioScope.requiresControllerHotUpdate)
+        XCTAssertFalse(audioScope.requiresHotkeyRestart)
+
+        var vocabAndLLM = AppConfig()
+        vocabAndLLM.vocabulary.entries = [VocabularyEntry(term: "VoiceTyper", aliases: [])]
+        vocabAndLLM.llm.stream = true
+        let mixedScope = ConfigChangeScope.diff(from: AppConfig(), to: vocabAndLLM, llmAPIKeyChanged: true)
+        XCTAssertEqual(mixedScope, [.vocabulary, .llm])
+        XCTAssertTrue(mixedScope.requiresControllerHotUpdate)
+        XCTAssertFalse(mixedScope.requiresHotkeyRestart, "修改词汇与 LLM 设置不得重启 CGEventTap")
+
+        var hotkeyChanged = AppConfig()
+        hotkeyChanged.hotkey.mode = .toggle
+        let hotkeyScope = ConfigChangeScope.diff(from: AppConfig(), to: hotkeyChanged, llmAPIKeyChanged: false)
+        XCTAssertEqual(hotkeyScope, [.hotkey])
+        XCTAssertTrue(hotkeyScope.requiresHotkeyRestart)
+    }
 }

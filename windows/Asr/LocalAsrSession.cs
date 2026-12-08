@@ -150,6 +150,8 @@ internal struct AdaptiveVoiceDetector
 internal sealed class LocalAsrSession : IDictationSession
 {
     public Action<string>? OnPartial { get; set; }
+    /// <summary>流式 LLM 校对期间推送的中间预览（P2-3）：仅供 HUD 实时展示进度，不覆盖完整 ASR 原文兜底。</summary>
+    public Action<string>? OnCorrectionPartial { get; set; }
     public Action<string>? OnFinal { get; set; }
     public Action<string>? OnWarning { get; set; }
     public Action<string>? OnError { get; set; }
@@ -209,6 +211,8 @@ internal sealed class LocalAsrSession : IDictationSession
     private readonly LlmCorrector? _llmCorrector;
     /// <summary>词汇替换层快照（VOC-7）。听写中不会改配置（保存设置会拒绝重建控制器），快照即可。</summary>
     private readonly VocabularyReplacer _vocabulary;
+    /// <summary>零隐私粗粒度前台应用语境（P2-3），仅在录音开始时从静态进程名映射。</summary>
+    private readonly AppSceneCategory _scene;
     private readonly bool _traceEnabled;
     private readonly int _previewWindowSamples;
     /// <summary>会话关闭时调用一次，归还 <see cref="AsrService"/> 的会话租约。</summary>
@@ -291,17 +295,23 @@ internal sealed class LocalAsrSession : IDictationSession
     /// 只取消它，会话本身继续并以识别原文收尾。只在 UI 线程读写。</summary>
     private CancellationTokenSource? _correctionCts;
     private bool _correctionSkipped;
+    private CancellationTokenSource? _correctionDeltaFlushCts;
+    private string? _pendingCorrectionDelta;
+    private long _lastCorrectionDeltaAt;
+    private static readonly long CorrectionDeltaMinIntervalTicks = Math.Max(1, Stopwatch.Frequency * 80 / 1000); // 80ms 节流（P2-3）
 
     public LocalAsrSession(AsrPump pump, Func<IAsrEngine?> engineAccessor, LlmCorrector? llmCorrector,
         int previewWindowSamples, Func<string?>? engineLoadError = null, Action? onClosed = null,
         VocabularyReplacer? vocabulary = null, bool traceEnabled = false,
-        Action<Action>? post = null, Func<long>? getTimestamp = null)
+        Action<Action>? post = null, Func<long>? getTimestamp = null,
+        AppSceneCategory scene = AppSceneCategory.General)
     {
         _onClosed = onClosed;
         _pump = pump;
         _engineAccessor = engineAccessor;
         _llmCorrector = llmCorrector;
         _vocabulary = vocabulary ?? VocabularyReplacer.Empty;
+        _scene = scene;
         _traceEnabled = traceEnabled;
         _previewWindowSamples = previewWindowSamples;
         _engineLoadError = engineLoadError;
@@ -412,6 +422,7 @@ internal sealed class LocalAsrSession : IDictationSession
         if (_buffer is not null) Timings.TailSpeech = ContainsSpeech(_buffer.CopyTail(TailProbeSamples));
         _previewsStopped = true;
         CancelPreviewRetry();
+        CancelCorrectionDeltaFlush();
         if (_previewInFlight)
         {
             Timings.PreviewAborted = true;
@@ -462,6 +473,7 @@ internal sealed class LocalAsrSession : IDictationSession
         _cancelled = true;
         _previewsStopped = true;
         CancelPreviewRetry();
+        CancelCorrectionDeltaFlush();
         if (_previewInFlight)
         {
             _engine?.Abort();
@@ -867,7 +879,59 @@ internal sealed class LocalAsrSession : IDictationSession
     {
         if (_closed || _correctionSkipped || _correctionCts is not { } cts) return;
         _correctionSkipped = true;
+        CancelCorrectionDeltaFlush();
         try { cts.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    private void CancelCorrectionDeltaFlush()
+    {
+        var cts = _correctionDeltaFlushCts;
+        _correctionDeltaFlushCts = null;
+        _pendingCorrectionDelta = null;
+        if (cts is null) return;
+        try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        cts.Dispose();
+    }
+
+    private void DeliverCorrectionDeltaOnUi(string deltaText, CancellationTokenSource activeCorrectionCts)
+    {
+        if (_closed || _correctionSkipped || !ReferenceEquals(_correctionCts, activeCorrectionCts)) return;
+        var now = _getTimestamp();
+        var elapsed = _lastCorrectionDeltaAt == 0 ? CorrectionDeltaMinIntervalTicks : (now - _lastCorrectionDeltaAt);
+        if (elapsed >= CorrectionDeltaMinIntervalTicks)
+        {
+            CancelCorrectionDeltaFlush();
+            _lastCorrectionDeltaAt = now;
+            OnCorrectionPartial?.Invoke(deltaText);
+            return;
+        }
+        _pendingCorrectionDelta = deltaText;
+        if (_correctionDeltaFlushCts is not null) return;
+        double waitMs = Math.Max(1.0, (CorrectionDeltaMinIntervalTicks - elapsed) * 1000.0 / Stopwatch.Frequency);
+        var flushCts = CancellationTokenSource.CreateLinkedTokenSource(activeCorrectionCts.Token);
+        _correctionDeltaFlushCts = flushCts;
+        _ = RunCorrectionDeltaFlushAsync(TimeSpan.FromMilliseconds(waitMs), flushCts, activeCorrectionCts);
+    }
+
+    private async Task RunCorrectionDeltaFlushAsync(TimeSpan delay, CancellationTokenSource flushCts, CancellationTokenSource activeCorrectionCts)
+    {
+        try { await Task.Delay(delay, flushCts.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return; }
+        catch (ObjectDisposedException) { return; }
+
+        _post(() =>
+        {
+            if (_closed || _correctionSkipped || !ReferenceEquals(_correctionDeltaFlushCts, flushCts)
+                || !ReferenceEquals(_correctionCts, activeCorrectionCts)) return;
+            _correctionDeltaFlushCts = null;
+            flushCts.Dispose();
+            if (_pendingCorrectionDelta is { } latest)
+            {
+                _pendingCorrectionDelta = null;
+                _lastCorrectionDeltaAt = _getTimestamp();
+                OnCorrectionPartial?.Invoke(latest);
+            }
+        });
     }
 
     private async Task CorrectAndFinishAsync(string text, IReadOnlyList<AcousticHint> activeHints)
@@ -875,9 +939,17 @@ internal sealed class LocalAsrSession : IDictationSession
         LlmCorrector.CorrectionReport report;
         var correctionCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCts.Token);
         _correctionCts = correctionCts;
+        _lastCorrectionDeltaAt = 0;
+        _pendingCorrectionDelta = null;
         try
         {
-            report = await _llmCorrector!.CorrectWithReportAsync(text, _vocabulary.Terms, activeHints, correctionCts.Token).ConfigureAwait(true);
+            report = await _llmCorrector!.CorrectWithReportAsync(
+                text,
+                _vocabulary.Terms,
+                activeHints,
+                _scene,
+                delta => _post(() => DeliverCorrectionDeltaOnUi(delta, correctionCts)),
+                correctionCts.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -889,6 +961,7 @@ internal sealed class LocalAsrSession : IDictationSession
         }
         finally
         {
+            CancelCorrectionDeltaFlush();
             _correctionCts = null;
             correctionCts.Dispose();
         }

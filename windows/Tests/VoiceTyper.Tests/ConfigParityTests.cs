@@ -29,6 +29,7 @@ public class ConfigParityTests
         Assert.Equal("auto", config.Audio.InputDevice);
         Assert.Equal(HudPlacement.BottomCenter, config.UI.HudPositionValue);
         Assert.Equal("zh", config.UI.InterfaceLanguage);
+        Assert.False(config.Llm.Stream);
     }
 
     [Fact]
@@ -39,6 +40,7 @@ public class ConfigParityTests
         config.Hotkey.ModeValue = HotkeyMode.Toggle;
         config.Audio.InputDevice = "{0.0.1.00000000}.{abc}";
         config.UI.HudPositionValue = HudPlacement.NearCursor;
+        config.Llm.Stream = true;
 
         var back = Parse(Serialize(config));
 
@@ -46,6 +48,7 @@ public class ConfigParityTests
         Assert.Equal(HotkeyMode.Toggle, back.Hotkey.ModeValue);
         Assert.Equal("{0.0.1.00000000}.{abc}", back.Audio.InputDevice);
         Assert.Equal(HudPlacement.NearCursor, back.UI.HudPositionValue);
+        Assert.True(back.Llm.Stream);
     }
 
     /// <summary>此前序列化根本没写 <c>interface_language</c>：用户在设置里切到英文，保存后重启又变回中文。</summary>

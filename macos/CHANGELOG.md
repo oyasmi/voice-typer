@@ -4,6 +4,20 @@ macOS 应用（`macos/`）的版本变更，按版本倒序排列，只记录用
 [`DESIGN.md`](DESIGN.md)；Windows 版见 [`windows/CHANGELOG.md`](../windows/CHANGELOG.md)，旧客户端—服务端
 架构见 [`client-server/server/CHANGELOG.md`](../client-server/server/CHANGELOG.md)。
 
+## 未发布（Unreleased）
+
+### 新增
+
+- **LLM 流式校对进度预览开关**：在「设置 → 识别 → 智能校对」新增「流式显示校对进度」开关（对应 `llm.stream`，默认关闭）。开启后通过 SSE 在浮窗实时滚动展示校对进度，并实时屏蔽 `<think>` 与内部协议标签，待整段校验通过后再一次性上屏；兼容网关忽略 `stream: true` 返回普通 JSON 时自动透明降级。
+- **零隐私粗粒度场景感知**：启用智能校对时仅依据前台应用静态 Bundle ID 映射为 `code` / `chat` / `document` / `general` 四类粗粒度语境（绝不读取窗口标题、网页 URL 或光标内容），优化代码、聊天与文档场景下的标点与书写风格。
+
+### 改进
+
+- **CoreAudio `AUHAL` 低延迟无锁音频采集**：输入端升级为原生 CoreAudio `HALOutput` 输入专用路径与无锁 SPSC 环形缓冲（仅在听写期间打开麦克风，严格零 Pre-roll），彻底脱离默认输出聚合设备，保护佩戴蓝牙耳机时的 A2DP 播放音质；特殊虚拟声卡或格式协商失败时自动无缝回退至 `AVAudioEngine`。
+- **Fbank AMX 批处理加速与零分配热词束搜索**：声学前端切换至 `vDSP_mmul` 批量矩阵乘与向量化功率谱，热词前缀束搜索采用双缓冲复用消除逐帧堆分配，进一步降低长听写前处理与解码耗时。
+- **配置原地热更新与可缩放设置窗口**：修改语言、麦克风、词汇表或智能校对设置/API Key 时原地热更新生效，不再无谓重启全局热键监听（`CGEventTap`）；设置窗口现支持自由调整大小（最小 720×520，最大 960×960）且切页保持当前尺寸。
+- **macOS 26 Liquid Glass 底面适配**：抽取 `HUDSurfaceHosting` 材质抽象层，macOS 14–15 继续使用深色磨砂玻璃，macOS 26+ 原生接入 `NSGlassEffectView` 并同步支持系统「降低透明度」与「增强对比度」无障碍选项。
+
 ## 3.6.7 — 2026-12-08
 
 ### 新增

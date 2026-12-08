@@ -89,7 +89,12 @@ final class AudioCaptureService: @unchecked Sendable {
     /// 本次录音实际使用的输入设备；`start` 成功后才有值，只在主线程读写。
     private(set) var activeInputDevice: ActiveInputDevice?
 
-    /// 跨会话复用；只在"上次钉过设备、这次要回到跟随系统默认"时整体重建（见 `bindInputDevice`）。
+    /// 是否优先使用原生 CoreAudio AUHAL 低延迟无锁采集后端（P2-2）；失败时自动回退到 AVAudioEngine。
+    private let preferAUHAL: Bool
+    /// 当前活跃的 AUHAL 采集后端；仅在录音期间存在（严格无 Pre-roll），`stop` 时立即释放。
+    private var auhalEngine: AUHALCaptureEngine?
+
+    /// 跨会话复用（仅作为 AUHAL 回退路径）；只在"上次钉过设备、这次要回到跟随系统默认"时整体重建（见 `bindInputDevice`）。
     /// 只在主线程替换，且只在未录音时替换。
     private var engine = AVAudioEngine()
     /// 上一次显式钉到引擎上的输入设备；nil 表示引擎处于跟随系统默认的状态。只在主线程读写。
@@ -141,8 +146,9 @@ final class AudioCaptureService: @unchecked Sendable {
     /// 和主线程调用，从而保证两者之间的相对顺序与 `lock` 临界区顺序一致（见上方注释）。
     private let deliveryQueue = DispatchQueue(label: "com.voicetyper.app.audiocapture.delivery")
 
-    init(chunkSamples: Int = 3200) {
+    init(chunkSamples: Int = 3200, preferAUHAL: Bool = true) {
         self.chunkSamples = chunkSamples
+        self.preferAUHAL = preferAUHAL
         self.chunker = AudioChunker(chunkSamples: chunkSamples)
     }
 
@@ -160,15 +166,7 @@ final class AudioCaptureService: @unchecked Sendable {
     func start(inputPolicy: AudioInputPolicy) throws {
         guard !readIsRunning() else { return }
 
-        // 必须在读取 inputFormat / installTap 之前完成：换设备会改变输入格式。
-        let bound = bindInputDevice(inputPolicy)
-        activeInputDevice = bound.active
-        activeDeviceID = bound.deviceID
-
-        // isRunning 必须在 installTap 之前、且在锁内置位：tap 回调理论上可能在
-        // engine.start() 返回后的极窄窗口内、于音频线程几乎立即触发，若仍在锁外、
-        // 在 engine.start() 之后才置位，这段窗口里到达的样本会被 append(buffer:)
-        // 误判为"stop() 已经跑过"而丢弃，且这本身就是一处不受锁保护的跨线程写（R4-07）。
+        // isRunning 必须在硬件回调可能触发之前、且在锁内置位（R4-07）。
         lock.lock()
         chunker = AudioChunker(chunkSamples: chunkSamples)
         droppedConversionFailedCount = 0
@@ -179,6 +177,17 @@ final class AudioCaptureService: @unchecked Sendable {
         lock.unlock()
         hasRestartedForConfigurationChange = false
 
+        // 优先走原生 CoreAudio AUHAL 低延迟无锁采集路径（脱离输出聚合设备，保护蓝牙 A2DP 音质）；
+        // 若当前设备为特殊虚拟声卡或格式协商失败，无缝回退到既有 AVAudioEngine 路径。
+        if preferAUHAL, tryStartAUHAL(inputPolicy: inputPolicy) {
+            return
+        }
+
+        // 回退路径：必须在读取 inputFormat / installTap 之前完成设备绑定。
+        let bound = bindInputDevice(inputPolicy)
+        activeInputDevice = bound.active
+        activeDeviceID = bound.deviceID
+
         do {
             try startEngine()
         } catch {
@@ -188,6 +197,36 @@ final class AudioCaptureService: @unchecked Sendable {
             activeConverter = nil
             lock.unlock()
             throw error
+        }
+    }
+
+    private func tryStartAUHAL(inputPolicy: AudioInputPolicy) -> Bool {
+        let resolved = AudioInputDevice.resolveCurrent(policy: inputPolicy)
+        guard let deviceID = resolved.deviceID ?? resolved.defaultInputID else {
+            return false
+        }
+        let auhal = AUHALCaptureEngine(targetFormat: targetFormat)
+        auhal.onSamples = { [weak self] samples, rms in
+            self?.enqueueConvertedSamples(samples, rms: rms)
+        }
+        auhal.onDeviceLost = { [weak self, weak auhal] in
+            guard let self, let auhal, self.auhalEngine === auhal, self.readIsRunning() else { return }
+            AppLog.audio.warning("AUHAL 当前输入设备离线，结束本次录音")
+            self.stop()
+            self.onDeviceChanged?()
+        }
+        do {
+            try auhal.start(deviceID: deviceID)
+            auhalEngine = auhal
+            activeDeviceID = deviceID
+            activeInputDevice = AudioInputDevice.activeDevice(id: deviceID, switchedByAuto: resolved.switchedByAuto)
+            AppLog.audio.info("已通过 CoreAudio AUHAL 启动低延迟采集")
+            return true
+        } catch {
+            AppLog.audio.warning("AUHAL 启动失败（\(error.localizedDescription, privacy: .public)），自动回退到 AVAudioEngine")
+            _ = auhal.stop(drain: false)
+            auhalEngine = nil
+            return false
         }
     }
 
@@ -360,15 +399,21 @@ final class AudioCaptureService: @unchecked Sendable {
     func stop() {
         guard readIsRunning() else { return }
 
-        // 先停止硬件输入与移除 tap，确保已抵达引擎的末帧先被排空后再置位 isRunning = false，
-        // 避免丢弃最后 50–100ms 尾音。
-        removeConfigurationChangeObserver()
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        let flushedSamples: [Float]
+        if let auhal = auhalEngine {
+            auhalEngine = nil
+            flushedSamples = auhal.stop(drain: true)
+        } else {
+            // 先停止硬件输入与移除 tap，确保已抵达引擎的末帧先被排空后再置位 isRunning = false，
+            // 避免丢弃最后 50–100ms 尾音。
+            removeConfigurationChangeObserver()
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
 
-        let converter = activeConverter
-        activeConverter = nil
-        let flushedSamples = converter.map(flushConverterTail(_:)) ?? []
+            let converter = activeConverter
+            activeConverter = nil
+            flushedSamples = converter.map(flushConverterTail(_:)) ?? []
+        }
 
         lock.lock()
         guard isRunning else { lock.unlock(); return }
@@ -392,10 +437,15 @@ final class AudioCaptureService: @unchecked Sendable {
 
     func stopWithoutResult() {
         guard readIsRunning() else { return }
-        removeConfigurationChangeObserver()
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        activeConverter = nil
+        if let auhal = auhalEngine {
+            auhalEngine = nil
+            _ = auhal.stop(drain: false)
+        } else {
+            removeConfigurationChangeObserver()
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            activeConverter = nil
+        }
 
         lock.lock()
         guard isRunning else { lock.unlock(); return }
@@ -533,7 +583,11 @@ final class AudioCaptureService: @unchecked Sendable {
 
         var rms: Float = 0
         vDSP_rmsqv(newSamples, 1, &rms, vDSP_Length(newSamples.count))
+        enqueueConvertedSamples(newSamples, rms: rms)
+    }
 
+    /// 统一将已重采样到 16kHz 单声道的样本送入分帧器与串行投递队列（AUHAL 与 AVAudioEngine 共用）。
+    private func enqueueConvertedSamples(_ samples: [Float], rms: Float) {
         lock.lock()
         let levelHandler = _onLevel
         guard isRunning else {
@@ -544,7 +598,7 @@ final class AudioCaptureService: @unchecked Sendable {
             return
         }
         hasReceivedAudio = true
-        let chunks = chunker.append(newSamples)
+        let chunks = chunker.append(samples)
         if !chunks.isEmpty {
             let handler = _onChunk
             // 入队动作必须在锁内完成，才能保证与 stop() 那侧的入队顺序一致（见类注释）。

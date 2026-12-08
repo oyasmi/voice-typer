@@ -140,6 +140,7 @@ final class ConfigStore {
           temperature: \(yamlNumber(config.llm.temperature))
           max_tokens: \(config.llm.maxTokens)
           timeout: \(yamlNumber(config.llm.timeout))
+          stream: \(config.llm.stream ? "true" : "false")
           trace_log: \(config.llm.traceLog ? "true" : "false")
           trace_log_path: \(yamlString(config.llm.traceLogPath))
         hotkey:

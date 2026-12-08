@@ -123,7 +123,9 @@ enum CTCPrefixBeamSearch {
             }
             frame += 1
         }
-        var beam = [Hypothesis(prefix: prefix, pb: lastTag >= 0 ? -.infinity : 0, pnb: lastTag >= 0 ? 0 : -.infinity)]
+        search.currentBeam.append(
+            Hypothesis(prefix: prefix, pb: lastTag >= 0 ? -.infinity : 0, pnb: lastTag >= 0 ? 0 : -.infinity)
+        )
 
         // 开头标签帧未求非 blank 峰值。用 +∞ 标记，回退时照常走完整 argmax。
         var nonBlankMaxima = [Float](repeating: .infinity, count: numFrames)
@@ -132,11 +134,11 @@ enum CTCPrefixBeamSearch {
             var maxNonBlank: Float = -.infinity
             vDSP_maxv(row + 1, 1, &maxNonBlank, vDSP_Length(vocabSize - 1))
             nonBlankMaxima[frame] = maxNonBlank
-            beam = try search.advance(beam, row: row, maxNonBlank: maxNonBlank)
+            try search.advance(row: row, maxNonBlank: maxNonBlank)
             frame += 1
         }
         if search.hasRegularPeak {
-            let result = try search.best(of: beam)
+            let result = try search.best()
             if result.hotwordHits > 0 {
                 return DetailedResult(result: result, nonBlankMaxima: nil)
             }
@@ -176,7 +178,10 @@ enum CTCPrefixBeamSearch {
         /// 至少一帧的普通 token 达到帧最高分并超过 blank。
         var hasRegularPeak = false
 
-        // 每帧复用的缓冲。
+        // 每帧复用的缓冲（双缓冲束与排序区，消除热路径逐帧堆分配，P2-4）。
+        var currentBeam: [Hypothesis] = []
+        var nextBeam: [Hypothesis] = []
+        var rankedBuffer: [(rank: Double, hypothesis: Hypothesis)] = []
         var slotByPrefix: [Int: Int] = [:]
         var slots: [Hypothesis] = []
         var frameCandidates: [Int] = []
@@ -188,6 +193,18 @@ enum CTCPrefixBeamSearch {
             self.graph = graph
             self.classes = classes
             self.parameters = parameters
+            parent.reserveCapacity(256)
+            token.reserveCapacity(256)
+            state.reserveCapacity(256)
+            childIndex.reserveCapacity(256)
+            currentBeam.reserveCapacity(parameters.beamWidth)
+            nextBeam.reserveCapacity(parameters.beamWidth)
+            rankedBuffer.reserveCapacity(64)
+            slots.reserveCapacity(64)
+            slotByPrefix.reserveCapacity(64)
+            frameCandidates.reserveCapacity(parameters.topK + 16)
+            hypothesisCandidates.reserveCapacity(parameters.topK + 24)
+            topCandidates.reserveCapacity(parameters.topK)
         }
 
         mutating func child(of prefix: Int, token k: Int) -> Int {
@@ -207,14 +224,21 @@ enum CTCPrefixBeamSearch {
             hypothesis.total + graph.bias(state[hypothesis.prefix])
         }
 
-        mutating func advance(_ beam: [Hypothesis], row: UnsafePointer<Float>, maxNonBlank: Float) throws -> [Hypothesis] {
+        mutating func advance(row: UnsafePointer<Float>, maxNonBlank: Float) throws {
             let gate = parameters.acousticGate
             let blankScore = row[0]
             let frameMax = max(blankScore, maxNonBlank)
 
-            // 跳帧：没有任何非 blank token 落在门限内，所有假设只做 blank 扩展。与候选集规则完全一致，不是近似。
+            // 跳帧：没有任何非 blank token 落在门限内，所有假设就地做 blank 扩展（零堆分配）。
             if Double(blankScore) - Double(maxNonBlank) > gate {
-                return beam.map { Hypothesis(prefix: $0.prefix, pb: $0.total, pnb: -.infinity) }
+                for index in currentBeam.indices {
+                    currentBeam[index] = Hypothesis(
+                        prefix: currentBeam[index].prefix,
+                        pb: currentBeam[index].total,
+                        pnb: -.infinity
+                    )
+                }
+                return
             }
 
             let peak = Double(frameMax)
@@ -231,7 +255,7 @@ enum CTCPrefixBeamSearch {
             slots.removeAll(keepingCapacity: true)
             let blankDelta = Double(blankScore) - peak
 
-            for hypothesis in beam {
+            for hypothesis in currentBeam {
                 let total = hypothesis.total
                 accumulate(hypothesis.prefix, pb: total + blankDelta, pnb: -.infinity)
 
@@ -269,17 +293,25 @@ enum CTCPrefixBeamSearch {
                 }
             }
 
-            var ranked: [(rank: Double, hypothesis: Hypothesis)] = []
-            ranked.reserveCapacity(slots.count)
+            rankedBuffer.removeAll(keepingCapacity: true)
             for slot in slots where slot.total > -.infinity {
-                ranked.append((rank(slot), slot))
+                rankedBuffer.append((rank(slot), slot))
             }
-            guard !ranked.isEmpty else { throw DecodeError.beamExhausted }
-            ranked.sort { a, b in
+            guard !rankedBuffer.isEmpty else { throw DecodeError.beamExhausted }
+            // 通过 swap 将缓冲借出到局部变量再排序，既满足 Swift 独占访问检查又保持零堆分配复用 capacity。
+            var localRanked: [(rank: Double, hypothesis: Hypothesis)] = []
+            swap(&localRanked, &rankedBuffer)
+            localRanked.sort { a, b in
                 if a.rank != b.rank { return a.rank > b.rank }
                 return lexicographicallyPrecedes(a.hypothesis.prefix, b.hypothesis.prefix)
             }
-            return ranked.prefix(parameters.beamWidth).map { $0.hypothesis }
+            nextBeam.removeAll(keepingCapacity: true)
+            let keep = min(parameters.beamWidth, localRanked.count)
+            for index in 0..<keep {
+                nextBeam.append(localRanked[index].hypothesis)
+            }
+            swap(&localRanked, &rankedBuffer)
+            swap(&currentBeam, &nextBeam)
         }
 
         /// 本帧与假设无关的候选：门限内分数最高的 K 个普通 token ∪ 门限内的热词首 token。升序、去重。
@@ -313,7 +345,9 @@ enum CTCPrefixBeamSearch {
             }
 
             frameCandidates.removeAll(keepingCapacity: true)
-            frameCandidates.append(contentsOf: topCandidates.map { $0.token })
+            for candidate in topCandidates {
+                frameCandidates.append(candidate.token)
+            }
             for first in graph.rootTokens where admits(Int(first)) {
                 frameCandidates.append(Int(first))
             }
@@ -355,10 +389,10 @@ enum CTCPrefixBeamSearch {
         }
 
         /// 结束时撤回暂存分：`final = 声学分 + committed`。
-        func best(of beam: [Hypothesis]) throws -> Result {
+        func best() throws -> Result {
             var bestHypothesis: Hypothesis?
             var bestScore = -Double.infinity
-            for hypothesis in beam {
+            for hypothesis in currentBeam {
                 let score = hypothesis.total + state[hypothesis.prefix].committed
                 if bestHypothesis == nil || score > bestScore
                     || (score == bestScore && lexicographicallyPrecedes(hypothesis.prefix, bestHypothesis!.prefix)) {

@@ -3,24 +3,24 @@ import Foundation
 
 @MainActor
 final class AppCoordinator {
-    private let configStore = ConfigStore()
+    let configStore = ConfigStore()
     private let permissionCenter = PermissionCenter()
     private let statusBarController = StatusBarController()
-    private let asrService = ASRService()
+    let asrService = ASRService()
     /// 全应用唯一的文本插入服务（R8-A2）。`pendingRestore`（待恢复的用户原剪贴板）住在它里面，
     /// 重建控制器时不能跟着换掉。
     let textInsertionService = TextInsertionService()
     /// 最近的听写结果，只在内存（R8-D-2）：退出即清，不落盘、不进日志。
     private let dictationHistory = DictationHistory()
     /// 独立本机校对效果诊断记录器（TRACE-4）；默认关闭，不创建文件。
-    private let traceLogger = CorrectionTraceLogger()
+    let traceLogger = CorrectionTraceLogger()
 
-    private var setupWindowController: SetupWindowController?
+    var setupWindowController: SetupWindowController?
     private var onboardingWindowController: OnboardingWindowController?
-    private var recordingHUDController: RecordingHUDController?
-    private var voiceTyperController: VoiceTyperController?
+    var recordingHUDController: RecordingHUDController?
+    var voiceTyperController: VoiceTyperController?
 
-    private var config = AppConfig()
+    var config = AppConfig()
     private var permissions = PermissionSnapshot(
         microphone: .notDetermined,
         accessibility: .denied,
@@ -41,13 +41,13 @@ final class AppCoordinator {
     /// 刚结束的那段听写的错误说明，菜单栏短暂显示后回落（R3-04）。只影响显示，不影响就绪度。
     private var dictationError: String?
     /// 当前控制器里校对器所用的 API Key，用来发现"只改了 Key"的保存。
-    private var appliedLLMAPIKey: String?
+    var appliedLLMAPIKey: String?
     /// 用户是否已从菜单主动暂停听写。暂停时不监听热键。
     private var isPaused = false
     /// 用户是否主动打开了设置窗口。为 true 时保存设置不会自动关闭窗口。
     private var userOpenedSetup = false
 
-    private var isDictating: Bool { dictationPhase != nil }
+    var isDictating: Bool { dictationPhase != nil }
 
     /// 菜单栏、设置窗口展示的合成状态。
     private var displayState: AppState {
@@ -107,7 +107,7 @@ final class AppCoordinator {
     /// 防止用户连点「检查更新」并发弹出多个请求与模态框。
     private var isCheckingForUpdates = false
     /// 已启用智能校对但 Keychain 读取失败（常见于 ad-hoc 升级重签后 ACL 变更），提示用户重填 Key。
-    private var hasPresentedKeychainReadWarning = false
+    var hasPresentedKeychainReadWarning = false
 
     func start() {
         // 必须先于任何 AX 调用：之后各处只在具体元素上设超时（见 `AXMessaging`）。
@@ -638,7 +638,7 @@ final class AppCoordinator {
     /// - 模型缺失：不等待权限，每次应用启动自动尝试下载一次。
     /// - 权限齐全但模型加载中/失败：进入对应状态。
     /// - 权限齐全且模型就绪：启动热键监听并进入 `.idle`。
-    private func reevaluateReadiness() {
+    func reevaluateReadiness() {
         // 模型准备与 TCC 授权完全独立。首次定位到模型缺失后立即下载，
         // 用户只需处理必须亲自确认的系统权限；用户暂停听写也不阻断后台准备。
         modelDownloadCoordinator.startAutomaticIfNeeded(for: asrService.state)
@@ -815,29 +815,7 @@ final class AppCoordinator {
 
     private func ensureController() {
         guard voiceTyperController == nil else { return }
-        let apiKey: String
-        if config.llm.enabled {
-            switch KeychainStore.loadLLMAPIKeyResult() {
-            case .success(let loaded):
-                apiKey = loaded
-                hasPresentedKeychainReadWarning = false
-            case .failure(let error):
-                AppLog.app.error("读取 Keychain 中的 LLM API Key 失败: \(String(describing: error), privacy: .public)")
-                apiKey = ""
-                if !hasPresentedKeychainReadWarning {
-                    hasPresentedKeychainReadWarning = true
-                    DispatchQueue.main.async { [weak self] in
-                        MainActor.assumeIsolated {
-                            self?.recordingHUDController?.showError(
-                                L("无法读取已保存的智能校对 API Key（可能因签名变化），请在设置中重新输入并保存")
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            apiKey = ""
-        }
+        let apiKey = loadEffectiveLLMAPIKey(for: config.llm)
         appliedLLMAPIKey = apiKey
         voiceTyperController = makeController(llmAPIKey: apiKey)
         voiceTyperController?.onEvent = { [weak self] event in
@@ -941,7 +919,8 @@ final class AppCoordinator {
             model: llmConfig.model,
             temperature: llmConfig.temperature,
             maxTokens: llmConfig.maxTokens,
-            timeout: llmConfig.timeout
+            timeout: llmConfig.timeout,
+            stream: llmConfig.stream
         ))
         let sample = "呃，这个功能和并之后应该可以用了吧"
         do {
@@ -1176,7 +1155,7 @@ final class AppCoordinator {
         dictationError = nil
     }
 
-    private func updateStatusUI() {
+    func updateStatusUI() {
         statusBarController.update(
             state: displayState,
             hotkeyDisplay: config.hotkey.displayString,
@@ -1184,93 +1163,7 @@ final class AppCoordinator {
         )
     }
 
-    // MARK: - 配置
-
-    private func reloadConfigurationFromDisk() throws {
-        config = try configStore.loadOrCreate()
-        let tracePath = config.llm.traceLogPath
-        Task { await traceLogger.updatePath(tracePath) }
-        // config.yaml 是界面语言的事实来源；这里顺带刷新 L10n 的 UserDefaults 镜像，
-        // 让下次启动的菜单栏与主菜单（它们在配置读出来之前就构造完成）用上正确的语言。
-        L10n.apply(config.ui.interfaceLanguage)
-        // 热键可能刚被改成组合键，那样就不再有 Fn 冲突可言。
-        refreshFnConflictWarning()
-        // HUD 是长生命周期组件：配置变更就地生效，不重建（B8）。
-        if let recordingHUDController {
-            recordingHUDController.updateConfig(config.ui)
-        } else {
-            recordingHUDController = RecordingHUDController(config: config.ui)
-        }
-    }
-
-    private func refreshSetupWindowEditorContent() {
-        setupWindowController?.loadEditableContent(config: config)
-    }
-
-    enum ConfigSaveError: LocalizedError {
-        case dictationInProgress
-
-        var errorDescription: String? {
-            L("正在录音/识别/输入，请等待当前听写完成后再保存此项设置")
-        }
-    }
-
-    /// 纯函数：从 `old` 改到 `new` 是否需要重建控制器。控制器在构造时拿走一份配置
-    /// （识别、校对、热键、输入设备），这几段任何一处变化都只有重建才会生效。
-    static func requiresControllerRebuild(from old: AppConfig, to new: AppConfig, llmAPIKeyChanged: Bool) -> Bool {
-        old.asr != new.asr
-            || old.llm != new.llm
-            || old.hotkey != new.hotkey
-            || old.audio != new.audio
-            || old.vocabulary != new.vocabulary
-            || (new.llm.enabled && llmAPIKeyChanged)
-    }
-
-    private func applyConfig(_ updatedConfig: AppConfig) throws {
-        let rebuildsController = Self.requiresControllerRebuild(
-            from: config, to: updatedConfig,
-            llmAPIKeyChanged: updatedConfig.llm.enabled && llmAPIKeyChangedSinceControllerBuilt()
-        )
-        // 重建控制器会丢掉进行中的听写：拒绝而不是静默销毁；HUD 透明度等纯界面改动可随时保存。
-        if rebuildsController, isDictating {
-            throw ConfigSaveError.dictationInProgress
-        }
-
-        try configStore.save(config: updatedConfig)
-        if rebuildsController {
-            try reloadAndReevaluateAfterSettingsChange()
-        } else {
-            // 只有 ui 段变化：不重建控制器，只更新内存配置、界面语言与 HUD/设置/菜单显示。
-            config = updatedConfig.validated()
-            L10n.apply(config.ui.interfaceLanguage)
-            recordingHUDController?.updateConfig(config.ui)
-            setupWindowController?.syncAppliedConfig(config)
-            updateStatusUI()
-            syncAuxiliaryWindows()
-        }
-    }
-
-    /// API Key 存在 Keychain 里、不在配置中：只改 Key 时配置看起来没变，但控制器里的校对器还拿着旧 Key。
-    private func llmAPIKeyChangedSinceControllerBuilt() -> Bool {
-        guard voiceTyperController != nil, let appliedLLMAPIKey else { return false }
-        return KeychainStore.loadLLMAPIKey() != appliedLLMAPIKey
-    }
-
-    private func reloadAndReevaluateAfterSettingsChange() throws {
-        voiceTyperController?.stop()
-        voiceTyperController = nil
-        appliedLLMAPIKey = nil
-        defer {
-            // 无论重读是否成功，都同步驱动就绪重评，避免异常路径将应用遗留在无热键监听态。
-            reevaluateReadiness()
-        }
-        try reloadConfigurationFromDisk()
-        asrService.updateConfig(config.asr)
-        asrService.updateVocabulary(config.vocabulary)
-        setupWindowController?.syncAppliedConfig(config)
-    }
-
-    private func syncAuxiliaryWindows() {
+    func syncAuxiliaryWindows() {
         let progress = modelDownloadCoordinator.isDownloading ? modelDownloadCoordinator.progress : nil
         let detail = modelDownloadCoordinator.detailText
         let downloadError = modelDownloadCoordinator.errorMessage
@@ -1296,7 +1189,7 @@ final class AppCoordinator {
         )
     }
 
-    private func refreshFnConflictWarning() {
+    func refreshFnConflictWarning() {
         cachedFnConflictWarning = SystemKeyboardSettings.fnConflictWarning(for: config.hotkey)
         cachedSecureInputWarning = SecureInput.currentWarning(for: config.hotkey)
     }

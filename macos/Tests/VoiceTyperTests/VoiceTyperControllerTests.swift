@@ -1448,4 +1448,40 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertEqual(harness.previews.count, previewsBeforeStop, "shutdown 收尾不应再发送空预览事件")
         XCTAssertTrue(harness.completions.isEmpty)
     }
+
+    /// P2-1：原地热更新麦克风策略与词汇表不重启热键监听（`startCallCount`/`stopCallCount` 不变），
+    /// 新配置对下一段听写立即生效；仅热键配置本身改变时才重启 `HotkeyService`。
+    func testHotUpdateAppliesAudioAndVocabularyWithoutRestartingHotkeyTap() async throws {
+        let harness = await makeHarness()
+        XCTAssertEqual(harness.hotkey.startCallCount, 1)
+        XCTAssertEqual(harness.hotkey.stopCallCount, 0)
+
+        var updated = AppConfig()
+        updated.audio.inputDevice = "system"
+        updated.vocabulary.entries = [VocabularyEntry(term: "VoiceTyper", aliases: ["沃斯太普"])]
+        let scope = ConfigChangeScope.diff(from: AppConfig(), to: updated, llmAPIKeyChanged: false)
+        try harness.controller.applyConfigInPlace(updated, llmAPIKey: nil, scope: scope)
+
+        XCTAssertEqual(harness.hotkey.startCallCount, 1, "非热键变更不得重启 CGEventTap")
+        XCTAssertEqual(harness.hotkey.stopCallCount, 0)
+
+        // 下一段听写立刻用上新输入策略与新词汇替换。
+        harness.engine.script(text: "我喜欢沃斯太普")
+        harness.hotkey.onPress?()
+        await holdPastMinimumDuration()
+        harness.hotkey.onRelease?()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+
+        XCTAssertEqual(harness.audio.startedPolicies.last, .systemDefault)
+        XCTAssertEqual(harness.textInsertion.insertedTexts.last, "我喜欢 VoiceTyper")
+
+        // 只有热键本身改变时才重启热键监听。
+        var withNewHotkey = updated
+        withNewHotkey.hotkey.mode = .toggle
+        let hotkeyScope = ConfigChangeScope.diff(from: updated, to: withNewHotkey, llmAPIKeyChanged: false)
+        try harness.controller.applyConfigInPlace(withNewHotkey, llmAPIKey: nil, scope: hotkeyScope)
+
+        XCTAssertEqual(harness.hotkey.stopCallCount, 1)
+        XCTAssertEqual(harness.hotkey.startCallCount, 2)
+    }
 }

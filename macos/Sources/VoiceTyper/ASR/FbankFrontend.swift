@@ -35,9 +35,8 @@ final class FbankFrontend {
     let frameShift: Int
     private let fftSize: Int
     private let window: [Float]
-    /// 每个 mel bin 只在 [lo, hi] 范围内的 FFT bin 上有非零权重；稠密存储该子区间即可。
-    private let melFilters: [[Float]]
-    private let melBinRanges: [(lo: Int, hi: Int)]
+    /// 稠密行主序梅尔滤波器权重矩阵 `[fftSize/2 × numMelBins]`，供 `vDSP_mmul` 批量矩阵乘直调 AMX/NEON（P2-4）。
+    private let melFilterMatrix: [Float]
     private let log2n: vDSP_Length
     private let fftSetup: FFTSetup
 
@@ -71,16 +70,12 @@ final class FbankFrontend {
         let numFFTBins = fftSize / 2
         let fftBinWidth = opts.sampleRate / Double(fftSize)
 
-        var filters: [[Float]] = []
-        var ranges: [(Int, Int)] = []
+        var matrix = [Float](repeating: 0, count: numFFTBins * numBins)
         for bin in 0..<numBins {
             let leftMel = melLow + Double(bin) * melFreqDelta
             let centerMel = melLow + Double(bin + 1) * melFreqDelta
             let rightMel = melLow + Double(bin + 2) * melFreqDelta
 
-            var thisBin = [Float](repeating: 0, count: numFFTBins + 1)
-            var firstIndex = -1
-            var lastIndex = -1
             for fftBin in 0..<numFFTBins {
                 let freq = Double(fftBin) * fftBinWidth
                 let mel = melScale(freq)
@@ -88,16 +83,10 @@ final class FbankFrontend {
                 let weight = mel <= centerMel
                     ? (mel - leftMel) / (centerMel - leftMel)
                     : (rightMel - mel) / (rightMel - centerMel)
-                thisBin[fftBin] = Float(weight)
-                if firstIndex == -1 { firstIndex = fftBin }
-                lastIndex = fftBin
+                matrix[fftBin * numBins + bin] = Float(weight)
             }
-            if firstIndex == -1 { firstIndex = 0; lastIndex = -1 }
-            filters.append(Array(thisBin[firstIndex..<max(firstIndex, lastIndex + 1)]))
-            ranges.append((firstIndex, lastIndex))
         }
-        self.melFilters = filters
-        self.melBinRanges = ranges
+        self.melFilterMatrix = matrix
     }
 
     deinit {
@@ -119,10 +108,11 @@ final class FbankFrontend {
         return result
     }
 
-    /// 扁平化零帧内堆分配的 fbank 计算（S-5）：
-    /// - 不拷贝整段 `waveform * 32768`（120s 录音省去 7.7MB 临时数组），改为按帧原地缩放；
-    /// - FFT / 功率谱 / mel 工作缓冲在帧循环外预分配一次并复用（保持 `FbankFrontend` 本身无可变状态）；
-    /// - `vvlogf` 直接写入行优先连续输出 `[frameCount × numMelBins]`。
+    /// 扁平化批处理向量化 fbank 计算（S-5 / P2-4）：
+    /// - 功率谱采用 `vDSP_zvmags` + `vDSP_vsmul` 向量化计算（消除逐 bin 标量平方和）；
+    /// - 按批（最多 1024 帧，L2-cache 友好且无长音频内存尖峰）拼接 `[batch × fftBins]` 功率谱，
+    ///   单次 `vDSP_mmul` 矩阵乘 `[batch × numMelBins]`（Apple Silicon 调度 AMX/NEON），
+    ///   随后批量 `vDSP_vthr` 下限夹逼与 `vvlogf` 直接写入连续输出缓冲。
     func computeFlat(_ waveform: [Float]) -> (features: [Float], frameCount: Int, melDim: Int) {
         let n = waveform.count
         let numMelBins = opts.numMelBins
@@ -132,76 +122,92 @@ final class FbankFrontend {
         var output = [Float](repeating: 0, count: numFrames * numMelBins)
 
         let half = fftSize / 2
+        let batchCapacity = min(numFrames, 1024)
         var frameBuf = [Float](repeating: 0, count: fftSize)
         var realp = [Float](repeating: 0, count: half)
         var imagp = [Float](repeating: 0, count: half)
-        var power = [Float](repeating: 0, count: half + 1)
-        var melEnergies = [Float](repeating: 0, count: numMelBins)
+        var powerBatch = [Float](repeating: 0, count: batchCapacity * half)
         var pcmScale: Float = 32768.0
-        var logCount = Int32(numMelBins)
+        var logFloor: Float = Float.ulpOfOne
 
         waveform.withUnsafeBufferPointer { wavePtr in
             window.withUnsafeBufferPointer { winPtr in
-                output.withUnsafeMutableBufferPointer { outPtr in
-                    let waveBase = wavePtr.baseAddress!
-                    let winBase = winPtr.baseAddress!
-                    let outBase = outPtr.baseAddress!
-
-                    for f in 0..<numFrames {
-                        let start = f * frameShift
+                melFilterMatrix.withUnsafeBufferPointer { melPtr in
+                    output.withUnsafeMutableBufferPointer { outPtr in
                         frameBuf.withUnsafeMutableBufferPointer { framePtr in
-                            let fBase = framePtr.baseAddress!
-                            vDSP_vsmul(waveBase + start, 1, &pcmScale, fBase, 1, vDSP_Length(frameLength))
-                            if fftSize > frameLength {
-                                vDSP_vclr(fBase + frameLength, 1, vDSP_Length(fftSize - frameLength))
-                            }
+                            realp.withUnsafeMutableBufferPointer { realPtr in
+                                imagp.withUnsafeMutableBufferPointer { imagPtr in
+                                    powerBatch.withUnsafeMutableBufferPointer { batchPtr in
+                                        let waveBase = wavePtr.baseAddress!
+                                        let winBase = winPtr.baseAddress!
+                                        let melBase = melPtr.baseAddress!
+                                        let outBase = outPtr.baseAddress!
+                                        let fBase = framePtr.baseAddress!
+                                        let rBase = realPtr.baseAddress!
+                                        let iBase = imagPtr.baseAddress!
+                                        let pBatchBase = batchPtr.baseAddress!
 
-                            if opts.removeDCOffset {
-                                var mean: Float = 0
-                                vDSP_meanv(fBase, 1, &mean, vDSP_Length(frameLength))
-                                var negMean = -mean
-                                vDSP_vsadd(fBase, 1, &negMean, fBase, 1, vDSP_Length(frameLength))
-                            }
+                                        var batchStart = 0
+                                        while batchStart < numFrames {
+                                            let batchCount = min(batchCapacity, numFrames - batchStart)
+                                            for localIdx in 0..<batchCount {
+                                                let f = batchStart + localIdx
+                                                let start = f * frameShift
+                                                vDSP_vsmul(waveBase + start, 1, &pcmScale, fBase, 1, vDSP_Length(frameLength))
+                                                if fftSize > frameLength {
+                                                    vDSP_vclr(fBase + frameLength, 1, vDSP_Length(fftSize - frameLength))
+                                                }
 
-                            if opts.preemphCoeff != 0 {
-                                // Kaldi 的预加重按倒序原地修改：x[i] -= coeff*x[i-1]（i 从高到低），
-                                // 最后单独处理 x[0] -= coeff*x[0]。顺序不可颠倒，否则会用到"未来"的已修改值。
-                                let coeff = Float(opts.preemphCoeff)
-                                var i = frameLength - 1
-                                while i > 0 {
-                                    fBase[i] -= coeff * fBase[i - 1]
-                                    i -= 1
+                                                if opts.removeDCOffset {
+                                                    var mean: Float = 0
+                                                    vDSP_meanv(fBase, 1, &mean, vDSP_Length(frameLength))
+                                                    var negMean = -mean
+                                                    vDSP_vsadd(fBase, 1, &negMean, fBase, 1, vDSP_Length(frameLength))
+                                                }
+
+                                                if opts.preemphCoeff != 0 {
+                                                    // Kaldi 的预加重按倒序原地修改：x[i] -= coeff*x[i-1]（i 从高到低），
+                                                    // 最后单独处理 x[0] -= coeff*x[0]。顺序不可颠倒，否则会用到"未来"的已修改值。
+                                                    let coeff = Float(opts.preemphCoeff)
+                                                    var i = frameLength - 1
+                                                    while i > 0 {
+                                                        fBase[i] -= coeff * fBase[i - 1]
+                                                        i -= 1
+                                                    }
+                                                    fBase[0] -= coeff * fBase[0]
+                                                }
+
+                                                vDSP_vmul(fBase, 1, winBase, 1, fBase, 1, vDSP_Length(frameLength))
+                                                computePowerSpectrum(
+                                                    frameBase: fBase,
+                                                    realBase: rBase,
+                                                    imagBase: iBase,
+                                                    powerOut: pBatchBase + localIdx * half
+                                                )
+                                            }
+
+                                            // 整批功率谱 × 梅尔滤波矩阵 → 连续输出切片；随后原地阈值夹逼与批量自然对数。
+                                            let batchOut = outBase + batchStart * numMelBins
+                                            vDSP_mmul(
+                                                pBatchBase, 1,
+                                                melBase, 1,
+                                                batchOut, 1,
+                                                vDSP_Length(batchCount),
+                                                vDSP_Length(numMelBins),
+                                                vDSP_Length(half)
+                                            )
+                                            let totalElements = batchCount * numMelBins
+                                            // 对数下限对齐 kaldi_native_fbank 的 std::numeric_limits<float>::epsilon()
+                                            // （Float.ulpOfOne ≈ 1.19e-7，而非 Float.leastNormalMagnitude，R4-10）。
+                                            vDSP_vthr(batchOut, 1, &logFloor, batchOut, 1, vDSP_Length(totalElements))
+                                            var logCount = Int32(totalElements)
+                                            vvlogf(batchOut, batchOut, &logCount)
+
+                                            batchStart += batchCount
+                                        }
+                                    }
                                 }
-                                fBase[0] -= coeff * fBase[0]
                             }
-
-                            vDSP_vmul(fBase, 1, winBase, 1, fBase, 1, vDSP_Length(frameLength))
-                            computePowerSpectrum(frameBase: fBase, realp: &realp, imagp: &imagp, power: &power)
-                        }
-
-                        // 用 vDSP_dotpr 做每个 mel bin 的加权求和，并把 80 个 bin 的 log
-                        // 一次性交给 vvlogf 直接写进连续输出切片（R3-08 / S-5）。
-                        power.withUnsafeBufferPointer { powerPtr in
-                            let pBase = powerPtr.baseAddress!
-                            for bin in 0..<numMelBins {
-                                let (lo, hi) = melBinRanges[bin]
-                                guard hi >= lo else {
-                                    melEnergies[bin] = Float.ulpOfOne
-                                    continue
-                                }
-                                let weights = melFilters[bin]
-                                var sum: Float = 0
-                                weights.withUnsafeBufferPointer { weightPtr in
-                                    vDSP_dotpr(pBase + lo, 1, weightPtr.baseAddress!, 1, &sum, vDSP_Length(hi - lo + 1))
-                                }
-                                // 对数下限对齐 kaldi_native_fbank 的 std::numeric_limits<float>::epsilon()
-                                // （Float.ulpOfOne ≈ 1.19e-7，而非 Float.leastNormalMagnitude，R4-10）。
-                                melEnergies[bin] = max(sum, Float.ulpOfOne)
-                            }
-                        }
-
-                        melEnergies.withUnsafeBufferPointer { inPtr in
-                            vvlogf(outBase + f * numMelBins, inPtr.baseAddress!, &logCount)
                         }
                     }
                 }
@@ -210,35 +216,26 @@ final class FbankFrontend {
         return (output, numFrames, numMelBins)
     }
 
-    /// 实数输入的功率谱，vDSP 实 FFT，写入预分配的 `power[0…fftSize/2]`（含 Nyquist）。
+    /// 实数输入的功率谱，vDSP 实 FFT + `vDSP_zvmags` 向量化模平方，写入 `powerOut[0..<fftSize/2]`。
     private func computePowerSpectrum(
         frameBase: UnsafePointer<Float>,
-        realp: inout [Float],
-        imagp: inout [Float],
-        power: inout [Float]
+        realBase: UnsafeMutablePointer<Float>,
+        imagBase: UnsafeMutablePointer<Float>,
+        powerOut: UnsafeMutablePointer<Float>
     ) {
         let half = fftSize / 2
-        realp.withUnsafeMutableBufferPointer { realPtr in
-            imagp.withUnsafeMutableBufferPointer { imagPtr in
-                var split = DSPSplitComplex(realp: realPtr.baseAddress!, imagp: imagPtr.baseAddress!)
-                frameBase.withMemoryRebound(to: DSPComplex.self, capacity: half) { complexPtr in
-                    vDSP_ctoz(complexPtr, 2, &split, 1, vDSP_Length(half))
-                }
-                vDSP_fft_zrip(fftSetup, &split, 1, log2n, FFTDirection(kFFTDirection_Forward))
-
-                // vDSP_fft_zrip 的输出是"标准"正向 DFT 结果的 2 倍；实数 FFT 打包约定下
-                // realp[0] 存 DC 分量（bin 0），imagp[0] 存 Nyquist 分量（bin fftSize/2）。
-                let scale: Float = 0.5
-                let dc = split.realp[0] * scale
-                let nyq = split.imagp[0] * scale
-                power[0] = dc * dc
-                power[half] = nyq * nyq
-                for k in 1..<half {
-                    let re = split.realp[k] * scale
-                    let im = split.imagp[k] * scale
-                    power[k] = re * re + im * im
-                }
-            }
+        var split = DSPSplitComplex(realp: realBase, imagp: imagBase)
+        frameBase.withMemoryRebound(to: DSPComplex.self, capacity: half) { complexPtr in
+            vDSP_ctoz(complexPtr, 2, &split, 1, vDSP_Length(half))
         }
+        vDSP_fft_zrip(fftSetup, &split, 1, log2n, FFTDirection(kFFTDirection_Forward))
+
+        // vDSP_fft_zrip 的输出是"标准"正向 DFT 结果的 2 倍；实数 FFT 打包约定下
+        // realp[0] 存 DC 分量（bin 0），imagp[0] 存 Nyquist 分量（梅尔滤波器只用 0..<half）。
+        let dc = split.realp[0] * 0.5
+        vDSP_zvmags(&split, 1, powerOut, 1, vDSP_Length(half))
+        var quarterScale: Float = 0.25
+        vDSP_vsmul(powerOut, 1, &quarterScale, powerOut, 1, vDSP_Length(half))
+        powerOut[0] = dc * dc
     }
 }

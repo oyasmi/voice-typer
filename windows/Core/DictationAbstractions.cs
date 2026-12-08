@@ -86,6 +86,8 @@ internal interface ITextInserting
 internal interface IDictationSession
 {
     Action<string>? OnPartial { get; set; }
+    /// <summary>流式 LLM 校对期间推送的中间预览（P2-3）：仅供 HUD 实时展示进度，不覆盖兜底原文。默认兼容测试替身。</summary>
+    Action<string>? OnCorrectionPartial { get => null; set { } }
     Action<string>? OnFinal { get; set; }
     Action<string>? OnWarning { get; set; }
     Action<string>? OnError { get; set; }
@@ -113,5 +115,7 @@ internal interface IDictationSessionFactory
     IDictationSession MakeSession(LlmCorrector? corrector, VocabularyReplacer vocabulary);
     IDictationSession MakeSession(LlmCorrector? corrector, VocabularyReplacer vocabulary, bool traceEnabled) =>
         MakeSession(corrector, vocabulary);
+    IDictationSession MakeSession(LlmCorrector? corrector, VocabularyReplacer vocabulary, bool traceEnabled, AppSceneCategory scene) =>
+        MakeSession(corrector, vocabulary, traceEnabled);
     void SessionEnded();
 }

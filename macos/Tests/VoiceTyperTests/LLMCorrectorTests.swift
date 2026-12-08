@@ -61,7 +61,8 @@ final class LLMCorrectorTests: XCTestCase {
     private func makeCorrector(
         session: URLSession,
         apiKey: String = "test-key",
-        store: (any LLMCapabilityStoring)? = nil
+        store: (any LLMCapabilityStoring)? = nil,
+        stream: Bool = false
     ) -> LLMCorrector {
         LLMCorrector(
             config: LLMCorrector.Config(
@@ -70,7 +71,8 @@ final class LLMCorrectorTests: XCTestCase {
                 model: "gpt-4o-mini",
                 temperature: 0,
                 maxTokens: 800,
-                timeout: 5
+                timeout: 5,
+                stream: stream
             ),
             urlSession: session,
             capabilityStore: store ?? MemoryCapabilityStore()
@@ -81,6 +83,7 @@ final class LLMCorrectorTests: XCTestCase {
 
     override func tearDown() {
         StubURLProtocol.handler = nil
+        StubURLProtocol.responseHeaders = nil
         StubURLProtocol.failure = nil
         super.tearDown()
     }
@@ -414,6 +417,136 @@ final class LLMCorrectorTests: XCTestCase {
         assertFellBack(report.outcome, "原文")
         XCTAssertNil(report.fallbackReason)
     }
+
+    // MARK: - P2-3：零隐私场景提示与 SSE 流式校对
+
+    func testSceneCategoryMapsKnownBundleIDsAndDefaultsToGeneral() {
+        XCTAssertEqual(AppSceneCategory.from(bundleIdentifier: "com.apple.dt.Xcode"), .code)
+        XCTAssertEqual(AppSceneCategory.from(bundleIdentifier: "com.microsoft.VSCode"), .code)
+        XCTAssertEqual(AppSceneCategory.from(bundleIdentifier: "com.jetbrains.intellij"), .code)
+        XCTAssertEqual(AppSceneCategory.from(bundleIdentifier: "com.tencent.xinWeChat"), .chat)
+        XCTAssertEqual(AppSceneCategory.from(bundleIdentifier: "md.obsidian"), .document)
+        XCTAssertEqual(AppSceneCategory.from(bundleIdentifier: "com.apple.Safari"), .general)
+        XCTAssertEqual(AppSceneCategory.from(bundleIdentifier: nil), .general)
+        XCTAssertNil(AppSceneCategory.general.promptTag)
+        XCTAssertEqual(AppSceneCategory.code.promptTag, "code")
+    }
+
+    func testSceneTagOnlyAddedForNonGeneralAndEchoIsStripped() async {
+        let generalMsg = LLMCorrector.userMessage("原文", scene: .general)
+        XCTAssertEqual(generalMsg, "<asr_text>\n原文\n</asr_text>")
+
+        let codeMsg = LLMCorrector.userMessage("原文", glossary: ["Swift"], scene: .code)
+        XCTAssertEqual(codeMsg, "<scene>code</scene>\n<glossary>Swift</glossary>\n<asr_text>\n原文\n</asr_text>")
+
+        StubURLProtocol.handler = { _ in
+            (200, #"{"choices":[{"message":{"content":"<scene>code</scene>\n修正后的文本"},"finish_reason":"stop"}]}"#)
+        }
+        let result = await makeCorrector(session: makeSession()).correct("原文")
+        assertCorrected(result, "修正后的文本")
+    }
+
+    func testSanitizedStreamingPreviewSuppressesThinkAndPartialTagsWithoutHurtingAngleBrackets() {
+        XCTAssertNil(LLMCorrector.sanitizedStreamingPreview(for: "<th"))
+        XCTAssertNil(LLMCorrector.sanitizedStreamingPreview(for: "<think>正在思考中..."))
+        XCTAssertEqual(
+            LLMCorrector.sanitizedStreamingPreview(for: "<think>思考</think>\n你好世界"),
+            "你好世界"
+        )
+        XCTAssertEqual(
+            LLMCorrector.sanitizedStreamingPreview(for: "<asr_text>\n你好</asr_t"),
+            "你好"
+        )
+        XCTAssertEqual(
+            LLMCorrector.sanitizedStreamingPreview(for: "当 a < b 时返回 true"),
+            "当 a < b 时返回 true"
+        )
+    }
+
+    func testStreamingSSESendsStreamFlagEmitsFilteredDeltasAndReturnsFinalValidatedText() async {
+        let recorder = RequestRecorder()
+        let sseBody = [
+            ": keep-alive",
+            #"data: {"choices":[{"delta":{"content":"<think>内"}}]}"#,
+            #"data: {"choices":[{"delta":{"content":"部思考</think>修正"}}]}"#,
+            #"data: {"choices":[{"delta":{"content":"后的文本"},"finish_reason":"stop"}]}"#,
+            #"data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":12,"prompt_tokens_details":{"cached_tokens":80}}}"#,
+            "data: [DONE]",
+            "",
+        ].joined(separator: "\n")
+        StubURLProtocol.responseHeaders = ["Content-Type": "text/event-stream; charset=utf-8"]
+        StubURLProtocol.handler = { request in
+            recorder.record(request)
+            return (200, sseBody)
+        }
+
+        final class DeltaBox: @unchecked Sendable {
+            let lock = NSLock()
+            var values: [String] = []
+            func append(_ v: String) { lock.lock(); values.append(v); lock.unlock() }
+        }
+        let deltas = DeltaBox()
+        let report = await makeCorrector(session: makeSession(), stream: true).correctWithReport(
+            "原文",
+            scene: .chat,
+            onDelta: { deltas.append($0) }
+        )
+
+        XCTAssertEqual(recorder.requests.first?["stream"] as? Bool, true)
+        let lastMsg = (recorder.requests.first?["messages"] as? [[String: Any]])?.last?["content"] as? String
+        XCTAssertTrue(lastMsg?.hasPrefix("<scene>chat</scene>\n") == true)
+        assertCorrected(report.outcome, "修正后的文本")
+        XCTAssertEqual(deltas.values, ["修正", "修正后的文本"], "思维链块不应泄露到流式预览")
+        XCTAssertEqual(report.tokenUsage, LLMCorrector.TokenUsage(promptTokens: 100, completionTokens: 12, cachedTokens: 80))
+    }
+
+    func testStreamingFallsBackTransparentlyWhenGatewayReturnsJSON() async {
+        StubURLProtocol.responseHeaders = ["Content-Type": "application/json"]
+        StubURLProtocol.handler = { _ in (200, Self.okBody) }
+        let report = await makeCorrector(session: makeSession(), stream: true).correctWithReport("原文")
+        assertCorrected(report.outcome, "修正后的文本")
+    }
+
+    func testStreamingRetriesWithoutThinkingWhenRejectedAndEnforcesLengthFallback() async {
+        let recorder = RequestRecorder()
+        let store = MemoryCapabilityStore()
+        StubURLProtocol.responseHeaders = ["Content-Type": "text/event-stream"]
+        StubURLProtocol.handler = { request in
+            recorder.record(request)
+            if recorder.requests.last?["thinking"] != nil {
+                return (400, #"{"error":{"message":"unknown field thinking"}}"#)
+            }
+            let truncated = [
+                #"data: {"choices":[{"delta":{"content":"半截"},"finish_reason":"length"}]}"#,
+                "data: [DONE]",
+                "",
+            ].joined(separator: "\n")
+            return (200, truncated)
+        }
+        let report = await makeCorrector(session: makeSession(), store: store, stream: true).correctWithReport("原始完整句子")
+        XCTAssertEqual(recorder.requests.count, 2)
+        XCTAssertEqual(report.thinkingParameter, .rejectedThenOmitted)
+        assertFellBack(report.outcome, "原始完整句子")
+        XCTAssertEqual(report.fallbackReason, .emptyResult)
+        XCTAssertTrue(store.isThinkingParameterUnsupported(fingerprint: fingerprint))
+    }
+
+    func testDefaultLLMStreamConfigIsFalseAndRoundTripsThroughConfigStore() throws {
+        let defaultConfig = AppConfig()
+        XCTAssertFalse(defaultConfig.llm.stream, "流式校对开关必须默认关闭")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vt-stream-cfg-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = ConfigStore(baseDirectoryOverride: dir)
+        var updated = AppConfig()
+        updated.llm.stream = true
+        try store.save(config: updated)
+
+        let loaded = try store.loadOrCreate()
+        XCTAssertTrue(loaded.llm.stream)
+    }
 }
 
 @MainActor
@@ -458,11 +591,27 @@ final class SettingsViewModelTests: XCTestCase {
         XCTAssertTrue(vm.recognitionMessage.contains("LLM API 错误 (401)"))
         XCTAssertEqual(vm.recognitionMessageKind, .error)
     }
+
+    func testLLMStreamToggleDefaultsFalseAndParticipatesInDraftDirtyState() {
+        let vm = SettingsViewModel()
+        vm.load(config: AppConfig(), launchAtLogin: false)
+        XCTAssertFalse(vm.llmStream)
+        XCTAssertFalse(vm.isLLMDraftDirty)
+
+        vm.llmStream = true
+        XCTAssertTrue(vm.isLLMDraftDirty)
+
+        vm.discardLLMDraft()
+        XCTAssertFalse(vm.llmStream)
+        XCTAssertFalse(vm.isLLMDraftDirty)
+    }
 }
 
 /// 拦截所有请求，交给测试用例设置的 handler 决定响应。
 final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var handler: ((URLRequest) -> (Int, String))?
+    /// 可选自定义响应头（如 `Content-Type: text/event-stream`）。
+    nonisolated(unsafe) static var responseHeaders: [String: String]?
     /// 非 nil 时请求直接以该网络错误失败（验证超时 / 网络不通的回落分类）。
     nonisolated(unsafe) static var failure: URLError?
 
@@ -480,7 +629,7 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         }
         let (status, body) = handler(request)
         let response = HTTPURLResponse(
-            url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil
+            url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: Self.responseHeaders
         )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))

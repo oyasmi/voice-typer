@@ -352,6 +352,7 @@ final class ASRService {
     func makeSession(
         llmCorrector: LLMCorrector?,
         vocabulary: VocabularyReplacer = .empty,
+        scene: AppSceneCategory = .general,
         traceEnabled: Bool = false,
         canRunCorrection: @escaping () -> Bool = { true },
         now: @escaping MonotonicClock = systemMonotonicClock
@@ -371,6 +372,7 @@ final class ASRService {
             engineAccessor: { [weak self] in self?.currentEngine() },
             llmCorrector: llmCorrector,
             vocabulary: vocabulary,
+            scene: scene,
             traceEnabled: traceEnabled,
             canRunCorrection: canRunCorrection,
             engineUnavailable: { [weak self] in

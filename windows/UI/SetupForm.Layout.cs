@@ -248,6 +248,11 @@ internal sealed partial class SetupForm
         AddField(advanced, L10n.T("超时（秒）"), L10n.T("超时后仍使用原识别文本。"), _llmTimeoutField);
         AddDisclosure(fields, L10n.T("高级设置"), advanced);
 
+        _llmStreamCheck.Text = L10n.T("流式显示校对进度");
+        _llmStreamCheck.AutoSize = true;
+        Add(fields, _llmStreamCheck);
+        Add(fields, TextLabel(L10n.T("开启后通过流式接口在浮窗实时预览校对进度，待整段校验通过后再一次性上屏；默认关闭以兼容所有接口网关。"), 9, false, Muted));
+
         _llmTraceLogCheck.Text = L10n.T("记录校对日志（用于效果评估）");
         _llmTraceLogCheck.AutoSize = true;
         Add(fields, _llmTraceLogCheck);
@@ -532,6 +537,7 @@ internal sealed partial class SetupForm
         draft.Llm = new LlmConfig { Enabled = _llmEnabledCheck.Checked, BaseUrl = _llmBaseUrlField.Text.Trim(),
             Model = _llmModelField.Text.Trim(), Temperature = (double)_llmTemperatureField.Value,
             MaxTokens = (int)_llmMaxTokensField.Value, Timeout = (double)_llmTimeoutField.Value,
+            Stream = _llmStreamCheck.Checked,
             TraceLog = _llmTraceLogCheck.Checked, TraceLogPath = _llmTraceLogPathField.Text.Trim() };
         draft.Vocabulary = BuildVocabularyDraft();
         return draft;

@@ -249,6 +249,8 @@ struct LLMConfig: Codable, Equatable {
     var temperature: Double
     var maxTokens: Int
     var timeout: Double
+    /// 是否启用 SSE 流式校对预览（P2-3）。默认关闭，保证对所有 OpenAI 兼容网关的保守兼容。
+    var stream: Bool
     /// 默认关闭的本机校对效果诊断记录开关（TRACE-1）。
     var traceLog: Bool
     /// 非必填；留空时使用 `/tmp/voice_typer/correction_trace.jsonl`（TRACE-D3）。
@@ -261,6 +263,7 @@ struct LLMConfig: Codable, Equatable {
         temperature: Double = 0.0,
         maxTokens: Int = 800,
         timeout: Double = 5.0,
+        stream: Bool = false,
         traceLog: Bool = false,
         traceLogPath: String = ""
     ) {
@@ -270,6 +273,7 @@ struct LLMConfig: Codable, Equatable {
         self.temperature = temperature
         self.maxTokens = maxTokens
         self.timeout = timeout
+        self.stream = stream
         self.traceLog = traceLog
         self.traceLogPath = traceLogPath
     }
@@ -282,6 +286,7 @@ struct LLMConfig: Codable, Equatable {
         self.temperature = decodeLossy(container, Double.self, forKey: .temperature, default: 0.0, field: "llm.temperature")
         self.maxTokens = decodeLossy(container, Int.self, forKey: .maxTokens, default: 800, field: "llm.max_tokens")
         self.timeout = decodeLossy(container, Double.self, forKey: .timeout, default: 5.0, field: "llm.timeout")
+        self.stream = decodeLossy(container, Bool.self, forKey: .stream, default: false, field: "llm.stream")
         self.traceLog = decodeLossy(container, Bool.self, forKey: .traceLog, default: false, field: "llm.trace_log")
         self.traceLogPath = decodeLossy(container, String.self, forKey: .traceLogPath, default: "", field: "llm.trace_log_path")
     }
@@ -293,6 +298,7 @@ struct LLMConfig: Codable, Equatable {
         case temperature
         case maxTokens = "max_tokens"
         case timeout
+        case stream
         case traceLog = "trace_log"
         case traceLogPath = "trace_log_path"
     }

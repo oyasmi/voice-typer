@@ -327,6 +327,10 @@ internal sealed class LlmConfig
     [YamlMember(Alias = "timeout")]
     public double Timeout { get; set; } = 5.0;
 
+    /// <summary>是否启用 SSE 流式校对预览（P2-3）。默认关闭，保证对所有 OpenAI 兼容网关的保守兼容。</summary>
+    [YamlMember(Alias = "stream")]
+    public bool Stream { get; set; } = false;
+
     /// <summary>默认关闭的本机校对效果诊断记录开关（TRACE-1）。</summary>
     [YamlMember(Alias = "trace_log")]
     public bool TraceLog { get; set; } = false;
@@ -343,6 +347,7 @@ internal sealed class LlmConfig
         Temperature = Temperature,
         MaxTokens = MaxTokens,
         Timeout = Timeout,
+        Stream = Stream,
         TraceLog = TraceLog,
         TraceLogPath = TraceLogPath ?? "",
     };

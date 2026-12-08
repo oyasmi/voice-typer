@@ -99,10 +99,8 @@ internal static class CtcPrefixBeamSearch
             }
             frame++;
         }
-        var beam = new List<Hypothesis>
-        {
-            lastTag >= 0 ? new Hypothesis(prefix, double.NegativeInfinity, 0) : new Hypothesis(prefix, 0, double.NegativeInfinity),
-        };
+        search.CurrentBeam.Add(
+            lastTag >= 0 ? new Hypothesis(prefix, double.NegativeInfinity, 0) : new Hypothesis(prefix, 0, double.NegativeInfinity));
 
         var nonBlankMaxima = new float[numFrames];
         // 开头标签帧未求非 blank 峰值。用 +∞ 标记，回退时照常走完整 argmax。
@@ -112,11 +110,11 @@ internal static class CtcPrefixBeamSearch
             var row = logits.Slice(frame * vocabSize, vocabSize);
             float maxNonBlank = RowMax(row[1..]);
             nonBlankMaxima[frame] = maxNonBlank;
-            beam = search.Advance(beam, row, maxNonBlank);
+            search.Advance(row, maxNonBlank);
         }
         if (search.HasRegularPeak)
         {
-            var result = search.Best(beam);
+            var result = search.Best();
             if (result.HotwordHits > 0) return new DetailedResult(result.Tokens, result.HotwordHits, null);
         }
         // 部分热词的暂存分可能已改变束里的路径。未采用完整热词时，保留原始贪心结果并带出 nonBlankMaxima 供 hints 对齐复用。
@@ -141,12 +139,15 @@ internal static class CtcPrefixBeamSearch
         private readonly List<ContextGraph.State> _state = new() { ContextGraph.Root };
         private readonly Dictionary<long, int> _childIndex = new();
 
-        // 每帧复用的缓冲。
-        private readonly Dictionary<int, int> _slotByPrefix = new();
-        private readonly List<Hypothesis> _slots = new();
-        private readonly List<int> _frameCandidates = new();
-        private readonly List<int> _hypothesisCandidates = new();
-        private readonly List<(int Token, float Score)> _topCandidates = new();
+        // 每帧复用的缓冲（双缓冲束与排序区，消除每帧 List 堆分配与 GC 压力，P2-4）。
+        public List<Hypothesis> CurrentBeam { get; private set; }
+        private List<Hypothesis> _nextBeam;
+        private readonly List<(double Rank, Hypothesis Hypothesis)> _ranked = new(64);
+        private readonly Dictionary<int, int> _slotByPrefix = new(64);
+        private readonly List<Hypothesis> _slots = new(64);
+        private readonly List<int> _frameCandidates = new(32);
+        private readonly List<int> _hypothesisCandidates = new(40);
+        private readonly List<(int Token, float Score)> _topCandidates = new(16);
 
         /// <summary>至少一帧的普通 token 达到帧最高分并超过 blank。</summary>
         public bool HasRegularPeak { get; private set; }
@@ -157,6 +158,8 @@ internal static class CtcPrefixBeamSearch
             _graph = graph;
             _classes = classes;
             _parameters = parameters;
+            CurrentBeam = new List<Hypothesis>(parameters.BeamWidth);
+            _nextBeam = new List<Hypothesis>(parameters.BeamWidth);
         }
 
         public int Child(int prefix, int k)
@@ -176,18 +179,21 @@ internal static class CtcPrefixBeamSearch
         private bool Admits(ReadOnlySpan<float> row, int k, double peak) =>
             _classes.IsRegular[k] && (double)row[k] - peak >= -_parameters.AcousticGate;
 
-        public List<Hypothesis> Advance(List<Hypothesis> beam, ReadOnlySpan<float> row, float maxNonBlank)
+        public void Advance(ReadOnlySpan<float> row, float maxNonBlank)
         {
             double gate = _parameters.AcousticGate;
             float blankScore = row[0];
             float frameMax = Math.Max(blankScore, maxNonBlank);
 
-            // 跳帧：没有任何非 blank token 落在门限内，所有假设只做 blank 扩展。与候选集规则完全一致，不是近似。
+            // 跳帧：没有任何非 blank token 落在门限内，所有假设就地做 blank 扩展（零分配）。
             if ((double)blankScore - maxNonBlank > gate)
             {
-                var skipped = new List<Hypothesis>(beam.Count);
-                foreach (var h in beam) skipped.Add(new Hypothesis(h.Prefix, h.Total, double.NegativeInfinity));
-                return skipped;
+                for (int i = 0; i < CurrentBeam.Count; i++)
+                {
+                    var h = CurrentBeam[i];
+                    CurrentBeam[i] = new Hypothesis(h.Prefix, h.Total, double.NegativeInfinity);
+                }
+                return;
             }
 
             double peak = frameMax;
@@ -202,7 +208,7 @@ internal static class CtcPrefixBeamSearch
             _slots.Clear();
             double blankDelta = blankScore - peak;
 
-            foreach (var hypothesis in beam)
+            foreach (var hypothesis in CurrentBeam)
             {
                 double total = hypothesis.Total;
                 Accumulate(hypothesis.Prefix, total + blankDelta, double.NegativeInfinity);
@@ -242,20 +248,21 @@ internal static class CtcPrefixBeamSearch
                 }
             }
 
-            var ranked = new List<(double Rank, Hypothesis Hypothesis)>(_slots.Count);
+            _ranked.Clear();
             foreach (var slot in _slots)
             {
-                if (slot.Total > double.NegativeInfinity) ranked.Add((Rank(slot), slot));
+                if (slot.Total > double.NegativeInfinity) _ranked.Add((Rank(slot), slot));
             }
-            if (ranked.Count == 0) throw new DecodeException("某一帧之后束为空（logits 含 NaN 等）");
-            ranked.Sort((a, b) =>
+            if (_ranked.Count == 0) throw new DecodeException("某一帧之后束为空（logits 含 NaN 等）");
+            _ranked.Sort((a, b) =>
             {
                 if (a.Rank != b.Rank) return b.Rank.CompareTo(a.Rank);
                 return CompareLexicographically(a.Hypothesis.Prefix, b.Hypothesis.Prefix);
             });
-            var result = new List<Hypothesis>(Math.Min(_parameters.BeamWidth, ranked.Count));
-            for (int i = 0; i < ranked.Count && i < _parameters.BeamWidth; i++) result.Add(ranked[i].Hypothesis);
-            return result;
+            _nextBeam.Clear();
+            int keep = Math.Min(_parameters.BeamWidth, _ranked.Count);
+            for (int i = 0; i < keep; i++) _nextBeam.Add(_ranked[i].Hypothesis);
+            (CurrentBeam, _nextBeam) = (_nextBeam, CurrentBeam);
         }
 
         /// <summary>本帧与假设无关的候选：门限内分数最高的 K 个普通 token ∪ 门限内的热词首 token。升序、去重。</summary>
@@ -344,11 +351,11 @@ internal static class CtcPrefixBeamSearch
         }
 
         /// <summary>结束时撤回暂存分：<c>final = 声学分 + committed</c>。</summary>
-        public Result Best(List<Hypothesis> beam)
+        public Result Best()
         {
             Hypothesis? best = null;
             double bestScore = double.NegativeInfinity;
-            foreach (var hypothesis in beam)
+            foreach (var hypothesis in CurrentBeam)
             {
                 double score = hypothesis.Total + _state[hypothesis.Prefix].Committed;
                 if (best is null || score > bestScore

@@ -2410,5 +2410,31 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 | Windows `.NET 10` 编译与 `dotnet test` | **待验证** | 当前执行环境为 macOS（未安装 `dotnet` SDK），尚未运行 `dotnet build` / `dotnet test`；需由 Windows CI（`windows-build.yml`）或 Windows 开发机执行验证 |
 | Windows x64 / arm64 真机 | **未验证** | 待真机执行实测 |
 
+---
+
+## 41. 跨平台同步：P2 Fbank SIMD / 零分配束搜索、LLM 流式开关与场景感知（2026-12-08，未发布）
+
+按 `AGENTS.md` 跨平台同步原则，将 macOS P2-4（前端与热词解码性能优化）及 P2-3（LLM 流式校对开关与零隐私 `<scene>` 场景感知）同步移植至 Windows（P2-1 macOS AppKit/Liquid Glass 拆分与 P2-2 CoreAudio AUHAL 属 macOS 平台专属）：
+
+### 41.1 同步改动清单
+
+1. **P2-4 Fbank SIMD 向量化与零分配热词束搜索（`Asr/FbankFrontend.cs`、`Asr/Hotword/CtcPrefixBeamSearch.cs`）**：
+   - `FbankFrontend` 利用内置 `System.Numerics.Vector<float>` 实现每帧一次性向量化功率谱计算（`ComputePowerSpectrum`，消除重叠梅尔三角窗的重复 `re*re + im*im` 计算）与 SIMD 梅尔点积（`DotProduct`），不引入额外 NuGet 依赖，保持 `FbankParityTests` 数值精度契约。
+   - `CtcPrefixBeamSearch` 改为复用 `_currentBeam` / `_nextBeam` / `_ranked` 预分配缓冲并在跳帧场景原地更新，显著降低长听写解码期间的临时对象分配与 GC 压力。
+2. **P2-3 LLM 流式校对开关（默认关闭）与零隐私 `<scene>` 场景感知（`Llm/AppSceneCategory.cs`、`Llm/LlmCorrector.cs`、`Core/AppConfig.cs`、`Core/ConfigStore.cs`、`Core/DictationAbstractions.cs`、`Asr/LocalAsrSession.cs`、`Asr/AsrService.cs`、`Core/VoiceTyperController.cs`、`App/AppCoordinator.cs`、`UI/SetupForm.cs`、`UI/SetupForm.Layout.cs`、`Support/Localization/Strings.en.cs` 及 `Resources/correction.md`）**：
+   - `LlmConfig` 新增 `Stream`（YAML 键 `llm.stream`，**默认 `false`**）；`ConfigStore.SerializeYaml` 同步落盘 `stream`（并补齐既有 `trace_log` / `trace_log_path` 的序列化）；设置页「智能纠错」新增「流式显示校对进度」复选框与说明文案并接入脏检查与双语本地化。
+   - `LlmCorrector` 在 `Config.Stream == true` 时使用 `HttpCompletionOption.ResponseHeadersRead` + `StreamReader.ReadLineAsync` 解析 SSE，支持 `application/json`（及无 Content-Type JSON）网关透明降级与 400/422 `thinking` 字段自动重试缓存；内置与 macOS 同构的 `SanitizedStreamingPreview` 实时屏蔽 `<think>` 与协议标签前缀；流结束后统一经 `FinalizeContent` 做完整安全熔断。
+   - `IDictationSession` / `LocalAsrSession` 新增 80ms 节流的 `OnCorrectionPartial` 回调，刷新 HUD 进度但不覆盖 `_previewText` 完整原文兜底。
+   - 新增零隐私 `AppSceneCategory` / `AppSceneCategoryClassifier`：仅依据前台窗口 `ProcessId` 对应的进程可执行文件名映射为 `code` / `chat` / `document` / `general`（绝不读取窗口标题或光标文本），并在 `General` 时不发送标签以保住字节兼容。
+
+### 41.2 验证状态（诚实口径）
+
+| 维度 | 状态 | 说明 |
+| --- | --- | --- |
+| 代码、静态核对与双语完整性 | **已完成** | 已逐行核对 C# 语法、`nullable` 注解、方法重载与接口默认实现向后兼容性；通过脚本验证 `windows/Support/Localization/Strings.en.cs`（408 条键，0 缺失）；已核对 `SetupFormTests` 窄窗无横向滚动与留白断言；在 `LlmCorrectorTests` 与 `ConfigParityTests` 补充了流式 SSE、JSON 降级、`<think>` 实时过滤、`<scene>` 与 `llm.stream` 往返单测 |
+| Windows `.NET 10` 编译与 `dotnet test` | **待验证** | 当前执行环境为 macOS（未安装 `dotnet` SDK），尚未运行 `dotnet build` / `dotnet test`；需由 Windows CI（`windows-build.yml`）或 Windows 开发机执行验证 |
+| Windows x64 / arm64 真机 | **未验证** | 待真机执行实测（流式开关默认关闭、开启后 HUD 滚动流畅度与兼容网关回退、VS Code/微信/Word 下场景感知效果） |
+
+
 
 

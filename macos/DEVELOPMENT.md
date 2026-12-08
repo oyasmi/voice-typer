@@ -142,6 +142,7 @@ llm:
   temperature: 0
   max_tokens: 800
   timeout: 5                  # api_key 存在 Keychain（service com.voicetyper.app, account llm_api_key）
+  stream: false               # true = 开启 SSE 流式校对进度预览（默认关闭）
 hotkey:
   modifiers: []
   key: "fn"                   # 或 right_command / right_option / left_option / right_control（modifiers 须为空）

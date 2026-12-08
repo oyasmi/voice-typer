@@ -1748,6 +1748,47 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 4. **真实环境噪声与麦克风测试（P1-A2 / P1-C3）**：空调/风扇底噪 + 轻敲机械键盘环境下说话停顿，验证停口自动补刷与静默回落；在设置页「通用 → 麦克风」切换具体设备并验证实时音量测试条与菜单栏子菜单同步。
 5. **设置页防丢草稿与引导流（P0-7 / P1-C3）**：修改智能校对配置未点保存直接按 `⌘W`，验证弹出保存/不保存/取消确认框；验证服务商预设、词汇导入导出及「使用引导」实时音量条。
 
+### 11.14 P2：基础架构演进、AUHAL 低延迟采集、LLM 流式开关与前端加速（2026-12-08，未发布）
+
+围绕"极致基础体验与可演进架构"实施 P2 全部四项优化（不涉及 P3 功能，当前源码版本号保持 `3.6.7`）：
+
+#### 一、落地清单
+
+- **P2-4 Fbank AMX 批处理加速与零分配热词束搜索（`ASR/FbankFrontend.swift`、`ASR/Hotword/CTCPrefixBeamSearch.swift`，双端同步）**：
+  - `FbankFrontend` 预构建致密行主序梅尔滤波矩阵 `[fftSize/2 × numMelBins]`，以 `vDSP_zvmags` + `vDSP_vsmul(0.25)` 向量化功率谱，并在 `computeFlat` 中按最多 1024 帧分批执行 `vDSP_mmul`（自动分发 Apple Silicon AMX/NEON）+ 批量 `vDSP_vthr` + 批量 `vvlogf`，零弃用警告，与既有 Python 金标准完全吻合。
+  - `CTCPrefixBeamSearch` 引入双缓冲（`currentBeam`/`nextBeam`）与 `swap` 借用排序缓存 `rankedBuffer`，消除逐帧堆分配并满足 Swift 6 独占访问检查。
+- **P2-3 LLM SSE 流式校对开关（默认关闭）与零隐私场景感知（`LLM/LLMCorrector.swift`、`LLM/AppSceneCategory.swift`、`ASR/LocalASRSession.swift`、`ASR/ASRService.swift`、`Core/AppConfig.swift`、`Core/ConfigStore.swift`、`Core/VoiceTyperController.swift`、`UI/Settings/*` 及三份 `correction.md`，双端同步）**：
+  - `LLMConfig` 新增 `stream: Bool`（YAML 键 `llm.stream`，**默认 `false`**）；设置页「识别 → 智能校对」新增「流式显示校对进度」开关与说明提示，并接入 `SettingsViewModel` 脏检查与双语本地化。
+  - `LLMCorrector` 在 `config.stream == true` 时走 `URLSession.bytes(for:)` 解析 SSE（`data:` / `[DONE]` / 注释心跳），支持 `application/json`（及无 Content-Type JSON）网关透明降级与 400/422 `thinking` 字段自动重试缓存；内置 `sanitizedStreamingPreview` 实时屏蔽完整/未闭合 `<think>` 与协议标签前缀且不误伤正文 `<`；流结束后统一走 `finalizeContent`（`finish_reason=length`、标签剥离、长度比熔断），目标应用上屏严格等完整校验通过后一次性写入。
+  - `LocalASRSession` 新增独立的 `onCorrectionPartial`（80ms 节流刷新 HUD，绝不覆盖 `utterance.previewText` 中的完整 ASR 原文兜底）。
+  - 新增零隐私 `AppSceneCategory`：仅按前台应用静态 `bundleIdentifier` 映射为 `code` / `chat` / `document` / `general`（绝不读取窗口标题、URL 或光标文本）；`.general` 不追加标签以保持通用请求逐字节兼容，其余在末条 user 消息前置 `<scene>`，且三份 `correction.md` 同步补充规则并保持 9 组 `fewShotMessages` 不变以保住前缀缓存。
+- **P2-2 原生 CoreAudio `AUHAL` 低延迟无锁音频采集（`VoiceTyper-Bridging-Header.h`、`Services/SPSCAudioRingBuffer.swift`、`Services/AUHALCaptureEngine.swift`、`Services/AudioCaptureService.swift`）**：
+  - 在桥接头文件提供 Clang 内建 `__atomic_*`（`ldar`/`stlr`）无锁原子原语，构建按 Apple Silicon 128 字节缓存行隔离读写游标的 `SPSCAudioRingBuffer`（单生产者实时音频线程 + 单消费者重采样串行队列，零锁、零堆分配、零 ARC）。
+  - 新增 `AUHALCaptureEngine`（`kAudioUnitSubType_HALOutput`）：显式开启 Bus 1 输入、关闭 Bus 0 输出以彻底脱离默认输出聚合设备（保护蓝牙耳机 A2DP 播放音质）；以硬件原生采样率/声道数预分配 `AudioBufferList` 并仅提取 Ch0 写入无锁环形缓冲，由无锁 `DispatchSourceUserDataAdd` 唤醒 `.userInteractive` 消费队列完成复用缓冲 `AVAudioConverter` 重采样与 `vDSP_rmsqv` 电平计算；尝试按硬件范围下调 ~20ms I/O 缓冲帧数；`stop(drain: true)` 同步等待硬件回调结束并排空环形缓冲与 `.endOfStream` 尾帧；严格遵守零 Pre-roll 红线，仅在录音期间存在。
+  - `AudioCaptureService` 优先走 `AUHALCaptureEngine`，若特殊虚拟声卡或格式协商失败自动记录 warning 并无缝回退到 `AVAudioEngine`，对外接口与 `AudioChunker`/`deliveryQueue` 顺序契约不变。
+- **P2-1 核心职责解耦、热更新配置免重启 `CGEventTap`、`HUDSurfaceHosting` 与可缩放设置窗（`App/ConfigUpdatePolicy.swift`、`App/AppCoordinator+Config.swift`、`Core/VoiceTyperController.swift`、`UI/HUDAnchorResolver.swift`、`UI/HUDSurfaceHosting.swift`、`UI/RecordingHUDController.swift`、`UI/SetupWindowController.swift`）**：
+  - 引入 `ConfigChangeScope` 纯函数差异与 `VoiceTyperController.applyConfigInPlace`：修改语言、麦克风、词汇表或智能校对配置/API Key 均原地热更新，**仅热键本身变化时才重启 `HotkeyService` (`CGEventTap`)**；听写进行中仍按 `blocksDuringDictation` 拒绝非 UI 保存。
+  - 拆分 `AppCoordinator+Config.swift` 与 `HUDAnchorResolver.swift`（屏幕锚定、插入点/鼠标快照与刘海安全区夹逼均收拢为可脱离 `NSScreen` 测试的纯几何函数）。
+  - 新增 `HUDSurfaceHosting` 材质抽象层：macOS 14–15 使用 `VibrantGlassHUDSurface`（`NSVisualEffectView`）；Xcode 26 / Swift 6.2+（`#if compiler(>=6.2)`）在 macOS 26+ 原生启用 `LiquidGlassHUDSurface`（`NSGlassEffectView`，`dimContentView` 置于 `contentView`），兼顾 GitHub Actions `macos-15` Xcode 16 runner 编译兼容。
+  - `SetupWindowController` 开启 `.resizable`（`contentMinSize = 720×520`，`contentMaxSize = 960×960`）并去掉固定 `preferredContentSize`，确保用户拉大「词汇」等页面后切页不回弹。
+
+#### 二、验证状态
+
+| 验证维度 | 状态 | 结果 |
+| --- | --- | --- |
+| macOS 原生 Debug 全量单元测试（macOS 15.8.3 / Apple Silicon / Xcode 26.3） | **已通过** | `416 tests executed, 0 failures, 1 opt-in skipped (HotwordEvaluationTests)`；**0 Swift 编译/并发警告**（新增 `SPSCAudioRingBufferTests` 5 项、`HUDAnchorResolverTests` 4 项、LLM 流式与场景测试 7 项、`ConfigChangeScope` 与控制器热更新测试 2 项，`LocalizationTests` 5/5 全部通过） |
+| macOS 严格真实模型门禁（`VOICETYPER_REQUIRE_MODEL=1`） | **已通过** | `6/6 passed`，`0 skipped (`（`FbankParityTests/testLFRCMVNMatchesPythonReference` 6ms） |
+| macOS Release (`-O`) 构建检查 | **已通过** | 0 Swift 编译/并发警告，0 错误 |
+| Windows 跨平台同步（`windows/`） | **代码与单测已同步（待 Windows CI 验证）** | 本机无 `.NET 10` SDK，已做静态脚本核对 `Strings.en.cs`（408 条键 0 缺失）与 `SetupFormTests` 布局约束检查，待 `windows-build.yml` 运行 `dotnet test` |
+| macOS 真机硬件/交互验收 | **待手工核验** | 见下方手工验收清单 |
+
+#### 三、macOS 真机手工验收清单（P2）
+
+1. **AUHAL 采集与蓝牙 A2DP 保护（P2-2）**：连接 AirPods 播放音乐并保持「麦克风 = 自动」，按下热键听写，确认耳机音乐**不降质为通话音质**、首字响应灵敏、松键不丢尾字；观察日志 `log show --predicate 'subsystem == "com.voicetyper.app" AND category == "audio"'` 确认走通 `AUHAL`；另接黑洞/虚拟声卡或外置多声道声卡验证正常采集或回退 `AVAudioEngine`；录音结束后确认状态栏橙色麦克风指示灯立即熄灭（零 Pre-roll）。
+2. **LLM 流式开关与场景提示（P2-3）**：确认新安装/升级后「流式显示校对进度」默认关闭；开启并保存后对着开启了智能校对的长句听写，观察浮窗在「校对中…」期间实时平滑滚动刷新、不闪现 `<think>` 或协议标签、仅在完成后一次性上屏，中途按 Esc 取消仍可在「最近结果」找回完整 ASR 原文；分别在 VS Code/终端（`code`）、微信/Slack（`chat`）、备忘录/Notion（`document`）验证标点风格自然。
+3. **热更新免重启 `CGEventTap` 与可缩放设置窗（P2-1）**：打开设置页修改识别语言、词汇表、麦克风或 LLM 模型并保存，随后立刻按热键听写，确认热键无任何延迟或失灵；拖动设置窗口至 900×760 并在四个分页间来回切换，确认窗口尺寸保持稳定、「词汇」表格随窗展开。
+4. **macOS 26 Liquid Glass（可选，若在 macOS 26 真机）**：验证浮窗玻璃材质、圆角连续性及开启系统「降低透明度」「增强对比度」后的清晰可读性。
+
 ---
 
 ## 12. 决策记录

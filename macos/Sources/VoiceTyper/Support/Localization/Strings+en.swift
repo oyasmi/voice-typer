@@ -575,5 +575,10 @@ extension L10n {
         "正在加载语音模型…": "Loading speech model…",
         "离线识别引擎正在初始化，很快就好。": "The on-device recognition engine is initializing and will be ready shortly.",
         "前往更换热键…": "Change Hotkey…",
+
+        // MARK: - P2 流式校对开关
+        "流式显示校对进度": "Stream proofreading progress",
+        "开启后通过流式接口在浮窗实时预览校对进度，待整段校验通过后再一次性上屏；默认关闭以兼容所有接口网关。":
+            "Streams incremental proofreading progress in the HUD via SSE and inserts only after full validation. Off by default for broad gateway compatibility.",
     ]
 }

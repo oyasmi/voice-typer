@@ -155,6 +155,7 @@ llm:
   temperature: 0
   max_tokens: 800
   timeout: 5
+  stream: false              # true = 开启 SSE 流式校对进度预览（默认关闭）
 hotkey:
   modifiers: []
   key: "right_ctrl"          # 默认单独的右 Ctrl；次选组合键 modifiers: ["ctrl"] + key: "tab"；right_alt 仅保留兼容

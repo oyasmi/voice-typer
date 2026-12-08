@@ -269,6 +269,7 @@ internal sealed class VoiceTyperController : IDisposable
             Temperature = config.Llm.Temperature,
             MaxTokens = config.Llm.MaxTokens,
             Timeout = config.Llm.Timeout,
+            Stream = config.Llm.Stream,
         }, capabilityStore: FileLlmCapabilityStore.Shared);
     }
 
@@ -590,8 +591,10 @@ internal sealed class VoiceTyperController : IDisposable
 
     private void BeginDictationSession(long pressedAt)
     {
+        var target = _text.CaptureForegroundTarget();
+        var scene = AppSceneCategoryClassifier.FromProcessId(target.ProcessId);
         bool traceEnabled = _config.Llm.TraceLog && _traceLogger is not null;
-        var session = _sessions.MakeSession(_llm, _vocabulary, traceEnabled);
+        var session = _sessions.MakeSession(_llm, _vocabulary, traceEnabled, scene);
         // 说话期间并行建好纠错服务的连接，识别完成后的请求直接复用。
         _llm?.WarmUp();
         var metrics = new DictationMetrics
@@ -612,7 +615,7 @@ internal sealed class VoiceTyperController : IDisposable
         var utterance = new Utterance
         {
             Session = session,
-            Target = _text.CaptureForegroundTarget(),
+            Target = target,
             StartedAt = _now(),
             Metrics = metrics,
         };
@@ -629,6 +632,12 @@ internal sealed class VoiceTyperController : IDisposable
             // _previewText 保存原始文本（供终稿超时兜底）；浮窗显示的是上屏用的格式化文本（R8-F2）。
             _previewText = text;
             PreviewUpdate?.Invoke(OutputFormatter.FormatForOutput(_previewText, _vocabulary));
+        };
+        // 流式校对中间预览只刷新 HUD，不覆盖完整 ASR 原文兜底。
+        session.OnCorrectionPartial = text =>
+        {
+            if (!IsCurrent()) return;
+            PreviewUpdate?.Invoke(OutputFormatter.FormatForOutput(text, _vocabulary));
         };
         session.OnFinal = text =>
         {
