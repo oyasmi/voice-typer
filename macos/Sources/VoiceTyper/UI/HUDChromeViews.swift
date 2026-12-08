@@ -25,6 +25,9 @@ final class HUDShadowView: NSView {
     private let ambientLayer = CALayer()
     private let contactLayer = CALayer()
     private let cutoutMask = CAShapeLayer()
+    private var lastLaidOutBounds: CGRect = .zero
+    private var lastLaidOutRadius: CGFloat = -1
+    private var lastLaidOutInsets = NSEdgeInsets()
 
     var cardInsets: NSEdgeInsets = RecordingHUDController.shadowOutset {
         didSet { updateShadowGeometry() }
@@ -45,10 +48,12 @@ final class HUDShadowView: NSView {
         wantsLayer = true
         layer?.masksToBounds = false
 
+        // 收紧弥散影半径与偏移（10pt + 5pt 偏下 = 25pt <= bottom outset 26pt，左右 20pt），
+        // 避免高斯模糊边缘被透明窗口边界硬裁切（P1-C1）。
         ambientLayer.shadowColor = NSColor.black.cgColor
         ambientLayer.shadowOpacity = 0.34
-        ambientLayer.shadowRadius = 15
-        ambientLayer.shadowOffset = CGSize(width: 0, height: -7)
+        ambientLayer.shadowRadius = 10
+        ambientLayer.shadowOffset = CGSize(width: 0, height: -5)
 
         contactLayer.shadowColor = NSColor.black.cgColor
         contactLayer.shadowOpacity = 0.24
@@ -71,6 +76,17 @@ final class HUDShadowView: NSView {
     private func updateShadowGeometry() {
         guard bounds.width > cardInsets.left + cardInsets.right,
               bounds.height > cardInsets.top + cardInsets.bottom else { return }
+        if bounds == lastLaidOutBounds,
+           cardCornerRadius == lastLaidOutRadius,
+           cardInsets.top == lastLaidOutInsets.top,
+           cardInsets.left == lastLaidOutInsets.left,
+           cardInsets.bottom == lastLaidOutInsets.bottom,
+           cardInsets.right == lastLaidOutInsets.right {
+            return
+        }
+        lastLaidOutBounds = bounds
+        lastLaidOutRadius = cardCornerRadius
+        lastLaidOutInsets = cardInsets
 
         let cardRect = CGRect(
             x: cardInsets.left,
@@ -109,9 +125,20 @@ final class HUDOpticalBorderView: NSView {
     private let outerStroke = CAShapeLayer()
     private let innerGradient = CAGradientLayer()
     private let innerMask = CAShapeLayer()
+    private var lastLaidOutBounds: CGRect = .zero
+    private var lastLaidOutRadius: CGFloat = -1
+    private var isHighContrast = false
 
     var cardCornerRadius: CGFloat = RecordingHUDController.compactCornerRadius {
         didSet { updateBorderPaths() }
+    }
+
+    func setHighContrast(_ enabled: Bool) {
+        guard isHighContrast != enabled else { return }
+        isHighContrast = enabled
+        applyStrokeStyle()
+        lastLaidOutBounds = .zero
+        updateBorderPaths()
     }
 
     override init(frame: NSRect) {
@@ -126,27 +153,45 @@ final class HUDOpticalBorderView: NSView {
         layer?.masksToBounds = false
 
         outerStroke.fillColor = nil
-        outerStroke.strokeColor = NSColor(white: 0.0, alpha: 0.42).cgColor
-        outerStroke.lineWidth = 0.75
 
         // AppKit 非翻转坐标系：y=1 为顶部，y=0 为底部。
         innerGradient.startPoint = CGPoint(x: 0.5, y: 1.0)
         innerGradient.endPoint = CGPoint(x: 0.5, y: 0.0)
-        innerGradient.colors = [
-            NSColor(white: 1.0, alpha: 0.28).cgColor,
-            NSColor(white: 1.0, alpha: 0.11).cgColor,
-            NSColor(white: 1.0, alpha: 0.05).cgColor,
-        ]
         innerGradient.locations = [0.0, 0.45, 1.0]
 
         innerMask.fillColor = nil
         innerMask.strokeColor = NSColor.white.cgColor
-        innerMask.lineWidth = 0.85
         innerGradient.mask = innerMask
 
+        applyStrokeStyle()
         layer?.addSublayer(outerStroke)
         layer?.addSublayer(innerGradient)
         updateBorderPaths()
+    }
+
+    private func applyStrokeStyle() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if isHighContrast {
+            outerStroke.strokeColor = NSColor(white: 0.0, alpha: 0.72).cgColor
+            outerStroke.lineWidth = 1.25
+            innerGradient.colors = [
+                NSColor(white: 1.0, alpha: 0.72).cgColor,
+                NSColor(white: 1.0, alpha: 0.50).cgColor,
+                NSColor(white: 1.0, alpha: 0.38).cgColor,
+            ]
+            innerMask.lineWidth = 1.4
+        } else {
+            outerStroke.strokeColor = NSColor(white: 0.0, alpha: 0.42).cgColor
+            outerStroke.lineWidth = 0.75
+            innerGradient.colors = [
+                NSColor(white: 1.0, alpha: 0.28).cgColor,
+                NSColor(white: 1.0, alpha: 0.11).cgColor,
+                NSColor(white: 1.0, alpha: 0.05).cgColor,
+            ]
+            innerMask.lineWidth = 0.85
+        }
+        CATransaction.commit()
     }
 
     override func layout() {
@@ -156,11 +201,16 @@ final class HUDOpticalBorderView: NSView {
 
     private func updateBorderPaths() {
         guard bounds.width > 4, bounds.height > 4 else { return }
-        let outerInset: CGFloat = 0.375
+        if bounds == lastLaidOutBounds, cardCornerRadius == lastLaidOutRadius {
+            return
+        }
+        lastLaidOutBounds = bounds
+        lastLaidOutRadius = cardCornerRadius
+        let outerInset: CGFloat = isHighContrast ? 0.625 : 0.375
         let outerRect = bounds.insetBy(dx: outerInset, dy: outerInset)
         let outerRadius = min(max(0, cardCornerRadius - outerInset), min(outerRect.width, outerRect.height) / 2)
 
-        let innerInset: CGFloat = 1.0
+        let innerInset: CGFloat = isHighContrast ? 1.5 : 1.0
         let innerRect = bounds.insetBy(dx: innerInset, dy: innerInset)
         let innerRadius = min(max(0, cardCornerRadius - innerInset), min(innerRect.width, innerRect.height) / 2)
 
@@ -346,6 +396,14 @@ final class HUDKeycapBadgeView: NSView {
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         isHidden = true
+    }
+
+    func setHighContrast(_ enabled: Bool) {
+        keycapContainer.layer?.backgroundColor = NSColor(white: 1.0, alpha: enabled ? 0.22 : 0.09).cgColor
+        keycapContainer.layer?.borderColor = NSColor(white: 1.0, alpha: enabled ? 0.55 : 0.19).cgColor
+        keycapContainer.layer?.borderWidth = enabled ? 1.0 : 0.6
+        keyLabel.textColor = NSColor(white: 1.0, alpha: enabled ? 0.98 : 0.86)
+        actionLabel.textColor = NSColor(white: 1.0, alpha: enabled ? 0.82 : 0.56)
     }
 
     func setBadge(_ badge: HUDShortcutBadge?) {

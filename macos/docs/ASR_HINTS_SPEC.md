@@ -207,6 +207,7 @@ struct AlignedToken: Equatable {
 
 - **英文完整词单元（ASCII Word Span）**：
   - 连续的 `isASCIIWordPart` token 归属同一个英文词，除非后一个 token 带 `hasLeadingSpace == true`（`▁` 表示新英文词开始）或中间隔着非 ASCII token。
+  - 若单个内部连接符（`-`、`'`、`.`、`_`，`isASCIIConnector`）不带前导空格且紧跟无前导空格的 `isASCIIWordPart`（如 `GPT-4o`、`node.js`、`don't`、`snake_case`），将其并入同一英文词单元；句尾标点后无后续无空格 ASCII 词元，不会被吞入。
   - 若该英文词内部包含 ≥ 1 个低置信度 token（且词内无 `protectedByHotword` 标记）：
     - 选词内 $\min \Delta$ 最小的至多 **2 个**低置信度子词参与组合（防止超长拼写组合爆炸）；
     - 对选中子词的 `(1-best ∪ 备选)` 做笛卡尔积，拼接成完整英文词，总分差为各子词 $\Delta$ 之和；
@@ -223,7 +224,7 @@ struct AlignedToken: Equatable {
 
 对于长度为 1 的单汉字候选（下标 $i$）：
 
-1. 优先向**右**吸收 1 个相邻的普通汉字（下标 $i+1$，要求同为 `isCJKChar` 且未跨标点/英文边界），拼成 2 字片段（如 `密` + `等` → `密等`，对应备选同步拼成 `幂等`、`秘等`）；若右侧不可吸收，则向**左**吸收 1 个相邻汉字（下标 $i-1$）。
+1. 优先吸收未被占用的**高置信度**（`frameAlts` 为空）相邻普通汉字（右优先于左，同为 `isCJKChar` 且未跨标点/英文边界），避免将相邻低置信度错字吸作锚点；若两侧均为低置信度（如超长低置信度簇切分余字），则按既有「未占用右 → 未占用左 → 右 → 左」顺序回落，保持既有共享夹具兼容性。
 2. 在清洗后的整句 1-best 文本 `fullText` 中统计该 2 字片段的出现次数：
    - 若仅出现 **1 次**：位置唯一，停止扩展；
    - 若出现 **≥ 2 次**：再向另一侧吸收 1 个相邻汉字（最多扩到 3 字，即左右各至多 1 字）；若仍重复，不再继续扩展（防止拖入过长上下文）。
@@ -243,7 +244,7 @@ struct AlignedToken: Equatable {
 
 | 参数 | 初值 | 含义与约束 |
 | --- | --- | --- |
-| `marginThreshold` ($\tau$) | `2.5` | 单帧备选采纳的 logit 分差上限；Step 0 扫 `1.5 / 2.0 / 2.5 / 3.0 / 3.5` |
+| `marginThreshold` ($\tau$) | `1.15`（初版 `2.5`，实测校准后下调） | 单帧备选采纳的 logit 分差上限；双端 `AcousticHintExtractor.Parameters` 均已对齐 `1.15` |
 | `maxHintsPerUtterance` | `5` | 全句提示处数硬上限（HINT-D2） |
 | `maxAltsPerHint` | `3` | 单处备选数硬上限（1–3 个，不凑数，HINT-D2） |
 | `maxMergedCJKLength` | `3` | 相邻低置信度汉字最大合并字数 |

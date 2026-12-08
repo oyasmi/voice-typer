@@ -47,12 +47,25 @@ struct RecognitionSettingsView: View {
             Section {
                 Toggle(L("启用智能校对"), isOn: $vm.llmEnabled)
                 if vm.llmEnabled {
+                    HStack {
+                        Text(L("常用服务商预设"))
+                        Spacer()
+                        Menu(L("快速填充…")) {
+                            ForEach(LLMProviderPreset.allCases) { preset in
+                                Button(preset.displayName) {
+                                    vm.applyLLMPreset(preset)
+                                }
+                            }
+                        }
+                        .fixedSize()
+                    }
                     TextField("Base URL", text: $vm.llmBaseURL, prompt: Text("https://api.openai.com/v1"))
                     SecureField("API Key", text: $vm.llmAPIKey)
                     TextField(L("模型"), text: $vm.llmModel, prompt: Text("gpt-4o-mini"))
                     HStack {
                         Text(L("温度"))
                         Slider(value: $vm.llmTemperature, in: 0...1, step: 0.1)
+                            .accessibilityLabel(L("温度"))
                         Text(String(format: "%.1f", vm.llmTemperature))
                             .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -62,9 +75,14 @@ struct RecognitionSettingsView: View {
                         Text(L("超时（秒）"))
                         Spacer()
                         TextField("", value: $vm.llmTimeout, format: .number)
-                            .frame(width: 60)
+                            .accessibilityLabel(L("超时（秒）"))
+                            .frame(width: 56)
                             .multilineTextAlignment(.trailing)
+                        Stepper("", value: $vm.llmTimeout, in: 1...30, step: 1)
+                            .labelsHidden()
+                            .accessibilityLabel(L("调整超时秒数"))
                     }
+                    .help(L("建议 5–15 秒；较长口述会自动适当放宽上限，避免无谓超时。"))
                     Toggle(L("记录校对日志（用于效果评估）"), isOn: $vm.llmTraceLog)
                     if vm.llmTraceLog {
                         TextField(
@@ -88,6 +106,11 @@ struct RecognitionSettingsView: View {
                 }
 
                 HStack {
+                    if vm.isLLMDraftDirty {
+                        Label(L("有未保存的更改"), systemImage: "circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                     Spacer()
                     if vm.llmEnabled {
                         Button(L("测试校对")) { vm.testLLMCorrection() }
@@ -95,6 +118,7 @@ struct RecognitionSettingsView: View {
                     Button(L("保存并应用")) { vm.saveRecognitionSettings() }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
+                        .disabled(!vm.isLLMDraftDirty)
                 }
                 .disabled(vm.recognitionBusy)
 
@@ -129,7 +153,7 @@ struct RecognitionSettingsView: View {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("SenseVoice-Small · int8 · 已就绪"))
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                     Text(L("离线识别引擎已加载，可直接使用。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -145,7 +169,7 @@ struct RecognitionSettingsView: View {
                     // 这个状态既可能是空闲卸载后的，也可能是"启动时没有预加载"的初始态，
                     // 文案要对两种情况都成立，不能一口咬定"已卸载"。
                     Text(L("模型已就绪，引擎未常驻内存"))
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                     Text(L("下次录音会自动加载（约 1 秒），无需手动操作。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -165,7 +189,7 @@ struct RecognitionSettingsView: View {
                     Image(systemName: "arrow.down.circle").foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(vm.downloadProgress == nil ? L("语音模型尚未就绪") : L("正在准备语音模型"))
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                         Text(modelMissingDetail)
                             .font(.caption)
                             .foregroundStyle(vm.modelDownloadError == nil ? Color.secondary : Color.red)
@@ -193,7 +217,7 @@ struct RecognitionSettingsView: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("模型加载失败"))
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                         Text(message)
                             .font(.caption)
                             .foregroundStyle(.secondary)

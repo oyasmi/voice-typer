@@ -2379,4 +2379,34 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 
 验证：Linux 上 `EnableWindowsTargeting` 交叉编译测试工程，0 warning / 0 error。去掉运行时配置中的 WindowsDesktop 后，`LocalAsrSessionParityTests` 8/8 通过；同一次运行里 fbank 与热词等不依赖 WinForms 的用例通过。无模型时模型层 7 条跳过；`VOICETYPER_REQUIRE_MODEL=1` 时缺模型的流式用例失败而不是跳过。macOS XCTest、Windows 真机与发版 runner 都还没跑过这套改动。
 
+---
+
+## 40. 跨平台同步：P0/P1 抗噪 VAD、LLM 鲁棒性与解码去重加固（2026-12-08，纳入 3.6.7）
+
+按 `AGENTS.md` 双端同步原则，将 macOS R12（P0/P1 深度审查优化）中所有涉及共享识别/校对管线与核心算法契约的改进同步移植至 Windows（严守 `REVIEW_HISTORY.md` §4，未在无 Windows 真机数据支撑下改动 ORT 线程数/工作集参数）：
+
+### 40.1 同步改动清单
+
+1. **纯算法自适应抗噪 VAD 与预览健壮性（`Asr/LocalAsrSession.cs`、`Asr/RecognitionBuffer.cs`）**：
+   - 新增 `AdaptiveVoiceDetector`（50ms 子窗、稳态低幅底噪自适应追踪 `max(base, noiseFloor * 2.2)` 上限 `0.045`、波峰因数 `≥ 6.5` 孤立脉冲噪声过滤），解决空调/风扇稳态底噪和孤立机械键盘敲击架空静音门控与句间固化的问题；保留静态 `ContainsSpeech` 兼容入口。
+   - 修复 `_pendingLeadingSilenceTrim` 合并逻辑，防止冷启动或冷却期间较早的前导静音裁剪区间被后段覆盖；被中止的在飞预览不再污染 `Timings.PreviewRuns`。
+   - `RecognitionBuffer.JoinSegmentTexts` 补齐跨滚切/句间固化拼接英文词元或英文句末标点边界的半角空格（修复 `helloworld` 粘连），中文段落保持紧邻拼接。
+2. **LLM 校对防失效加固（`Llm/LlmCorrector.cs`）**：
+   - 新增 `EffectiveTimeout(text, configuredTimeout)`：长口述按字数动态放宽超时至多 `25s`（若用户设置更高则尊重用户配置）。
+   - 放宽 `400/422` 拒绝 `thinking` 字段的关键字检测（覆盖 `additional properties` / `unrecognized` / `unknown field` / `extra_forbidden` / `extra inputs are not permitted`）。
+   - 正文解析先剥离 `<think>...</think>`，残留未闭合 `<think`/`</think>` 直接回落原文；新增输出长度比熔断（`text.Length >= 8` 时约束在 `[0.35x, 2x + 24]` 内）防止对话回答或严重吞字。
+   - `UserMessage` 对 `<glossary>` 词条清理 `<` / `>` / 换行，消除 XML 标签边界注入。
+3. **热词零命中去重扫描与 `<asr_hints>` 增强（`Asr/Hotword/CtcPrefixBeamSearch.cs`、`Asr/SenseVoiceEngine.cs`、`Asr/AcousticHintExtractor.cs`）**：
+   - `CtcPrefixBeamSearch.DecodeDetailed` 在零命中回落时带出已计算的 `NonBlankMaxima`，`SenseVoiceEngine.DecodeWithHints` 复用之传给 `CtcDecoder.GreedyAlignedTokens`，消除第二次全词表 25055 argmax 扫描。
+   - `AcousticHintExtractor.ForcedAlign` 改用 `byte[]` 相对步长回溯表（省 4× 内存）并加入 CTC 带宽裁剪；`TokenMetadata` 支持 ASCII 内部连接符（`-`/`'`/`.`/`_`）归并；单汉字锚点优先选择未占用的高置信度相邻汉字（双低置信度时回落既有顺序，保持共享夹具 `asr_hints_cases.json` 兼容）。
+
+### 40.2 验证状态（诚实口径）
+
+| 维度 | 状态 | 说明 |
+| --- | --- | --- |
+| 代码与静态核对 | **已完成** | 已逐行核对 C# 语法、`nullable` 注解、类型匹配及与既有 xUnit 用例的兼容性，并在 `LlmCorrectorTests`、`LlmThinkingTests`、`RecognitionBufferTests`、`LocalAsrSessionBehaviorTests` 补充了对应单元测试 |
+| Windows `.NET 10` 编译与 `dotnet test` | **待验证** | 当前执行环境为 macOS（未安装 `dotnet` SDK），尚未运行 `dotnet build` / `dotnet test`；需由 Windows CI（`windows-build.yml`）或 Windows 开发机执行验证 |
+| Windows x64 / arm64 真机 | **未验证** | 待真机执行实测 |
+
+
 

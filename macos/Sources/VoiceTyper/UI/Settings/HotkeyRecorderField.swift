@@ -9,6 +9,8 @@ final class HotkeyRecorderView: NSView {
     var onBeginRecording: (() -> Bool)?
     var onCapture: ((HotkeyConfig) -> Void)?
     var onCancelRecording: (() -> Void)?
+    /// 录制期间出现较长校验说明时回调给外侧提示区，避免挤在 240pt 录制框内被截断（P1-C3）。
+    var onValidationMessage: ((String) -> Void)?
 
     var config = HotkeyConfig() {
         didSet { updateAppearance() }
@@ -40,6 +42,48 @@ final class HotkeyRecorderView: NSView {
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 30) }
 
     override var acceptsFirstResponder: Bool { true }
+
+    // MARK: - 无障碍与键盘导航（P1-D1）
+
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+
+    override func accessibilityLabel() -> String? {
+        L("听写热键录制器")
+    }
+
+    override func accessibilityValue() -> Any? {
+        isRecording ? L("正在录制快捷键，按 Esc 取消") : config.displayString
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        if isRecording {
+            cancelRecording()
+        } else {
+            startRecording()
+        }
+        return true
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // 未处于录制态时，全键盘导航焦点落在本控件上按 Space / Return 启动录制（P1-D1）。
+        if !isRecording, event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76 {
+            startRecording()
+            return
+        }
+        super.keyDown(with: event)
+    }
 
     private func setup() {
         wantsLayer = true
@@ -168,15 +212,17 @@ final class HotkeyRecorderView: NSView {
                 return
             }
             guard let name = HotkeyService.keyName(for: code) else {
-                label.stringValue = L("不支持该键，请重试")
+                label.stringValue = L("按下快捷键…")
+                onValidationMessage?(L("不支持该键，请重试。"))
                 return
             }
             let mods = modifiers(from: event.modifierFlags)
-            // 非 fn 主键必须至少带一个修饰键：热键 tap 是 listenOnly（不吞事件），裸键
+            // 非 fn 主键必须至少带一个修饰键：热键 tap 不可截留裸字母，裸键
             // 一旦生效，此后每次在任何应用里打这个字母都会同时触发录音，且用户很可能
             // 因此无法再用键盘正常操作、包括打开设置页改回来（R3-05）。
             guard !mods.isEmpty else {
-                label.stringValue = L("请至少同时按住一个修饰键（⌘/⌃/⌥/⇧）")
+                label.stringValue = L("按下快捷键…")
+                onValidationMessage?(L("请至少同时按住一个修饰键（⌘/⌃/⌥/⇧）。"))
                 return
             }
             finish(HotkeyConfig(modifiers: mods, key: name))
@@ -219,7 +265,8 @@ final class HotkeyRecorderView: NSView {
             if pending == code {
                 guard raw & (Self.unsupportedModifierMasks[code] ?? 0) == 0 else { return }
                 pendingUnsupportedKeyCode = nil
-                label.stringValue = L("不支持单独使用该键，推荐右 ⌘ 或右 ⌥。")
+                label.stringValue = L("按下快捷键…")
+                onValidationMessage?(L("不支持单独使用该键，推荐右 ⌘ 或右 ⌥。"))
             } else {
                 pendingUnsupportedKeyCode = nil
             }
@@ -230,7 +277,7 @@ final class HotkeyRecorderView: NSView {
         if let modifier = ModifierHotkey.from(keyCode: Int64(code)),
            raw & modifier.deviceMask != 0, !othersDown(modifier.deviceMask) {
             candidate = modifier
-            label.stringValue = LF("松开以使用 %@，或继续按下组合键…", modifier.displayName)
+            label.stringValue = LF("松开用 %@ 或继续组合…", modifier.displayName)
         } else if let mask = Self.unsupportedModifierMasks[code], raw & mask != 0, !othersDown(mask) {
             pendingUnsupportedKeyCode = code
         }
@@ -274,6 +321,7 @@ struct HotkeyRecorder: NSViewRepresentable {
     let onBegin: () -> Bool
     let onCapture: (HotkeyConfig) -> Void
     let onCancel: () -> Void
+    var onValidationMessage: ((String) -> Void)? = nil
 
     final class Coordinator {
         var lastCancelNonce: Int = 0
@@ -287,6 +335,7 @@ struct HotkeyRecorder: NSViewRepresentable {
         view.onBeginRecording = onBegin
         view.onCapture = onCapture
         view.onCancelRecording = onCancel
+        view.onValidationMessage = onValidationMessage
         view.config = config
         return view
     }
@@ -295,6 +344,7 @@ struct HotkeyRecorder: NSViewRepresentable {
         view.onBeginRecording = onBegin
         view.onCapture = onCapture
         view.onCancelRecording = onCancel
+        view.onValidationMessage = onValidationMessage
         if context.coordinator.lastCancelNonce != cancelNonce {
             context.coordinator.lastCancelNonce = cancelNonce
             view.abortRecordingSilently()

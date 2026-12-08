@@ -45,6 +45,8 @@ final class VoiceTyperController {
         /// 每段听写恰好一次（`stop()` 收尾的除外），只含数字与枚举。走 AX 插入时要等回读，
         /// 会比 `finished` 晚约 50ms（R8-A3a）。
         case metrics(DictationMetrics)
+        /// 底层热键事件 tap 被系统禁用且无法恢复（如权限被撤销），需协调器重新评估。
+        case hotkeyTapInvalidated
     }
 
     /// 一次听写的全部状态。控制器是它的唯一强持有者：一旦被下一段听写覆盖，
@@ -142,6 +144,11 @@ final class VoiceTyperController {
     private var active: Utterance?
     private var nextUtteranceID: UInt64 = 0
     private var isRunning = false
+    /// 单独修饰键（hold）按下时确因焦点在密码框而跳过录音的标记，供干净单击松开时定向提示，
+    /// 避免麦克风启动失败等其他原因导致 `active == nil` 时误做多余 AX 查询。
+    private var pendingModifierSecureRefusal = false
+    /// 供 `AppCoordinator` 在 `activateReadyState()` 中判断门禁态启动的 `.listenOnly` tap 是否需升级为主动 tap。
+    var isUsingActiveTap: Bool { hotkeyService.isActiveTap }
 
     /// 非 nil 表示"热键监听已启动，但现在还不能听写"，字符串是给用户看的原因
     /// （缺权限、模型还在下载…）。只要输入监控权限具备，热键就照常监听，按下时把缺什么明确说出来（B3）。
@@ -290,6 +297,9 @@ final class VoiceTyperController {
         hotkeyService.onGestureCancelled = { [weak self] in
             MainActor.assumeIsolated { self?.discardByGesture() }
         }
+        hotkeyService.onTapInvalidated = { [weak self] in
+            MainActor.assumeIsolated { self?.emit(.hotkeyTapInvalidated) }
+        }
         // 电平回调在音频线程触发：首帧时间必须在那里取，跳到主线程之后再取会把调度延迟算进去。
         // 音频引擎仅在录音期间运行，故无需按会话单独装卸此回调。
         let clock = now
@@ -408,10 +418,12 @@ final class VoiceTyperController {
         }
         switch config.hotkey.mode {
         case .hold:
-            if active == nil, config.hotkey.isModifierOnly {
-                // 按下时没有开始录音（密码框）：干净单击到这里才说明原因。
-                _ = refuseIfFocusIsSecure(pressedAt: now())
+            if active == nil, config.hotkey.isModifierOnly, pendingModifierSecureRefusal {
+                pendingModifierSecureRefusal = false
+                // 按下时确因密码框未开始录音：干净单击到这里才说明原因。
+                _ = refuseIfFocusIsSecure(pressedAt: now(), alreadyChecked: true)
             } else {
+                pendingModifierSecureRefusal = false
                 finishRecording()
             }
         case .toggle:
@@ -425,15 +437,21 @@ final class VoiceTyperController {
         }
     }
 
-    /// 单独修饰键（hold 模式）在按住期间被用作组合快捷键：静默丢弃本次录音，不弹任何提示。
-    /// 识别中阶段忽略——按住期间不可能进入识别中。
+    /// 单独修饰键（hold 模式）或 Fn 在按住期间被用作组合快捷键：静默丢弃本次录音，不弹任何提示。
+    /// 已进入 150ms 补录窗口（`isStoppingCapture == true`）或识别中阶段必须忽略，绝不误杀已说完整段录音（P0-1）。
     private func discardByGesture() {
-        guard config.hotkey.mode == .hold, let utterance = active, utterance.phase == .recording else { return }
+        pendingModifierSecureRefusal = false
+        let acceptsDiscard = (config.hotkey.mode == .hold) || (config.hotkey.kind == .fn)
+        guard acceptsDiscard,
+              let utterance = active,
+              utterance.phase == .recording,
+              !utterance.isStoppingCapture else { return }
         audioCaptureService.stopWithoutResult()
         finish(.gestureDiscarded)
     }
 
     private func beginRecording(pressedAt: UInt64, announcesRefusal: Bool = true) {
+        pendingModifierSecureRefusal = false
         guard isRunning else { return }
         guard active == nil else {
             if announcesRefusal { emit(.warning(L("上一段听写尚未完成"))) }
@@ -441,7 +459,11 @@ final class VoiceTyperController {
         }
         // 密码框里不听写：开了智能校对会把口述内容发给第三方服务，口述密码本身也不安全（R8-D-3）。
         if focusInspector.isFocusedElementSecure() {
-            if announcesRefusal { _ = refuseIfFocusIsSecure(pressedAt: pressedAt, alreadyChecked: true) }
+            if announcesRefusal {
+                _ = refuseIfFocusIsSecure(pressedAt: pressedAt, alreadyChecked: true)
+            } else if config.hotkey.isModifierOnly {
+                pendingModifierSecureRefusal = true
+            }
             return
         }
         beginDictationSession(pressedAt: pressedAt)
@@ -521,9 +543,9 @@ final class VoiceTyperController {
     }
 
     /// 锁屏 / 睡眠 / 切换用户时由协调器调用（R8-B3）：录音阶段静默丢弃（没有人在听，
-    /// 也不弹「已取消」）；识别阶段不动——结果照常上屏或进入「最近结果」。
+    /// 也不弹「已取消」）；已松键进入补录窗口或识别阶段不动——结果照常上屏或进入「最近结果」（P0-1）。
     func interruptRecording() {
-        guard let utterance = active, utterance.phase == .recording else { return }
+        guard let utterance = active, utterance.phase == .recording, !utterance.isStoppingCapture else { return }
         audioCaptureService.stopWithoutResult()
         finish(.interrupted)
     }
@@ -618,6 +640,11 @@ final class VoiceTyperController {
             llmCorrector: llmCorrector,
             vocabulary: vocabularyReplacer,
             traceEnabled: traceEnabled,
+            canRunCorrection: { [weak self] in
+                guard let self else { return false }
+                // 发起云端 LLM 请求前再检查一次密码框：防止 toggle 中途焦点切入密码框后把口述发往云端。
+                return !self.focusInspector.isFocusedElementSecure()
+            },
             now: now
         )
         nextUtteranceID &+= 1
@@ -776,6 +803,10 @@ final class VoiceTyperController {
         asrService.sessionEnded()
         audioCaptureService.onChunk = nil
         audioCaptureService.onTailChunk = nil
+        if case .shutdown = outcome {
+            textInsertionService.discardPreparedBackup()
+            return // stop() 不是一次完整听写，不发事件、不上报
+        }
         // 识别失败 / 取消时，已识别出的预览是用户唯一能找回的内容（R8-A1/A2）。
         let partial = utterance.previewText.trimmingCharacters(in: .whitespacesAndNewlines)
         emit(.preview(""))
@@ -814,8 +845,7 @@ final class VoiceTyperController {
             }
             result = .interrupted
         case .shutdown:
-            textInsertionService.discardPreparedBackup()
-            return // stop() 不是一次完整听写，不上报
+            return
         }
         // 提前备份的剪贴板只服务于粘贴兜底；不论本次是否真的用到，收尾都要丢弃。
         textInsertionService.discardPreparedBackup()

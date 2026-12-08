@@ -57,6 +57,8 @@ final class ASRService {
     /// 由 `makeSession()` / `sessionEnded()` 成对维护，防止按需 `load()` 完成或
     /// `updateConfig()` 在录音进行中重新挂起空闲卸载计时器。
     private nonisolated(unsafe) var _activeSessionCount = 0
+    /// 活跃听写期间持有的低延迟活动声明：防止 `LSUIElement` 后台常驻进程在电池模式下被系统调度到 E-core 降频。
+    private var activeDictationActivity: NSObjectProtocol?
 
     private var config = ASRConfig()
     private var vocabulary = VocabularyConfig()
@@ -214,16 +216,20 @@ final class ASRService {
         return _activeSessionCount > 0
     }
 
-    private nonisolated func incrementActiveSessions() {
+    private func incrementActiveSessions() -> Int {
         engineLock.lock()
         _activeSessionCount += 1
+        let count = _activeSessionCount
         engineLock.unlock()
+        return count
     }
 
-    private nonisolated func decrementActiveSessions() {
+    private func decrementActiveSessions() -> Int {
         engineLock.lock()
         _activeSessionCount = max(0, _activeSessionCount - 1)
+        let count = _activeSessionCount
         engineLock.unlock()
+        return count
     }
 
     private func load() async {
@@ -347,9 +353,15 @@ final class ASRService {
         llmCorrector: LLMCorrector?,
         vocabulary: VocabularyReplacer = .empty,
         traceEnabled: Bool = false,
+        canRunCorrection: @escaping () -> Bool = { true },
         now: @escaping MonotonicClock = systemMonotonicClock
     ) -> LocalASRSession {
-        incrementActiveSessions()
+        if incrementActiveSessions() == 1, activeDictationActivity == nil {
+            activeDictationActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .latencyCritical],
+                reason: "VoiceTyper active dictation"
+            )
+        }
         idleScheduler.cancel() // 录音期间持有活跃会话租约，结束后由 sessionEnded() 重新安排空闲卸载
         if state != .ready && state != .loading {
             Task { await preload() }
@@ -360,6 +372,7 @@ final class ASRService {
             llmCorrector: llmCorrector,
             vocabulary: vocabulary,
             traceEnabled: traceEnabled,
+            canRunCorrection: canRunCorrection,
             engineUnavailable: { [weak self] in
                 // 加载失败或模型缺失时引擎不可能自己变好，终稿不必空等（R8-A1）。
                 switch self?.state {
@@ -373,7 +386,10 @@ final class ASRService {
 
     /// 录音会话结束后由调用方（VoiceTyperController）调用，释放会话租约并重新安排空闲卸载计时。
     func sessionEnded() {
-        decrementActiveSessions()
+        if decrementActiveSessions() == 0, let activity = activeDictationActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            activeDictationActivity = nil
+        }
         scheduleIdleUnloadIfNeeded()
     }
 }

@@ -12,6 +12,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     var onRequestPermission: ((PermissionKind) -> Void)?
     var onOpenSystemSettings: ((PermissionKind) -> Void)?
     var onOpenKeyboardSettings: (() -> Void)?
+    var onOpenHotkeySettings: (() -> Void)?
     /// 请求协调器重新探测权限 / Fn 键设置等外部状态，并回推一次 `updateStatus`。
     var onRefreshStatus: (() -> Void)?
     var onStartModelDownload: (() -> Void)?
@@ -96,9 +97,11 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         stopStatusPoll()
-        // 关掉窗口就算"引导已经给过了"：用户可能是看完就走，也可能是选择跳过，
-        // 无论哪种都不该在下次启动时再弹一次。需要回看时菜单栏有「使用引导…」。
-        OnboardingRecord.markCompleted()
+        // 仅当用户走完/显式跳过引导，或三项必需权限已经全部就绪时才标记首启引导已完成；
+        // 若在第 1/2 步权限尚未齐全就提前点红叉退出，保留下次启动继续引导的机会（P1-C3）。
+        if viewModel.didExplicitlyCompleteOrSkip || viewModel.permissions.allRequiredGranted {
+            OnboardingRecord.markCompleted()
+        }
         onClose?()
     }
 
@@ -111,6 +114,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         viewModel.onRequestPermission = { [weak self] kind in self?.onRequestPermission?(kind) }
         viewModel.onOpenSystemSettings = { [weak self] kind in self?.onOpenSystemSettings?(kind) }
         viewModel.onOpenKeyboardSettings = { [weak self] in self?.onOpenKeyboardSettings?() }
+        viewModel.onOpenHotkeySettings = { [weak self] in self?.onOpenHotkeySettings?() }
         viewModel.onRefreshStatus = { [weak self] in self?.onRefreshStatus?() }
         viewModel.onStartModelDownload = { [weak self] in self?.onStartModelDownload?() }
         viewModel.onCancelModelDownload = { [weak self] in self?.onCancelModelDownload?() }

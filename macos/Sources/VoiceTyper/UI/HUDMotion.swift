@@ -13,8 +13,12 @@ import QuartzCore
 enum HUDMotion {
     /// 测试可替换。
     static var reduceMotionProvider: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var reduceTransparencyProvider: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+    static var increaseContrastProvider: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
 
     static var reduceMotion: Bool { reduceMotionProvider() }
+    static var reduceTransparency: Bool { reduceTransparencyProvider() }
+    static var increaseContrast: Bool { increaseContrastProvider() }
 
     // MARK: - 语义色板
 

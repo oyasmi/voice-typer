@@ -27,7 +27,7 @@ struct RollingWaveformModel {
     static let reducedMotionHeights: [CGFloat] = [4.0, 6.0, 8.5, 11.0, 13.0, 11.0, 8.5, 6.0, 4.0]
     /// 能量环向外推进一格的节拍（秒）：每 ~55ms 推出一圈涟漪，~220ms 传至最外侧。
     static let rippleStepInterval: CFTimeInterval = 0.055
-    /// 60fps 阻尼系数（快攻慢放）。
+    /// 60fps 基准阻尼系数（快攻慢放），在 `step` 中按实际 `dt` 换算为帧率无关平滑系数（兼容 60/120Hz）。
     static let attackSmoothing: CGFloat = 0.42
     static let releaseSmoothing: CGFloat = 0.22
 
@@ -38,6 +38,9 @@ struct RollingWaveformModel {
     private(set) var displayedHeights: [CGFloat] = Array(repeating: minBarHeight, count: barCount)
     /// 当前步进窗口内累积的峰值归一化能量（防止两拍之间的短促音节被漏采样）。
     private var pendingPeak: CGFloat = 0
+    /// 轻量自适应环境底噪基线（仅抑制持续平稳底噪，不影响单帧突发人声）。
+    private var ambientNoiseFloor: Float = 0
+    private var ambientSamples: Int = 0
     private var lastRippleTime: CFTimeInterval = 0
     private var phaseTime: CFTimeInterval = 0
 
@@ -52,6 +55,8 @@ struct RollingWaveformModel {
     mutating func reset(to newMode: Mode, now: CFTimeInterval = 0) {
         mode = newMode
         pendingPeak = 0
+        ambientNoiseFloor = 0
+        ambientSamples = 0
         lastRippleTime = now
         if newMode == .listening || newMode == .idle {
             ringLevels = Array(repeating: 0, count: Self.ringSlots)
@@ -64,7 +69,23 @@ struct RollingWaveformModel {
     /// 录入一帧线性 RMS 电平（录音态有效）。
     mutating func ingestLevel(_ level: Float) {
         guard mode == .listening else { return }
-        let normalized = Self.normalizeLevel(level)
+        let clamped = max(level, 0)
+        // 仅在持续收到平稳低电平环境底噪（<= 0.025）时缓慢跟踪并扣减底噪，避免嘈杂房间里波形常年半高晃动。
+        var effectiveLevel = clamped
+        if clamped <= 0.025 {
+            ambientSamples += 1
+            if ambientSamples == 1 {
+                ambientNoiseFloor = clamped
+            } else {
+                ambientNoiseFloor = ambientNoiseFloor * 0.90 + clamped * 0.10
+            }
+            if ambientSamples >= 4 {
+                effectiveLevel = max(0, clamped - ambientNoiseFloor * 0.85)
+            }
+        } else if ambientSamples >= 4 {
+            effectiveLevel = max(0, clamped - ambientNoiseFloor * 0.50)
+        }
+        let normalized = Self.normalizeLevel(effectiveLevel)
         pendingPeak = max(pendingPeak, normalized)
     }
 
@@ -129,10 +150,15 @@ struct RollingWaveformModel {
             }
         }
 
+        // 帧率无关指数平滑：dt = 1/60s 时与基准系数完全等价，120Hz ProMotion 下阻尼速度一致不加速。
+        let frameScale = clampedDT > 0 ? CGFloat(clampedDT * 60.0) : 1.0
+        let attackAlpha = 1.0 - pow(1.0 - Self.attackSmoothing, frameScale)
+        let releaseAlpha = 1.0 - pow(1.0 - Self.releaseSmoothing, frameScale)
+
         for index in 0..<Self.barCount {
             let current = displayedHeights[index]
             let target = targets[index]
-            let alpha = target >= current ? Self.attackSmoothing : Self.releaseSmoothing
+            let alpha = target >= current ? attackAlpha : releaseAlpha
             displayedHeights[index] = current + (target - current) * alpha
         }
         return displayedHeights
@@ -149,8 +175,40 @@ final class WaveformView: NSView {
     private let barWidth: CGFloat = 2.5
     private let barSpacing: CGFloat = 2.5
     private var model = RollingWaveformModel()
-    private var frameTimer: Timer?
+    /// 使用 macOS 14 原生 `NSView.displayLink` 与屏幕 VSync 同步（支持 ProMotion 60–120Hz）。
+    private var displayLink: CADisplayLink?
     private var lastFrameTime: CFTimeInterval = 0
+
+    /// 预解析 sRGB 分量，消除 60–120fps 热循环内 `NSColor.blended` 的高频堆分配。
+    private struct RGB {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        init(_ color: NSColor) {
+            let c = color.usingColorSpace(.sRGB) ?? color
+            r = c.redComponent
+            g = c.greenComponent
+            b = c.blueComponent
+        }
+        func blended(fraction: CGFloat, to other: RGB, alpha: CGFloat) -> CGColor {
+            let t = min(max(fraction, 0), 1)
+            return CGColor(
+                srgbRed: r + (other.r - r) * t,
+                green: g + (other.g - g) * t,
+                blue: b + (other.b - b) * t,
+                alpha: alpha
+            )
+        }
+        func cgColor(alpha: CGFloat) -> CGColor {
+            CGColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+        }
+    }
+
+    private static let recordingRGB = RGB(HUDMotion.recordingColor)
+    private static let recordingPeakRGB = RGB(HUDMotion.recordingPeakColor)
+    private static let recognizingRGB = RGB(HUDMotion.recognizingColor)
+    private static let correctingRGB = RGB(HUDMotion.correctingColor)
+    private static let correctingAccentRGB = RGB(HUDMotion.correctingAccentColor)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -164,12 +222,12 @@ final class WaveformView: NSView {
     /// 供单元测试与调试读取当前模式。
     var currentMode: RollingWaveformModel.Mode { model.mode }
 
-    /// 供单元测试验证减动画或停止后定时器已回收。
-    var isAnimatingFrames: Bool { frameTimer != nil }
+    /// 供单元测试验证减动画或停止后帧驱动已回收。
+    var isAnimatingFrames: Bool { displayLink != nil }
 
     override func layout() {
         super.layout()
-        applyBarGeometry(model.displayedHeights)
+        applyBarGeometry(model.displayedHeights, updateListeningColors: false)
     }
 
     private func setup() {
@@ -180,7 +238,7 @@ final class WaveformView: NSView {
             bar.backgroundColor = HUDMotion.recordingColor.cgColor
             layer?.addSublayer(bar)
         }
-        applyBarGeometry(model.displayedHeights)
+        applyBarGeometry(model.displayedHeights, updateListeningColors: false)
     }
 
     // MARK: - 状态入口
@@ -193,9 +251,9 @@ final class WaveformView: NSView {
         if HUDMotion.reduceMotion {
             stopFrameTimer()
             model.step(dt: 0, now: now, reduceMotion: true)
-            applyBarGeometry(model.displayedHeights)
+            applyBarGeometry(model.displayedHeights, updateListeningColors: false)
         } else {
-            applyBarGeometry(model.displayedHeights)
+            applyBarGeometry(model.displayedHeights, updateListeningColors: false)
             startFrameTimer()
         }
     }
@@ -214,7 +272,7 @@ final class WaveformView: NSView {
         if HUDMotion.reduceMotion {
             stopFrameTimer()
             model.step(dt: 0, now: now, reduceMotion: true)
-            applyBarGeometry(model.displayedHeights)
+            applyBarGeometry(model.displayedHeights, updateListeningColors: false)
         } else {
             startFrameTimer()
         }
@@ -228,64 +286,62 @@ final class WaveformView: NSView {
         if HUDMotion.reduceMotion {
             stopFrameTimer()
             model.step(dt: 0, now: now, reduceMotion: true)
-            applyBarGeometry(model.displayedHeights)
+            applyBarGeometry(model.displayedHeights, updateListeningColors: false)
         } else {
             startFrameTimer()
         }
     }
 
-    /// 隐藏或切入一次性图标态时调用，彻底停止 60fps 定时器保证后台零消耗。
+    /// 隐藏或切入一次性图标态时调用，彻底停止 VSync 帧循环保证后台零消耗。
     func stop() {
         stopFrameTimer()
         model.reset(to: .idle, now: CACurrentMediaTime())
-        applyBarGeometry(model.displayedHeights)
+        applyBarGeometry(model.displayedHeights, updateListeningColors: false)
     }
 
-    // MARK: - 60fps 帧循环与渲染
+    // MARK: - VSync 帧循环与渲染
 
     private func startFrameTimer() {
-        guard frameTimer == nil else { return }
+        guard displayLink == nil else { return }
         lastFrameTime = CACurrentMediaTime()
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.stepFrame()
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        frameTimer = timer
+        let link = self.displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
     }
 
     private func stopFrameTimer() {
-        frameTimer?.invalidate()
-        frameTimer = nil
+        displayLink?.invalidate()
+        displayLink = nil
     }
 
-    private func stepFrame() {
-        let now = CACurrentMediaTime()
-        let dt = now - lastFrameTime
+    @objc private func handleDisplayLink(_ sender: CADisplayLink) {
+        stepFrame(timestamp: sender.timestamp)
+    }
+
+    private func stepFrame(timestamp: CFTimeInterval? = nil) {
+        let now = timestamp ?? CACurrentMediaTime()
+        let dt = lastFrameTime > 0 ? max(0, now - lastFrameTime) : (1.0 / 60.0)
         lastFrameTime = now
 
         if HUDMotion.reduceMotion {
             stopFrameTimer()
             model.step(dt: 0, now: now, reduceMotion: true)
-            applyBarGeometry(model.displayedHeights)
+            applyBarGeometry(model.displayedHeights, updateListeningColors: false)
             return
         }
 
         let heights = model.step(dt: dt, now: now, reduceMotion: false)
-        applyBarGeometry(heights)
-
-        // 录音态按实时能量微提亮中心柱，高声波峰更通透鲜活。
-        if model.mode == .listening {
-            updateListeningBarColors(heights)
-        }
+        // 合并高度与录音态能量着色的 CATransaction 为单次提交，减少合成器事务开销。
+        applyBarGeometry(heights, updateListeningColors: model.mode == .listening)
     }
 
-    private func applyBarGeometry(_ heights: [CGFloat]) {
+    private func applyBarGeometry(_ heights: [CGFloat], updateListeningColors: Bool) {
         let count = bars.count
         let totalWidth = CGFloat(count) * barWidth + CGFloat(count - 1) * barSpacing
         let startX = (bounds.width - totalWidth) / 2
         let midY = bounds.height / 2
+        let span = max(RollingWaveformModel.maxBarHeight - RollingWaveformModel.minBarHeight, 1)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -293,13 +349,17 @@ final class WaveformView: NSView {
             let height = heights[index]
             let x = startX + CGFloat(index) * (barWidth + barSpacing)
             bars[index].frame = CGRect(x: x, y: midY - height / 2, width: barWidth, height: height)
+            if updateListeningColors {
+                let ratio = min(max((height - RollingWaveformModel.minBarHeight) / span, 0), 1)
+                bars[index].backgroundColor = barCGColor(for: .listening, index: index, energyRatio: ratio)
+            }
         }
         CATransaction.commit()
     }
 
     private func applyModeColors(_ mode: RollingWaveformModel.Mode, animated: Bool) {
         let colors: [CGColor] = (0..<bars.count).map { index in
-            barColor(for: mode, index: index, energyRatio: 0).cgColor
+            barCGColor(for: mode, index: index, energyRatio: 0)
         }
         if !animated {
             CATransaction.begin()
@@ -324,34 +384,23 @@ final class WaveformView: NSView {
         }
     }
 
-    private func updateListeningBarColors(_ heights: [CGFloat]) {
-        let span = max(RollingWaveformModel.maxBarHeight - RollingWaveformModel.minBarHeight, 1)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for index in 0..<bars.count {
-            let ratio = min(max((heights[index] - RollingWaveformModel.minBarHeight) / span, 0), 1)
-            bars[index].backgroundColor = barColor(for: .listening, index: index, energyRatio: ratio).cgColor
-        }
-        CATransaction.commit()
-    }
-
-    private func barColor(for mode: RollingWaveformModel.Mode, index: Int, energyRatio: CGFloat) -> NSColor {
+    private func barCGColor(for mode: RollingWaveformModel.Mode, index: Int, energyRatio: CGFloat) -> CGColor {
         let distance = CGFloat(abs(index - RollingWaveformModel.centerIndex))
         let edgeAlpha = max(0.70, 1.0 - distance * 0.065)
         switch mode {
         case .idle, .listening:
             // 能量越高，中心波峰越向暖白提亮，呈现柔和光泽感。
             let mix = min(max(energyRatio * 0.55, 0), 0.55)
-            let base = HUDMotion.recordingColor.blended(withFraction: mix, of: HUDMotion.recordingPeakColor)
-                ?? HUDMotion.recordingColor
-            return base.withAlphaComponent(edgeAlpha)
+            return Self.recordingRGB.blended(fraction: mix, to: Self.recordingPeakRGB, alpha: edgeAlpha)
         case .recognizing:
-            return HUDMotion.recognizingColor.withAlphaComponent(edgeAlpha)
+            return Self.recognizingRGB.cgColor(alpha: edgeAlpha)
         case .correcting:
             let progress = CGFloat(index) / CGFloat(max(bars.count - 1, 1))
-            let blended = HUDMotion.correctingColor.blended(withFraction: progress * 0.85, of: HUDMotion.correctingAccentColor)
-                ?? HUDMotion.correctingColor
-            return blended.withAlphaComponent(max(0.76, edgeAlpha))
+            return Self.correctingRGB.blended(
+                fraction: progress * 0.85,
+                to: Self.correctingAccentRGB,
+                alpha: max(0.76, edgeAlpha)
+            )
         }
     }
 }

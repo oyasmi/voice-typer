@@ -11,6 +11,128 @@ using VoiceTyper.Support;
 namespace VoiceTyper.Asr;
 
 /// <summary>
+/// 纯算法自适应抗噪语音活动检测器（P1-A2，对齐 macOS <c>AdaptiveVoiceDetector</c>）：
+/// 1. 按 50ms 子窗检测，避免句尾轻声被 200ms 整块稀释；
+/// 2. 追踪稳态低幅背景底噪（空调、风扇、高增益麦克风），自动抬升门限 <c>max(base, noiseFloor * 2.2)</c>；
+/// 3. 通过波峰因数（<c>peak / rms</c>）过滤静默期孤立单发机械键盘敲击/点击瞬态脉冲。
+/// 仅驱动预览调度与句间停顿固化，终稿仍由 <c>Finalize</c> 对完整音频识别。
+/// </summary>
+internal struct AdaptiveVoiceDetector
+{
+    public const int SubwindowSamples = 800; // 50ms @ 16kHz
+    public const float DefaultBaseThreshold = AppConstants.SilenceRmsThreshold;
+    public const float MaxTrackableNoiseFloor = 0.025f;
+    public const float NoiseMultiplier = 2.2f;
+    public const float MaxAdaptiveThreshold = 0.045f;
+    public const float ImpulsiveCrestFactor = 6.5f;
+    public const int SteadyConfirmSubwindows = 4;
+
+    private readonly float _baseThreshold;
+    private float _noiseFloor;
+    private float? _lastSubwindowRms;
+    private int _steadyLowSubwindows;
+
+    public AdaptiveVoiceDetector(float baseThreshold = DefaultBaseThreshold)
+    {
+        _baseThreshold = baseThreshold;
+        _noiseFloor = 0f;
+        _lastSubwindowRms = null;
+        _steadyLowSubwindows = 0;
+    }
+
+    public float BaseThreshold => _baseThreshold > 0f ? _baseThreshold : DefaultBaseThreshold;
+
+    public float NoiseFloor => _noiseFloor;
+
+    public float EffectiveThreshold =>
+        Math.Min(MaxAdaptiveThreshold, Math.Max(BaseThreshold, _noiseFloor * NoiseMultiplier));
+
+    public bool ContainsSpeech(ReadOnlySpan<float> samples)
+    {
+        if (samples.IsEmpty) return false;
+        int activeNonImpulsiveCount = 0;
+        int activeImpulsiveCount = 0;
+
+        for (int offset = 0; offset < samples.Length; offset += SubwindowSamples)
+        {
+            int count = Math.Min(SubwindowSamples, samples.Length - offset);
+            var slice = samples.Slice(offset, count);
+            double sumSquares = 0;
+            float peak = 0f;
+            foreach (var sample in slice)
+            {
+                float absVal = Math.Abs(sample);
+                if (absVal > peak) peak = absVal;
+                sumSquares += sample * (double)sample;
+            }
+            float rms = (float)Math.Sqrt(sumSquares / count);
+            float threshold = EffectiveThreshold;
+
+            if (rms >= threshold)
+            {
+                float crestFactor = rms > 1e-6f ? peak / rms : 0f;
+                bool isImpulsive = crestFactor >= ImpulsiveCrestFactor && count >= SubwindowSamples / 2;
+                if (isImpulsive)
+                {
+                    activeImpulsiveCount++;
+                }
+                else
+                {
+                    activeNonImpulsiveCount++;
+                }
+            }
+
+            UpdateNoiseFloor(rms);
+        }
+
+        return activeNonImpulsiveCount > 0 || activeImpulsiveCount >= 2;
+    }
+
+    private void UpdateNoiseFloor(float rms)
+    {
+        float baseThreshold = BaseThreshold;
+        try
+        {
+            if (rms <= baseThreshold)
+            {
+                _steadyLowSubwindows = Math.Min(SteadyConfirmSubwindows, _steadyLowSubwindows + 1);
+                _noiseFloor = _noiseFloor == 0f ? rms : (_noiseFloor * 0.8f + rms * 0.2f);
+                return;
+            }
+            if (rms < _noiseFloor)
+            {
+                _noiseFloor = _noiseFloor * 0.7f + rms * 0.3f;
+                _steadyLowSubwindows = Math.Min(SteadyConfirmSubwindows, _steadyLowSubwindows + 1);
+                return;
+            }
+            if (rms > MaxTrackableNoiseFloor)
+            {
+                _steadyLowSubwindows = 0;
+                return;
+            }
+            if (_lastSubwindowRms is { } prev && Math.Abs(rms - prev) <= Math.Max(0.001f, prev * 0.25f))
+            {
+                _steadyLowSubwindows++;
+                if (_steadyLowSubwindows >= SteadyConfirmSubwindows)
+                {
+                    _noiseFloor = _noiseFloor < rms * 0.5f
+                        ? (_noiseFloor * 0.4f + rms * 0.6f)
+                        : (_noiseFloor * 0.8f + rms * 0.2f);
+                }
+            }
+            else
+            {
+                _steadyLowSubwindows = 0;
+            }
+        }
+        finally
+        {
+            _lastSubwindowRms = rms;
+        }
+    }
+}
+
+/// <summary>
 /// 单次录音会话的本地识别接缝层，实现 <see cref="IDictationSession"/> 契约：
 /// <see cref="Core.VoiceTyperController"/> 送入音频、请求收尾，并通过回调接收预览、最终文本与错误。
 /// C# 直译自 <c>macos/Sources/VoiceTyper/ASR/LocalASRSession.swift</c>。
@@ -113,6 +235,8 @@ internal sealed class LocalAsrSession : IDictationSession
     /// <summary>等引擎超过这么多次轮询（每次 100ms）才通知用户；多数冷恢复在几百毫秒内就绪，不值得闪一下提示。</summary>
     private const int EngineWaitNoticeAttempts = 3;
 
+    /// <summary>会话级自适应抗噪语音检测器（追踪环境底噪与过滤瞬态脉冲，P1-A2）。</summary>
+    private AdaptiveVoiceDetector _voiceDetector = new(AppConstants.SilenceRmsThreshold);
     /// <summary>
     /// 自上一次预览以来，是否收到过能量高于静音阈值的音频。停口收尾刷新完成后若继续沉默，
     /// 跳过重跑可把思考停顿期 CPU 降至零；松手后的 finalize 永远对完整音频整段重跑（VW-10，对齐 macOS）。
@@ -402,14 +526,18 @@ internal sealed class LocalAsrSession : IDictationSession
     /// <summary>维护语音 / 静音状态转换、停口收尾需求与可跳过的前导死静音区间。</summary>
     private void RecordVoiceActivity(ReadOnlySpan<float> accepted, int chunkStart)
     {
-        if (ContainsSpeech(accepted))
+        if (_voiceDetector.ContainsSpeech(accepted))
         {
             if (_contiguousSilenceStartSample is { } silenceStart)
             {
                 int trimEnd = chunkStart - LeadingSilenceKeepSamples;
                 if (trimEnd > silenceStart)
                 {
-                    _pendingLeadingSilenceTrim = (silenceStart, trimEnd);
+                    // 若上一次静音留下的裁剪区间还未被预览消费，保留更早的起始静音（防止冷启动/占空比冷却期被后一段覆盖）。
+                    if (_pendingLeadingSilenceTrim is null)
+                    {
+                        _pendingLeadingSilenceTrim = (silenceStart, trimEnd);
+                    }
                 }
                 _contiguousSilenceStartSample = null;
             }
@@ -543,10 +671,15 @@ internal sealed class LocalAsrSession : IDictationSession
             {
                 _previewInFlight = false;
                 var deliveredAt = _getTimestamp();
-                Timings.PreviewRuns++;
-                Timings.PreviewMaxTicks = Math.Max(Timings.PreviewMaxTicks, elapsed);
-                Timings.PreviewTotalTicks += deliveredAt - scheduledAt;
-                _previewNotBefore = deliveredAt + elapsed / 2;
+                // 被中止的在飞预览不计入正常预览统计，避免误抬高 PreviewRuns（对齐 macOS）。
+                bool abortedByStop = error is not null && (_closed || _previewsStopped || _isFinalizing);
+                if (!abortedByStop)
+                {
+                    Timings.PreviewRuns++;
+                    Timings.PreviewMaxTicks = Math.Max(Timings.PreviewMaxTicks, elapsed);
+                    Timings.PreviewTotalTicks += deliveredAt - scheduledAt;
+                    _previewNotBefore = deliveredAt + elapsed / 2;
+                }
                 if (_closed || _previewsStopped || _isFinalizing) return;
 
                 if (error is not null)

@@ -72,6 +72,12 @@ enum CTCPrefixBeamSearch {
         var hotwordHits: Int
     }
 
+    struct DetailedResult: Equatable {
+        var result: Result
+        /// 未命中热词回退贪心时透传各帧非 blank 峰值，供上层对齐复用、避免重复全词表 argmax 扫描。
+        var nonBlankMaxima: [Float]?
+    }
+
     static let blank = 0
 
     /// - Parameter logits: 指向 `[numFrames * vocabSize]` 行主序展平数据的指针（与 `CTCDecoder` 相同的零拷贝入口）。
@@ -83,6 +89,25 @@ enum CTCPrefixBeamSearch {
         classes: TokenClasses,
         parameters: Parameters
     ) throws -> Result {
+        try decodeDetailed(
+            logits: logits,
+            numFrames: numFrames,
+            vocabSize: vocabSize,
+            graph: graph,
+            classes: classes,
+            parameters: parameters
+        ).result
+    }
+
+    /// 带非 blank 峰值的扩展入口：供 `SenseVoiceEngine.decodeWithHints` 在零命中时复用已扫描结果。
+    static func decodeDetailed(
+        logits: UnsafePointer<Float>,
+        numFrames: Int,
+        vocabSize: Int,
+        graph: ContextGraph,
+        classes: TokenClasses,
+        parameters: Parameters
+    ) throws -> DetailedResult {
         var search = Search(vocabSize: vocabSize, graph: graph, classes: classes, parameters: parameters)
         var frame = 0
 
@@ -112,12 +137,15 @@ enum CTCPrefixBeamSearch {
         }
         if search.hasRegularPeak {
             let result = try search.best(of: beam)
-            if result.hotwordHits > 0 { return result }
+            if result.hotwordHits > 0 {
+                return DetailedResult(result: result, nonBlankMaxima: nil)
+            }
         }
         // 部分热词的暂存分可能已改变束里的路径。未采用完整热词时，保留原始贪心结果。
-        return Result(tokens: CTCDecoder.greedyTokens(
+        let fallback = Result(tokens: CTCDecoder.greedyTokens(
             logits: logits, numFrames: numFrames, vocabSize: vocabSize, nonBlankMaxima: nonBlankMaxima
         ), hotwordHits: 0)
+        return DetailedResult(result: fallback, nonBlankMaxima: nonBlankMaxima)
     }
 
     // MARK: - 实现

@@ -66,11 +66,21 @@ internal static class CtcPrefixBeamSearch
 
     internal sealed record Result(int[] Tokens, int HotwordHits);
 
+    /// <summary>附带每帧非 blank 最大值快照的解码结果，供零命中回落路径复用（P1-A3）。</summary>
+    internal sealed record DetailedResult(int[] Tokens, int HotwordHits, float[]? NonBlankMaxima);
+
     private const int ScanBlock = 256;
 
     /// <param name="logits"><c>[numFrames * vocabSize]</c> 行主序展平数据（与 <see cref="CtcDecoder"/> 相同的零拷贝入口）。</param>
     public static Result Decode(ReadOnlySpan<float> logits, int numFrames, int vocabSize, ContextGraph graph,
         TokenClasses classes, Parameters parameters)
+    {
+        var detailed = DecodeDetailed(logits, numFrames, vocabSize, graph, classes, parameters);
+        return new Result(detailed.Tokens, detailed.HotwordHits);
+    }
+
+    public static DetailedResult DecodeDetailed(ReadOnlySpan<float> logits, int numFrames, int vocabSize,
+        ContextGraph graph, TokenClasses classes, Parameters parameters)
     {
         var search = new Search(vocabSize, graph, classes, parameters);
         int frame = 0;
@@ -107,10 +117,10 @@ internal static class CtcPrefixBeamSearch
         if (search.HasRegularPeak)
         {
             var result = search.Best(beam);
-            if (result.HotwordHits > 0) return result;
+            if (result.HotwordHits > 0) return new DetailedResult(result.Tokens, result.HotwordHits, null);
         }
-        // 部分热词的暂存分可能已改变束里的路径。未采用完整热词时，保留原始贪心结果。
-        return new Result(CtcDecoder.GreedyTokens(logits, numFrames, vocabSize, nonBlankMaxima), 0);
+        // 部分热词的暂存分可能已改变束里的路径。未采用完整热词时，保留原始贪心结果并带出 nonBlankMaxima 供 hints 对齐复用。
+        return new DetailedResult(CtcDecoder.GreedyTokens(logits, numFrames, vocabSize, nonBlankMaxima), 0, nonBlankMaxima);
     }
 
     private readonly record struct Hypothesis(int Prefix, double Pb, double Pnb)

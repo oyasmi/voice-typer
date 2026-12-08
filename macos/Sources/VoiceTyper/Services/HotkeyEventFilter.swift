@@ -42,6 +42,9 @@ struct HotkeyEventFilter {
     private var modifierRecognizer: ModifierTapRecognizer?
     /// 组合键 / Fn 的激活态。
     private var isActive = false
+    /// 按住 Fn 期间按下其他键 / 鼠标 / 修饰键（如 `Fn+Delete`、`Fn+方向键`、`Fn+F`）后作废本次手势，
+    /// 避免系统组合快捷键误触发录音或切换 toggle 录音。
+    private var fnInvalidated = false
     /// 已吞掉 `keyDown` 的键码：其自动重复与 `keyUp` 必须同样被吞，保证配对。
     private var consumedKeyCodes: Set<Int64> = []
 
@@ -56,6 +59,7 @@ struct HotkeyEventFilter {
     /// 已吞按键的配对记录不动——它们的 keyUp 仍要被吞。
     mutating func reset() {
         isActive = false
+        fnInvalidated = false
         modifierRecognizer?.reset()
     }
 
@@ -84,7 +88,7 @@ struct HotkeyEventFilter {
         // (b) 已松开但控制器打开了 `acceptsCancelWhenInactive`（识别中，结果尚未上屏）。
         // 放在热键分支之前，Fn 与组合键两种模式都能触发。
         // 单独修饰键模式下只认干净按住（已作废的手势不应再误吞前台应用的 Esc）。
-        let isHolding = modifierRecognizer?.isHoldingClean ?? isActive
+        let isHolding = modifierRecognizer?.isHoldingClean ?? (isActive && !fnInvalidated)
         if isHolding || acceptsCancelWhenInactive,
            case .keyDown(let keyCode, _, _) = input,
            keyCode == Int64(kVK_Escape) {
@@ -93,6 +97,9 @@ struct HotkeyEventFilter {
             _ = modifierRecognizer?.handle(.keyDown)
             // 组合键 / Fn 取消后同步复位 isActive，避免松键时再多发一次 `.release`
             // （`consumedKeyCodes` 保留，主键 keyUp 仍配对吞掉）。
+            if isFn, isActive {
+                fnInvalidated = true
+            }
             isActive = false
             consumedKeyCodes.insert(keyCode)
             return Decision(actions: [.cancel], consume: true)
@@ -130,16 +137,43 @@ struct HotkeyEventFilter {
     }
 
     private mutating func handleFn(_ input: Input) -> Decision {
-        guard case .flagsChanged(_, let flags) = input else { return Decision() }
-        let isFnPressed = CGEventFlags(rawValue: flags).contains(.maskSecondaryFn)
-        if isFnPressed && !isActive {
-            isActive = true
-            return Decision(actions: [.press])
-        } else if !isFnPressed && isActive {
+        switch input {
+        case .flagsChanged(let keyCode, let flags):
+            let cgFlags = CGEventFlags(rawValue: flags)
+            let isFnPressed = cgFlags.contains(.maskSecondaryFn)
+            let hasOtherModifier = !cgFlags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty
+            if isFnPressed {
+                if !isActive, !fnInvalidated {
+                    // 仅在干净按下 Fn（无其他修饰键，且 keyCode 为 Fn 或 0 兼容虚拟键盘）时激活。
+                    if hasOtherModifier || (keyCode != 0 && keyCode != Int64(kVK_Function)) {
+                        fnInvalidated = true
+                        return Decision()
+                    }
+                    isActive = true
+                    return Decision(actions: [.press])
+                }
+                if isActive, hasOtherModifier {
+                    isActive = false
+                    fnInvalidated = true
+                    return Decision(actions: [.gestureCancelled])
+                }
+                return Decision()
+            } else {
+                let wasActive = isActive
+                isActive = false
+                fnInvalidated = false
+                return wasActive ? Decision(actions: [.release]) : Decision()
+            }
+        case .keyDown, .mouseDown:
+            // 按住 Fn 期间按下非 Esc 的其他键（如 Fn+Delete / Fn+方向键 / Fn+F）或点鼠标：
+            // 属于系统快捷键，作废本次手势并静默放行事件。
+            guard isActive else { return Decision() }
             isActive = false
-            return Decision(actions: [.release])
+            fnInvalidated = true
+            return Decision(actions: [.gestureCancelled])
+        case .keyUp:
+            return Decision()
         }
-        return Decision()
     }
 
     private mutating func handleCombo(_ input: Input) -> Decision {

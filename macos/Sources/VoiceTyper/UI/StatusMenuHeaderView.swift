@@ -6,16 +6,17 @@ import AppKit
 final class StatusMenuHeaderView: NSView {
     private let dotView = NSView()
     private let titleLabel = NSTextField(labelWithString: AppConstants.appName)
-    private let subtitleLabel = NSTextField(labelWithString: "")
-    /// 第三行：安全输入等需要用户知道的说明（R8-B2）。无内容时隐藏，高度回到两行布局。
+    private let subtitleLabel = NSTextField(wrappingLabelWithString: "")
+    /// 第三行：安全输入等需要用户知道的说明（R8-B2）。无内容时隐藏，高度自动收回到两行。
     private let warningLabel = NSTextField(wrappingLabelWithString: "")
+    private let textStack = NSStackView()
 
-    private static let width: CGFloat = 268
-    private static let height: CGFloat = 54
-    private static let warningHeight: CGFloat = 86
+    private static let minWidth: CGFloat = 280
+    private static let minHeight: CGFloat = 54
+    private static let verticalPadding: CGFloat = 10
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: Self.height))
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.minWidth, height: Self.minHeight))
         autoresizingMask = [.width]
         buildUI()
     }
@@ -23,6 +24,8 @@ final class StatusMenuHeaderView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func buildUI() {
+        let textMaxWidth = Self.minWidth - 15 - 8 - 9 - 14
+
         dotView.translatesAutoresizingMaskIntoConstraints = false
         dotView.wantsLayer = true
         dotView.layer?.cornerRadius = 4
@@ -34,18 +37,21 @@ final class StatusMenuHeaderView: NSView {
 
         subtitleLabel.font = .systemFont(ofSize: 11, weight: .regular)
         subtitleLabel.textColor = .secondaryLabelColor
-        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.maximumNumberOfLines = 2
+        subtitleLabel.lineBreakMode = .byWordWrapping
+        subtitleLabel.preferredMaxLayoutWidth = textMaxWidth
 
         warningLabel.font = .systemFont(ofSize: 11, weight: .regular)
         warningLabel.textColor = .systemOrange
         warningLabel.maximumNumberOfLines = 3
-        warningLabel.preferredMaxLayoutWidth = Self.width - 15 - 8 - 9 - 14
+        warningLabel.preferredMaxLayoutWidth = textMaxWidth
         warningLabel.isHidden = true
 
-        let textStack = NSStackView(views: [titleLabel, subtitleLabel, warningLabel])
+        textStack.setViews([titleLabel, subtitleLabel, warningLabel], in: .leading)
         textStack.orientation = .vertical
         textStack.alignment = .leading
         textStack.spacing = 3
+        textStack.detachesHiddenViews = true
         textStack.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(dotView)
@@ -55,26 +61,42 @@ final class StatusMenuHeaderView: NSView {
             dotView.widthAnchor.constraint(equalToConstant: 8),
             dotView.heightAnchor.constraint(equalToConstant: 8),
             dotView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 15),
-            dotView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // 状态点对齐首行标题中线，避免多行副标题/警告展开时圆点悬空在中部（P1-C3）。
+            dotView.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
             textStack.leadingAnchor.constraint(equalTo: dotView.trailingAnchor, constant: 9),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -14),
-            textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            textStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            textStack.topAnchor.constraint(equalTo: topAnchor, constant: Self.verticalPadding),
+            textStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -Self.verticalPadding),
         ])
     }
 
-    /// 设置或清除第三行说明，并相应调整菜单项视图高度。
+    /// 设置或清除第三行说明，并动态重算视图高度避免文字被裁切（P1-C3）。
     func setWarning(_ text: String?) {
         let hasWarning = !(text ?? "").isEmpty
         warningLabel.stringValue = text ?? ""
         warningLabel.isHidden = !hasWarning
-        setFrameSize(NSSize(width: max(frame.width, Self.width), height: hasWarning ? Self.warningHeight : Self.height))
+        updatePreferredSize()
     }
 
     func update(state: AppState, hotkeyDisplay: String, engineStatus: String) {
         titleLabel.stringValue = "\(AppConstants.appName) · \(state.menuTitle)"
         subtitleLabel.stringValue = "\(hotkeyDisplay) · \(engineStatus)"
         dotView.layer?.backgroundColor = Self.dotColor(for: state).cgColor
+        updatePreferredSize()
+    }
+
+    private func updatePreferredSize() {
+        let width = max(frame.width, Self.minWidth)
+        let textWidth = max(160, width - 15 - 8 - 9 - 14)
+        subtitleLabel.preferredMaxLayoutWidth = textWidth
+        warningLabel.preferredMaxLayoutWidth = textWidth
+        layoutSubtreeIfNeeded()
+        let contentHeight = ceil(textStack.fittingSize.height) + Self.verticalPadding * 2
+        let targetHeight = max(Self.minHeight, contentHeight)
+        if abs(frame.height - targetHeight) > 0.5 || abs(frame.width - width) > 0.5 {
+            setFrameSize(NSSize(width: width, height: targetHeight))
+        }
     }
 
     private static func dotColor(for state: AppState) -> NSColor {

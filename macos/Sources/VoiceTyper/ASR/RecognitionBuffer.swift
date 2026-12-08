@@ -102,13 +102,14 @@ final class RecognitionBuffer: @unchecked Sendable {
         let rollTarget = Self.previewWindowSamples - Self.fallbackRetainSamples
         while pending.count > Self.previewWindowSamples {
             let cut = Self.findSeam(pending, target: rollTarget)
-            committedText += try engine.recognize(Array(pending[..<cut]))
+            let chunkText = try engine.recognize(Array(pending[..<cut]))
+            committedText = Self.joinSegmentTexts(committedText, chunkText)
             committedN += cut
             pending = Array(pending[cut...])
         }
 
         let tailText = try engine.recognize(pending)
-        let fullText = committedText + tailText
+        let fullText = Self.joinSegmentTexts(committedText, tailText)
         lastPreviewFullText = fullText
         lastPreviewEndSample = totalCount
         return PreviewOutcome(text: fullText, coveredSampleCount: totalCount)
@@ -143,6 +144,37 @@ final class RecognitionBuffer: @unchecked Sendable {
 
     /// 最近一次识别的解码统计（VOC-10）。只应在 asrQueue 上、紧跟 `finalize()` 之后读取。
     var lastDecodeStats: DecodeStats { engine.lastDecodeStats }
+
+    /// 拼接跨滚切或句间停顿固化的两段预览文本：
+    /// `TextPostprocessor` 会裁剪首尾空白，若前段末尾与后段开头均为 ASCII 词元（或英文句末标点后接 ASCII 词元），
+    /// 自动补一个半角空格避免英文单词粘连成 `helloworld`；中文段落保持紧邻拼接。
+    static func joinSegmentTexts(_ lhs: String, _ rhs: String) -> String {
+        guard !lhs.isEmpty else { return rhs }
+        guard !rhs.isEmpty else { return lhs }
+        guard let lastScalar = lhs.unicodeScalars.last,
+              let firstScalar = rhs.unicodeScalars.first else {
+            return lhs + rhs
+        }
+        let needsSpace = (isASCIIWordScalar(lastScalar) && isASCIIWordScalar(firstScalar))
+            || (isASCIIPunctuationNeedingTrailingSpace(lastScalar) && isASCIIWordScalar(firstScalar))
+        return needsSpace ? "\(lhs) \(rhs)" : (lhs + rhs)
+    }
+
+    private static func isASCIIWordScalar(_ scalar: Unicode.Scalar) -> Bool {
+        let v = scalar.value
+        return (v >= 0x30 && v <= 0x39)
+            || (v >= 0x41 && v <= 0x5A)
+            || (v >= 0x61 && v <= 0x7A)
+    }
+
+    private static func isASCIIPunctuationNeedingTrailingSpace(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x2C, 0x2E, 0x3B, 0x3A, 0x21, 0x3F: // , . ; : ! ?
+            return true
+        default:
+            return false
+        }
+    }
 
     /// 在 target 附近找能量（RMS）最低的一小段作为切点，尽量避免把一个字切在正中间。
     private static func findSeam(_ audio: [Float], target: Int) -> Int {

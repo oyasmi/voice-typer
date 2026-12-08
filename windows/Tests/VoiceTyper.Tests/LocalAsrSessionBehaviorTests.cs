@@ -34,6 +34,27 @@ public class LocalAsrSessionBehaviorTests
         Assert.True(LocalAsrSession.ContainsSpeech(chunk));
     }
 
+    [Fact]
+    public void AdaptiveVoiceDetector_AdaptsToSteadyNoiseFloor_AndRejectsSingleKeyClick()
+    {
+        var detector = new AdaptiveVoiceDetector();
+        // 持续 400ms 的稳态空调底噪（RMS = 0.01）：前几拍触发后应快速学成底噪并回落静默。
+        var steadyNoise = Constant(3200, 0.01f);
+        _ = detector.ContainsSpeech(steadyNoise);
+        _ = detector.ContainsSpeech(steadyNoise);
+        Assert.False(detector.ContainsSpeech(steadyNoise), "稳态底噪适应后应判定为静默");
+        Assert.True(detector.EffectiveThreshold > 0.01f);
+
+        // 真正人声（RMS = 0.08）必须准确检出。
+        Assert.True(detector.ContainsSpeech(Constant(3200, 0.08f)));
+
+        // 静默期孤立单发机械键盘敲击（50ms 内仅 2 个样本高幅尖峰，波峰因数 >> 6.5）：视为脉冲噪声忽略。
+        var keyClick = new float[3200];
+        keyClick[100] = 0.6f;
+        keyClick[101] = -0.5f;
+        Assert.False(detector.ContainsSpeech(keyClick), "孤立高波峰因数瞬态敲击不应误判为说话");
+    }
+
     /// <summary>测试用串行 UI 队列：模拟 WinForms 单线程消息循环，避免后台回调与主调用竞态。</summary>
     private sealed class TestUiQueue : IDisposable
     {

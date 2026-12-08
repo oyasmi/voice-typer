@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// SenseVoice-Small ONNX 推理封装：fbank → LFR/CMVN → ORT session → CTC 解码（无词汇时贪心，有词汇时带热词偏置的束搜索）。
@@ -52,8 +53,13 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
 
     private let env: ORTEnv
     private let session: ORTSession
-    /// 每次推理共用的运行选项，用于在松键/取消时通过 `RunOptionsSetTerminate` 中止在飞预览。
+    /// 常规推理复用的运行选项，用于在松键/取消时通过 `RunOptionsSetTerminate` 中止在飞预览。
     private let runOptions: ORTRunOptions
+    /// 长音频（≥ 10 秒）推理后触发 CPU Arena 收缩的运行选项，避免 60–120s 录音将数百 MB 峰值内存
+    /// 永久滞留在 BFCArena 中不归还系统。
+    private let shrinkRunOptions: ORTRunOptions
+    /// 触发 CPU Arena 收缩的音频长度阈值（10 秒 @ 16kHz）。
+    private static let arenaShrinkThresholdSamples = 10 * 16_000
     private let frontend: FbankFrontend
     private let cmvn: CMVNStats
     private let tokens: [String]
@@ -113,16 +119,22 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         env = try ORTEnv(loggingLevel: .warning)
 
         let options = try ORTSessionOptions()
-        let resolvedThreads = threads > 0 ? threads : min(4, ProcessInfo.processInfo.activeProcessorCount)
+        let resolvedThreads = Self.resolveThreadCount(configured: threads)
         try options.setIntraOpNumThreads(Int32(resolvedThreads))
+        try options.setInterOpNumThreads(1)
+        try options.disableMemPattern()
         try options.setGraphOptimizationLevel(.all)
         // 实测：这一行把常驻内存从 ~800MB 降到 ~510MB，30s 音频推理耗时几乎不变
         // （262ms vs 260ms）。详见 macos/DESIGN.md §4.3。
         try options.addConfigEntry(withKey: "session.disable_prepacking", value: "1")
+        // 单次推理结束后立即停止线程池自旋，降低后台常驻菜单栏应用的间歇功耗。
+        try options.addConfigEntry(withKey: "session.force_spinning_stop", value: "1")
         try options.setLogSeverityLevel(.warning)
 
         session = try ORTSession(env: env, modelPath: bundle.onnxFileURL.path, sessionOptions: options)
         runOptions = try ORTRunOptions()
+        shrinkRunOptions = try ORTRunOptions()
+        try shrinkRunOptions.addConfigEntry(withKey: "memory.enable_memory_arena_shrinkage", value: "cpu:0")
 
         let actualInputNames = Set(try session.inputNames())
         let actualOutputNames = Set(try session.outputNames())
@@ -164,10 +176,36 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
 
     func abort() {
         runOptions.setTerminate()
+        shrinkRunOptions.setTerminate()
     }
 
     func resetAbort() {
         runOptions.unsetTerminate()
+        shrinkRunOptions.unsetTerminate()
+    }
+
+    /// 自动线程数按 Apple Silicon 性能核（P-core）数量确定，避免在多 P-core 机型被硬限为 4 或过度超配到 E-core。
+    static func resolveThreadCount(
+        configured: Int,
+        performanceCores: Int? = nil,
+        activeProcessors: Int = ProcessInfo.processInfo.activeProcessorCount
+    ) -> Int {
+        if configured > 0 { return configured }
+        let pCores = performanceCores ?? Self.detectPerformanceCoreCount()
+        let upper = max(1, activeProcessors)
+        if let pCores, pCores > 0 {
+            return min(upper, min(max(4, pCores), 6))
+        }
+        return min(4, upper)
+    }
+
+    private static func detectPerformanceCoreCount() -> Int? {
+        var count: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("hw.perflevel0.physicalcpu", &count, &size, nil, 0) == 0, count > 0 else {
+            return nil
+        }
+        return Int(count)
     }
 
     func setVocabulary(_ vocabulary: VocabularyConfig) -> HotwordCompileReport? {
@@ -251,6 +289,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         let languageValue = try ORTValue.int32Tensor([languageID], shape: [1])
         let textnormValue = try ORTValue.int32Tensor([Self.textNormWithITN], shape: [1])
 
+        let activeRunOptions = samples.count >= Self.arenaShrinkThresholdSamples ? shrinkRunOptions : runOptions
         let outputs = try session.run(
             inputs: [
                 ("speech", speechValue),
@@ -259,7 +298,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
                 ("textnorm", textnormValue),
             ],
             outputNames: ["ctc_logits", "encoder_out_lens"],
-            runOptions: runOptions
+            runOptions: activeRunOptions
         )
 
         // 输出缺失是模型契约错误，不是合法静音——用 throw 让两者可区分（R2-09）。
@@ -341,10 +380,11 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
             return finishGreedy()
         }
         do {
-            let result = try CTCPrefixBeamSearch.decode(
+            let detailed = try CTCPrefixBeamSearch.decodeDetailed(
                 logits: logits, numFrames: numFrames, vocabSize: vocabSize,
                 graph: contextGraph, classes: tokenClasses, parameters: beamParameters
             )
+            let result = detailed.result
             var raw = ""
             raw.reserveCapacity(result.tokens.count * 2)
             for id in result.tokens where id >= 0 && id < tokens.count {
@@ -368,9 +408,10 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
                     hints = []
                 }
             } else {
-                // 零命中时束搜索已回退贪心 token，直接按贪心核心帧对齐。
+                // 零命中时复用束搜索已扫描的非 blank 峰值，跳过全部 blank 帧的重复全词表 argmax。
                 let (_, aligned) = CTCDecoder.greedyAlignedTokens(
-                    logits: logits, numFrames: numFrames, vocabSize: vocabSize, tokens: tokens
+                    logits: logits, numFrames: numFrames, vocabSize: vocabSize,
+                    tokens: tokens, nonBlankMaxima: detailed.nonBlankMaxima
                 )
                 hints = AcousticHintExtractor.extract(
                     logits: logits, numFrames: numFrames, vocabSize: vocabSize,

@@ -47,16 +47,19 @@ enum ModelLocator {
         return nil
     }
 
+    /// 合法模型权重的最低体积下限（1MB），过滤旧缓存中下载中断残留的 0 字节或半截文件。
+    private static let minimumValidOnnxBytes: Int64 = 1 << 20
+
     private static func validate(_ dir: URL) -> ModelBundle? {
         let fm = FileManager.default
         let quantURL = dir.appendingPathComponent("model_quant.onnx")
         let fullURL = dir.appendingPathComponent("model.onnx")
         let onnxURL: URL
         let quantized: Bool
-        if fm.fileExists(atPath: quantURL.path) {
+        if fm.fileExists(atPath: quantURL.path), fileSize(at: quantURL) >= minimumValidOnnxBytes {
             onnxURL = quantURL
             quantized = true
-        } else if fm.fileExists(atPath: fullURL.path) {
+        } else if fm.fileExists(atPath: fullURL.path), fileSize(at: fullURL) >= minimumValidOnnxBytes {
             onnxURL = fullURL
             quantized = false
         } else {
@@ -68,7 +71,8 @@ enum ModelLocator {
         if !fm.fileExists(atPath: tokensURL.path) {
             tokensURL = dir.appendingPathComponent("tokens.txt")
         }
-        guard fm.fileExists(atPath: cmvnURL.path), fm.fileExists(atPath: tokensURL.path) else {
+        guard fm.fileExists(atPath: cmvnURL.path), fileSize(at: cmvnURL) > 0,
+              fm.fileExists(atPath: tokensURL.path), fileSize(at: tokensURL) > 0 else {
             return nil
         }
 
@@ -83,6 +87,14 @@ enum ModelLocator {
             lfrM: lfrM,
             lfrN: lfrN
         )
+    }
+
+    private static func fileSize(at url: URL) -> Int64 {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let num = attrs[.size] as? NSNumber else {
+            return 0
+        }
+        return num.int64Value
     }
 
     /// 读 config.yaml 的 frontend_conf；缺失或解析失败时静默回落到验证过的默认值
@@ -100,17 +112,34 @@ enum ModelLocator {
               let frontendConf = yaml["frontend_conf"] as? [String: Any] else {
             // 文件存在但解析失败：与"文件缺失回落默认值"是不同性质的问题，记 warning
             // 而不是静默吞掉（F-08 / AGENTS.md 不静默吞掉异常）。
-            AppLog.asr.warning("config.yaml 存在但 frontend_conf 解析失败，已回落默认 fbank 参数: \(configURL.path, privacy: .public)")
+            AppLog.asr.warning("config.yaml 存在但 frontend_conf 解析失败，已回落默认 fbank 参数: \(configURL.path, privacy: .private)")
             return (opts, lfrM, lfrN)
         }
 
-        if let fs = frontendConf["fs"] as? Int { opts.sampleRate = Double(fs) }
-        if let frameLength = frontendConf["frame_length"] as? Int { opts.frameLengthMs = Double(frameLength) }
-        if let frameShift = frontendConf["frame_shift"] as? Int { opts.frameShiftMs = Double(frameShift) }
-        if let nMels = frontendConf["n_mels"] as? Int { opts.numMelBins = nMels }
-        if let m = frontendConf["lfr_m"] as? Int { lfrM = m }
-        if let n = frontendConf["lfr_n"] as? Int { lfrN = n }
+        if let fs = numericDouble(frontendConf["fs"]) { opts.sampleRate = fs }
+        if let frameLength = numericDouble(frontendConf["frame_length"]) { opts.frameLengthMs = frameLength }
+        if let frameShift = numericDouble(frontendConf["frame_shift"]) { opts.frameShiftMs = frameShift }
+        if let nMels = numericInt(frontendConf["n_mels"]) { opts.numMelBins = nMels }
+        if let m = numericInt(frontendConf["lfr_m"]) { lfrM = m }
+        if let n = numericInt(frontendConf["lfr_n"]) { lfrN = n }
         return (opts, lfrM, lfrN)
+    }
+
+    private static func numericDouble(_ raw: Any?) -> Double? {
+        if let value = raw as? Double, value.isFinite { return value }
+        if let value = raw as? Int { return Double(value) }
+        if let value = raw as? NSNumber { return value.doubleValue }
+        return nil
+    }
+
+    private static func numericInt(_ raw: Any?) -> Int? {
+        if let value = raw as? Int { return value }
+        if let value = raw as? Double, value.isFinite, value.rounded() == value { return Int(value) }
+        if let value = raw as? NSNumber {
+            let d = value.doubleValue
+            if d.isFinite, d.rounded() == d { return Int(d) }
+        }
+        return nil
     }
 
     static func loadTokens(from url: URL) throws -> [String] {

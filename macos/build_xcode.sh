@@ -168,7 +168,8 @@ DMG_NAME="$APP_NAME-$VERSION-macOS-arm64.dmg"
 # 放在后面且失败不阻断构建，避免 ZIP 这一步出问题时连 DMG 都拿不到。
 DMG_STAGE="$BUILD_DIR/dmg-root"
 mkdir -p "$DMG_STAGE"
-cp -R "$APP_PATH" "$DMG_STAGE/"
+# 使用 ditto --noextattr 替代 cp -R，避免把扩展属性（如 com.apple.provenance / FinderInfo）带入镜像。
+/usr/bin/ditto --noextattr "$APP_PATH" "$DMG_STAGE/$APP_NAME.app"
 ln -s /Applications "$DMG_STAGE/Applications"
 cp "$INSTALL_GUIDE_PATH" "$DMG_STAGE/INSTALL.txt"
 # GitHub Actions 等虚拟化 macOS 环境中 Spotlight 偶发占用临时镜像导致 hdiutil 报 Resource busy，
@@ -195,9 +196,17 @@ if [ "$DMG_CREATED" -ne 1 ]; then
 fi
 
 if [ -n "$NOTARY_PROFILE" ] && [ "$SIGN_IDENTITY" != "-" ]; then
-  # DMG 本身也支持单独装订；.app 内已装订，这一步是锦上添花，失败不影响发布
-  # （用户解压/挂载后拿到的 .app 本身已经带凭据）。
-  xcrun stapler staple "$DIST_DIR/$DMG_NAME" || true
+  # DMG 作为独立分发载体，必须先对其签名并提交公证，成功后才能装订凭据（仅公证内部 .app
+  # 时 Apple 服务器上不存在该 DMG 的 ticket，直接对 DMG 执行 stapler 必然失败）。
+  echo "签名并公证 DMG: $DMG_NAME…"
+  codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DIST_DIR/$DMG_NAME"
+  if ! xcrun notarytool submit "$DIST_DIR/$DMG_NAME" --keychain-profile "$NOTARY_PROFILE" --wait; then
+    echo "DMG 公证失败，尝试获取详细日志…" >&2
+    DMG_SUBMISSION_ID=$(xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" | awk '/id:/{print $2; exit}')
+    [ -n "$DMG_SUBMISSION_ID" ] && xcrun notarytool log "$DMG_SUBMISSION_ID" --keychain-profile "$NOTARY_PROFILE" || true
+    exit 1
+  fi
+  xcrun stapler staple "$DIST_DIR/$DMG_NAME"
 fi
 
 # 结构自检（不依赖签名/公证环境）：把刚打好的 ZIP 解开，确认主程序与内嵌动态库完整、

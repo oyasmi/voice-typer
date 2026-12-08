@@ -147,6 +147,17 @@ public class RecognitionBufferTests
         Assert.Contains("[40000]", final);
     }
 
+    [Fact]
+    public void JoinSegmentTexts_InsertsSpaceOnlyAtAsciiBoundaries()
+    {
+        Assert.Equal("hello world", RecognitionBuffer.JoinSegmentTexts("hello", "world"));
+        Assert.Equal("Hello, world", RecognitionBuffer.JoinSegmentTexts("Hello,", "world"));
+        Assert.Equal("第一句。第二句", RecognitionBuffer.JoinSegmentTexts("第一句。", "第二句"));
+        Assert.Equal("你好world", RecognitionBuffer.JoinSegmentTexts("你好", "world"));
+        Assert.Equal("hello", RecognitionBuffer.JoinSegmentTexts("", "hello"));
+        Assert.Equal("hello", RecognitionBuffer.JoinSegmentTexts("hello", ""));
+    }
+
     private static int GetCommittedN(RecognitionBuffer buffer)
     {
         var field = typeof(RecognitionBuffer).GetField("_committedN", BindingFlags.NonPublic | BindingFlags.Instance)!;

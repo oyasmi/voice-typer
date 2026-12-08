@@ -71,6 +71,24 @@ final class ModelDownloader: NSObject {
     /// 正在进行的分段下载任务（含 Range 探测），供 `cancel()` 中断。
     private var activeSegmentedTask: Task<Bool, Error>?
 
+    /// 标记是否由用户主动 `cancel()` 触发取消：此时由 `cancel(byProducingResumeData:)` 唯一负责
+    /// 写入/清理 `.resume`，`didCompleteWithError` 跳过重复落盘以消除跨线程写竞态。
+    private let cancelStateLock = NSLock()
+    private nonisolated(unsafe) var _userCancellingSingleTask = false
+
+    private nonisolated var isUserCancellingSingleTask: Bool {
+        get {
+            cancelStateLock.lock()
+            defer { cancelStateLock.unlock() }
+            return _userCancellingSingleTask
+        }
+        set {
+            cancelStateLock.lock()
+            _userCancellingSingleTask = newValue
+            cancelStateLock.unlock()
+        }
+    }
+
     private var activeTask: URLSessionDownloadTask?
     private var activeContinuation: CheckedContinuation<URL, Error>?
     private var activeProgressHandler: ((Double) -> Void)?
@@ -151,6 +169,7 @@ final class ModelDownloader: NSObject {
         isCancelled = true
         activeSegmentedTask?.cancel()
         guard let task = activeTask else { return }
+        isUserCancellingSingleTask = true
         let resumeDataURL: URL? = Self.fileName(for: task).map {
             downloadDestination.appendingPathComponent("\($0).resume")
         }
@@ -235,6 +254,7 @@ final class ModelDownloader: NSObject {
         activeProgressHandler = onProgress
         lastReportedProgress = -1
         lastProgressReportTime = 0
+        isUserCancellingSingleTask = false
         let resumeData: Data?
         if useResumeData {
             resumeData = try? Data(contentsOf: resumeDataURL)
@@ -346,6 +366,7 @@ final class ModelDownloader: NSObject {
     /// 是我们真正依赖的能力，直接测它最实在。
     private func probeRangeSupport(_ url: URL) async -> (totalBytes: Int64, etag: String?)? {
         var request = URLRequest(url: url)
+        request.timeoutInterval = 10
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         guard let (_, response) = try? await segmentSession.data(for: request),
               let http = response as? HTTPURLResponse,
@@ -359,6 +380,24 @@ final class ModelDownloader: NSObject {
         let rawETag = http.value(forHTTPHeaderField: "ETag")?.trimmingCharacters(in: .whitespacesAndNewlines)
         let etag = (rawETag?.isEmpty == false) ? rawETag : nil
         return (totalBytes: total, etag: etag)
+    }
+
+    /// 校验 206 响应头 `Content-Range: bytes <start>-<end>/<total>` 的起始字节与请求一致。
+    nonisolated static func contentRangeMatches(_ value: String, expectedStart: Int64, expectedEnd: Int64) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        guard trimmed.lowercased().hasPrefix("bytes "),
+              let slashIndex = trimmed.lastIndex(of: "/") else {
+            return false
+        }
+        let rangePart = trimmed[trimmed.index(trimmed.startIndex, offsetBy: 6)..<slashIndex]
+            .trimmingCharacters(in: .whitespaces)
+        let parts = rangePart.split(separator: "-", maxSplits: 1)
+        guard parts.count == 2,
+              let actualStart = Int64(parts[0]),
+              let actualEnd = Int64(parts[1]) else {
+            return false
+        }
+        return actualStart == expectedStart && actualEnd == expectedEnd
     }
 
     /// 解析 `Content-Range: bytes 0-0/241216270` 末尾的总长度。
@@ -489,7 +528,11 @@ final class ModelDownloader: NSObject {
                         let start = range.lowerBound + onDisk
                         let end = min(range.upperBound, start + Self.segmentRequestBytes - 1)
                         var request = URLRequest(url: remoteURL)
+                        request.timeoutInterval = 30
                         request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+                        if let etag {
+                            request.setValue(etag, forHTTPHeaderField: "If-Range")
+                        }
                         // 进度按"本次运行新收到的字节"上报（已在磁盘上的部分由 resumedBytes 计入）。
                         let receivedBeforeRequest = onDisk - resumed
                         let delegate = SegmentProgressDelegate { received in
@@ -501,6 +544,11 @@ final class ModelDownloader: NSObject {
                                 try? FileManager.default.removeItem(at: temporaryURL)
                                 let code = (response as? HTTPURLResponse)?.statusCode ?? -1
                                 throw DownloadError.httpStatus(fileName, code)
+                            }
+                            if let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
+                               !Self.contentRangeMatches(contentRange, expectedStart: start, expectedEnd: end) {
+                                try? FileManager.default.removeItem(at: temporaryURL)
+                                throw DownloadError.checksumMismatch(fileName)
                             }
                             // 服务端没按请求的区间回：拼进去只会得到一个校验不过的文件，直接放弃分段。
                             let size = Self.fileSize(at: temporaryURL)
@@ -526,7 +574,18 @@ final class ModelDownloader: NSObject {
             try await group.waitForAll()
         }
 
-        try Self.assembleSegments(spec, ranges: ranges, in: dir, into: partURL, expectedTotal: totalBytes)
+        // 在后台线程拼接 241MB 分段文件（约 482MB 磁盘读写），严禁阻塞 @MainActor 导致 UI 99% 卡死。
+        let segmentCount = Self.segmentCount
+        try await Task.detached(priority: .utility) {
+            try Self.assembleSegments(
+                spec,
+                ranges: ranges,
+                segmentCount: segmentCount,
+                in: dir,
+                into: partURL,
+                expectedTotal: totalBytes
+            )
+        }.value
         onProgress(1.0)
     }
 
@@ -549,9 +608,10 @@ final class ModelDownloader: NSObject {
         try? fileManager.removeItem(at: source)
     }
 
-    private static func assembleSegments(
+    nonisolated private static func assembleSegments(
         _ spec: FileSpec,
         ranges: [ClosedRange<Int64>],
+        segmentCount: Int,
         in dir: URL,
         into partURL: URL,
         expectedTotal: Int64
@@ -565,7 +625,7 @@ final class ModelDownloader: NSObject {
         defer { try? writer.close() }
 
         for index in ranges.indices {
-            let segmentURL = segmentURL(for: spec, index: index, in: dir)
+            let segmentURL = dir.appendingPathComponent("\(spec.name).seg\(index)")
             let expected = ranges[index].upperBound - ranges[index].lowerBound + 1
             guard fileSize(at: segmentURL) == expected else {
                 // 拼接前就把"长度对不上"拦下来：否则要等算完 241MB 的 sha256 才发现。
@@ -582,7 +642,10 @@ final class ModelDownloader: NSObject {
         guard fileSize(at: partURL) == expectedTotal else {
             throw DownloadError.checksumMismatch(spec.name)
         }
-        removeSegmentFiles(for: spec, in: dir)
+        for index in 0..<segmentCount {
+            try? fileManager.removeItem(at: dir.appendingPathComponent("\(spec.name).seg\(index)"))
+        }
+        try? fileManager.removeItem(at: dir.appendingPathComponent("\(spec.name).segmeta"))
     }
 
     private static func remoteURL(for fileName: String) -> URL {
@@ -594,12 +657,17 @@ final class ModelDownloader: NSObject {
         return components.url!
     }
 
-    /// 在 detached task 里跑：241 MB 文件的 SHA256（虽有硬件加速、约 0.1~0.2s）
-    /// 不应占用调用方所在的 actor（F-12）。
+    /// 在 detached task 里用 1MB 流式分块计算 SHA-256：内存占用恒定 ~1MB，
+    /// 且彻底消除 `.mappedIfSafe` 在外置盘/坏块 I/O 错误时触发不可捕获 `SIGBUS` 的崩溃风险。
     nonisolated static func sha256Matches(_ url: URL, _ expected: String) async -> Bool {
         await Task.detached(priority: .utility) {
-            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
-            let digest = SHA256.hash(data: data)
+            guard let reader = try? FileHandle(forReadingFrom: url) else { return false }
+            defer { try? reader.close() }
+            var hasher = SHA256()
+            while let chunk = try? reader.read(upToCount: fileCopyChunkSize), !chunk.isEmpty {
+                hasher.update(data: chunk)
+            }
+            let digest = hasher.finalize()
             let hex = digest.map { String(format: "%02x", $0) }.joined()
             return hex == expected
         }.value
@@ -656,10 +724,11 @@ extension ModelDownloader: URLSessionDownloadDelegate {
             return
         }
 
-        // location 指向的文件在本回调返回后会被系统删除，必须同步搬到一个我们拥有的临时位置，
-        // 再回到 MainActor 完成剩余流程（校验/move）。
-        let stagedURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
+        // location 指向的文件在本回调返回后会被系统删除；直接搬到目标模型同目录下的临时文件，
+        // 保证后续在 MainActor 上 moveItem 到 .part 永远是 O(1) 同卷原子重命名，不触发跨卷同步复制。
+        try? FileManager.default.createDirectory(at: downloadDestination, withIntermediateDirectories: true)
+        let stagedURL = downloadDestination
+            .appendingPathComponent(".tmp.\(UUID().uuidString)")
         do {
             try FileManager.default.moveItem(at: location, to: stagedURL)
         } catch {
@@ -687,18 +756,15 @@ extension ModelDownloader: URLSessionDownloadDelegate {
     ) {
         guard let error else { return }
         let nsError = error as NSError
-        // 被取消时系统会在 userInfo 里塞 resume data；落盘供下次续传。
-        if let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
+        // 系统触发的中断（断网等）把 resume data 落盘供下次续传；用户主动 cancel() 时由
+        // `cancel(byProducingResumeData:)` 唯一负责写盘，避免并发竞争覆盖同一个 `.resume` 文件。
+        if !isUserCancellingSingleTask,
+           let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
            let downloadTask = task as? URLSessionDownloadTask,
            let originalURL = downloadTask.originalRequest?.url,
            let fileName = URLComponents(url: originalURL, resolvingAgainstBaseURL: false)?
                .queryItems?.first(where: { $0.name == "FilePath" })?.value {
             let resumeDataURL = downloadDestination.appendingPathComponent("\(fileName).resume")
-            // 原子写入：resume data 是系统私有的不透明格式，`downloadTask(withResumeData:)`
-            // 遇到损坏/截断的数据不是抛可捕获的 Swift 错误，而是在 CFNetwork 内部直接
-            // 抛出 ObjC 异常导致进程 abort（已实测确认）。App 被杀 / 崩溃 / 断电这类场景下，
-            // 非原子写入可能留下半截文件，下次启动读到它就会让下载功能整个带崩 App——
-            // 原子写不能防住所有畸形数据，但能消除"写到一半被打断"这个最常见的成因。
             try? resumeData.write(to: resumeDataURL, options: .atomic)
         }
         Task { @MainActor in

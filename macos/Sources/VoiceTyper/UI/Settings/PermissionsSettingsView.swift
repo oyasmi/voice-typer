@@ -67,7 +67,7 @@ struct PermissionsSettingsView: View {
                 .foregroundStyle(ready ? .green : .orange)
             VStack(alignment: .leading, spacing: 3) {
                 Text(ready ? L("权限检查通过") : L("仍需完成授权"))
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                 Text(ready
                      ? L("权限已就绪；识别引擎的状态请查看「识别」页。")
                      : L("请先完成上方未授权项，处理完成后本窗口会自动更新状态。"))

@@ -31,13 +31,35 @@ actor LLMCorrector {
     static func userMessage(_ text: String, glossary: [String] = [], hints: [AcousticHint] = []) -> String {
         var prefix = ""
         if !glossary.isEmpty {
-            prefix += "<glossary>\(glossary.joined(separator: "、"))</glossary>\n"
+            let safeTerms = glossary.compactMap { sanitizeGlossaryTerm($0) }
+            if !safeTerms.isEmpty {
+                prefix += "<glossary>\(safeTerms.joined(separator: "、"))</glossary>\n"
+            }
         }
         if !hints.isEmpty {
             let lines = hints.map { "「\($0.surface)」备选：\($0.alternatives.joined(separator: " / "))" }
             prefix += "<asr_hints>\n\(lines.joined(separator: "\n"))\n</asr_hints>\n"
         }
         return prefix + wrap(text)
+    }
+
+    /// 过滤词条中的 `<`、`>` 与换行，避免类似 `Vector<float>` 的术语干扰 XML 提示边界。
+    private static func sanitizeGlossaryTerm(_ term: String) -> String? {
+        let cleaned = term
+            .replacingOccurrences(of: "<", with: "＜")
+            .replacingOccurrences(of: ">", with: "＞")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    /// 动态放宽长口述校对超时上限：短句沿用 `configuredTimeout`（默认 5s），长听写按字数放宽至多 25s
+    /// （若用户显式设置了更大的 `configuredTimeout`，则尊重用户配置）。
+    static func effectiveTimeout(for text: String, configuredTimeout: TimeInterval) -> TimeInterval {
+        let scaled = 4.0 + Double(text.count) / 20.0
+        let ceiling = max(configuredTimeout, 25.0)
+        return min(ceiling, max(configuredTimeout, scaled))
     }
 
     /// few-shot 示例：对小模型而言，比 system prompt 里的文字禁令更能约束模型行为。
@@ -98,9 +120,10 @@ actor LLMCorrector {
             self.ownsSession = false
         } else {
             let sessionConfig = URLSessionConfiguration.ephemeral
-            // Request 超时只管"多久没收到数据"，Resource 超时才是单次请求的总时长上限。
-            sessionConfig.timeoutIntervalForRequest = config.timeout
-            sessionConfig.timeoutIntervalForResource = config.timeout
+            // Session 级资源超时须覆盖长口述动态放宽后的上限，单次请求再通过 request.timeoutInterval 精确约束。
+            let sessionCeiling = max(config.timeout, 25.0)
+            sessionConfig.timeoutIntervalForRequest = sessionCeiling
+            sessionConfig.timeoutIntervalForResource = sessionCeiling
             self.session = URLSession(configuration: sessionConfig)
             self.ownsSession = true
         }
@@ -311,18 +334,19 @@ actor LLMCorrector {
     ) async throws -> (outcome: CorrectionOutcome, tokenUsage: TokenUsage?) {
         let fingerprint = LLMCapabilityFingerprint.make(chatURL: config.chatCompletionsURL, model: config.model)
         let startedAt = Date()
+        let requestTimeout = Self.effectiveTimeout(for: text, configuredTimeout: config.timeout)
         let data: Data
 
         if !probeFresh, capabilityStore.isThinkingParameterUnsupported(fingerprint: fingerprint) {
             usage = .omittedByCache
             data = try await send(
-                text: text, glossary: glossary, hints: hints, includeThinking: false, timeout: config.timeout
+                text: text, glossary: glossary, hints: hints, includeThinking: false, timeout: requestTimeout
             )
         } else {
             usage = .sent
             do {
                 data = try await send(
-                    text: text, glossary: glossary, hints: hints, includeThinking: true, timeout: config.timeout
+                    text: text, glossary: glossary, hints: hints, includeThinking: true, timeout: requestTimeout
                 )
                 if probeFresh {
                     capabilityStore.setThinkingParameterUnsupported(false, fingerprint: fingerprint)
@@ -330,8 +354,8 @@ actor LLMCorrector {
             } catch LLMError.thinkingParameterRejected {
                 capabilityStore.setThinkingParameterUnsupported(true, fingerprint: fingerprint)
                 usage = .rejectedThenOmitted
-                // 重发只吃"剩余预算"，保证整体不会比用户设置的超时多出太多。
-                let remaining = max(1, config.timeout - Date().timeIntervalSince(startedAt))
+                // 重发只吃"剩余预算"，保证整体不会比单次动态超时多出太多。
+                let remaining = max(1, requestTimeout - Date().timeIntervalSince(startedAt))
                 data = try await send(
                     text: text, glossary: glossary, hints: hints, includeThinking: false, timeout: remaining
                 )
@@ -371,7 +395,7 @@ actor LLMCorrector {
         }
         guard (200..<300).contains(http.statusCode) else {
             if includeThinking, http.statusCode == 400 || http.statusCode == 422,
-               String(decoding: data.prefix(4096), as: UTF8.self).lowercased().contains("thinking") {
+               Self.isThinkingRejectionBody(data) {
                 throw LLMError.thinkingParameterRejected
             }
             throw LLMError.httpStatus(http.statusCode)
@@ -379,11 +403,32 @@ actor LLMCorrector {
         return data
     }
 
+    /// 识别严格 OpenAI 兼容网关拒绝额外 `thinking` 字段的常见错误文案（只读前 4KB，绝不写日志）。
+    private static func isThinkingRejectionBody(_ data: Data) -> Bool {
+        let lowered = String(decoding: data.prefix(4096), as: UTF8.self).lowercased()
+        let keywords = [
+            "thinking",
+            "additional properties",
+            "unrecognized",
+            "unknown field",
+            "extra_forbidden",
+            "extra inputs are not permitted",
+        ]
+        return keywords.contains(where: { lowered.contains($0) })
+    }
+
+    private static let thinkBlockPattern = try! NSRegularExpression(
+        pattern: "<think>[\\s\\S]*?</think>",
+        options: [.caseInsensitive]
+    )
     private static let echoBlockPattern = try! NSRegularExpression(
         pattern: "<(?:asr_hints|glossary)>[\\s\\S]*?</(?:asr_hints|glossary)>",
         options: []
     )
-    private static let leakedTagMarkers = ["<asr_hints", "</asr_hints>", "<glossary", "</glossary>"]
+    private static let leakedTagMarkers = [
+        "<asr_hints", "</asr_hints>", "<glossary", "</glossary>",
+        "<think", "</think>",
+    ]
 
     private static func parseTokenUsage(_ json: [String: Any]) -> TokenUsage? {
         guard let usageObj = json["usage"] as? [String: Any] else { return nil }
@@ -425,7 +470,12 @@ actor LLMCorrector {
         }
 
         content = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 防御（HINT-6.4）：先剥离意外回显的成对 `<asr_hints>...</asr_hints>` / `<glossary>...</glossary>` 块。
+        // 防御：若推理模型忽略 `thinking: disabled` 并在正文输出 `<think>...</think>`，必须先剥离，
+        // 避免将思维链直接输入用户光标位置。
+        let thinkRange = NSRange(content.startIndex..<content.endIndex, in: content)
+        content = thinkBlockPattern.stringByReplacingMatches(in: content, range: thinkRange, withTemplate: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // 防御（HINT-6.4）：剥离意外回显的成对 `<asr_hints>...</asr_hints>` / `<glossary>...</glossary>` 块。
         let fullRange = NSRange(content.startIndex..<content.endIndex, in: content)
         content = echoBlockPattern.stringByReplacingMatches(in: content, range: fullRange, withTemplate: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -435,15 +485,25 @@ actor LLMCorrector {
             content = String(content.dropFirst("<asr_text>".count).dropLast("</asr_text>".count))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        // 剥离后若仍残留未闭合的内部协议标签片段，说明模型输出已跑偏，直接回落原文（HINT-6.4）。
-        if leakedTagMarkers.contains(where: { content.contains($0) }) {
-            AppLog.llm.warning("LLM 输出残留内部协议标签，放弃修正并返回原文")
+        // 剥离后若仍残留未闭合的内部协议或思考标签片段，说明模型输出已跑偏，直接回落原文（HINT-6.4）。
+        let loweredContent = content.lowercased()
+        if leakedTagMarkers.contains(where: { loweredContent.contains($0) }) {
+            AppLog.llm.warning("LLM 输出残留内部协议或思考标签，放弃修正并返回原文")
             return (.fellBack(text), tokenUsage)
         }
         // 剥标签之后再判空：tags-only 响应（如 `<asr_text>\n</asr_text>`）剥离前非空、
         // 剥离后才变空，若判空放在剥标签前会漏判这种情况（R2-08）。
         if content.isEmpty {
             return (.fellBack(text), tokenUsage)
+        }
+        // 输出长度比熔断：防止小模型把口述问句当对话长篇回答或严重吞字删减。
+        if text.count >= 8 {
+            let maxAllowed = text.count * 2 + 24
+            let minAllowed = max(1, Int(Double(text.count) * 0.35))
+            if content.count > maxAllowed || content.count < minAllowed {
+                AppLog.llm.warning("LLM 输出长度比例异常（in=\(text.count, privacy: .public), out=\(content.count, privacy: .public)），回落原文")
+                return (.fellBack(text), tokenUsage)
+            }
         }
         return (.corrected(content), tokenUsage)
     }

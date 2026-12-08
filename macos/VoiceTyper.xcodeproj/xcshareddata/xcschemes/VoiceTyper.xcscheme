@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme
-   LastUpgradeVersion = "2600"
-   version = "1.7">
+   LastUpgradeVersion = "1600"
+   version = "1.3">
    <BuildAction
       parallelizeBuildables = "YES"
       buildImplicitDependencies = "YES">
@@ -14,23 +14,9 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "BAC336323C08FC140D8A7F14"
+               BlueprintIdentifier = "544B2149E56A85A639D761FB"
                BuildableName = "VoiceTyper.app"
                BlueprintName = "VoiceTyper"
-               ReferencedContainer = "container:VoiceTyper.xcodeproj">
-            </BuildableReference>
-         </BuildActionEntry>
-         <BuildActionEntry
-            buildForTesting = "YES"
-            buildForRunning = "NO"
-            buildForProfiling = "NO"
-            buildForArchiving = "NO"
-            buildForAnalyzing = "NO">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "19D7D2C0E317B428441EF0FF"
-               BuildableName = "VoiceTyperTests.xctest"
-               BlueprintName = "VoiceTyperTests"
                ReferencedContainer = "container:VoiceTyper.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -41,12 +27,21 @@
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES">
+      <MacroExpansion>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "544B2149E56A85A639D761FB"
+            BuildableName = "VoiceTyper.app"
+            BlueprintName = "VoiceTyper"
+            ReferencedContainer = "container:VoiceTyper.xcodeproj">
+         </BuildableReference>
+      </MacroExpansion>
       <Testables>
          <TestableReference
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "19D7D2C0E317B428441EF0FF"
+               BlueprintIdentifier = "4731CFEE610D4A9E548615F2"
                BuildableName = "VoiceTyperTests.xctest"
                BlueprintName = "VoiceTyperTests"
                ReferencedContainer = "container:VoiceTyper.xcodeproj">
@@ -68,7 +63,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "BAC336323C08FC140D8A7F14"
+            BlueprintIdentifier = "544B2149E56A85A639D761FB"
             BuildableName = "VoiceTyper.app"
             BlueprintName = "VoiceTyper"
             ReferencedContainer = "container:VoiceTyper.xcodeproj">
@@ -85,7 +80,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "BAC336323C08FC140D8A7F14"
+            BlueprintIdentifier = "544B2149E56A85A639D761FB"
             BuildableName = "VoiceTyper.app"
             BlueprintName = "VoiceTyper"
             ReferencedContainer = "container:VoiceTyper.xcodeproj">

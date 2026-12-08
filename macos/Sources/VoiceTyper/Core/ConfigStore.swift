@@ -75,8 +75,9 @@ final class ConfigStore {
                 try fileManager.removeItem(at: backupURL)
             }
             try fileManager.copyItem(at: configURL, to: backupURL)
+            try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backupURL.path)
         } catch {
-            AppLog.app.error("备份无法读取的配置文件失败: \(error.localizedDescription, privacy: .public)")
+            AppLog.app.error("备份无法读取的配置文件失败: \(error.localizedDescription, privacy: .private)")
         }
     }
 
@@ -90,11 +91,12 @@ final class ConfigStore {
         try fileManager.createDirectory(
             at: configDirectoryURL,
             withIntermediateDirectories: true,
-            attributes: nil
+            attributes: [.posixPermissions: 0o700]
         )
+        try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: configDirectoryURL.path)
 
         if !fileManager.fileExists(atPath: configURL.path) {
-            try defaultConfigYAML().write(to: configURL, atomically: true, encoding: .utf8)
+            try writeAtomically(content: defaultConfigYAML(), to: configURL)
         }
     }
 
@@ -167,7 +169,11 @@ final class ConfigStore {
             case "\r": escaped += "\\r"
             case "\t": escaped += "\\t"
             default:
-                if scalar.value < 0x20 || scalar.value == 0x7F {
+                if scalar.value < 0x20
+                    || scalar.value == 0x7F
+                    || scalar.value == 0x85
+                    || scalar.value == 0x2028
+                    || scalar.value == 0x2029 {
                     escaped += String(format: "\\u%04X", scalar.value)
                 } else {
                     escaped.unicodeScalars.append(scalar)
@@ -194,8 +200,10 @@ final class ConfigStore {
 
     private func writeAtomically(content: String, to url: URL) throws {
         let temporaryURL = url.deletingLastPathComponent()
-            .appendingPathComponent(".\(url.lastPathComponent).tmp")
+            .appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
         try content.write(to: temporaryURL, atomically: true, encoding: .utf8)
+        // 收紧配置文件权限为仅属主读写（0600），保护私有 LLM 地址与多达 200 条自定义词汇。
+        try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporaryURL.path)
 
         defer {
             try? fileManager.removeItem(at: temporaryURL)
@@ -206,5 +214,6 @@ final class ConfigStore {
         } else {
             try fileManager.moveItem(at: temporaryURL, to: url)
         }
+        try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }

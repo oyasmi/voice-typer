@@ -60,8 +60,10 @@ extension RecordingHUDController {
     /// 蓝牙自动切换设备名在录音开头展示的时长（秒），到期后回落为极简「录音中」（HUD-3）。
     static let autoSwitchDeviceHintDuration: TimeInterval = 1.8
     /// 状态行常规色（次级灰白）。flashWarning 期间临时升为警示色。
-    static let statusTextColor: NSColor = NSColor(white: 1.0, alpha: 0.72)
-    static let timeTextColor: NSColor = NSColor(white: 1.0, alpha: 0.44)
+    static let statusTextColor: NSColor = NSColor(white: 1.0, alpha: 0.78)
+    static let timeTextColor: NSColor = NSColor(white: 1.0, alpha: 0.54)
+    static let highContrastStatusTextColor: NSColor = NSColor(white: 1.0, alpha: 0.96)
+    static let highContrastTimeTextColor: NSColor = NSColor(white: 1.0, alpha: 0.80)
     /// 录音剩余不足这么多秒时，计时位置改为橙色倒计时（R8-C3）。
     static let countdownWindowSeconds = 15
     /// 预览尾部变化的平滑淡入总时长（R8-D3 / HUD-7）。
@@ -113,15 +115,98 @@ extension RecordingHUDController {
 
     /// 不透明度滑杆（0.4…1.0）→ 磨砂层 alpha 与内部深色底膜不透明度映射（HUD-4）。
     /// 边框层位于磨砂层之外不随之变淡，保证任意滑杆位置下边缘清晰、变化明显。
-    static func opacityLayers(for opacity: Double) -> (effectAlpha: CGFloat, dimOpacity: Float) {
+    /// 同步适配「降低透明度」与「增强对比度」无障碍选项（P1-D1）。
+    static func opacityLayers(
+        for opacity: Double,
+        reduceTransparency: Bool = false,
+        increaseContrast: Bool = false
+    ) -> (effectAlpha: CGFloat, dimOpacity: Float) {
+        if reduceTransparency {
+            return (1.0, increaseContrast ? 0.96 : 0.92)
+        }
         let clamped = min(max(opacity, 0.4), 1.0)
         let t = (clamped - 0.4) / 0.6
-        let effectAlpha = CGFloat(0.58 + 0.42 * t)
-        let dimOpacity = Float(0.12 + 0.56 * t)
+        let effectAlpha = CGFloat(0.62 + 0.38 * t)
+        // 提高低透明度下的深色底膜底线，避免浅色背景上文字对比度不足 WCAG AA（P1-C1）。
+        var dimOpacity = Float(0.22 + 0.50 * t)
+        if increaseContrast {
+            dimOpacity = max(dimOpacity, 0.76)
+        }
         return (effectAlpha, dimOpacity)
     }
 
     // MARK: - 预览分行、滚动检测与前缀比较
+
+    /// 单次 TextKit 排版结果，同时返回最后 `previewMaximumLines` 行文本、行数、滚出标记与末字光标矩形，
+    /// 消除 `fitPreview` + `previewCaretFrame` 的重复 TextKit 布局开销（P1-C1）。
+    struct FittedPreviewLayout {
+        let text: String
+        let lineCount: Int
+        let didScroll: Bool
+        let caretFrame: CGRect?
+    }
+
+    static func fitPreviewWithCaret(_ display: String, hudWidth: CGFloat) -> FittedPreviewLayout {
+        let clipWidth = max(40, hudWidth - contentHorizontalInset * 2)
+        let wrapWidth = max(40, clipWidth - labelTextPadding)
+        guard !display.isEmpty else {
+            return FittedPreviewLayout(text: display, lineCount: 1, didScroll: false, caretFrame: nil)
+        }
+
+        let storage = NSTextStorage(string: display, attributes: [.font: previewFont])
+        let container = NSTextContainer(size: CGSize(width: wrapWidth, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        let layoutManager = NSLayoutManager()
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+
+        let fullGlyphRange = layoutManager.glyphRange(for: container)
+        var lineStarts: [Int] = []
+        var lineTopOffsets: [CGFloat] = []
+        layoutManager.enumerateLineFragments(forGlyphRange: fullGlyphRange) { rect, _, _, glyphRange, _ in
+            lineStarts.append(layoutManager.characterIndexForGlyph(at: glyphRange.location))
+            lineTopOffsets.append(rect.minY)
+        }
+
+        let totalLines = lineStarts.count
+        let didScroll = totalLines > previewMaximumLines
+        let lineCount = max(1, min(previewMaximumLines, totalLines))
+        let fittedText: String
+        let firstKeptLineIndex: Int
+        if didScroll {
+            firstKeptLineIndex = totalLines - previewMaximumLines
+            fittedText = (display as NSString).substring(from: lineStarts[firstKeptLineIndex])
+        } else {
+            firstKeptLineIndex = 0
+            fittedText = display
+        }
+
+        var caretFrame: CGRect?
+        if fullGlyphRange.length > 0 {
+            let lastGlyphIndex = fullGlyphRange.location + fullGlyphRange.length - 1
+            var lineEffectiveRange = NSRange(location: 0, length: 0)
+            let lineRect = layoutManager.lineFragmentRect(forGlyphAt: lastGlyphIndex, effectiveRange: &lineEffectiveRange)
+            let lastGlyphRect = layoutManager.boundingRect(
+                forGlyphRange: NSRange(location: lastGlyphIndex, length: 1),
+                in: container
+            )
+            let x = labelTextPadding / 2 + lastGlyphRect.maxX + previewCaretLeadingGap
+            if x + previewCaretSize.width <= clipWidth - 1 {
+                let topOriginY = firstKeptLineIndex < lineTopOffsets.count ? lineTopOffsets[firstKeptLineIndex] : 0
+                let relativeMidY = lineRect.midY - topOriginY
+                let clipHeight = previewHeight(lineCount: lineCount)
+                let y = clipHeight - relativeMidY - previewCaretSize.height / 2
+                caretFrame = CGRect(x: x, y: y, width: previewCaretSize.width, height: previewCaretSize.height)
+            }
+        }
+
+        return FittedPreviewLayout(
+            text: fittedText,
+            lineCount: lineCount,
+            didScroll: didScroll,
+            caretFrame: caretFrame
+        )
+    }
 
     /// 按卡片宽度排预览：扣掉左右内缩与标签自身的行片段内边距，得到标签真正的换行宽度。
     /// `didScroll` 表示原文超过上限行数、顶部已滚出视野（用于启用顶部渐隐遮罩，HUD-7）。

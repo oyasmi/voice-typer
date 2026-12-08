@@ -5,13 +5,13 @@ import Yams
 /// R2-12 回归：`clamp` 的 `value < lower || value > upper` 对 NaN 两边都是 false，
 /// 会让 NaN 原样穿透而不是被夹逼，必须为浮点字段单独处理非有限数值。
 final class AppConfigTests: XCTestCase {
-    func testValidatedResetsNonFiniteValuesToLowerBound() {
+    func testValidatedResetsNonFiniteValuesToDefaults() {
         var config = AppConfig()
         config.llm.temperature = .nan
         config.llm.timeout = -.infinity
         let validated = config.validated()
         XCTAssertEqual(validated.llm.temperature, 0)
-        XCTAssertEqual(validated.llm.timeout, 1)
+        XCTAssertEqual(validated.llm.timeout, 5)
     }
 
     func testValidatedClampsFiniteOutOfRangeValuesAsBefore() {
@@ -94,7 +94,7 @@ final class AppConfigTests: XCTestCase {
 
         let validated = decoded.validated()
         XCTAssertEqual(validated.llm.temperature, 0)
-        XCTAssertEqual(validated.ui.opacity, 0.1)
+        XCTAssertEqual(validated.ui.opacity, 0.85)
     }
 
     // MARK: - VOC-1：自定义词汇

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 「词汇」页（VOC-9）：自定义词汇表、识别偏向强度、替换试一试、从最近结果添加。
 /// 编辑后即时生效：回车、离开输入框、增删行、改强度时落盘（`SettingsViewModel.commitVocabulary`）。
@@ -37,13 +38,25 @@ struct VocabularySettingsView: View {
                 Image(systemName: "info.circle")
                     .foregroundStyle(.secondary)
                     .help(Self.biasHelp)
+                    .accessibilityLabel(L("识别偏向说明"))
                 Spacer()
+                if !vm.vocabularyRows.isEmpty || !vm.vocabularySearchQuery.isEmpty {
+                    TextField(L("搜索词汇…"), text: $vm.vocabularySearchQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 170)
+                        .accessibilityLabel(L("搜索词汇"))
+                }
             }
 
-            table
+            if vm.vocabularyRows.isEmpty {
+                emptyStateView
+            } else {
+                table
+            }
 
             HStack(spacing: 6) {
                 Button {
+                    vm.vocabularySearchQuery = ""
                     if let id = vm.addVocabularyRow() {
                         selection = [id]
                         focusedField = .term(id)
@@ -53,6 +66,7 @@ struct VocabularySettingsView: View {
                 }
                 .disabled(!vm.canAddVocabularyRow)
                 .help(L("添加词汇"))
+                .accessibilityLabel(L("添加词汇"))
                 Button {
                     vm.removeVocabularyRows(selection)
                     selection.removeAll()
@@ -61,10 +75,14 @@ struct VocabularySettingsView: View {
                 }
                 .disabled(selection.isEmpty)
                 .help(L("删除选中的词汇"))
+                .accessibilityLabel(L("删除选中的词汇"))
                 Text(LF("%d / %d 条", vm.vocabularyRows.count, VocabularyConfig.maxEntries))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button(L("导入…")) { presentImportPanel() }
+                Button(L("导出…")) { presentExportPanel() }
+                    .disabled(vm.vocabularyRows.isEmpty)
                 Button(L("从最近结果添加…")) { showingHistorySheet = true }
             }
 
@@ -105,16 +123,44 @@ struct VocabularySettingsView: View {
         L("越强越容易认出表里的词，也越可能把读音相近的普通词认成它。发音明显不同的词不会被改。觉得被误改时调低一档。")
     }
 
+    private var emptyStateView: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "character.book.closed")
+                .font(.system(size: 28))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(L("还没有自定义词汇"))
+                .font(.headline)
+            Text(L("添加常用人名、项目名或专业术语，可同时提高识别准确度并自动替换错字。"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+            Button(L("添加第一条词汇")) {
+                if let id = vm.addVocabularyRow() {
+                    selection = [id]
+                    focusedField = .term(id)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, minHeight: 200)
+        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+    }
+
     private var table: some View {
-        Table(vm.vocabularyRows, selection: $selection) {
+        Table(vm.filteredVocabularyRows, selection: $selection) {
             TableColumn(L("写法")) { row in
                 TextField("", text: binding(row.id, \.term), prompt: Text(L("正确写法")))
+                    .accessibilityLabel(L("正确写法"))
                     .focused($focusedField, equals: .term(row.id))
                     .onSubmit { vm.commitVocabulary() }
             }
             .width(min: 140, ideal: 180)
             TableColumn(L("听起来像（可选，逗号分隔）")) { row in
                 TextField("", text: binding(row.id, \.aliasesText), prompt: Text(L("例如：克劳德")))
+                    .accessibilityLabel(L("听起来像"))
                     .focused($focusedField, equals: .aliases(row.id))
                     .onSubmit { vm.commitVocabulary() }
             }
@@ -124,6 +170,43 @@ struct VocabularySettingsView: View {
             .width(56)
         }
         .frame(minHeight: 200)
+        .onDeleteCommand {
+            guard !selection.isEmpty, focusedField == nil else { return }
+            vm.removeVocabularyRows(selection)
+            selection.removeAll()
+        }
+    }
+
+    private func presentImportPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.plainText, .commaSeparatedText]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.prompt = L("导入")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let content = try String(contentsOf: url, encoding: .utf8)
+            vm.importVocabulary(fromText: content)
+        } catch {
+            vm.vocabularyMessage = LF("导入失败：%@", error.localizedDescription)
+            vm.vocabularyMessageKind = .error
+        }
+    }
+
+    private func presentExportPanel() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = "voicetyper_vocabulary.txt"
+        panel.prompt = L("导出")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try vm.exportVocabularyText().write(to: url, atomically: true, encoding: .utf8)
+            vm.vocabularyMessage = L("词汇表已导出。")
+            vm.vocabularyMessageKind = .success
+        } catch {
+            vm.vocabularyMessage = LF("导出失败：%@", error.localizedDescription)
+            vm.vocabularyMessageKind = .error
+        }
     }
 
     /// 按行 id 取字段的绑定；行被删掉后的迟到写入直接忽略。
@@ -144,14 +227,17 @@ struct VocabularySettingsView: View {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(.green)
                 .help(L("已生效"))
+                .accessibilityLabel(L("已生效"))
         case .warning(let reason):
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .help(reason)
+                .accessibilityLabel(reason)
         case .unknown(let reason):
             Text("—")
                 .foregroundStyle(.secondary)
                 .help(reason)
+                .accessibilityLabel(reason.isEmpty ? L("未检查") : reason)
         }
     }
 
@@ -161,6 +247,7 @@ struct VocabularySettingsView: View {
                 Text(L("试一试替换"))
                 TextField("", text: $vm.vocabularyTrialInput, prompt: Text(L("输入一句识别结果，例如：用克劳德写一个voice typer的插件")))
                     .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(L("试一试替换输入"))
             }
             if !vm.vocabularyTrialInput.isEmpty {
                 Text("→ " + vm.vocabularyTrialOutput)
@@ -183,6 +270,8 @@ private struct VocabularyFromHistorySheet: View {
     @State private var selectedID: DictationHistory.Entry.ID?
     @State private var heard = ""
     @State private var term = ""
+    /// 用户是否已经手动编辑过「正确写法」，避免再次微调选区时冲掉手动输入的内容（P1-C3）。
+    @State private var hasUserEditedTerm = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -216,8 +305,15 @@ private struct VocabularyFromHistorySheet: View {
                     }
                     GridRow {
                         Text(L("正确写法"))
-                        TextField("", text: $term)
-                            .textFieldStyle(.roundedBorder)
+                        TextField("", text: Binding(
+                            get: { term },
+                            set: { newValue in
+                                term = newValue
+                                hasUserEditedTerm = !newValue.isEmpty
+                            }
+                        ))
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel(L("正确写法"))
                     }
                 }
             }
@@ -233,13 +329,19 @@ private struct VocabularyFromHistorySheet: View {
         }
         .padding(20)
         .frame(width: 480)
+        .onAppear {
+            if selectedID == nil {
+                selectedID = entries.first?.id
+            }
+        }
         .onChange(of: selectedID) { _, _ in
             heard = ""
             term = ""
+            hasUserEditedTerm = false
         }
         .onChange(of: heard) { _, newValue in
-            // 预填选中的片段，用户把它改成正确写法即可；误点空白清空选区时不冲掉已编辑的 term。
-            if !newValue.isEmpty {
+            // 仅在用户尚未手动改写 `term` 时预填选中的片段，避免微调选区冲掉用户编辑（P1-C3）。
+            if !newValue.isEmpty, !hasUserEditedTerm {
                 term = newValue
             }
         }

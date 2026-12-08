@@ -12,10 +12,11 @@ struct PermissionRow: View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
                 .foregroundStyle(color)
-                .font(.system(size: 15))
+                .font(.body)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(kind.title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                 Text("\(kind.purpose) · \(status.displayText)")
                     .font(.caption)
                     .foregroundStyle(.secondary)

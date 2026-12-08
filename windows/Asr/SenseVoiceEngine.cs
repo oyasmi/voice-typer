@@ -351,7 +351,7 @@ internal sealed class SenseVoiceEngine : IAsrEngine
         }
         try
         {
-            var result = CtcPrefixBeamSearch.Decode(logits, numFrames, vocabSize, graph, classes, parameters);
+            var result = CtcPrefixBeamSearch.DecodeDetailed(logits, numFrames, vocabSize, graph, classes, parameters);
             var raw = new System.Text.StringBuilder(result.Tokens.Length * 2);
             foreach (var id in result.Tokens)
             {
@@ -378,7 +378,11 @@ internal sealed class SenseVoiceEngine : IAsrEngine
             }
             else
             {
-                var (_, aligned) = CtcDecoder.GreedyAlignedTokens(logits, numFrames, vocabSize, _tokens);
+                // 复用束搜索已计算的每帧非 blank 峰值，免去零命中回落时第二次全词表 25055 argmax 扫描（P1-A3）。
+                ReadOnlySpan<float> cachedMaxima = result.NonBlankMaxima is { } arr
+                    ? arr.AsSpan()
+                    : ReadOnlySpan<float>.Empty;
+                var (_, aligned) = CtcDecoder.GreedyAlignedTokens(logits, numFrames, vocabSize, _tokens, cachedMaxima);
                 hints = AcousticHintExtractor.Extract(logits, numFrames, vocabSize, aligned, text, meta);
             }
             LastDecodeStats = new DecodeStats(DecodeStats.DecodeMode.Beam, result.HotwordHits, Stopwatch.GetTimestamp() - startedAt);

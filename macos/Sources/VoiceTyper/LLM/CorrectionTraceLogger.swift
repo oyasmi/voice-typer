@@ -231,10 +231,25 @@ actor CorrectionTraceLogger {
         }
     }
 
+    /// 删除指定配置路径对应的主文件及全部 `.1` / `.2` 滚动备份（无副作用，不改动 `currentFileURL`，消除 actor 重入竞态）。
+    func clear(configuredPath: String) {
+        let target = Self.resolvePath(configuredPath, defaultURL: defaultFileURL, fileManager: fileManager)
+        clearFiles(at: target)
+        if target == currentFileURL {
+            retryAfter = nil
+        }
+    }
+
     /// 删除当前生效路径的主文件及全部 `.1` / `.2` 滚动备份（TRACE-2）。
     func clear() {
         retryAfter = nil
-        let targets = [currentFileURL] + (1...max(1, backupCount)).map { backupURL(index: $0) }
+        clearFiles(at: currentFileURL)
+    }
+
+    private func clearFiles(at baseURL: URL) {
+        let targets = [baseURL] + (1...max(1, backupCount)).map {
+            URL(fileURLWithPath: baseURL.path + ".\($0)")
+        }
         for url in targets where fileManager.fileExists(atPath: url.path) {
             do {
                 try fileManager.removeItem(at: url)
@@ -244,7 +259,21 @@ actor CorrectionTraceLogger {
         }
     }
 
-    /// 供「在访达中显示」调用：确保父目录安全存在（0700）并返回目标文件 URL。
+    /// 供「在访达中显示」调用：确保指定路径的父目录通过符号链接与属主校验（0700）后返回目标 URL。
+    /// 若安全校验失败返回 nil，调用方不得绕过检查直接创建/打开目录。
+    func prepareParentDirectoryForReveal(configuredPath: String) -> URL? {
+        let target = Self.resolvePath(configuredPath, defaultURL: defaultFileURL, fileManager: fileManager)
+        let dir = target.deletingLastPathComponent()
+        do {
+            try ensureSecureDirectory(dir)
+            return target
+        } catch {
+            AppLog.llm.warning("校对诊断日志目录安全校验失败: \(String(describing: type(of: error)), privacy: .public)")
+            return nil
+        }
+    }
+
+    /// 供「在访达中显示」调用：确保当前生效路径的父目录安全存在（0700）并返回目标文件 URL。
     func prepareParentDirectoryForReveal() -> URL {
         let dir = currentFileURL.deletingLastPathComponent()
         try? ensureSecureDirectory(dir)

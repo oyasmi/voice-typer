@@ -56,6 +56,79 @@ struct ActiveInputDevice: Equatable {
 }
 
 enum AudioInputDevice {
+    /// 后台监听系统音频设备拓扑变化并维护短 TTL 内存缓存，避免每次按热键在主线程发起 15–30 次同步 CoreAudio IPC。
+    private final class TopologyCache: @unchecked Sendable {
+        static let shared = TopologyCache()
+
+        private let lock = NSLock()
+        private let listenerQueue = DispatchQueue(label: "com.voicetyper.app.audio.topology", qos: .utility)
+        private var listenersInstalled = false
+        private var cachedDevices: [AudioDeviceInfo]?
+        private var cachedDefaultInput: AudioDeviceID?
+        private var cachedDefaultOutput: AudioDeviceID?
+        private var cachedAt: CFAbsoluteTime = 0
+        /// 短 TTL 兜底静音/输入音量这类不触发全局设备列表通知的属性变化。
+        private let ttl: CFAbsoluteTime = 2.0
+
+        func snapshot() -> (devices: [AudioDeviceInfo], defaultInputID: AudioDeviceID?, defaultOutputID: AudioDeviceID?) {
+            installListenersIfNeeded()
+            let now = CFAbsoluteTimeGetCurrent()
+            lock.lock()
+            if let devices = cachedDevices, now - cachedAt <= ttl {
+                let result = (devices, cachedDefaultInput, cachedDefaultOutput)
+                lock.unlock()
+                return result
+            }
+            lock.unlock()
+
+            let devices = AudioInputDevice.fetchAllInputDevices()
+            let defaultInput = AudioInputDevice.defaultInputDeviceID()
+            let defaultOutput = AudioInputDevice.defaultOutputDeviceID()
+
+            lock.lock()
+            cachedDevices = devices
+            cachedDefaultInput = defaultInput
+            cachedDefaultOutput = defaultOutput
+            cachedAt = CFAbsoluteTimeGetCurrent()
+            lock.unlock()
+            return (devices, defaultInput, defaultOutput)
+        }
+
+        func invalidate() {
+            lock.lock()
+            cachedDevices = nil
+            cachedAt = 0
+            lock.unlock()
+        }
+
+        private func installListenersIfNeeded() {
+            lock.lock()
+            guard !listenersInstalled else { lock.unlock(); return }
+            listenersInstalled = true
+            lock.unlock()
+
+            let selectors: [AudioObjectPropertySelector] = [
+                kAudioHardwarePropertyDevices,
+                kAudioHardwarePropertyDefaultInputDevice,
+                kAudioHardwarePropertyDefaultOutputDevice,
+            ]
+            for selector in selectors {
+                var address = AudioObjectPropertyAddress(
+                    mSelector: selector,
+                    mScope: kAudioObjectPropertyScopeGlobal,
+                    mElement: kAudioObjectPropertyElementMain
+                )
+                AudioObjectAddPropertyListenerBlock(
+                    AudioObjectID(kAudioObjectSystemObject),
+                    &address,
+                    listenerQueue
+                ) { [weak self] _, _ in
+                    self?.invalidate()
+                }
+            }
+        }
+    }
+
     // MARK: - 选择策略（纯函数，见 AudioInputDeviceTests）
 
     /// 决定本次录音使用哪个输入设备；返回 nil 表示"不设置，交给引擎默认"。
@@ -105,28 +178,43 @@ enum AudioInputDevice {
     }
 
     /// 读取当前系统状态并按策略解析；同时返回解析时读到的系统默认输入，供 `deviceToPin` 使用。
+    /// 复用后台事件驱动拓扑缓存，避免热键按下时在主线程发起大量同步 CoreAudio IPC。
     static func resolveCurrent(
         policy: AudioInputPolicy
     ) -> (deviceID: AudioDeviceID?, switchedByAuto: Bool, defaultInputID: AudioDeviceID?) {
-        // 只有 `.automatic` 需要输出与合盖信息；其余策略不做多余的 CoreAudio 查询。
+        let snapshot = TopologyCache.shared.snapshot()
+        // 只有 `.automatic` 需要输出与合盖信息；其余策略不做多余的 CoreAudio/IOKit 查询。
         let outputTransport: AudioTransport
         let lidClosed: Bool
         if case .automatic = policy {
-            outputTransport = defaultOutputDeviceID().map(transport(of:)) ?? .unknown
+            outputTransport = snapshot.defaultOutputID.map(transport(of:)) ?? .unknown
             lidClosed = isLidClosed()
         } else {
             outputTransport = .unknown
             lidClosed = false
         }
-        let defaultInputID = defaultInputDeviceID()
+        let defaultInputID = snapshot.defaultInputID
         let resolved = resolveInput(
             policy: policy,
-            devices: allInputDevices(),
+            devices: snapshot.devices,
             defaultInputID: defaultInputID,
             defaultOutputTransport: outputTransport,
             lidClosed: lidClosed
         )
         return (resolved.deviceID, resolved.switchedByAuto, defaultInputID)
+    }
+
+    /// 检查给定设备当前是否仍在线且可用（供配置变更时区分"无关输出切换"与"当前输入失效"）。
+    static func isDeviceAlive(_ id: AudioDeviceID) -> Bool {
+        if let alive = uint32Property(id, kAudioDevicePropertyDeviceIsAlive, scope: kAudioObjectPropertyScopeGlobal) {
+            return alive != 0
+        }
+        return false
+    }
+
+    /// 清除设备拓扑缓存（供音频引擎配置变更或设置页手动刷新时调用）。
+    static func invalidateCache() {
+        TopologyCache.shared.invalidate()
     }
 
     /// 由设备 ID 生成展示信息；取不到名称时返回 nil（HUD 只显示"录音中"）。
@@ -146,7 +234,14 @@ enum AudioInputDevice {
         defaultDeviceID(kAudioHardwarePropertyDefaultOutputDevice)
     }
 
-    static func allInputDevices() -> [AudioDeviceInfo] {
+    static func allInputDevices(bypassCache: Bool = false) -> [AudioDeviceInfo] {
+        if bypassCache {
+            TopologyCache.shared.invalidate()
+        }
+        return TopologyCache.shared.snapshot().devices
+    }
+
+    private static func fetchAllInputDevices() -> [AudioDeviceInfo] {
         var address = propertyAddress(kAudioHardwarePropertyDevices)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr,

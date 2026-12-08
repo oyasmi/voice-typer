@@ -14,7 +14,8 @@ struct HotkeySettingsView: View {
                     cancelNonce: vm.hotkeyRecordingCancelNonce,
                     onBegin: { vm.beginHotkeyRecording() },
                     onCapture: { vm.applyRecordedHotkey($0) },
-                    onCancel: { vm.cancelHotkeyRecording() }
+                    onCancel: { vm.cancelHotkeyRecording() },
+                    onValidationMessage: { vm.reportHotkeyValidationMessage($0) }
                 )
                 .frame(width: 240, height: 30)
             }
@@ -63,13 +64,13 @@ struct HotkeySettingsView: View {
             }
         }
 
-        // 其他应用开启「安全输入」时，组合键热键收不到按键；Fn 与单独修饰键不受影响。
+        // 其他应用开启「安全输入」时，组合键与单独修饰键热键收不到按键；Fn 热键不受影响。
         if let warning = vm.secureInputWarning {
             Section {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "lock.fill")
                         .foregroundStyle(.orange)
-                    Text(LF("%@。Fn 与单独修饰键热键不受影响。", warning))
+                    Text(LF("%@。Fn 热键通常不受影响。", warning))
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)

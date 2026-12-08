@@ -54,6 +54,8 @@ enum AcousticHintExtractor {
         let isSubstantive: [Bool]
         let isCJKChar: [Bool]
         let isASCIIWordPart: [Bool]
+        /// 英文技术词内部连接符（`-` / `'` / `.` / `_`），仅在左右紧邻无空格 ASCII 词元时并入词段（如 `GPT-4o`、`node.js`、`don't`），不吞句末句点。
+        let isASCIIConnector: [Bool]
         let isPureFiller: [Bool]
         let isSingleASCIILetter: [Bool]
         let isPureASCII: [Bool]
@@ -74,6 +76,7 @@ enum AcousticHintExtractor {
             var isSubstantive = [Bool](repeating: false, count: n)
             var isCJKChar = [Bool](repeating: false, count: n)
             var isASCIIWordPart = [Bool](repeating: false, count: n)
+            var isASCIIConnector = [Bool](repeating: false, count: n)
             var isPureFiller = [Bool](repeating: false, count: n)
             var isSingleASCIILetter = [Bool](repeating: false, count: n)
             var isPureASCII = [Bool](repeating: false, count: n)
@@ -116,6 +119,7 @@ enum AcousticHintExtractor {
                     let v = scalars[0].value
                     isCJKChar[i] = (v >= 0x4E00 && v <= 0x9FFF)
                     isSingleASCIILetter[i] = (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A)
+                    isASCIIConnector[i] = (v == 0x2D || v == 0x27 || v == 0x2E || v == 0x5F) // - ' . _
                 }
                 isPureFiller[i] = Self.pureFillers.contains(s)
                 isThirdPersonPronoun[i] = Self.thirdPersonPronouns.contains(s)
@@ -128,6 +132,7 @@ enum AcousticHintExtractor {
             self.isSubstantive = isSubstantive
             self.isCJKChar = isCJKChar
             self.isASCIIWordPart = isASCIIWordPart
+            self.isASCIIConnector = isASCIIConnector
             self.isPureFiller = isPureFiller
             self.isSingleASCIILetter = isSingleASCIILetter
             self.isPureASCII = isPureASCII
@@ -194,7 +199,9 @@ enum AcousticHintExtractor {
 
         var prevDP = [Double](repeating: -.infinity, count: S)
         var currDP = [Double](repeating: -.infinity, count: S)
-        var backptr = [Int32](repeating: -1, count: T * S)
+        // CTC 转移仅有 3 种相对步长（0: u→u，1: u-1→u，2: u-2→u），用 UInt8 存储较 Int32 省 4× 内存
+        // （120s 长录音下由 ~9.6MB 降至 ~2.4MB）；0xFF 表示不可达。
+        var backptr = [UInt8](repeating: 0xFF, count: T * S)
 
         let row0 = logits + startFrame * vocabSize
         let b0 = Double(row0[0])
@@ -203,27 +210,49 @@ enum AcousticHintExtractor {
         prevDP[0] = b0
         prevDP[1] = y0
 
+        var prevLow = 0
+        var prevHigh = min(S - 1, 1)
+
         for t in 1..<T {
             let row = logits + (startFrame + t) * vocabSize
             let blankScore = Double(row[0])
             guard blankScore.isFinite else { return nil }
-            for u in 0..<S {
+
+            // CTC 合法路径带宽裁剪：从起点 0/1 走 t 步最远至 1+2t；距终点 S-2/S-1 剩余 (T-1-t) 步最早需在 S-2-2*(T-1-t)。
+            let remainingSteps = T - 1 - t
+            let uLow = max(0, S - 2 - 2 * remainingSteps)
+            let uHigh = min(S - 1, 1 + 2 * t)
+            guard uLow <= uHigh else { return nil }
+
+            // 清理上一轮 currDP 中可能残留的有限值（上一轮在 swap 后变成当前 currDP）。
+            let clearLow = max(0, prevLow - 2)
+            let clearHigh = min(S - 1, prevHigh + 2)
+            for idx in clearLow...clearHigh {
+                currDP[idx] = -.infinity
+            }
+
+            let rowOffset = t * S
+            for u in uLow...uHigh {
                 let emit: Double = (u & 1) == 0 ? blankScore : Double(row[ext[u]])
                 if !emit.isFinite { return nil }
                 var bestVal = prevDP[u]
-                var bestPrev = u
+                var bestStep: UInt8 = 0
                 if u >= 1, prevDP[u - 1] > bestVal {
                     bestVal = prevDP[u - 1]
-                    bestPrev = u - 1
+                    bestStep = 1
                 }
                 if u >= 2, (u & 1) == 1, ext[u] != ext[u - 2], prevDP[u - 2] > bestVal {
                     bestVal = prevDP[u - 2]
-                    bestPrev = u - 2
+                    bestStep = 2
                 }
-                currDP[u] = bestVal + emit
-                backptr[t * S + u] = Int32(bestPrev)
+                if bestVal > -.infinity {
+                    currDP[u] = bestVal + emit
+                    backptr[rowOffset + u] = bestStep
+                }
             }
             swap(&prevDP, &currDP)
+            prevLow = uLow
+            prevHigh = uHigh
         }
 
         var endState = S - 2
@@ -249,9 +278,9 @@ enum AcousticHintExtractor {
                 }
             }
             if t > 0 {
-                let prev = Int(backptr[t * S + state])
-                guard prev >= 0 else { return nil }
-                state = prev
+                let step = backptr[t * S + state]
+                guard step <= 2, state >= Int(step) else { return nil }
+                state -= Int(step)
             }
         }
 
@@ -397,10 +426,19 @@ enum AcousticHintExtractor {
             let yi = aligned[i].id
             if metadata.isASCIIWordPart[yi] {
                 var j = i + 1
-                while j < n,
-                      metadata.isASCIIWordPart[aligned[j].id],
-                      !metadata.hasLeadingSpace[aligned[j].id] {
-                    j += 1
+                while j < n {
+                    let yj = aligned[j].id
+                    if metadata.isASCIIWordPart[yj], !metadata.hasLeadingSpace[yj] {
+                        j += 1
+                    } else if metadata.isASCIIConnector[yj], !metadata.hasLeadingSpace[yj],
+                              j + 1 < n,
+                              metadata.isASCIIWordPart[aligned[j + 1].id],
+                              !metadata.hasLeadingSpace[aligned[j + 1].id] {
+                        // 仅将夹在两个无空格 ASCII 词元中间的连接符（如 GPT-4o / node.js / don't）并入同一词段。
+                        j += 2
+                    } else {
+                        break
+                    }
                 }
                 let hasProtected = (i..<j).contains { aligned[$0].protectedByHotword }
                 if !hasProtected {
@@ -541,10 +579,24 @@ enum AcousticHintExtractor {
             let margin = frameAlts[pos][0].delta
             let canRight = pos + 1 < n && metadata.isCJKChar[aligned[pos + 1].id]
             let canLeft = pos - 1 >= 0 && metadata.isCJKChar[aligned[pos - 1].id]
+            let rightHighConfidence = canRight && frameAlts[pos + 1].isEmpty
+            let leftHighConfidence = canLeft && frameAlts[pos - 1].isEmpty
 
             var useLeft = false
             var useRight = false
-            if canRight, !claimedAnchors.contains(pos + 1) {
+            // 优先选择未被占用的高置信度相邻汉字（右优先于左），避免把相邻低置信度错字吸作锚点；
+            // 两侧都为低置信度时按既有顺序回落。
+            if rightHighConfidence, !claimedAnchors.contains(pos + 1) {
+                useRight = true
+                claimedAnchors.insert(pos + 1)
+            } else if leftHighConfidence, !claimedAnchors.contains(pos - 1) {
+                useLeft = true
+                claimedAnchors.insert(pos - 1)
+            } else if rightHighConfidence {
+                useRight = true
+            } else if leftHighConfidence {
+                useLeft = true
+            } else if canRight, !claimedAnchors.contains(pos + 1) {
                 useRight = true
                 claimedAnchors.insert(pos + 1)
             } else if canLeft, !claimedAnchors.contains(pos - 1) {

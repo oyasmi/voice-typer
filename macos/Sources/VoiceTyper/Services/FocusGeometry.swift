@@ -87,26 +87,39 @@ enum FocusGeometry {
         return CGPoint(x: x, y: caret.maxY + gap)
     }
 
-    // MARK: - AX 读取（主线程，超时见 `AXMessaging.probeTimeout`）
+    // MARK: - AX 读取（主线程，超时见 `AXMessaging.probeTimeout`，受 100ms 总时间预算约束）
+
+    private static let totalProbeBudgetNanos: UInt64 = 100_000_000
+
+    /// 主屏高度：按原点 `(0, 0)` 查找主屏，避免多屏热插拔瞬态 `screens.first` 偏移。
+    @MainActor
+    private static func primaryScreenHeight() -> CGFloat? {
+        let screens = NSScreen.screens
+        let primary = screens.first(where: { $0.frame.origin == .zero }) ?? screens.first
+        return primary?.frame.height
+    }
 
     /// 前台应用焦点窗口的位置与尺寸（Cocoa 坐标）。取不到返回 nil。
     @MainActor
     static func focusedWindowFrame() -> CGRect? {
         guard AXIsProcessTrusted(),
               let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let primaryHeight = NSScreen.screens.first?.frame.height else { return nil }
+              let primaryHeight = primaryScreenHeight() else { return nil }
+        let deadline = DispatchTime.now().uptimeNanoseconds &+ totalProbeBudgetNanos
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, AXMessaging.probeTimeout)
 
         var windowObject: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &windowObject) == .success,
               let windowObject, CFGetTypeID(windowObject) == AXUIElementGetTypeID() else { return nil }
+        guard DispatchTime.now().uptimeNanoseconds < deadline else { return nil }
         let window = windowObject as! AXUIElement
         AXUIElementSetMessagingTimeout(window, AXMessaging.probeTimeout)
 
         var positionObject: CFTypeRef?
         var sizeObject: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &positionObject) == .success,
+              DispatchTime.now().uptimeNanoseconds < deadline,
               AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeObject) == .success,
               let positionObject, let sizeObject,
               CFGetTypeID(positionObject) == AXValueGetTypeID(), CFGetTypeID(sizeObject) == AXValueGetTypeID()
@@ -122,20 +135,23 @@ enum FocusGeometry {
     }
 
     /// 焦点元素的插入点矩形（Cocoa 坐标）：`kAXSelectedTextRange` → `kAXBoundsForRange`，
-    /// 长度 0 取不到时依次试选区后一个字符、前一个字符（取其后沿）。取不到或不可信返回 nil。
+    /// 长度 0 取不到时依次试选区后一个字符、前一个字符（取其后沿）。取不到或超时预算用尽返回 nil。
     @MainActor
     static func caretRect() -> CGRect? {
-        guard AXIsProcessTrusted(), let primaryHeight = NSScreen.screens.first?.frame.height,
+        guard AXIsProcessTrusted(), let primaryHeight = primaryScreenHeight(),
               let element = AXMessaging.focusedElement(timeout: AXMessaging.probeTimeout) else { return nil }
+        let deadline = DispatchTime.now().uptimeNanoseconds &+ totalProbeBudgetNanos
 
         var rangeObject: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeObject) == .success,
+        guard DispatchTime.now().uptimeNanoseconds < deadline,
+              AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeObject) == .success,
               let rangeObject, CFGetTypeID(rangeObject) == AXValueGetTypeID() else { return nil }
         var selection = CFRange()
         guard AXValueGetValue(rangeObject as! AXValue, .cfRange, &selection), selection.location >= 0 else { return nil }
 
         let frames = NSScreen.screens.map(\.frame)
         func bounds(location: Int, length: Int) -> CGRect? {
+            guard DispatchTime.now().uptimeNanoseconds < deadline else { return nil }
             var range = CFRange(location: location, length: length)
             guard let rangeValue = AXValueCreate(.cfRange, &range) else { return nil }
             var boundsObject: CFTypeRef?

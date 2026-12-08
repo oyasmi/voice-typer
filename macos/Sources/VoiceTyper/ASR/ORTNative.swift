@@ -158,6 +158,21 @@ final class ORTSessionOptions {
         )
     }
 
+    func setInterOpNumThreads(_ threads: Int32) throws {
+        try ORTRuntime.check(
+            ORTRuntime.api.pointee.SetInterOpNumThreads(pointer, threads),
+            context: "SetInterOpNumThreads"
+        )
+    }
+
+    /// 变长音频输入场景下关闭 memory pattern，避免为动态 shape 缓存无效内存布局。
+    func disableMemPattern() throws {
+        try ORTRuntime.check(
+            ORTRuntime.api.pointee.DisableMemPattern(pointer),
+            context: "DisableMemPattern"
+        )
+    }
+
     func setGraphOptimizationLevel(_ level: ORTGraphOptimizationLevel) throws {
         try ORTRuntime.check(
             ORTRuntime.api.pointee.SetSessionGraphOptimizationLevel(pointer, level.cValue),
@@ -212,6 +227,14 @@ final class ORTRunOptions: @unchecked Sendable {
         if let status = ORTRuntime.api.pointee.RunOptionsUnsetTerminate(pointer) {
             ORTRuntime.api.pointee.ReleaseStatus(status)
         }
+    }
+
+    /// 附加单次推理级配置项（例如长音频终稿启用 `memory.enable_memory_arena_shrinkage = "cpu:0"` 归还膨胀内存）。
+    func addConfigEntry(withKey key: String, value: String) throws {
+        try ORTRuntime.check(
+            ORTRuntime.api.pointee.AddRunConfigEntry(pointer, key, value),
+            context: "AddRunConfigEntry(\(key))"
+        )
     }
 }
 

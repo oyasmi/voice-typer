@@ -11,10 +11,22 @@ protocol HotkeyListening: AnyObject {
     var onGestureCancelled: (() -> Void)? { get set }
     /// 松开热键之后（识别中）是否仍接受 Esc 取消。见 `HotkeyService` 上的同名属性。
     var acceptsCancelWhenInactive: Bool { get set }
+    /// 当前事件监听是否为主动拦截模式（`.defaultTap`，可吞掉组合键主键与 Esc）。
+    var isActiveTap: Bool { get }
+    /// 系统禁用 tap 且重新启用失败时在主线程触发，供上层重新评估权限与恢复监听。
+    var onTapInvalidated: (() -> Void)? { get set }
     func start(with hotkey: HotkeyConfig) throws
     func stop()
     /// 复位热键的激活态（卡键看门狗确认物理上已松开后调用）。
     func resetActiveState()
+}
+
+extension HotkeyListening {
+    var isActiveTap: Bool { true }
+    var onTapInvalidated: (() -> Void)? {
+        get { nil }
+        set {}
+    }
 }
 
 @MainActor

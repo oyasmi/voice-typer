@@ -23,4 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.handleReopen()
         return false
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        coordinator.handleWillTerminate()
+    }
 }

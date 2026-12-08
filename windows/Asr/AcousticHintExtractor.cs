@@ -60,6 +60,7 @@ internal static class AcousticHintExtractor
         public bool[] IsSubstantive { get; }
         public bool[] IsCjkChar { get; }
         public bool[] IsAsciiWordPart { get; }
+        public bool[] IsAsciiConnector { get; }
         public bool[] IsPureFiller { get; }
         public bool[] IsSingleAsciiLetter { get; }
         public bool[] IsPureAscii { get; }
@@ -76,6 +77,7 @@ internal static class AcousticHintExtractor
             IsSubstantive = new bool[n];
             IsCjkChar = new bool[n];
             IsAsciiWordPart = new bool[n];
+            IsAsciiConnector = new bool[n];
             IsPureFiller = new bool[n];
             IsSingleAsciiLetter = new bool[n];
             IsPureAscii = new bool[n];
@@ -123,6 +125,7 @@ internal static class AcousticHintExtractor
                     IsCjkChar[i] = firstScalar >= 0x4E00 && firstScalar <= 0x9FFF;
                     IsSingleAsciiLetter[i] = (firstScalar >= 'A' && firstScalar <= 'Z')
                         || (firstScalar >= 'a' && firstScalar <= 'z');
+                    IsAsciiConnector[i] = firstScalar is '-' or '\'' or '.' or '_';
                 }
                 IsPureFiller[i] = PureFillers.Contains(s);
                 IsThirdPersonPronoun[i] = ThirdPersonPronouns.Contains(s);
@@ -189,8 +192,10 @@ internal static class AcousticHintExtractor
         var prevDp = new double[S];
         var currDp = new double[S];
         Array.Fill(prevDp, double.NegativeInfinity);
-        var backptr = new int[T * S];
-        Array.Fill(backptr, -1);
+        Array.Fill(currDp, double.NegativeInfinity);
+        // CTC 转移仅有 3 种相对步长（0: u→u，1: u-1→u，2: u-2→u），用 byte 较 int 省 4× 内存；0xFF 表示不可达。
+        var backptr = new byte[T * S];
+        Array.Fill(backptr, (byte)0xFF);
 
         var row0 = logits.Slice(startFrame * vocabSize, vocabSize);
         double b0 = row0[0];
@@ -199,31 +204,54 @@ internal static class AcousticHintExtractor
         prevDp[0] = b0;
         prevDp[1] = y0;
 
+        int prevLow = 0;
+        int prevHigh = Math.Min(S - 1, 1);
+
         for (int t = 1; t < T; t++)
         {
             var row = logits.Slice((startFrame + t) * vocabSize, vocabSize);
             double blankScore = row[0];
             if (!double.IsFinite(blankScore)) return null;
-            for (int u = 0; u < S; u++)
+
+            // CTC 合法路径带宽裁剪（对齐 macOS）。
+            int remainingSteps = T - 1 - t;
+            int uLow = Math.Max(0, S - 2 - 2 * remainingSteps);
+            int uHigh = Math.Min(S - 1, 1 + 2 * t);
+            if (uLow > uHigh) return null;
+
+            int clearLow = Math.Max(0, prevLow - 2);
+            int clearHigh = Math.Min(S - 1, prevHigh + 2);
+            for (int idx = clearLow; idx <= clearHigh; idx++)
+            {
+                currDp[idx] = double.NegativeInfinity;
+            }
+
+            int rowOffset = t * S;
+            for (int u = uLow; u <= uHigh; u++)
             {
                 double emit = (u & 1) == 0 ? blankScore : row[ext[u]];
                 if (!double.IsFinite(emit)) return null;
                 double bestVal = prevDp[u];
-                int bestPrev = u;
+                byte bestStep = 0;
                 if (u >= 1 && prevDp[u - 1] > bestVal)
                 {
                     bestVal = prevDp[u - 1];
-                    bestPrev = u - 1;
+                    bestStep = 1;
                 }
                 if (u >= 2 && (u & 1) == 1 && ext[u] != ext[u - 2] && prevDp[u - 2] > bestVal)
                 {
                     bestVal = prevDp[u - 2];
-                    bestPrev = u - 2;
+                    bestStep = 2;
                 }
-                currDp[u] = bestVal + emit;
-                backptr[t * S + u] = bestPrev;
+                if (bestVal > double.NegativeInfinity)
+                {
+                    currDp[u] = bestVal + emit;
+                    backptr[rowOffset + u] = bestStep;
+                }
             }
             (prevDp, currDp) = (currDp, prevDp);
+            prevLow = uLow;
+            prevHigh = uHigh;
         }
 
         int endState = S - 2;
@@ -252,9 +280,9 @@ internal static class AcousticHintExtractor
             }
             if (t > 0)
             {
-                int prev = backptr[t * S + state];
-                if (prev < 0) return null;
-                state = prev;
+                byte step = backptr[t * S + state];
+                if (step > 2 || state < step) return null;
+                state -= step;
             }
         }
 
@@ -375,9 +403,25 @@ internal static class AcousticHintExtractor
             if (metadata.IsAsciiWordPart[yi])
             {
                 int j = pos + 1;
-                while (j < n && metadata.IsAsciiWordPart[aligned[j].Id] && !metadata.HasLeadingSpace[aligned[j].Id])
+                while (j < n)
                 {
-                    j++;
+                    int yj = aligned[j].Id;
+                    if (metadata.IsAsciiWordPart[yj] && !metadata.HasLeadingSpace[yj])
+                    {
+                        j++;
+                    }
+                    else if (metadata.IsAsciiConnector[yj] && !metadata.HasLeadingSpace[yj]
+                        && j + 1 < n
+                        && metadata.IsAsciiWordPart[aligned[j + 1].Id]
+                        && !metadata.HasLeadingSpace[aligned[j + 1].Id])
+                    {
+                        // 仅将夹在两个无空格 ASCII 词元中间的连接符（如 GPT-4o / node.js / don't）并入同一词段。
+                        j += 2;
+                    }
+                    else
+                    {
+                        break;
+                    }
                 }
                 bool hasProtected = false;
                 for (int k = pos; k < j; k++)
@@ -528,10 +572,32 @@ internal static class AcousticHintExtractor
             double margin = frameAlts[idx][0].Delta;
             bool canRight = idx + 1 < n && metadata.IsCjkChar[aligned[idx + 1].Id];
             bool canLeft = idx - 1 >= 0 && metadata.IsCjkChar[aligned[idx - 1].Id];
+            bool rightHighConfidence = canRight && frameAlts[idx + 1].Count == 0;
+            bool leftHighConfidence = canLeft && frameAlts[idx - 1].Count == 0;
 
             bool useLeft = false;
             bool useRight = false;
-            if (canRight && !claimedAnchors.Contains(idx + 1))
+            // 优先选择未被占用的高置信度相邻汉字（右优先于左），避免把相邻低置信度错字吸作锚点；
+            // 两侧均为低置信度时按既有顺序回落，兼容既有共享夹具。
+            if (rightHighConfidence && !claimedAnchors.Contains(idx + 1))
+            {
+                useRight = true;
+                claimedAnchors.Add(idx + 1);
+            }
+            else if (leftHighConfidence && !claimedAnchors.Contains(idx - 1))
+            {
+                useLeft = true;
+                claimedAnchors.Add(idx - 1);
+            }
+            else if (rightHighConfidence)
+            {
+                useRight = true;
+            }
+            else if (leftHighConfidence)
+            {
+                useLeft = true;
+            }
+            else if (canRight && !claimedAnchors.Contains(idx + 1))
             {
                 useRight = true;
                 claimedAnchors.Add(idx + 1);

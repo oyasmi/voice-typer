@@ -123,6 +123,26 @@ public class LlmThinkingTests
     }
 
     [Fact]
+    public async Task RejectedExtraField422_WithoutWordThinking_StillRetriesAndCaches()
+    {
+        var store = new InMemoryLlmCapabilityStore();
+        var handler = new RecordingHandler(body => body.TryGetProperty("thinking", out _)
+            ? new HttpResponseMessage(HttpStatusCode.UnprocessableEntity)
+            {
+                Content = new StringContent("""{"detail":[{"type":"extra_forbidden","msg":"Extra inputs are not permitted"}]}"""),
+            }
+            : Ok());
+        var corrector = Make(handler, store);
+
+        var report = await corrector.CorrectWithReportAsync("原文");
+
+        Assert.False(report.Outcome.DidFallBack);
+        Assert.Equal(LlmCorrector.ThinkingParameterUsage.RejectedThenOmitted, report.Thinking);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.True(store.IsThinkingParameterUnsupported(Fingerprint));
+    }
+
+    [Fact]
     public async Task TestProbe_IgnoresCache_AndClearsItWhenServiceNowAccepts()
     {
         var store = new InMemoryLlmCapabilityStore();

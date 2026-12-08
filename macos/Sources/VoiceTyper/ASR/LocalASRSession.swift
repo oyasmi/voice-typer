@@ -1,5 +1,107 @@
 import Foundation
 
+/// 纯算法自适应抗噪语音活动检测器（P1-A2）：
+/// 1. 按 50ms 子窗检测，避免句尾轻声被 200ms 整块稀释；
+/// 2. 追踪稳态低幅背景底噪（空调、风扇、高增益麦克风），自动抬升门限 `max(base, noiseFloor * 2.2)`，
+///    防止固定 -48 dBFS 阈值在有底噪环境中恒为 true 而架空停口补刷与句间固化；
+/// 3. 通过波峰因数（`peak / rms`）过滤静默期孤立单发机械键盘敲击/点击瞬态脉冲。
+///
+/// 仅驱动预览调度与句间停顿固化，终稿仍由 `finalize()` 对完整音频识别。
+struct AdaptiveVoiceDetector: Sendable {
+    static let subwindowSamples = 800 // 50ms @ 16kHz
+    static let defaultBaseThreshold: Float = AppConstants.silenceRMSThreshold
+    static let maxTrackableNoiseFloor: Float = 0.025
+    static let noiseMultiplier: Float = 2.2
+    static let maxAdaptiveThreshold: Float = 0.045
+    /// 50ms 子窗内波峰因数达到此值且孤立出现时视为机械键盘/鼠标点击瞬态冲击。
+    static let impulsiveCrestFactor: Float = 6.5
+    /// 连续平稳低幅子窗满 4 个（200ms）后确认环境稳态底噪，避免吸收短轻声尾字。
+    static let steadyConfirmSubwindows = 4
+
+    let baseThreshold: Float
+    private(set) var noiseFloor: Float = 0
+    private var lastSubwindowRMS: Float?
+    private var steadyLowSubwindows = 0
+
+    init(baseThreshold: Float = Self.defaultBaseThreshold) {
+        self.baseThreshold = baseThreshold
+    }
+
+    var effectiveThreshold: Float {
+        min(Self.maxAdaptiveThreshold, max(baseThreshold, noiseFloor * Self.noiseMultiplier))
+    }
+
+    mutating func containsSpeech(_ samples: [Float]) -> Bool {
+        guard !samples.isEmpty else { return false }
+        let window = Self.subwindowSamples
+        var offset = 0
+        var activeNonImpulsiveCount = 0
+        var activeImpulsiveCount = 0
+
+        while offset < samples.count {
+            let end = min(offset + window, samples.count)
+            let count = end - offset
+            var sumSquares: Float = 0
+            var peak: Float = 0
+            for index in offset..<end {
+                let sample = samples[index]
+                let absVal = abs(sample)
+                if absVal > peak { peak = absVal }
+                sumSquares += sample * sample
+            }
+            let rms = (sumSquares / Float(count)).squareRoot()
+            let threshold = effectiveThreshold
+
+            if rms >= threshold {
+                let crestFactor = rms > 1e-6 ? (peak / rms) : 0
+                let isImpulsive = crestFactor >= Self.impulsiveCrestFactor && count >= window / 2
+                if isImpulsive {
+                    activeImpulsiveCount += 1
+                } else {
+                    activeNonImpulsiveCount += 1
+                }
+            }
+
+            updateNoiseFloor(rms: rms)
+            offset = end
+        }
+
+        // 非脉冲语音子窗直接判定有语音；若仅存在孤立的单个高波峰因数瞬态脉冲（如敲一下键盘），视为噪声忽略；
+        // 连续出现 ≥2 个脉冲子窗时保守按语音处理以防误杀极短促爆破音。
+        return activeNonImpulsiveCount > 0 || activeImpulsiveCount >= 2
+    }
+
+    private mutating func updateNoiseFloor(rms: Float) {
+        defer { lastSubwindowRMS = rms }
+        if rms <= baseThreshold {
+            steadyLowSubwindows = min(Self.steadyConfirmSubwindows, steadyLowSubwindows + 1)
+            noiseFloor = noiseFloor == 0 ? rms : (noiseFloor * 0.8 + rms * 0.2)
+            return
+        }
+        if rms < noiseFloor {
+            // 环境噪声回落时快速下跟。
+            noiseFloor = noiseFloor * 0.7 + rms * 0.3
+            steadyLowSubwindows = min(Self.steadyConfirmSubwindows, steadyLowSubwindows + 1)
+            return
+        }
+        guard rms <= Self.maxTrackableNoiseFloor else {
+            // 明显人声幅值（> -32 dBFS）：绝不学成底噪并清零平稳计数。
+            steadyLowSubwindows = 0
+            return
+        }
+        if let prev = lastSubwindowRMS,
+           abs(rms - prev) <= max(0.001, prev * 0.25) {
+            steadyLowSubwindows += 1
+            if steadyLowSubwindows >= Self.steadyConfirmSubwindows {
+                // 持续平稳中低幅能量：确认为稳态环境底噪（空调/风扇/麦底噪），平滑抬升底板。
+                noiseFloor = noiseFloor < rms * 0.5 ? (noiseFloor * 0.4 + rms * 0.6) : (noiseFloor * 0.8 + rms * 0.2)
+            }
+        } else {
+            steadyLowSubwindows = 0
+        }
+    }
+}
+
 /// 跨线程读写的一次性标志：在 MainActor 上置位，asrQueue 上的推理闭包在跑之前查询（N-01）。
 private final class CancelFlag: @unchecked Sendable {
     private let lock = NSLock()
@@ -70,6 +172,9 @@ final class LocalASRSession {
     private let vocabulary: VocabularyReplacer
     /// 是否采集本机校对效果诊断快照（TRACE-4）；默认 false，关闭时零额外内存拷贝。
     private let traceEnabled: Bool
+    /// 发起云端 LLM 校对前由控制器执行的二次守卫（例如检查 toggle 中途焦点是否移至密码框），
+    /// 返回 false 时直接跳过网络校对、回落本地原文，防止隐私文本外发。
+    private let canRunCorrection: () -> Bool
     /// 引擎已确定不可能就绪（加载失败 / 模型缺失）。为 true 时 finalize 立即失败，不再空等。
     private let engineUnavailable: () -> Bool
     /// 单调时钟；会在 asrQueue 上被调用，必须线程安全（默认实现满足）。
@@ -103,7 +208,9 @@ final class LocalASRSession {
     /// 跳过句前或句间长段死静音时保留的声学前导静音（200ms @ 16kHz）。
     private static let leadingSilenceKeepSamples = 3_200
     /// 语音能量检测子窗（50ms @ 16kHz）：避免 200ms 整块平均把句尾轻声稀释到静音阈值以下。
-    private nonisolated static let speechSubwindowSamples = 800
+    private nonisolated static let speechSubwindowSamples = AdaptiveVoiceDetector.subwindowSamples
+    /// 会话级自适应抗噪语音检测器（追踪环境底噪与过滤瞬态脉冲）。
+    private var voiceDetector = AdaptiveVoiceDetector()
     /// 自上一次预览以来，是否收到过能量高于静音阈值的音频。
     ///
     /// SenseVoice 非流式，预览靠"对未固化窗口重跑"实现；停口收尾刷新完成后若继续沉默，
@@ -148,6 +255,7 @@ final class LocalASRSession {
         llmCorrector: LLMCorrector?,
         vocabulary: VocabularyReplacer = .empty,
         traceEnabled: Bool = false,
+        canRunCorrection: @escaping () -> Bool = { true },
         engineUnavailable: @escaping () -> Bool = { false },
         now: @escaping MonotonicClock = systemMonotonicClock
     ) {
@@ -156,6 +264,7 @@ final class LocalASRSession {
         self.llmCorrector = llmCorrector
         self.vocabulary = vocabulary
         self.traceEnabled = traceEnabled
+        self.canRunCorrection = canRunCorrection
         self.engineUnavailable = engineUnavailable
         self.now = now
     }
@@ -309,37 +418,24 @@ final class LocalASRSession {
         buffer = newBuffer
     }
 
-    /// 按 50ms 子窗检测这一段音频里是否有可能是语音（任一子窗线性 RMS 超过静音阈值即视为有语音）。
-    /// 分窗而非整块平均，避免 200ms 块内 50ms 的句尾轻声被 150ms 静音摊薄而漏检。
-    /// 判断只用于"要不要跑这次预览与是否进入句间停顿"，最终文本永远由 `finalize()` 整段重跑决定。
+    /// 无状态单块语音检测入口（使用默认基础阈值）；会话内部使用 `voiceDetector` 跨块追踪底噪。
     nonisolated static func containsSpeech(_ samples: [Float]) -> Bool {
-        guard !samples.isEmpty else { return false }
-        let threshold = AppConstants.silenceRMSThreshold
-        let window = Self.speechSubwindowSamples
-        var offset = 0
-        while offset < samples.count {
-            let end = min(offset + window, samples.count)
-            var sumSquares: Float = 0
-            for index in offset..<end {
-                let sample = samples[index]
-                sumSquares += sample * sample
-            }
-            let rms = (sumSquares / Float(end - offset)).squareRoot()
-            if rms >= threshold {
-                return true
-            }
-            offset = end
-        }
-        return false
+        var detector = AdaptiveVoiceDetector()
+        return detector.containsSpeech(samples)
     }
 
     /// 维护语音 / 静音状态转换、停口收尾需求与可跳过的前导死静音区间。
     private func recordVoiceActivity(in accepted: [Float], chunkStart: Int) {
-        if Self.containsSpeech(accepted) {
+        if voiceDetector.containsSpeech(accepted) {
             if let silenceStart = contiguousSilenceStartSample {
                 let trimEnd = chunkStart - Self.leadingSilenceKeepSamples
                 if trimEnd > silenceStart {
-                    pendingLeadingSilenceTrim = silenceStart..<trimEnd
+                    // 保留最早尚未消费的前导静音起点，避免短暂开口/停顿在预览未触发前覆写掉句首长静音裁剪区间。
+                    if let existing = pendingLeadingSilenceTrim {
+                        pendingLeadingSilenceTrim = existing.lowerBound..<max(existing.upperBound, trimEnd)
+                    } else {
+                        pendingLeadingSilenceTrim = silenceStart..<trimEnd
+                    }
                 }
                 contiguousSilenceStartSample = nil
             }
@@ -438,13 +534,14 @@ final class LocalASRSession {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.previewInFlight = false
+                // 松键/取消中止的在飞预览不计入正常预览统计，避免脏数据污染 preview_avg / preview_max。
+                guard !self.closed, !self.isFinalizing, !self.previewsStopped else { return }
                 let deliveredAt = self.now()
                 self.previewNotBefore = deliveredAt &+ elapsed / 2
                 self.timings.previewRuns += 1
                 self.timings.previewMaxNanos = max(self.timings.previewMaxNanos, elapsed)
                 self.timings.previewDeliveredNanos &+= deliveredAt &- requestedAt
                 self.timings.previewDeliveredCount += 1
-                guard !self.closed, !self.isFinalizing, !self.previewsStopped else { return }
                 switch result {
                 case .success(let outcome):
                     if includesTrailingSilence,
@@ -565,7 +662,9 @@ final class LocalASRSession {
     /// few-shot 示例描述的「中英文紧挨着」的形态不受影响。
     private func completeWithASRText(_ asrText: String, hints rawHints: [AcousticHint] = []) {
         let text = vocabulary.apply(asrText)
-        guard let llmCorrector, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard let llmCorrector,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              canRunCorrection() else {
             timings.llmResult = .off
             onFinal?(text)
             return

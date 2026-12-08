@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// 提示框里的一个按钮。用普通值而不是 `@ViewBuilder` 泛型参数，省掉"这次到底传没传
@@ -62,6 +63,7 @@ struct OnboardingView: View {
                         .frame(width: 7, height: 7)
                 }
             }
+            .accessibilityHidden(true)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
@@ -107,11 +109,20 @@ struct OnboardingView: View {
 
     private var welcomeStep: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(LF("按住 %@ 说话，松开就上屏", vm.hotkeyDisplay))
-                    .font(.system(size: 20, weight: .semibold))
-                Text(L("识别完全在这台 Mac 上完成，音频不会离开设备，也不需要联网。"))
-                    .foregroundStyle(.secondary)
+            HStack(alignment: .center, spacing: 14) {
+                if let icon = NSApp?.applicationIconImage {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 56, height: 56)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(LF("按住 %@ 说话，松开就上屏", vm.hotkeyDisplay))
+                        .font(.title2.weight(.semibold))
+                    Text(L("识别完全在这台 Mac 上完成，音频不会离开设备，也不需要联网。"))
+                        .foregroundStyle(.secondary)
+                }
             }
 
             VStack(alignment: .leading, spacing: 12) {
@@ -150,12 +161,14 @@ struct OnboardingView: View {
             }
 
             if CodeSigningInfo.mayLosePermissionsOnUpdate {
-                calloutBox(
-                    symbol: "info.circle",
-                    tint: .secondary,
-                    title: L("关于以后更新"),
-                    detail: L("这份 VoiceTyper 使用本机（ad-hoc）签名。系统的权限记录以代码签名为键，所以更新到新版本后，下一步的三项权限可能需要重新授权一次。这是未签名分发的固有限制。")
-                )
+                DisclosureGroup(L("关于更新后重新授权")) {
+                    Text(L("这份 VoiceTyper 使用本机（ad-hoc）签名。系统的权限记录以代码签名为键，所以更新到新版本后，下一步的三项权限可能需要重新授权一次。这是未签名分发的固有限制。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                }
+                .font(.callout)
             }
         }
     }
@@ -254,6 +267,20 @@ struct OnboardingView: View {
         } else if vm.asrState == .modelMissing {
             statusLine("arrow.down.circle", .orange, L("尚未下载"), L("点右侧按钮开始下载。"))
             trailingButton(L("开始下载")) { vm.onStartModelDownload?() }
+        } else if vm.asrState == .loading {
+            HStack(alignment: .top, spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("正在加载语音模型…")).font(.subheadline.weight(.semibold))
+                    Text(L("离线识别引擎正在初始化，很快就好。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
         } else {
             statusLine("clock", .secondary, L("正在准备…"), L("正在检查本地模型并加载识别引擎。"))
         }
@@ -278,10 +305,22 @@ struct OnboardingView: View {
 
             TextField(L("识别结果会出现在这里"), text: $vm.trialText, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 14))
+                .font(.body)
                 .lineLimit(2...4)
                 .focused($trialFieldFocused)
                 .disabled(!vm.canRunTrial)
+
+            if case .recording = vm.trial {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform")
+                        .foregroundStyle(.red)
+                        .accessibilityHidden(true)
+                    ProgressView(value: Double(min(max(vm.trialCurrentLevel, 0), 1)))
+                        .progressViewStyle(.linear)
+                        .tint(vm.trialCurrentLevel > 0.10 ? .red : .secondary)
+                        .accessibilityLabel(L("麦克风实时音量"))
+                }
+            }
 
             if let hint = vm.trialBlockingHint {
                 calloutBox(
@@ -308,6 +347,14 @@ struct OnboardingView: View {
                     }
                     troubleshooting(L("热键与系统快捷键冲突（如 Spotlight 的 ⌘Space、切换输入法的 ⌃Space）；可以在「设置 → 通用」里换一个热键。"))
                     troubleshooting(L("刚更新过版本：本机签名的构建在更新后可能需要重新授权，先到「系统设置 → 隐私与安全性」把 VoiceTyper 移除再重新添加。"))
+                    HStack {
+                        Spacer()
+                        Button(L("前往更换热键…")) {
+                            vm.onOpenHotkeySettings?()
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(.top, 2)
                 }
                 .padding(.top, 6)
             }

@@ -1,3 +1,4 @@
+import Accelerate
 @preconcurrency import AVFoundation
 import CoreAudio
 import Foundation
@@ -6,32 +7,52 @@ private final class AudioConverterInputState: @unchecked Sendable {
     var hasProvidedInput = false
 }
 
-/// 纯逻辑的环形缓冲分帧器：累积样本 → 吐出定长 chunk，`drain()` 吐出剩余尾音。
-/// 与 AVAudioEngine/线程无关，可脱离真实麦克风单测（R3-18 覆盖缺口之一）。
-/// 调用方（`AudioCaptureService`）负责所有线程安全。
+/// 纯逻辑分帧器：累积样本 → 吐出定长 chunk，`drain()` 吐出剩余尾音。
+/// 采用游标消费 + 延迟压缩，均摊 O(1)，消除每次 `removeFirst(chunkSamples)` 的 O(N) 搬移。
 struct AudioChunker {
     let chunkSamples: Int
     private var buffer: [Float] = []
+    private var readIndex = 0
 
     init(chunkSamples: Int) {
         self.chunkSamples = chunkSamples
+        if chunkSamples > 0 {
+            buffer.reserveCapacity(chunkSamples * 4)
+        }
     }
 
     /// 累积新样本，返回本次凑满的完整 chunk（可能为空、一个或多个）。
     mutating func append(_ samples: [Float]) -> [[Float]] {
+        guard !samples.isEmpty else { return [] }
         buffer.append(contentsOf: samples)
         var chunks: [[Float]] = []
-        while buffer.count >= chunkSamples {
-            chunks.append(Array(buffer.prefix(chunkSamples)))
-            buffer.removeFirst(chunkSamples)
+        while buffer.count - readIndex >= chunkSamples {
+            let end = readIndex + chunkSamples
+            chunks.append(Array(buffer[readIndex..<end]))
+            readIndex = end
         }
+        compactIfNeeded()
         return chunks
     }
 
     /// 取走并清空当前缓冲区（不足一个完整 chunk 的尾音）。
     mutating func drain() -> [Float] {
-        defer { buffer.removeAll() }
-        return buffer
+        defer {
+            buffer.removeAll(keepingCapacity: true)
+            readIndex = 0
+        }
+        guard readIndex < buffer.count else { return [] }
+        return Array(buffer[readIndex...])
+    }
+
+    private mutating func compactIfNeeded() {
+        if readIndex == buffer.count {
+            buffer.removeAll(keepingCapacity: true)
+            readIndex = 0
+        } else if readIndex >= chunkSamples * 2 {
+            buffer.removeFirst(readIndex)
+            readIndex = 0
+        }
     }
 }
 
@@ -41,12 +62,21 @@ struct AudioChunker {
 /// 停止时将剩余不足一帧的尾音通过 `onTailChunk` 发出，随后调用 `onStopped`。
 final class AudioCaptureService: @unchecked Sendable {
     /// 每凑满 `chunkSamples` 个 float32 样本（默认 3200 = 200ms）触发一次
-    var onChunk: (@Sendable ([Float]) -> Void)?
+    var onChunk: (@Sendable ([Float]) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _onChunk }
+        set { lock.lock(); _onChunk = newValue; lock.unlock() }
+    }
     /// 停止录音时触发一次，传入剩余不足一帧的尾音（可能为空数组）
-    var onTailChunk: (@Sendable ([Float]) -> Void)?
+    var onTailChunk: (@Sendable ([Float]) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _onTailChunk }
+        set { lock.lock(); _onTailChunk = newValue; lock.unlock() }
+    }
     /// 每次音频输入回调触发一次（约 20–60ms），传入该缓冲区的线性 RMS 电平（0…1 量级，
     /// 未做分贝归一化）。在音频线程调用，消费方负责切换线程与平滑。
-    var onLevel: ((Float) -> Void)?
+    var onLevel: ((Float) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _onLevel }
+        set { lock.lock(); _onLevel = newValue; lock.unlock() }
+    }
     /// 录音期间输入设备变化（拔麦克风、切换音频设备等）导致本次录音被迫结束时触发一次。
     /// 已采到的音频仍会通过 `onTailChunk`（本回调触发前已同步调用）正常交给当前会话
     /// 完成识别；这里只做"可见告知"，不做自动重建 converter 或自动恢复（F-15）。
@@ -80,8 +110,17 @@ final class AudioCaptureService: @unchecked Sendable {
     /// 让 `deliveryQueue.async` 的入队动作也发生在同一把锁内，即可让"入队顺序"严格
     /// 遵循锁定义的临界区顺序，从根上同时解决两个问题，见下方 `append`/`stop` 实现。
     private let lock = NSLock()
+    private var _onChunk: (@Sendable ([Float]) -> Void)?
+    private var _onTailChunk: (@Sendable ([Float]) -> Void)?
+    private var _onLevel: ((Float) -> Void)?
     private var chunker: AudioChunker
     private var isRunning = false
+    /// 当前活跃的转换器，供 `stop()` 刷出 `.endOfStream` 尾帧；只在引擎停机后使用或按会话替换。
+    private var activeConverter: AVAudioConverter?
+    /// 当前会话对应的设备 ID（用于配置变更时核验输入设备是否仍然存活）。
+    private var activeDeviceID: AudioDeviceID?
+    /// Tap 回调复用的重采样输出缓冲，避免每次回调重复堆分配 `AVAudioPCMBuffer`。
+    private var reusableConvertedBuffer: AVAudioPCMBuffer?
     private var configurationChangeObserver: (any NSObjectProtocol)?
     /// 每次（重新）启动引擎递增；配置变更通知经 `main.async` 转发，可能在 stop / 重启之后
     /// 才到达，用它丢弃上一轮引擎的过期通知。只在主线程读写。
@@ -111,12 +150,20 @@ final class AudioCaptureService: @unchecked Sendable {
         removeConfigurationChangeObserver()
     }
 
+    private func readIsRunning() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isRunning
+    }
+
     /// - Parameter inputPolicy: 输入设备策略。设备在录音开始前解析一次，录音中不切换。
     func start(inputPolicy: AudioInputPolicy) throws {
-        guard !isRunning else { return }
+        guard !readIsRunning() else { return }
 
         // 必须在读取 inputFormat / installTap 之前完成：换设备会改变输入格式。
-        activeInputDevice = bindInputDevice(inputPolicy)
+        let bound = bindInputDevice(inputPolicy)
+        activeInputDevice = bound.active
+        activeDeviceID = bound.deviceID
 
         // isRunning 必须在 installTap 之前、且在锁内置位：tap 回调理论上可能在
         // engine.start() 返回后的极窄窗口内、于音频线程几乎立即触发，若仍在锁外、
@@ -127,6 +174,7 @@ final class AudioCaptureService: @unchecked Sendable {
         droppedConversionFailedCount = 0
         droppedNotRunningCount = 0
         hasReceivedAudio = false
+        reusableConvertedBuffer = nil
         isRunning = true
         lock.unlock()
         hasRestartedForConfigurationChange = false
@@ -137,6 +185,7 @@ final class AudioCaptureService: @unchecked Sendable {
             // 启动失败时回滚 isRunning，避免残留一个不会再被 stop() 正常清理的挂起状态。
             lock.lock()
             isRunning = false
+            activeConverter = nil
             lock.unlock()
             throw error
         }
@@ -154,13 +203,35 @@ final class AudioCaptureService: @unchecked Sendable {
                 userInfo: [NSLocalizedDescriptionKey: L("没有可用的音频输入设备，请检查麦克风连接")]
             )
         }
-        guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+        // 多声道专业 USB 声卡（>2 通道）常无标准 channelLayout 或其余通道全静音：
+        // 优先用显式单声道输入格式抽取 Ch0，避免构造 converter 失败或等权混音导致人声衰减 -12~-18 dB。
+        let tapFormat: AVAudioFormat
+        let converter: AVAudioConverter
+        if inputFormat.channelCount > 2,
+           let monoSourceFormat = AVAudioFormat(
+               commonFormat: .pcmFormatFloat32,
+               sampleRate: inputFormat.sampleRate,
+               channels: 1,
+               interleaved: false
+           ),
+           let monoConverter = AVAudioConverter(from: monoSourceFormat, to: targetFormat) {
+            tapFormat = inputFormat
+            converter = monoConverter
+        } else if let directConverter = AVAudioConverter(from: inputFormat, to: targetFormat) {
+            if inputFormat.channelCount > 1 {
+                directConverter.channelMap = [0]
+            }
+            tapFormat = inputFormat
+            converter = directConverter
+        } else {
             throw NSError(
                 domain: AppConstants.bundleIdentifier,
                 code: 1001,
                 userInfo: [NSLocalizedDescriptionKey: L("无法创建音频格式转换器")]
             )
         }
+        activeConverter = converter
+        let extractFirstChannel = inputFormat.channelCount > 2 && converter.inputFormat.channelCount == 1
 
         // 先注册配置变更监听再启动引擎：钉住非默认设备时，AUHAL 可能在 prepare()/start() 期间就发出
         // 配置变更并自动停机；若晚于 start() 注册会漏接通知导致录音全程静音。
@@ -172,7 +243,8 @@ final class AudioCaptureService: @unchecked Sendable {
             object: engine,
             queue: nil
         ) { [weak self] _ in
-            AppLog.audio.warning("音频引擎配置变更（设备切换），当前录音可能受影响")
+            AudioInputDevice.invalidateCache()
+            AppLog.audio.warning("音频引擎配置变更（设备切换），正在核验当前录音输入")
             DispatchQueue.main.async {
                 self?.handleConfigurationChangeDuringRecording(generation: generation)
             }
@@ -180,8 +252,8 @@ final class AudioCaptureService: @unchecked Sendable {
 
         inputNode.removeTap(onBus: 0)
         // converter 以不可变局部引用捕获进 tap 闭包，避免重启引擎时主线程写 / 音频线程读的竞态。
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-            self?.append(buffer: buffer, converter: converter)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [weak self] buffer, _ in
+            self?.append(buffer: buffer, converter: converter, extractFirstChannel: extractFirstChannel)
         }
 
         engine.prepare()
@@ -190,6 +262,7 @@ final class AudioCaptureService: @unchecked Sendable {
         } catch {
             inputNode.removeTap(onBus: 0)
             removeConfigurationChangeObserver()
+            activeConverter = nil
             throw error
         }
     }
@@ -206,7 +279,7 @@ final class AudioCaptureService: @unchecked Sendable {
     ///   阶段收到一次配置变更，由 `handleConfigurationChangeDuringRecording` 透明重启兜底。
     ///
     /// 设置失败只记 warning、沿用引擎当前设备，不中断录音。
-    private func bindInputDevice(_ policy: AudioInputPolicy) -> ActiveInputDevice? {
+    private func bindInputDevice(_ policy: AudioInputPolicy) -> (active: ActiveInputDevice?, deviceID: AudioDeviceID?) {
         let resolved = AudioInputDevice.resolveCurrent(policy: policy)
 
         guard let pinID = AudioInputDevice.deviceToPin(
@@ -217,12 +290,13 @@ final class AudioCaptureService: @unchecked Sendable {
                 pinnedDeviceID = nil
             }
             // 跟随默认时 AUHAL 读回的是聚合设备，展示名称与耗时日志以系统默认输入为准。
-            return resolved.deviceID.map {
+            let active = resolved.deviceID.map {
                 AudioInputDevice.activeDevice(id: $0, switchedByAuto: resolved.switchedByAuto)
             }
+            return (active, resolved.deviceID)
         }
 
-        guard let audioUnit = engine.inputNode.audioUnit else { return nil }
+        guard let audioUnit = engine.inputNode.audioUnit else { return (nil, nil) }
         var deviceID = pinID
         let status = AudioUnitSetProperty(
             audioUnit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
@@ -239,19 +313,20 @@ final class AudioCaptureService: @unchecked Sendable {
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         guard AudioUnitGetProperty(
             audioUnit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &actualID, &size
-        ) == noErr, actualID != 0 else { return nil }
-        return AudioInputDevice.activeDevice(
+        ) == noErr, actualID != 0 else { return (nil, nil) }
+        let active = AudioInputDevice.activeDevice(
             id: actualID, switchedByAuto: resolved.switchedByAuto && actualID == pinID
         )
+        return (active, actualID)
     }
 
     /// 配置变更的两种处理：
     /// - 还没收到任何样本（启动阶段，设备切换尚未"落定"）：按新格式重建 converter 与 tap、
     ///   重启引擎，录音继续，用户无感；每次录音至多重启一次。
-    /// - 已经在收音（录音中途拔麦克风、切换设备等）：保留已采到的音频交给当前会话完成识别
-    ///   （走与正常停止相同的尾音刷出路径），并明确告知用户设备已变化、本次录音已结束。
+    /// - 已经在收音：先核验当前输入设备是否仍在线且引擎仍在运行（过滤插拔显示器/切换输出设备的无关变更）；
+    ///   若输入设备确已失效，保留已采到的音频交给当前会话完成识别，并告知用户本次录音已结束。
     private func handleConfigurationChangeDuringRecording(generation: Int) {
-        guard isRunning, generation == engineGeneration else { return }
+        guard readIsRunning(), generation == engineGeneration else { return }
 
         lock.lock()
         let receivedAudio = hasReceivedAudio
@@ -271,36 +346,64 @@ final class AudioCaptureService: @unchecked Sendable {
             }
         }
 
+        if receivedAudio, engine.isRunning,
+           let deviceID = activeDeviceID, AudioInputDevice.isDeviceAlive(deviceID) {
+            AppLog.audio.info("配置变更未影响当前在线输入设备，继续录音")
+            return
+        }
+
         stop()
         onDeviceChanged?()
     }
 
-    /// 停止录音，将剩余尾音通过 `onTailChunk` 发出。
+    /// 停止录音，刷出重采样器残留尾样本并将剩余尾音通过 `onTailChunk` 发出。
     func stop() {
+        guard readIsRunning() else { return }
+
+        // 先停止硬件输入与移除 tap，确保已抵达引擎的末帧先被排空后再置位 isRunning = false，
+        // 避免丢弃最后 50–100ms 尾音。
+        removeConfigurationChangeObserver()
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+
+        let converter = activeConverter
+        activeConverter = nil
+        let flushedSamples = converter.map(flushConverterTail(_:)) ?? []
+
         lock.lock()
         guard isRunning else { lock.unlock(); return }
         isRunning = false
+        var chunks: [[Float]] = []
+        if !flushedSamples.isEmpty {
+            chunks = chunker.append(flushedSamples)
+        }
         let tail = chunker.drain()
-        let tailHandler = onTailChunk
+        let chunkHandler = _onChunk
+        let tailHandler = _onTailChunk
+        for chunk in chunks {
+            deliveryQueue.async { chunkHandler?(chunk) }
+        }
         deliveryQueue.async { tailHandler?(tail) }
+        reusableConvertedBuffer = nil
         lock.unlock()
 
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        removeConfigurationChangeObserver()
         logDroppedBuffersIfAny()
     }
 
     func stopWithoutResult() {
+        guard readIsRunning() else { return }
+        removeConfigurationChangeObserver()
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        activeConverter = nil
+
         lock.lock()
         guard isRunning else { lock.unlock(); return }
         isRunning = false
         _ = chunker.drain()
+        reusableConvertedBuffer = nil
         lock.unlock()
 
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        removeConfigurationChangeObserver()
         logDroppedBuffersIfAny()
     }
 
@@ -324,54 +427,115 @@ final class AudioCaptureService: @unchecked Sendable {
         }
     }
 
-    private func append(buffer: AVAudioPCMBuffer, converter: AVAudioConverter) {
+    /// 使用 `.endOfStream` 刷出 `AVAudioConverter` 内部 FIR 重采样滤波器残余的尾样本。
+    private func flushConverterTail(_ converter: AVAudioConverter) -> [Float] {
+        guard let outBuf = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 1024) else {
+            return []
+        }
+        var flushed: [Float] = []
+        var iterations = 0
+        while iterations < 8 {
+            iterations += 1
+            outBuf.frameLength = 0
+            var error: NSError?
+            let status = converter.convert(to: outBuf, error: &error) { _, outStatus in
+                outStatus.pointee = .endOfStream
+                return nil
+            }
+            guard error == nil, status != .error else { break }
+            let produced = Int(outBuf.frameLength)
+            if produced > 0, let channel = outBuf.floatChannelData?.pointee {
+                flushed.append(contentsOf: UnsafeBufferPointer(start: channel, count: produced))
+            }
+            if status == .endOfStream || produced == 0 {
+                break
+            }
+        }
+        return flushed
+    }
+
+    private func obtainConvertedBuffer(minCapacity: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+        if let existing = reusableConvertedBuffer, existing.frameCapacity >= minCapacity {
+            existing.frameLength = 0
+            return existing
+        }
+        let created = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: max(minCapacity, 512))
+        reusableConvertedBuffer = created
+        return created
+    }
+
+    private func append(buffer: AVAudioPCMBuffer, converter: AVAudioConverter, extractFirstChannel: Bool) {
         guard buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return }
 
-        let ratio = targetFormat.sampleRate / buffer.format.sampleRate
+        let sourceBuffer: AVAudioPCMBuffer
+        if extractFirstChannel {
+            guard let ch0 = buffer.floatChannelData?.pointee,
+                  let monoBuf = AVAudioPCMBuffer(pcmFormat: converter.inputFormat, frameCapacity: buffer.frameLength),
+                  let dst = monoBuf.floatChannelData?.pointee else {
+                lock.lock(); droppedConversionFailedCount += 1; lock.unlock()
+                return
+            }
+            monoBuf.frameLength = buffer.frameLength
+            dst.update(from: ch0, count: Int(buffer.frameLength))
+            sourceBuffer = monoBuf
+        } else {
+            sourceBuffer = buffer
+        }
+
+        let ratio = targetFormat.sampleRate / sourceBuffer.format.sampleRate
         guard ratio.isFinite, ratio > 0 else {
             lock.lock(); droppedConversionFailedCount += 1; lock.unlock()
             return
         }
-        let targetFrameCapacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 1
+        let targetFrameCapacity = AVAudioFrameCount(Double(sourceBuffer.frameLength) * ratio) + 64
 
-        guard let convertedBuffer = AVAudioPCMBuffer(
-            pcmFormat: targetFormat,
-            frameCapacity: max(targetFrameCapacity, 1)
-        ) else {
+        guard let convertedBuffer = obtainConvertedBuffer(minCapacity: max(targetFrameCapacity, 1)) else {
             lock.lock(); droppedConversionFailedCount += 1; lock.unlock()
             return
         }
 
         let inputState = AudioConverterInputState()
-        var error: NSError?
-        let status = converter.convert(to: convertedBuffer, error: &error) { _, outStatus in
-            if inputState.hasProvidedInput {
-                outStatus.pointee = .noDataNow
-                return nil
+        var newSamples: [Float] = []
+        newSamples.reserveCapacity(Int(targetFrameCapacity))
+
+        // 循环消费直到 `.inputRanDry` 或无新帧产出，避免非整数倍采样率（如 44.1kHz → 16kHz）截断尾样本。
+        var iterations = 0
+        while iterations < 8 {
+            iterations += 1
+            convertedBuffer.frameLength = 0
+            var error: NSError?
+            let status = converter.convert(to: convertedBuffer, error: &error) { _, outStatus in
+                if inputState.hasProvidedInput {
+                    outStatus.pointee = .noDataNow
+                    return nil
+                }
+                inputState.hasProvidedInput = true
+                outStatus.pointee = .haveData
+                return sourceBuffer
             }
-            inputState.hasProvidedInput = true
-            outStatus.pointee = .haveData
-            return buffer
-        }
 
-        guard error == nil, status != .error,
-              let channel = convertedBuffer.floatChannelData?.pointee else {
-            lock.lock(); droppedConversionFailedCount += 1; lock.unlock()
-            return
-        }
-
-        let newSamples = Array(UnsafeBufferPointer(start: channel, count: Int(convertedBuffer.frameLength)))
-
-        // 电平回调：不涉及 ringBuffer/顺序保证，保持原样直接在音频线程触发。
-        if let onLevel, !newSamples.isEmpty {
-            var sumSquares: Float = 0
-            for sample in newSamples {
-                sumSquares += sample * sample
+            guard error == nil, status != .error,
+                  let channel = convertedBuffer.floatChannelData?.pointee else {
+                lock.lock(); droppedConversionFailedCount += 1; lock.unlock()
+                return
             }
-            onLevel((sumSquares / Float(newSamples.count)).squareRoot())
+
+            let produced = Int(convertedBuffer.frameLength)
+            if produced > 0 {
+                newSamples.append(contentsOf: UnsafeBufferPointer(start: channel, count: produced))
+            }
+            if status == .inputRanDry || status == .endOfStream || produced == 0 {
+                break
+            }
         }
+
+        guard !newSamples.isEmpty else { return }
+
+        var rms: Float = 0
+        vDSP_rmsqv(newSamples, 1, &rms, vDSP_Length(newSamples.count))
 
         lock.lock()
+        let levelHandler = _onLevel
         guard isRunning else {
             // stop() 已经把 isRunning 置 false 并取走尾音：这批样本必然是"迟到"的，
             // 若仍写进 chunker 会成为永远不会被 flush 的孤儿数据（R3-01 场景 a）。
@@ -382,13 +546,16 @@ final class AudioCaptureService: @unchecked Sendable {
         hasReceivedAudio = true
         let chunks = chunker.append(newSamples)
         if !chunks.isEmpty {
-            let handler = onChunk
+            let handler = _onChunk
             // 入队动作必须在锁内完成，才能保证与 stop() 那侧的入队顺序一致（见类注释）。
             for chunk in chunks {
                 deliveryQueue.async { handler?(chunk) }
             }
         }
         lock.unlock()
+
+        // 电平回调在锁外触发，避免持有音频锁期间执行外部闭包。
+        levelHandler?(rms)
     }
 
     private func removeConfigurationChangeObserver() {

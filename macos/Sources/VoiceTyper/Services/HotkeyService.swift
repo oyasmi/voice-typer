@@ -28,6 +28,21 @@ private final class StartupResultBox: @unchecked Sendable {
     var error: Error?
 }
 
+/// 单次 `start()` 独占的 worker 线程状态（P0-6）：
+/// 所有成员仅由归属的 worker 线程读写，主线程绝不直接清空或修改，彻底消除 `stop()`/`start()`
+/// 超时后主线程置 `filter = nil` 与滞留 worker 并发读写导致的数据竞争。
+private final class WorkerSession: @unchecked Sendable {
+    let hotkey: HotkeyConfig
+    var filter: HotkeyEventFilter
+    var eventTap: CFMachPort?
+    var tapIsActive = false
+
+    init(hotkey: HotkeyConfig) {
+        self.hotkey = hotkey
+        self.filter = HotkeyEventFilter(hotkey: hotkey)
+    }
+}
+
 /// 每次 `start()` 独立创建的 worker 生命周期句柄，替代原先跨 start/stop 复用的
 /// 对象级 `shutdownSemaphore`：陈旧的信号量计数会让下一次 `stop()` 的 wait 立即
 /// 返回，在 worker 真正退出前就清空共享引用，留下孤立监听线程与仍启用的 tap（F-09）。
@@ -38,6 +53,7 @@ private final class WorkerLifecycle: @unchecked Sendable {
     private var _stopping = false
     private var _runLoop: CFRunLoop?
     private var _tap: CFMachPort?
+    private var _tapIsActive = false
 
     var cancelled: Bool {
         lock.lock(); defer { lock.unlock() }; return _cancelled
@@ -45,6 +61,10 @@ private final class WorkerLifecycle: @unchecked Sendable {
 
     var isStoppingOrCancelled: Bool {
         lock.lock(); defer { lock.unlock() }; return _cancelled || _stopping
+    }
+
+    var isActiveTap: Bool {
+        lock.lock(); defer { lock.unlock() }; return _tapIsActive && !_cancelled && !_stopping
     }
 
     /// 启动超时时调用：若 worker 已登记 runLoop/tap，立即停掉并唤醒，消除超时与进入 RunLoop 的 TOCTOU 竞态。
@@ -66,20 +86,43 @@ private final class WorkerLifecycle: @unchecked Sendable {
         }
     }
 
-    /// `stop()` 主动停机前先置位，避免 `tapEnable(false)` 引发的 `.tapDisabledByUserInput` 误触发重新启用。
-    func markStopping() {
+    /// `stop()` 主动停机前先置位，并同步关闭已登记的 tap 与退出 RunLoop。
+    func requestStop() {
         lock.lock()
         _stopping = true
+        let tap = _tap
+        let rl = _runLoop
         lock.unlock()
+        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        if let rl {
+            CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) {
+                CFRunLoopStop(rl)
+            }
+            CFRunLoopStop(rl)
+            CFRunLoopWakeUp(rl)
+        }
+    }
+
+    /// 在 worker 线程 RunLoop 上调度一块代码（例如复位状态机）。
+    func performOnWorker(_ block: @escaping @Sendable () -> Void) {
+        lock.lock()
+        let rl = (!_cancelled && !_stopping) ? _runLoop : nil
+        lock.unlock()
+        guard let rl else { return }
+        CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) {
+            block()
+        }
+        CFRunLoopWakeUp(rl)
     }
 
     /// worker 进入 `CFRunLoopRun()` 前原子登记；若此时已被取消则返回 false。
-    func registerRunning(runLoop: CFRunLoop, tap: CFMachPort) -> Bool {
+    func registerRunning(runLoop: CFRunLoop, tap: CFMachPort, isActiveTap: Bool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard !_cancelled else { return false }
+        guard !_cancelled, !_stopping else { return false }
         _runLoop = runLoop
         _tap = tap
+        _tapIsActive = isActiveTap
         return true
     }
 }
@@ -89,9 +132,11 @@ private final class WorkerLifecycle: @unchecked Sendable {
 private final class TapContext: @unchecked Sendable {
     weak var service: HotkeyService?
     let lifecycle: WorkerLifecycle
-    init(_ service: HotkeyService, lifecycle: WorkerLifecycle) {
+    let session: WorkerSession
+    init(_ service: HotkeyService, lifecycle: WorkerLifecycle, session: WorkerSession) {
         self.service = service
         self.lifecycle = lifecycle
+        self.session = session
     }
 }
 
@@ -102,17 +147,18 @@ final class HotkeyService: @unchecked Sendable {
     var onRelease: (() -> Void)?
     /// 录音进行中按下 Esc 的取消回调。保证在主线程触发。
     var onCancel: (() -> Void)?
-    /// 单独修饰键被按住期间又按了别的键 / 点了鼠标（用户其实是在用它做组合快捷键）。
-    /// 仅在热键为单独修饰键时触发；保证在主线程触发。
+    /// 单独修饰键或 Fn 被按住期间又按了别的键 / 点了鼠标（用户其实是在用它做组合快捷键）。
+    /// 保证在主线程触发。
     var onGestureCancelled: (() -> Void)?
+    /// 事件 tap 被系统禁用且重新启用失败时回调（主线程），供协调器重新评估权限。
+    var onTapInvalidated: (() -> Void)?
+
+    /// 当前监听是否处于主动拦截（`.defaultTap`）模式；权限从只监听补齐辅助功能后据此判断是否需要升级。
+    var isActiveTap: Bool {
+        workerLifecycle?.isActiveTap ?? false
+    }
 
     /// 松开热键之后（识别中）是否仍然接受 Esc 取消。
-    ///
-    /// 默认 false：Esc 只在热键按住期间生效。`VoiceTyperController` 会在进入
-    /// `.recognizing` 时置 true、收尾时置 false——因为"松手后才发现说错了"是高频场景，
-    /// 而此刻结果**会被自动写进光标位置**，用户在没有这个开关时完全没有阻止手段
-    /// （HUD 还设了 `ignoresMouseEvents`）。
-    ///
     /// 跨线程：读发生在事件 tap 的 worker 线程，写发生在主线程，故用锁保护而不是裸字段。
     var acceptsCancelWhenInactive: Bool {
         get { stateLock.lock(); defer { stateLock.unlock() }; return _acceptsCancelWhenInactive }
@@ -122,28 +168,18 @@ final class HotkeyService: @unchecked Sendable {
     private let stateLock = NSLock()
     private var _acceptsCancelWhenInactive = false
 
-    private var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
-    private var runLoop: CFRunLoop?
     private var workerThread: Thread?
-    /// 「事件 → 动作」状态机；只在事件 tap 的 worker 线程上读写（start 时在 worker 启动前赋值）。
-    private var filter: HotkeyEventFilter?
-    /// 当前 tap 是否为可吞事件的主动 tap（`.defaultTap`）。有辅助功能权限时才用，否则退回
-    /// `.listenOnly`、行为与 3.5 相同。只在 worker 线程写（tap 启用之前）、读（回调里）。
-    private var tapIsActive = false
     private var isRunning = false
-    /// 当前 worker 对应的生命周期句柄；`stop()` 会把它清空。
+    /// 当前 worker 对应的生命周期句柄与独占会话；主线程仅通过 `lifecycle` 向 worker 发指令，不直接修改 `session.filter`。
     private var workerLifecycle: WorkerLifecycle?
-    /// 上一次 start() 超时后被放弃的 worker 句柄。`stop()` 无条件清空 `workerLifecycle`，
-    /// 所以超时留下的句柄必须单独存放，否则下面等待它退出的逻辑永远拿不到值（R2-10）。
+    private var activeSession: WorkerSession?
+    /// 上一次 start() / stop() 超时后被放弃的 worker 句柄。
     private var abandonedLifecycle: WorkerLifecycle?
 
     func start(with hotkey: HotkeyConfig) throws {
-        // 上一次 start() 超时留下的 worker 可能仍未退出（例如卡在 CGEvent.tapCreate
-        // 里）。必须先等它彻底退出，否则它随后完成设置时会覆盖即将创建的新 worker
-        // 的 eventTap/runLoop，导致监听线程翻倍、热键回调翻倍（F-09）。
+        // 上一次超时留下的 worker 可能仍未退出；先做有限等待，且因 session 彼此隔离，即使超时也不存在共享数据竞争。
         if let abandoned = abandonedLifecycle {
-            _ = abandoned.shutdownSemaphore.wait(timeout: .now() + 2)
+            _ = abandoned.shutdownSemaphore.wait(timeout: .now() + 0.5)
             abandonedLifecycle = nil
         }
 
@@ -153,11 +189,12 @@ final class HotkeyService: @unchecked Sendable {
             throw HotkeyServiceError.unsupportedKey(hotkey.key)
         }
 
-        self.filter = HotkeyEventFilter(hotkey: hotkey)
         let startupBox = StartupResultBox()
         let lifecycle = WorkerLifecycle()
-        let context = TapContext(self, lifecycle: lifecycle)
+        let session = WorkerSession(hotkey: hotkey)
+        let context = TapContext(self, lifecycle: lifecycle, session: session)
         workerLifecycle = lifecycle
+        activeSession = session
         self.workerThread = Thread { [weak self] in
             self?.runEventLoop(startupBox: startupBox, lifecycle: lifecycle, context: context)
         }
@@ -165,11 +202,10 @@ final class HotkeyService: @unchecked Sendable {
         workerThread?.start()
 
         if startupBox.semaphore.wait(timeout: .now() + 2) == .timedOut {
-            // 不清空 eventTap/runLoop、不等待——worker 可能仍卡在 tapCreate 里；
-            // 若 worker 恰好已登记 runLoop/tap，cancel() 会立即停掉并唤醒它。
             lifecycle.cancel()
             abandonedLifecycle = lifecycle
             workerLifecycle = nil
+            activeSession = nil
             workerThread = nil
             isRunning = false
             throw HotkeyServiceError.startupTimedOut
@@ -177,6 +213,7 @@ final class HotkeyService: @unchecked Sendable {
 
         if let error = startupBox.error {
             workerLifecycle = nil
+            activeSession = nil
             workerThread = nil
             isRunning = false
             throw error
@@ -190,45 +227,30 @@ final class HotkeyService: @unchecked Sendable {
     }
 
     func stop() {
-        workerLifecycle?.markStopping()
+        let lifecycle = workerLifecycle
+        lifecycle?.requestStop()
 
-        // 禁用 tap 阻止新事件进入回调
-        if let eventTap {
-            CGEvent.tapEnable(tap: eventTap, enable: false)
-        }
-
-        // 通知 worker 线程退出 RunLoop
-        if let runLoop {
-            CFRunLoopStop(runLoop)
-        }
-
-        // 等待 worker 线程完成清理（超时 2 秒防止死锁）
-        if workerThread != nil, let lifecycle = workerLifecycle {
-            if lifecycle.shutdownSemaphore.wait(timeout: .now() + 2) == .timedOut {
+        // 等待 worker 线程完成清理（缩短单次同步等待上限，防止 HID 繁忙时长时间冻结主线程；
+        // 即便超时，新旧 WorkerSession 完全隔离，不存在主线程清空共享 filter 的数据竞争）。
+        if workerThread != nil, let lifecycle {
+            if lifecycle.shutdownSemaphore.wait(timeout: .now() + 0.8) == .timedOut {
                 abandonedLifecycle = lifecycle
             }
         }
 
-        // worker 线程已退出，安全清理主线程侧引用
-        eventTap = nil
-        runLoopSource = nil
-        self.runLoop = nil
         workerThread = nil
         workerLifecycle = nil
-        filter = nil
+        activeSession = nil
         isRunning = false
-        // 防御性复位：正常路径由 VoiceTyperController 在收尾时关掉，但 stop() 也可能
-        // 在听写进行中被调用（整体停止 / 挂起监听），不能把取消窗口遗留给下一次 start()。
         acceptsCancelWhenInactive = false
     }
 
-    /// 在 worker 线程上复位激活态（R8-B3）：状态机只允许在 worker 线程读写。
+    /// 在 worker 线程上复位激活态（R8-B3）：状态机只允许在归属的 worker 线程读写。
     func resetActiveState() {
-        guard let runLoop else { return }
-        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
-            self?.filter?.reset()
+        guard let lifecycle = workerLifecycle, let session = activeSession else { return }
+        lifecycle.performOnWorker {
+            session.filter.reset()
         }
-        CFRunLoopWakeUp(runLoop)
     }
 
     private func runEventLoop(startupBox: StartupResultBox, lifecycle: WorkerLifecycle, context: TapContext) {
@@ -236,7 +258,7 @@ final class HotkeyService: @unchecked Sendable {
             (1 << CGEventType.keyDown.rawValue) |
             (1 << CGEventType.keyUp.rawValue) |
             (1 << CGEventType.flagsChanged.rawValue) |
-            // 鼠标按下只用于让"单独修饰键 + 点击"（如 ⌘ + 点链接）作废本次手势；永不吞鼠标事件。
+            // 鼠标按下只用于让"单独修饰键/Fn + 点击"作废本次手势；永不吞鼠标事件。
             (1 << CGEventType.leftMouseDown.rawValue) |
             (1 << CGEventType.rightMouseDown.rawValue) |
             (1 << CGEventType.otherMouseDown.rawValue)
@@ -251,15 +273,19 @@ final class HotkeyService: @unchecked Sendable {
                 return Unmanaged.passUnretained(event)
             }
             let ctx = Unmanaged<TapContext>.fromOpaque(userInfo).takeUnretainedValue()
-            // 系统在回调超时等情况下会禁用 tap；若不重新启用，全局热键会静默失效
-            // 直到重启应用。这里检测到禁用事件立即恢复。
-            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                if !ctx.lifecycle.isStoppingOrCancelled {
-                    ctx.service?.reenableTap()
-                }
+            if ctx.lifecycle.isStoppingOrCancelled {
                 return Unmanaged.passUnretained(event)
             }
-            if ctx.service?.handle(eventType: type, event: event) == true {
+            // 系统在回调超时等情况下会禁用 tap；重新启用后立即校验是否真的恢复，并在超时丢事件后按物理态复位。
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                ctx.service?.reenableTap(session: ctx.session, reason: type)
+                return Unmanaged.passUnretained(event)
+            }
+            // 忽略本应用自己发出的模拟粘贴合成事件（P0-5），避免回环触发修饰键/组合键状态机。
+            if event.getIntegerValueField(.eventSourceUserData) == TextInsertionService.syntheticPasteEventUserData {
+                return Unmanaged.passUnretained(event)
+            }
+            if ctx.service?.handle(eventType: type, event: event, session: ctx.session) == true {
                 return nil
             }
             return Unmanaged.passUnretained(event)
@@ -300,19 +326,18 @@ final class HotkeyService: @unchecked Sendable {
             return
         }
 
-        // tapCreate 可能耗时超过 start() 的 2 秒超时；若调用方已放弃等待
-        // （lifecycle.cancelled），不再触碰 self.eventTap/runLoop 等共享字段——
-        // 那些字段此时可能已被下一次 start() 的新 worker 占用（F-09）。
-        if lifecycle.cancelled {
+        if lifecycle.isStoppingOrCancelled {
             CFMachPortInvalidate(tap)
             Unmanaged<TapContext>.fromOpaque(contextPtr).release()
             lifecycle.shutdownSemaphore.signal()
             return
         }
 
-        self.tapIsActive = (tapOptions == .defaultTap)
-        AppLog.hotkey.info("热键监听模式: \(self.tapIsActive ? "主动（吞掉被消费的按键）" : "只监听", privacy: .public)")
-        self.eventTap = tap
+        let isActive = (tapOptions == .defaultTap)
+        context.session.tapIsActive = isActive
+        context.session.eventTap = tap
+        AppLog.hotkey.info("热键监听模式: \(isActive ? "主动（吞掉被消费的按键）" : "只监听", privacy: .public)")
+
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         guard let source else {
             CFMachPortInvalidate(tap)
@@ -326,15 +351,12 @@ final class HotkeyService: @unchecked Sendable {
         }
 
         let currentRunLoop = RunLoop.current.getCFRunLoop()
-        guard lifecycle.registerRunning(runLoop: currentRunLoop, tap: tap) else {
+        guard lifecycle.registerRunning(runLoop: currentRunLoop, tap: tap, isActiveTap: isActive) else {
             CFMachPortInvalidate(tap)
             Unmanaged<TapContext>.fromOpaque(contextPtr).release()
             lifecycle.shutdownSemaphore.signal()
             return
         }
-
-        self.runLoopSource = source
-        self.runLoop = currentRunLoop
 
         CFRunLoopAddSource(currentRunLoop, source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
@@ -344,23 +366,36 @@ final class HotkeyService: @unchecked Sendable {
         // worker 线程退出，执行所有本地资源清理
         CFRunLoopRemoveSource(currentRunLoop, source, .commonModes)
         CFMachPortInvalidate(tap)
+        context.session.eventTap = nil
         Unmanaged<TapContext>.fromOpaque(contextPtr).release()
         lifecycle.shutdownSemaphore.signal()
     }
 
-    /// 重新启用被系统禁用的事件 tap。运行在 tap 回调线程（worker 线程），
-    /// 与 `eventTap` 的赋值同线程，无需额外同步。
-    fileprivate func reenableTap() {
-        guard let eventTap else { return }
+    /// 重新启用被系统禁用的事件 tap，并核验是否生效及在超时窗丢失事件后复位陈旧状态机。
+    fileprivate func reenableTap(session: WorkerSession, reason: CGEventType) {
+        guard let tap = session.eventTap else { return }
+        CGEvent.tapEnable(tap: tap, enable: true)
+        let enabled = CGEvent.tapIsEnabled(tap: tap)
+        if !enabled {
+            AppLog.hotkey.error("事件监听重新启用失败（可能权限已被撤销），通知上层重评")
+            DispatchQueue.main.async { [weak self] in
+                self?.onTapInvalidated?()
+            }
+            return
+        }
         AppLog.hotkey.warning("事件监听被系统禁用，已重新启用")
-        CGEvent.tapEnable(tap: eventTap, enable: true)
+        if reason == .tapDisabledByTimeout {
+            // 被禁用的窗口内可能漏过了 keyUp/flagsChanged，若物理按键已松开则复位状态机防卡死。
+            let flags = HotkeyPhysicalState.currentFlags()
+            if !HotkeyPhysicalState.isHeld(session.hotkey, flags: flags) {
+                session.filter.reset()
+            }
+        }
     }
 
     /// 把 `CGEvent` 交给状态机，并把动作派发到主线程。运行在 tap 回调线程（worker 线程）。
     /// 返回是否应该吞掉该事件（只在主动 tap 下才可能为 true）。
-    private func handle(eventType: CGEventType, event: CGEvent) -> Bool {
-        guard filter != nil else { return false }
-
+    private func handle(eventType: CGEventType, event: CGEvent, session: WorkerSession) -> Bool {
         let input: HotkeyEventFilter.Input
         switch eventType {
         case .keyDown:
@@ -382,9 +417,8 @@ final class HotkeyService: @unchecked Sendable {
             return false
         }
 
-        let decision = filter?.handle(input, acceptsCancelWhenInactive: acceptsCancelWhenInactive)
-            ?? HotkeyEventFilter.Decision()
-        guard !decision.actions.isEmpty else { return decision.consume && tapIsActive }
+        let decision = session.filter.handle(input, acceptsCancelWhenInactive: acceptsCancelWhenInactive)
+        guard !decision.actions.isEmpty else { return decision.consume && session.tapIsActive }
         DispatchQueue.main.async { [weak self] in
             for action in decision.actions {
                 switch action {
@@ -395,7 +429,7 @@ final class HotkeyService: @unchecked Sendable {
                 }
             }
         }
-        return decision.consume && tapIsActive
+        return decision.consume && session.tapIsActive
     }
 
     /// 支持作为热键主键的键名 → 虚拟键码。"fn" 不在此表中，走独立的

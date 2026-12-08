@@ -69,7 +69,16 @@ internal sealed class LlmCorrector : IDisposable
         var sb = new StringBuilder();
         if (glossary is { Count: > 0 })
         {
-            sb.Append("<glossary>").Append(string.Join("、", glossary)).Append("</glossary>\n");
+            var safeTerms = new List<string>(glossary.Count);
+            foreach (var term in glossary)
+            {
+                var cleaned = SanitizeGlossaryTerm(term);
+                if (cleaned is not null) safeTerms.Add(cleaned);
+            }
+            if (safeTerms.Count > 0)
+            {
+                sb.Append("<glossary>").Append(string.Join("、", safeTerms)).Append("</glossary>\n");
+            }
         }
         if (hints is { Count: > 0 })
         {
@@ -83,6 +92,30 @@ internal sealed class LlmCorrector : IDisposable
         }
         sb.Append(Wrap(text));
         return sb.ToString();
+    }
+
+    /// <summary>过滤词条中的 <c>&lt;</c>、<c>&gt;</c> 与换行，避免类似 <c>Vector&lt;float&gt;</c> 的术语干扰 XML 提示边界（P0-8）。</summary>
+    private static string? SanitizeGlossaryTerm(string term)
+    {
+        var cleaned = term
+            .Replace("<", "＜", StringComparison.Ordinal)
+            .Replace(">", "＞", StringComparison.Ordinal)
+            .Replace('\r', ' ')
+            .Replace('\n', ' ')
+            .Trim();
+        return cleaned.Length == 0 ? null : cleaned;
+    }
+
+    /// <summary>
+    /// 动态放宽长口述校对超时上限：短句沿用配置值（默认 5s），长听写按字数放宽至多 25s；
+    /// 若用户显式设置了更大的超时值，则尊重用户配置（P0-8，对齐 macOS）。
+    /// </summary>
+    internal static double EffectiveTimeout(string text, double configuredTimeout)
+    {
+        var configured = Math.Max(1.0, configuredTimeout);
+        var scaled = 4.0 + text.Length / 20.0;
+        var ceiling = Math.Max(configured, 25.0);
+        return Math.Min(ceiling, Math.Max(configured, scaled));
     }
 
     /// <summary>
@@ -365,7 +398,7 @@ internal sealed class LlmCorrector : IDisposable
 
         var fingerprint = LlmCapabilityFingerprint.Make(_config.ChatCompletionsUrl, _config.Model);
         var startedAt = Stopwatch.GetTimestamp();
-        var timeout = Math.Max(1, _config.Timeout);
+        var timeout = EffectiveTimeout(text, _config.Timeout);
         string body;
 
         if (!probeFresh && _capabilityStore.IsThinkingParameterUnsupported(fingerprint))
@@ -449,8 +482,7 @@ internal sealed class LlmCorrector : IDisposable
             if (!response.IsSuccessStatusCode)
             {
                 var code = (int)response.StatusCode;
-                if (includeThinking && code is 400 or 422
-                    && body[..Math.Min(body.Length, 4096)].Contains("thinking", StringComparison.OrdinalIgnoreCase))
+                if (includeThinking && code is 400 or 422 && IsThinkingRejectionBody(body))
                 {
                     throw new ThinkingParameterRejectedException();
                 }
@@ -461,10 +493,41 @@ internal sealed class LlmCorrector : IDisposable
         }
     }
 
+    private static readonly string[] ThinkingRejectionKeywords =
+    {
+        "thinking",
+        "additional properties",
+        "unrecognized",
+        "unknown field",
+        "extra_forbidden",
+        "extra inputs are not permitted",
+    };
+
+    /// <summary>识别严格 OpenAI 兼容网关拒绝额外 <c>thinking</c> 字段的常见错误文案（只读前 4KB，绝不写日志，P0-8）。</summary>
+    private static bool IsThinkingRejectionBody(string body)
+    {
+        var sample = body.AsSpan(0, Math.Min(body.Length, 4096));
+        foreach (var keyword in ThinkingRejectionKeywords)
+        {
+            if (sample.Contains(keyword.AsSpan(), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static readonly Regex ThinkBlockPattern = new(
+        @"<think>[\s\S]*?</think>",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex EchoBlockPattern = new(
         @"<(?:asr_hints|glossary)>[\s\S]*?</(?:asr_hints|glossary)>",
         RegexOptions.Compiled);
-    private static readonly string[] LeakedTagMarkers = { "<asr_hints", "</asr_hints>", "<glossary", "</glossary>" };
+    private static readonly string[] LeakedTagMarkers =
+    {
+        "<asr_hints", "</asr_hints>", "<glossary", "</glossary>",
+        "<think", "</think>",
+    };
 
     private static TokenUsage? ParseTokenUsage(JsonElement root)
     {
@@ -530,7 +593,9 @@ internal sealed class LlmCorrector : IDisposable
             }
 
             content = content.Trim();
-            // 防御（HINT-6.4）：先剥离意外回显的成对 <asr_hints>...</asr_hints> / <glossary>...</glossary> 块。
+            // 防御（P0-8）：若推理模型忽略 `thinking: disabled` 并在正文输出 `<think>...</think>`，先剥离。
+            content = ThinkBlockPattern.Replace(content, "").Trim();
+            // 防御（HINT-6.4）：剥离意外回显的成对 <asr_hints>...</asr_hints> / <glossary>...</glossary> 块。
             content = EchoBlockPattern.Replace(content, "").Trim();
 
             // 防御：个别模型可能把输入包裹标签一并回显。
@@ -540,12 +605,12 @@ internal sealed class LlmCorrector : IDisposable
             {
                 content = content["<asr_text>".Length..^"</asr_text>".Length].Trim();
             }
-            // 剥离后若仍残留未闭合的内部协议标签片段，说明模型输出已跑偏，直接回落原文（HINT-6.4）。
+            // 剥离后若仍残留未闭合的内部协议或思考标签片段，说明模型输出已跑偏，直接回落原文（HINT-6.4 / P0-8）。
             foreach (var marker in LeakedTagMarkers)
             {
-                if (content.Contains(marker, StringComparison.Ordinal))
+                if (content.Contains(marker, StringComparison.OrdinalIgnoreCase))
                 {
-                    AppLog.Warn("llm", "LLM 输出残留内部协议标签，放弃修正并返回原文");
+                    AppLog.Warn("llm", "LLM 输出残留内部协议或思考标签，放弃修正并返回原文");
                     return (CorrectionOutcome.FellBack(text), tokenUsage);
                 }
             }
@@ -554,6 +619,17 @@ internal sealed class LlmCorrector : IDisposable
             if (string.IsNullOrEmpty(content))
             {
                 return (CorrectionOutcome.FellBack(text), tokenUsage);
+            }
+            // 输出长度比熔断（P0-8）：防止小模型把口述问句当对话长篇回答或严重吞字删减。
+            if (text.Length >= 8)
+            {
+                int maxAllowed = text.Length * 2 + 24;
+                int minAllowed = Math.Max(1, (int)(text.Length * 0.35));
+                if (content.Length > maxAllowed || content.Length < minAllowed)
+                {
+                    AppLog.Warn("llm", $"LLM 输出长度比例异常（in={text.Length}, out={content.Length}），回落原文");
+                    return (CorrectionOutcome.FellBack(text), tokenUsage);
+                }
             }
             return (CorrectionOutcome.Corrected(content), tokenUsage);
         }

@@ -1,5 +1,47 @@
+import AppKit
 import Foundation
 import SwiftUI
+
+/// 常用 OpenAI 兼容校对服务商快速预设（P1-C3 / R8-G4）。
+enum LLMProviderPreset: String, CaseIterable, Identifiable {
+    case openAI
+    case deepSeek
+    case dashScope
+    case siliconFlow
+    case ollama
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .openAI: return "OpenAI"
+        case .deepSeek: return "DeepSeek"
+        case .dashScope: return L("通义千问（DashScope）")
+        case .siliconFlow: return L("硅基流动（SiliconFlow）")
+        case .ollama: return L("Ollama（本机）")
+        }
+    }
+
+    var baseURL: String {
+        switch self {
+        case .openAI: return "https://api.openai.com/v1"
+        case .deepSeek: return "https://api.deepseek.com/v1"
+        case .dashScope: return "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        case .siliconFlow: return "https://api.siliconflow.cn/v1"
+        case .ollama: return "http://127.0.0.1:11434/v1"
+        }
+    }
+
+    var recommendedModel: String {
+        switch self {
+        case .openAI: return "gpt-4o-mini"
+        case .deepSeek: return "deepseek-chat"
+        case .dashScope: return "qwen-plus"
+        case .siliconFlow: return "Qwen/Qwen2.5-7B-Instruct"
+        case .ollama: return "qwen2.5:7b"
+        }
+    }
+}
 
 /// 设置窗口内联提示的语义类别。
 enum SettingsMessageKind {
@@ -142,22 +184,34 @@ final class SettingsViewModel {
 
     // MARK: 通用 / 识别引擎
     var launchAtLogin = false
+    var launchAtLoginStatus: LaunchAtLogin.Status = .disabled
     var hudOpacity = 0.85
     var hudPosition: HUDPosition = .bottomCenter
     var idleUnloadMinutes = 0
     var preloadOnLaunch = true
     var interfaceLanguage: AppLanguage = .zh
+    var needsRestartForLanguage = false
     var audioInputPolicy: AudioInputPolicy = .automatic
+    var availableInputDevices: [AudioDeviceInfo] = []
+    var isTestingMicrophone = false
+    var microphoneTestLevel: Float = 0
     var generalMessage = ""
     var generalMessageKind: SettingsMessageKind = .info
 
     // MARK: 词汇（编辑后即时保存，VOC-9）
     var vocabularyBias: VocabularyBias = .standard
     var vocabularyRows: [VocabularyRow] = []
+    var vocabularySearchQuery = ""
     /// 引擎的编译报告；模型未加载过为 nil，状态列显示「—」。
     var vocabularyReport: HotwordCompileReport?
     /// 听写进行中：词汇编辑会重建控制器，`applyConfig` 会拒绝，界面直接禁用。
-    var isDictating = false
+    var isDictating = false {
+        didSet {
+            if isDictating, isTestingMicrophone {
+                stopMicrophoneTest()
+            }
+        }
+    }
     var vocabularyTrialInput = ""
     var vocabularyMessage = ""
     var vocabularyMessageKind: SettingsMessageKind = .info
@@ -185,6 +239,149 @@ final class SettingsViewModel {
 
     /// 已落盘的基线配置。即时保存（热键/透明度）以它为基准，避免带上未保存的识别草稿。
     private(set) var loadedConfig = AppConfig()
+    /// 上一次从 Keychain 读取或保存成功的 API Key 基线，用于判断智能校对草稿是否有未保存更改（P0-7）。
+    private var loadedLLMAPIKey = ""
+    /// 串行化异步即时保存任务，避免连点多个控件时旧快照覆写新落盘字段（P0-7）。
+    private var lastConfigSaveTask: Task<Void, Never>?
+    /// 设置页轻量麦克风电平试音实例，离开页面或关窗时立即销毁。
+    private var micTestService: AudioCaptureService?
+
+    /// 智能校对区是否存在尚未点击「保存并应用」的修改（P0-7）。
+    var isLLMDraftDirty: Bool {
+        let draft = draftLLMConfig()
+        let saved = loadedConfig.llm
+        return draft.enabled != saved.enabled
+            || draft.baseURL != saved.baseURL
+            || draft.model != saved.model
+            || abs(draft.temperature - saved.temperature) > 1e-6
+            || abs(draft.timeout - saved.timeout) > 1e-6
+            || draft.traceLog != saved.traceLog
+            || draft.traceLogPath != saved.traceLogPath
+            || llmAPIKey != loadedLLMAPIKey
+    }
+
+    /// 放弃智能校对区未保存草稿，回滚到已生效配置。
+    func discardLLMDraft() {
+        let saved = loadedConfig.llm
+        llmEnabled = saved.enabled
+        llmBaseURL = saved.baseURL
+        llmModel = saved.model
+        llmTemperature = saved.temperature
+        llmTimeout = saved.timeout
+        llmTraceLog = saved.traceLog
+        llmTraceLogPath = saved.traceLogPath
+        llmAPIKey = loadedLLMAPIKey
+        recognitionMessage = ""
+    }
+
+    func applyLLMPreset(_ preset: LLMProviderPreset) {
+        llmEnabled = true
+        llmBaseURL = preset.baseURL
+        llmModel = preset.recommendedModel
+    }
+
+    func reportHotkeyValidationMessage(_ message: String) {
+        hotkeyMessage = message
+        hotkeyMessageKind = .error
+    }
+
+    func refreshLaunchAtLoginStatus() {
+        let status = LaunchAtLogin.status
+        launchAtLoginStatus = status
+        launchAtLogin = (status == .enabled)
+    }
+
+    func refreshInputDevices(bypassCache: Bool = false) {
+        availableInputDevices = AudioInputDevice.allInputDevices(bypassCache: bypassCache)
+    }
+
+    func toggleMicrophoneTest() {
+        if isTestingMicrophone {
+            stopMicrophoneTest()
+            return
+        }
+        guard !isDictating else {
+            generalMessage = L("正在听写中，请稍后再测试麦克风。")
+            generalMessageKind = .error
+            return
+        }
+        let service = AudioCaptureService()
+        service.onLevel = { [weak self] level in
+            DispatchQueue.main.async {
+                guard let self, self.isTestingMicrophone else { return }
+                let normalized = Float(RollingWaveformModel.normalizeLevel(level))
+                // 轻量平滑：抬起快、回落慢，电平条不闪烁。
+                self.microphoneTestLevel = normalized >= self.microphoneTestLevel
+                    ? normalized
+                    : self.microphoneTestLevel * 0.72 + normalized * 0.28
+            }
+        }
+        service.onDeviceChanged = { [weak self] in
+            MainActor.assumeIsolated {
+                self?.stopMicrophoneTest()
+                self?.refreshInputDevices(bypassCache: true)
+            }
+        }
+        do {
+            try service.start(inputPolicy: audioInputPolicy)
+            micTestService = service
+            microphoneTestLevel = 0
+            isTestingMicrophone = true
+            generalMessage = ""
+        } catch {
+            service.stop()
+            generalMessage = LF("无法启动麦克风测试：%@", error.localizedDescription)
+            generalMessageKind = .error
+        }
+    }
+
+    func stopMicrophoneTest() {
+        micTestService?.onLevel = nil
+        micTestService?.onDeviceChanged = nil
+        micTestService?.stop()
+        micTestService = nil
+        isTestingMicrophone = false
+        microphoneTestLevel = 0
+    }
+
+    func relaunchApp() {
+        let bundleURL = Bundle.main.bundleURL
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, error in
+            if let error {
+                AppLog.app.error("重启应用失败: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+            DispatchQueue.main.async {
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    private func enqueueConfigSave(
+        mutate: @escaping @MainActor (inout AppConfig) -> Void,
+        onSuccess: @escaping @MainActor (AppConfig) -> Void,
+        onFailure: @escaping @MainActor (AppConfig, Error) -> Void
+    ) {
+        let previousTask = lastConfigSaveTask
+        let nextTask = Task { @MainActor [weak self] in
+            await previousTask?.value
+            guard let self else { return }
+            let baseline = self.loadedConfig
+            var updated = baseline
+            mutate(&updated)
+            do {
+                try await self.onSaveConfig?(updated)
+                let applied = updated.validated()
+                self.loadedConfig = applied
+                onSuccess(applied)
+            } catch {
+                onFailure(baseline, error)
+            }
+        }
+        lastConfigSaveTask = nextTask
+    }
 
     // MARK: - 加载
 
@@ -209,6 +406,8 @@ final class SettingsViewModel {
         idleUnloadMinutes = config.asr.idleUnloadMinutes
         preloadOnLaunch = config.asr.preloadOnLaunch
         self.launchAtLogin = launchAtLogin
+        self.launchAtLoginStatus = LaunchAtLogin.status
+        refreshInputDevices()
         syncVocabularyRows(with: config.vocabulary)
 
         modelMessage = ""
@@ -222,8 +421,10 @@ final class SettingsViewModel {
         switch apiKeyResult {
         case .success(let key):
             llmAPIKey = key
+            loadedLLMAPIKey = key
         case .failure:
             llmAPIKey = ""
+            loadedLLMAPIKey = ""
             recognitionMessage = L("无法从 Keychain 读取已保存的 API Key，请重新填写并保存。")
             recognitionMessageKind = .error
         }
@@ -327,41 +528,50 @@ final class SettingsViewModel {
         }
     }
 
-    func saveRecognitionSettings() {
+    func saveRecognitionSettings(onSuccess: (@MainActor () -> Void)? = nil) {
         let draftLLM = draftLLMConfig()
         if draftLLM.enabled, case .failure(let error) = LLMEndpoint.resolve(draftLLM.baseURL) {
             recognitionMessage = LF("%@设置未保存。", error.localizedDescription)
             recognitionMessageKind = .error
             return
         }
-        var config = loadedConfig
-        config.asr.language = language
-        config.llm = draftLLM
+        let targetLanguage = language
         recognitionBusy = true
         recognitionMessage = L("正在保存并应用设置…")
         recognitionMessageKind = .info
         let apiKey = llmAPIKey
         let previousAPIKeyResult = KeychainStore.loadLLMAPIKeyResult()
-        Task { [weak self] in
+        let previousTask = lastConfigSaveTask
+        let nextTask = Task { @MainActor [weak self] in
+            await previousTask?.value
             guard let self else { return }
-            // 先写 Keychain、检查返回值（原先被丢弃）：写失败必须中止，
-            // 否则界面显示"已保存"而校对永远 401（F-13）。
-            guard KeychainStore.saveLLMAPIKey(apiKey) else {
-                self.recognitionMessage = L("API Key 写入 Keychain 失败，设置未保存。")
+            // 先写 Keychain、检查明确错误类型（区分签名变更 ACL 冲突与常规失败，F-13 / P1-D2）。
+            switch KeychainStore.saveLLMAPIKeyResult(apiKey) {
+            case .success:
+                break
+            case .failure(let error):
+                self.recognitionMessage = error.localizedDescription
                 self.recognitionMessageKind = .error
                 self.recognitionBusy = false
                 return
             }
+            var config = self.loadedConfig
+            config.asr.language = targetLanguage
+            config.llm = draftLLM
             do {
                 try await self.onSaveConfig?(config)
                 let applied = config.validated()
                 self.loadedConfig = applied
+                self.loadedLLMAPIKey = apiKey
+                self.llmBaseURL = applied.llm.baseURL
+                self.llmModel = applied.llm.model
                 self.llmTemperature = applied.llm.temperature
                 self.llmTimeout = applied.llm.timeout
                 self.llmTraceLog = applied.llm.traceLog
                 self.llmTraceLogPath = applied.llm.traceLogPath
                 self.recognitionMessage = L("设置已保存并生效。")
                 self.recognitionMessageKind = .success
+                onSuccess?()
             } catch {
                 // YAML 写入失败：尽力把 Keychain 回滚到保存前的值，避免两者状态不一致——
                 // 但只在保存前那次读取本身就成功时才回滚。若那次读取也失败了，"回滚"会
@@ -377,6 +587,7 @@ final class SettingsViewModel {
             }
             self.recognitionBusy = false
         }
+        lastConfigSaveTask = nextTask
     }
 
     private func draftLLMConfig() -> LLMConfig {
@@ -444,31 +655,28 @@ final class SettingsViewModel {
             hotkeyMessageKind = .error
             return
         }
-        let previousConfig = hotkeyConfig
         hotkeyConfig = config
         hotkeyDisplay = config.displayString
         refreshFnConflictWarning()
-        var updated = loadedConfig
-        updated.hotkey = config
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                // 保存会重建并重启控制器（即从录制态恢复热键监听）。
-                try await self.onSaveConfig?(updated)
-                self.loadedConfig = updated
+        enqueueConfigSave(
+            mutate: { $0.hotkey = config },
+            onSuccess: { [weak self] _ in
+                guard let self else { return }
                 self.hotkeyMessage = successMessage ?? LF("热键已更新为 %@。", config.displayString)
                 self.hotkeyMessageKind = .success
-            } catch {
+            },
+            onFailure: { [weak self] baseline, error in
+                guard let self else { return }
                 // 保存失败（例如正在听写中）必须把界面回退到真实生效的值，否则 Picker /
                 // 录制框会显示一个其实没有生效的设置。
-                self.hotkeyConfig = previousConfig
-                self.hotkeyDisplay = previousConfig.displayString
+                self.hotkeyConfig = baseline.hotkey
+                self.hotkeyDisplay = baseline.hotkey.displayString
                 self.refreshFnConflictWarning()
                 self.hotkeyMessage = LF("保存失败：%@", error.localizedDescription)
                 self.hotkeyMessageKind = .error
                 _ = self.onSuspendHotkey?(false)
             }
-        }
+        )
     }
 
     /// 按键录制器捕获到新组合后调用。
@@ -530,140 +738,131 @@ final class SettingsViewModel {
     }
 
     func commitHUDOpacity() {
-        var updated = loadedConfig
-        let previous = loadedConfig.ui.opacity
-        updated.ui.opacity = hudOpacity
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.onSaveConfig?(updated)
-                self.loadedConfig = updated.validated()
-                self.generalMessage = ""
-            } catch {
+        let target = hudOpacity
+        enqueueConfigSave(
+            mutate: { $0.ui.opacity = target },
+            onSuccess: { [weak self] _ in
+                self?.generalMessage = ""
+            },
+            onFailure: { [weak self] baseline, error in
+                guard let self else { return }
                 // 不静默吞掉异常（AGENTS.md）：失败回滚 UI 与 HUD 预览，避免显示未生效的值。
-                self.hudOpacity = previous
-                self.onPreviewHUDOpacity?(previous)
+                self.hudOpacity = baseline.ui.opacity
+                self.onPreviewHUDOpacity?(baseline.ui.opacity)
                 self.generalMessage = LF("HUD 透明度保存失败：%@", error.localizedDescription)
                 self.generalMessageKind = .error
             }
-        }
+        )
     }
 
     func commitHUDPosition() {
-        var updated = loadedConfig
-        updated.ui.hudPosition = hudPosition
-        let previous = loadedConfig.ui.hudPosition
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.onSaveConfig?(updated)
-                self.loadedConfig = updated
-                self.generalMessage = ""
-            } catch {
+        let target = hudPosition
+        enqueueConfigSave(
+            mutate: { $0.ui.hudPosition = target },
+            onSuccess: { [weak self] _ in
+                self?.generalMessage = ""
+            },
+            onFailure: { [weak self] baseline, error in
+                guard let self else { return }
                 // 保存失败要把界面退回真实生效的值，否则 Picker 会显示一个没生效的设置。
-                self.hudPosition = previous
+                self.hudPosition = baseline.ui.hudPosition
                 self.generalMessage = LF("浮窗位置保存失败：%@", error.localizedDescription)
                 self.generalMessageKind = .error
             }
-        }
+        )
     }
 
     /// 麦克风选择即时保存；保存会重建控制器，下一次录音生效。
     func commitAudioInputPolicy() {
-        var updated = loadedConfig
-        updated.audio.inputDevice = audioInputPolicy.configValue
-        let previous = AudioInputPolicy(configValue: loadedConfig.audio.inputDevice)
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.onSaveConfig?(updated)
-                self.loadedConfig = updated
-                self.generalMessage = ""
-            } catch {
-                self.audioInputPolicy = previous
+        if isTestingMicrophone {
+            stopMicrophoneTest()
+        }
+        let target = audioInputPolicy
+        enqueueConfigSave(
+            mutate: { $0.audio.inputDevice = target.configValue },
+            onSuccess: { [weak self] _ in
+                self?.generalMessage = ""
+            },
+            onFailure: { [weak self] baseline, error in
+                guard let self else { return }
+                self.audioInputPolicy = AudioInputPolicy(configValue: baseline.audio.inputDevice)
                 self.generalMessage = LF("麦克风设置保存失败：%@", error.localizedDescription)
                 self.generalMessageKind = .error
             }
-        }
+        )
     }
 
     func commitLanguage() {
-        guard language != loadedConfig.asr.language else { return }
-        var updated = loadedConfig
-        updated.asr.language = language
-        let previous = loadedConfig.asr.language
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.onSaveConfig?(updated)
-                self.loadedConfig = updated
-                self.modelMessage = ""
-            } catch {
-                self.language = previous
+        let target = language
+        guard target != loadedConfig.asr.language else { return }
+        enqueueConfigSave(
+            mutate: { $0.asr.language = target },
+            onSuccess: { [weak self] _ in
+                self?.modelMessage = ""
+            },
+            onFailure: { [weak self] baseline, error in
+                guard let self else { return }
+                self.language = baseline.asr.language
                 self.modelMessage = LF("识别语言保存失败：%@", error.localizedDescription)
                 self.modelMessageKind = .error
             }
-        }
+        )
     }
 
     func commitPreloadOnLaunch() {
-        guard preloadOnLaunch != loadedConfig.asr.preloadOnLaunch else { return }
-        var updated = loadedConfig
-        updated.asr.preloadOnLaunch = preloadOnLaunch
-        let previous = loadedConfig.asr.preloadOnLaunch
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.onSaveConfig?(updated)
-                self.loadedConfig = updated
-                self.modelMessage = ""
-            } catch {
-                self.preloadOnLaunch = previous
+        let target = preloadOnLaunch
+        guard target != loadedConfig.asr.preloadOnLaunch else { return }
+        enqueueConfigSave(
+            mutate: { $0.asr.preloadOnLaunch = target },
+            onSuccess: { [weak self] _ in
+                self?.modelMessage = ""
+            },
+            onFailure: { [weak self] baseline, error in
+                guard let self else { return }
+                self.preloadOnLaunch = baseline.asr.preloadOnLaunch
                 self.modelMessage = LF("启动预加载设置保存失败：%@", error.localizedDescription)
                 self.modelMessageKind = .error
             }
-        }
+        )
     }
 
     func commitIdleUnloadMinutes() {
-        guard idleUnloadMinutes != loadedConfig.asr.idleUnloadMinutes else { return }
-        var updated = loadedConfig
-        updated.asr.idleUnloadMinutes = idleUnloadMinutes
-        let previous = loadedConfig.asr.idleUnloadMinutes
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.onSaveConfig?(updated)
-                self.loadedConfig = updated
-                self.modelMessage = ""
-            } catch {
-                self.idleUnloadMinutes = previous
+        let target = idleUnloadMinutes
+        guard target != loadedConfig.asr.idleUnloadMinutes else { return }
+        enqueueConfigSave(
+            mutate: { $0.asr.idleUnloadMinutes = target },
+            onSuccess: { [weak self] _ in
+                self?.modelMessage = ""
+            },
+            onFailure: { [weak self] baseline, error in
+                guard let self else { return }
+                self.idleUnloadMinutes = baseline.asr.idleUnloadMinutes
                 self.modelMessage = LF("空闲卸载时长保存失败：%@", error.localizedDescription)
                 self.modelMessageKind = .error
             }
-        }
+        )
     }
 
     /// 提交界面语言。落盘成功后同步 `L10n`（新构造的界面立即用新语言），
-    /// 但已经建好的菜单栏与窗口要重启才会改写，所以这里明确给出重启提示。
+    /// 但已经建好的菜单栏与窗口要重启才会改写，所以这里明确给出重启提示并提供「立即重启」入口。
     func commitInterfaceLanguage() {
-        var updated = loadedConfig
-        updated.ui.interfaceLanguage = interfaceLanguage
-        let previous = loadedConfig.ui.interfaceLanguage
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.onSaveConfig?(updated)
-                self.loadedConfig = updated
-                L10n.apply(self.interfaceLanguage)
+        let target = interfaceLanguage
+        enqueueConfigSave(
+            mutate: { $0.ui.interfaceLanguage = target },
+            onSuccess: { [weak self] _ in
+                guard let self else { return }
+                L10n.apply(target)
+                self.needsRestartForLanguage = true
                 self.generalMessage = L("界面语言已保存。请重启 VoiceTyper 使全部界面文本生效。")
                 self.generalMessageKind = .success
-            } catch {
-                self.interfaceLanguage = previous
+            },
+            onFailure: { [weak self] baseline, error in
+                guard let self else { return }
+                self.interfaceLanguage = baseline.ui.interfaceLanguage
                 self.generalMessage = LF("界面语言保存失败：%@", error.localizedDescription)
                 self.generalMessageKind = .error
             }
-        }
+        )
     }
 
     // MARK: - 词汇
@@ -737,27 +936,95 @@ final class SettingsViewModel {
         historyEntriesProvider?() ?? []
     }
 
+    var filteredVocabularyRows: [VocabularyRow] {
+        let q = vocabularySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return vocabularyRows }
+        return vocabularyRows.filter { row in
+            row.term.lowercased().contains(q) || row.aliasesText.lowercased().contains(q)
+        }
+    }
+
+    /// 导出词汇表为纯文本（每行 `写法` 或 `写法, 听起来像1, 听起来像2`）。
+    func exportVocabularyText() -> String {
+        vocabularyRows
+            .map(\.entry)
+            .filter { !$0.term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .map { entry in
+                if entry.aliases.isEmpty {
+                    return entry.term
+                }
+                return ([entry.term] + entry.aliases).joined(separator: ", ")
+            }
+            .joined(separator: "\n")
+    }
+
+    /// 从纯文本/CSV 导入词汇（支持逗号、全角逗号、顿号、制表符分列，忽略空行与 `#` 注释行）。
+    @discardableResult
+    func importVocabulary(fromText text: String) -> (added: Int, merged: Int, skipped: Int) {
+        var added = 0
+        var merged = 0
+        var skipped = 0
+        let lines = text.components(separatedBy: .newlines)
+        for rawLine in lines {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            let parts = line
+                .split(whereSeparator: { ",，、\t".contains($0) })
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard let term = parts.first else { continue }
+            let newAliases = Array(parts.dropFirst()).filter { $0.lowercased() != term.lowercased() }
+
+            if let existingIndex = vocabularyRows.firstIndex(where: {
+                $0.term.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == term.lowercased()
+            }) {
+                if !newAliases.isEmpty {
+                    let current = vocabularyRows[existingIndex].entry.aliases
+                    var combined = current
+                    for alias in newAliases where !combined.contains(where: { $0.lowercased() == alias.lowercased() }) {
+                        combined.append(alias)
+                    }
+                    vocabularyRows[existingIndex].aliasesText = combined.joined(separator: L("，"))
+                    merged += 1
+                } else {
+                    skipped += 1
+                }
+            } else if canAddVocabularyRow {
+                vocabularyRows.append(VocabularyRow(term: term, aliasesText: newAliases.joined(separator: L("，"))))
+                added += 1
+            } else {
+                skipped += 1
+            }
+        }
+        commitVocabulary()
+        if added > 0 || merged > 0 {
+            vocabularyMessage = LF("已导入 %d 条新增、%d 条合并。", added, merged)
+            vocabularyMessageKind = .success
+        } else {
+            vocabularyMessage = L("未发现可导入的新词汇。")
+            vocabularyMessageKind = .info
+        }
+        return (added, merged, skipped)
+    }
+
     /// 编辑结束（回车、离开输入框、增删行、改强度）时调用：有变化才落盘。保存会重建控制器，下一次听写生效。
     func commitVocabulary() {
         let draft = draftVocabularyConfig()
         guard draft != loadedConfig.vocabulary else { return }
-        var updated = loadedConfig
-        updated.vocabulary = draft
-        let previous = loadedConfig.vocabulary
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.onSaveConfig?(updated)
-                self.loadedConfig = updated
-                self.vocabularyMessage = ""
-            } catch {
+        enqueueConfigSave(
+            mutate: { $0.vocabulary = draft },
+            onSuccess: { [weak self] _ in
+                self?.vocabularyMessage = ""
+            },
+            onFailure: { [weak self] baseline, error in
+                guard let self else { return }
                 // 保存失败（例如正在听写）：界面退回真实生效的值，不显示一个没生效的词汇表。
-                self.vocabularyBias = previous.bias
-                self.vocabularyRows = previous.entries.map(VocabularyRow.init(entry:))
+                self.vocabularyBias = baseline.vocabulary.bias
+                self.vocabularyRows = baseline.vocabulary.entries.map(VocabularyRow.init(entry:))
                 self.vocabularyMessage = LF("词汇保存失败：%@", error.localizedDescription)
                 self.vocabularyMessageKind = .error
             }
-        }
+        )
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

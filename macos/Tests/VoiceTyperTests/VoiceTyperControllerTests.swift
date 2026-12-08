@@ -200,6 +200,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         var completions: [VoiceTyperController.Completion] = []
         var recognizedTexts: [String] = []
         var correctionStartedCount = 0
+        var tapInvalidatedCount = 0
 
         func record(_ event: VoiceTyperController.Event) {
             switch event {
@@ -244,6 +245,8 @@ final class VoiceTyperControllerTests: XCTestCase {
             case .metrics(let value):
                 events.append("metrics")
                 metrics.append(value)
+            case .hotkeyTapInvalidated:
+                tapInvalidatedCount += 1
             }
         }
     }
@@ -1412,5 +1415,37 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertEqual(harness.metrics.map(\.outcome), [.insertFailed])
         guard case .error(let message) = harness.states.last else { return XCTFail("应以 .error 收尾") }
         XCTAssertEqual(message, "目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板")
+    }
+
+    /// P0-1：松键进入 150ms 尾音补录期间收到迟到的 gestureCancelled 或系统中断，绝不能打断正在收尾的识别。
+    func testTailCaptureIgnoresLateGestureCancelAndInterruptRecording() async {
+        var config = AppConfig()
+        config.hotkey = HotkeyConfig(modifiers: [], key: ModifierHotkey.rightCommand.rawValue, mode: .hold)
+        let harness = await makeHarness(config: config, releaseTailCapture: 0.20)
+        harness.engine.script(text: "尾音补录不丢")
+
+        harness.hotkey.onPress?()
+        await holdPastMinimumDuration()
+        harness.hotkey.onRelease?() // 进入 200ms 尾音补录窗口（isStoppingCapture == true）
+        harness.hotkey.onGestureCancelled?()
+        harness.controller.interruptRecording()
+        try? await Task.sleep(nanoseconds: 450_000_000)
+
+        XCTAssertEqual(harness.textInsertion.insertedTexts, ["尾音补录不丢"])
+        XCTAssertEqual(harness.completions, [.inserted(text: "尾音补录不丢", note: nil)])
+    }
+
+    /// P1-B3：stop() 停机静默收尾时直接返回，不应向已关闭或正在重建的 UI 发送多余 `.preview("")`。
+    func testStopDuringRecordingEmitsNoPreviewOrCompletion() async {
+        let harness = await makeHarness()
+        harness.hotkey.onPress?()
+        await holdPastMinimumDuration()
+        let previewsBeforeStop = harness.previews.count
+
+        harness.controller.stop()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertEqual(harness.previews.count, previewsBeforeStop, "shutdown 收尾不应再发送空预览事件")
+        XCTAssertTrue(harness.completions.isEmpty)
     }
 }

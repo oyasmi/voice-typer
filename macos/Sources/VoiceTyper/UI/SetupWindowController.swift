@@ -165,8 +165,9 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
 
-        // 同步菜单栏可能改动过的「开机自启」，并重新探测系统「按下🌐键」设置。
-        viewModel.launchAtLogin = LaunchAtLogin.isEnabled
+        // 同步菜单栏可能改动过的「开机自启」与麦克风列表，并重新探测系统「按下🌐键」设置。
+        viewModel.refreshLaunchAtLoginStatus()
+        viewModel.refreshInputDevices(bypassCache: true)
         viewModel.refreshFnConflictWarning()
 
         if !viewModel.permissions.allRequiredGranted {
@@ -178,8 +179,32 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         preferredOrigin = window?.frame.origin
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard viewModel.isLLMDraftDirty else { return true }
+        let alert = NSAlert()
+        alert.messageText = L("智能校对有未保存的更改")
+        alert.informativeText = L("关闭窗口前是否保存当前修改？选择「不保存」将放弃尚未应用的更改。")
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: L("保存并关闭"))
+        alert.addButton(withTitle: L("不保存"))
+        alert.addButton(withTitle: L("取消"))
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            viewModel.saveRecognitionSettings { [weak self] in
+                self?.window?.close()
+            }
+            return false
+        case .alertSecondButtonReturn:
+            viewModel.discardLLMDraft()
+            return true
+        default:
+            return false
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         stopPermissionPoll()
+        viewModel.stopMicrophoneTest()
         // 「词汇」页在离开输入框时才提交；关窗时输入框可能还有焦点，补一次（没有变化时是空操作）。
         viewModel.commitVocabulary()
         onClose?()
@@ -241,6 +266,17 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         viewModel.onToggleLaunchAtLogin = { [weak viewModel] enabled in
             do {
                 try LaunchAtLogin.setEnabled(enabled)
+                if LaunchAtLogin.status == .requiresApproval {
+                    let alert = NSAlert()
+                    alert.messageText = L("需要在系统设置中允许开机自启")
+                    alert.informativeText = L("系统要求你手动批准 VoiceTyper 的登录项权限，点击下方按钮即可直达设置页。")
+                    alert.alertStyle = .informational
+                    alert.addButton(withTitle: L("打开登录项设置"))
+                    alert.addButton(withTitle: L("稍后"))
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        LaunchAtLogin.openSystemSettingsLoginItems()
+                    }
+                }
             } catch {
                 AppLog.app.error("切换开机自启失败: \(error.localizedDescription, privacy: .public)")
                 let alert = NSAlert()
@@ -249,7 +285,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
                 alert.alertStyle = .warning
                 alert.runModal()
             }
-            viewModel?.launchAtLogin = LaunchAtLogin.isEnabled
+            viewModel?.refreshLaunchAtLoginStatus()
         }
     }
 

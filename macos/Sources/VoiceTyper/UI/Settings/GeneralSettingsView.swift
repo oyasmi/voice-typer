@@ -12,9 +12,23 @@ struct GeneralSettingsView: View {
                     get: { vm.launchAtLogin },
                     set: { vm.setLaunchAtLogin($0) }
                 ))
+                if vm.launchAtLoginStatus == .requiresApproval {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(L("开机自启需在系统设置中批准后生效。"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(L("打开登录项设置")) {
+                            LaunchAtLogin.openSystemSettingsLoginItems()
+                        }
+                        .controlSize(.small)
+                    }
+                }
 
                 // 语言切换只重建一部分界面是做不到的：菜单栏、主菜单、已经构造好的窗口
-                // 都带着启动时的文案。与其做半套实时刷新，不如明确要求重启（footer 已注明）。
+                // 都带着启动时的文案。与其做半套实时刷新，不如明确要求重启（提供一键重启入口，R8-G3）。
                 Picker(L("界面语言"), selection: Binding(
                     get: { vm.interfaceLanguage },
                     set: { vm.interfaceLanguage = $0; vm.commitInterfaceLanguage() }
@@ -28,29 +42,72 @@ struct GeneralSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if !vm.generalMessage.isEmpty {
-                    Text(vm.generalMessage)
-                        .font(.caption)
-                        .foregroundStyle(vm.generalMessageKind.color)
+                if !vm.generalMessage.isEmpty || vm.needsRestartForLanguage {
+                    HStack(spacing: 8) {
+                        if !vm.generalMessage.isEmpty {
+                            Text(vm.generalMessage)
+                                .font(.caption)
+                                .foregroundStyle(vm.generalMessageKind.color)
+                        }
+                        Spacer()
+                        if vm.needsRestartForLanguage {
+                            Button(L("立即重启")) { vm.relaunchApp() }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                        }
+                    }
                 }
             }
 
             Section {
-                Picker(L("麦克风"), selection: Binding(
-                    get: { vm.audioInputPolicy },
-                    set: { vm.audioInputPolicy = $0; vm.commitAudioInputPolicy() }
-                )) {
-                    Text(L("自动（戴蓝牙耳机时使用内置麦克风）")).tag(AudioInputPolicy.automatic)
-                    Text(L("跟随系统默认输入")).tag(AudioInputPolicy.systemDefault)
-                    // 配置里是设备 UID（手改或未来的手选设备）时才出现，只用于如实展示当前状态。
-                    if case .device = vm.audioInputPolicy {
-                        Text(L("指定设备")).tag(vm.audioInputPolicy)
+                HStack(spacing: 8) {
+                    Picker(L("麦克风"), selection: Binding(
+                        get: { vm.audioInputPolicy },
+                        set: { vm.audioInputPolicy = $0; vm.commitAudioInputPolicy() }
+                    )) {
+                        Text(L("自动（戴蓝牙耳机时使用内置麦克风）")).tag(AudioInputPolicy.automatic)
+                        Text(L("跟随系统默认输入")).tag(AudioInputPolicy.systemDefault)
+                        if !vm.availableInputDevices.isEmpty {
+                            Divider()
+                            ForEach(vm.availableInputDevices, id: \.uid) { device in
+                                Text(device.name).tag(AudioInputPolicy.device(uid: device.uid))
+                            }
+                        }
+                        if case .device(let uid) = vm.audioInputPolicy,
+                           !vm.availableInputDevices.contains(where: { $0.uid == uid }) {
+                            Text(L("指定设备（未连接）")).tag(vm.audioInputPolicy)
+                        }
+                    }
+                    Button {
+                        vm.refreshInputDevices(bypassCache: true)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L("刷新麦克风设备列表"))
+                    .accessibilityLabel(L("刷新麦克风设备列表"))
+                }
+
+                HStack(spacing: 10) {
+                    Button(vm.isTestingMicrophone ? L("停止测试") : L("测试麦克风")) {
+                        vm.toggleMicrophoneTest()
+                    }
+                    .disabled(vm.isDictating)
+                    if vm.isTestingMicrophone {
+                        ProgressView(value: Double(min(max(vm.microphoneTestLevel, 0), 1)))
+                            .progressViewStyle(.linear)
+                            .tint(vm.microphoneTestLevel > 0.12 ? .green : .secondary)
+                            .accessibilityLabel(L("麦克风实时音量"))
+                    } else {
+                        Text(L("说话确认所选麦克风有音量响应。"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             } header: {
                 Text(L("麦克风"))
             } footer: {
-                Text(L("戴蓝牙耳机时，耳机麦克风走通话模式，音质较差，还会让耳机里的音乐变差。自动模式会改用电脑自带的麦克风；如果电脑离你较远，请选择跟随系统。"))
+                Text(L("戴蓝牙耳机时，耳机麦克风走通话模式，音质较差，还会让耳机里的音乐变差。自动模式会改用电脑自带的麦克风；如果电脑离你较远，请选择跟随系统或直接指定麦克风。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -85,6 +142,7 @@ struct GeneralSettingsView: View {
                             if !editing { vm.commitHUDOpacity() }
                         }
                     )
+                    .accessibilityLabel(L("HUD 背景不透明度"))
                 }
                 // 位置设为"不显示"时透明度没有意义，也没有实时预览可看。
                 .disabled(vm.hudPosition == .hidden)
@@ -101,5 +159,6 @@ struct GeneralSettingsView: View {
 
         }
         .formStyle(.grouped)
+        .onDisappear { vm.stopMicrophoneTest() }
     }
 }

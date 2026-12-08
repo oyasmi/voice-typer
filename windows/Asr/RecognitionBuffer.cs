@@ -120,7 +120,7 @@ internal sealed class RecognitionBuffer
             Roll(buffer, count);
         }
         var tail = buffer.AsSpan(_committedN, count - _committedN);
-        var fullText = _committedText + _engine.Recognize(tail);
+        var fullText = JoinSegmentTexts(_committedText, _engine.Recognize(tail));
         _lastPreviewFullText = fullText;
         _lastPreviewEndSample = count;
         return new PreviewOutcome(fullText, count);
@@ -173,9 +173,32 @@ internal sealed class RecognitionBuffer
         int cut = FindSeam(buffer, count, target, radius);
         if (cut <= _committedN) cut = Math.Min(count, target);
         var segment = buffer.AsSpan(_committedN, cut - _committedN);
-        _committedText += _engine.Recognize(segment);
+        _committedText = JoinSegmentTexts(_committedText, _engine.Recognize(segment));
         _committedN = cut;
     }
+
+    /// <summary>
+    /// 拼接跨滚切或句间停顿固化的两段预览文本（P1-A2，对齐 macOS）：
+    /// <see cref="TextPostprocessor"/> 会裁剪首尾空白，若前段末尾与后段开头均为 ASCII 词元
+    /// （或英文句末标点后接 ASCII 词元），自动补一个半角空格避免英文单词粘连成 <c>helloworld</c>；
+    /// 中文段落保持紧邻拼接。
+    /// </summary>
+    internal static string JoinSegmentTexts(string lhs, string rhs)
+    {
+        if (string.IsNullOrEmpty(lhs)) return rhs;
+        if (string.IsNullOrEmpty(rhs)) return lhs;
+        char last = lhs[^1];
+        char first = rhs[0];
+        bool needsSpace = (IsAsciiWordChar(last) && IsAsciiWordChar(first))
+            || (IsAsciiPunctuationNeedingTrailingSpace(last) && IsAsciiWordChar(first));
+        return needsSpace ? $"{lhs} {rhs}" : lhs + rhs;
+    }
+
+    private static bool IsAsciiWordChar(char c) =>
+        (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+
+    private static bool IsAsciiPunctuationNeedingTrailingSpace(char c) =>
+        c is ',' or '.' or ';' or ':' or '!' or '?';
 
     /// <summary>在 target ± radius 内找能量（RMS）最低的一小段作为切点，尽量避免把一个字切在正中间。</summary>
     private static int FindSeam(float[] buffer, int count, int target, int radius)

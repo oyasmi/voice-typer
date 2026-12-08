@@ -165,8 +165,6 @@ extension L10n {
         "校对测试失败：%@（耗时 %.2f 秒）。": "Proofreading test failed: %@ (%.2f s).",
         "%@设置未保存。": "%@ Settings were not saved.",
         "正在保存并应用设置…": "Saving and applying settings…",
-        "API Key 写入 Keychain 失败，设置未保存。":
-            "Writing the API key to the Keychain failed; settings were not saved.",
         "启动预加载设置保存失败：%@": "Could not save the preload-at-launch setting: %@",
         "空闲卸载时长保存失败：%@": "Could not save the idle-unload interval: %@",
         "识别语言保存失败：%@": "Could not save the recognition language: %@",
@@ -184,7 +182,7 @@ extension L10n {
         "点击右侧输入框后按下想要的快捷键即可捕获。推荐使用 Fn；外接键盘没有 Fn 时可单击右 ⌘ 或右 ⌥（按住它再按别的键仍是普通快捷键，但麦克风指示点会短暂闪一下）；也可设为组合键，如 ⌃⌥Space。录制期间全局热键会临时暂停。无论哪种触发方式，录音中和识别中都可以按 Esc 取消。":
             "Click the field on the right and press the shortcut you want. Fn is recommended. On an external keyboard without Fn you can tap Right ⌘ or Right ⌥ on its own (holding it and pressing another key still works as a normal shortcut, but the menu-bar microphone indicator flickers briefly). A combination such as ⌃⌥Space works too. The global hotkey is suspended while recording a shortcut. In either trigger mode you can press Esc to cancel during recording and recognition.",
         "使用右 ⌘（外接键盘推荐）": "Use Right ⌘ (recommended for external keyboards)",
-        "松开以使用 %@，或继续按下组合键…": "Release to use %@, or keep going to press a combination…",
+        "松开用 %@ 或继续组合…": "Release for %@ or press another key…",
         "不支持单独使用该键，推荐右 ⌘ 或右 ⌥。": "That key cannot be used on its own. Right ⌘ or Right ⌥ is recommended.",
         "右 ⌘": "Right ⌘",
         "右 ⌥": "Right ⌥",
@@ -192,17 +190,17 @@ extension L10n {
         "右 ⌃": "Right ⌃",
         "自动（戴蓝牙耳机时使用内置麦克风）": "Automatic (use the built-in microphone when Bluetooth headphones are connected)",
         "跟随系统默认输入": "Follow system default input",
-        "指定设备": "Specific device",
-        "戴蓝牙耳机时，耳机麦克风走通话模式，音质较差，还会让耳机里的音乐变差。自动模式会改用电脑自带的麦克风；如果电脑离你较远，请选择跟随系统。":
-            "With Bluetooth headphones, the headset microphone runs in call mode: the audio is poor and the music in your headphones gets worse too. Automatic mode records from the computer's built-in microphone instead. If the computer is far from you, choose Follow system.",
+        "指定设备（未连接）": "Specific device (disconnected)",
+        "戴蓝牙耳机时，耳机麦克风走通话模式，音质较差，还会让耳机里的音乐变差。自动模式会改用电脑自带的麦克风；如果电脑离你较远，请选择跟随系统或直接指定麦克风。":
+            "With Bluetooth headphones, the headset microphone runs in call mode: the audio is poor and the music in your headphones gets worse too. Automatic mode records from the computer's built-in microphone instead. If the computer is far from you, choose Follow system or pick a specific microphone.",
         "麦克风设置保存失败：%@": "Could not save the microphone setting: %@",
         "已关闭深度思考。": "Deep thinking was turned off.",
         "该服务不支持关闭深度思考的参数，已自动改用普通请求。":
             "This service does not support the parameter that turns off deep thinking, so a plain request was used instead.",
         "打开键盘设置": "Open Keyboard Settings",
         "已改好，重新检测": "I changed it, check again",
-        "不支持该键，请重试": "That key is not supported, try another",
-        "请至少同时按住一个修饰键（⌘/⌃/⌥/⇧）": "Hold at least one modifier key (⌘/⌃/⌥/⇧)",
+        "不支持该键，请重试。": "That key is not supported. Try another.",
+        "请至少同时按住一个修饰键（⌘/⌃/⌥/⇧）。": "Hold at least one modifier key (⌘/⌃/⌥/⇧).",
         "按下快捷键…": "Press a shortcut…",
         "不支持的主键 %@。可用：字母 a–z、数字 0–9、space、tab、enter、F1–F12。":
             "Unsupported main key %@. Allowed: letters a–z, digits 0–9, space, tab, enter, F1–F12.",
@@ -262,7 +260,6 @@ extension L10n {
             "You can press Esc during recording and during recognition; nothing from that attempt gets inserted anywhere.",
         "先改一个系统设置，否则按 Fn 会同时触发系统功能":
             "Change one system setting first, or pressing Fn will also trigger a system action",
-        "关于以后更新": "About future updates",
         "这份 VoiceTyper 使用本机（ad-hoc）签名。系统的权限记录以代码签名为键，所以更新到新版本后，下一步的三项权限可能需要重新授权一次。这是未签名分发的固有限制。":
             "This build of VoiceTyper is ad-hoc signed on your own machine. macOS keys permission records by code signature, so after an update you may need to grant the three permissions in the next step again. This is inherent to unsigned distribution.",
         "已完成 %d / %d 项": "%d of %d granted",
@@ -398,8 +395,8 @@ extension L10n {
         "目标是密码输入框，结果已复制到剪贴板": "The target is a password field. The result was copied to the clipboard.",
         "「%@」开启了安全输入，组合键热键暂时收不到":
             "“%@” has turned on Secure Input, so key-combination hotkeys can't be received right now",
-        "%@。Fn 与单独修饰键热键不受影响。":
-            "%@. Fn and single-modifier hotkeys are not affected.",
+        "%@。Fn 热键通常不受影响。":
+            "%@. The Fn hotkey is usually not affected.",
         "某个应用": "An app",
 
         // MARK: - R8 第二批
@@ -509,5 +506,74 @@ extension L10n {
             "Delete all locally saved proofreading logs? This action cannot be undone.",
         "已清空本机校对日志。": "Local proofreading log cleared.",
         "智能校对（记录中）": "AI proofreading (logging)",
+
+        // MARK: - P0/P1 深度体验与可靠性加固
+        "窗口": "Window",
+        "关闭窗口": "Close Window",
+        "最小化": "Minimize",
+        "「%@」开启了安全输入，单独修饰键易与快捷键冲突且 Esc 取消暂不可用":
+            "“%@” has turned on Secure Input; single-modifier hotkeys may conflict with shortcuts and Esc cancel is temporarily unavailable",
+        "GitHub 接口访问过于频繁（已触发速率限制），请稍后再试或直接访问发布页。":
+            "GitHub API rate limit reached. Please try again later or open the Releases page directly.",
+        "无法写入系统钥匙串（错误码 %d）。": "Could not save to macOS Keychain (OSStatus %d).",
+        "钥匙串中旧版本保存的密钥权限冲突。请在「钥匙串访问」中删除 com.voicetyper.app 的旧条目后重新保存。":
+            "Keychain permission conflict with an older entry. Delete the old com.voicetyper.app entry in Keychain Access and save again.",
+        "无法读取已保存的智能校对 API Key（可能因签名变化），请在设置中重新输入并保存":
+            "Could not read the saved proofreading API key (likely due to a signature change). Please re-enter and save it in Settings",
+        "校对日志目录安全校验失败，无法打开": "Proofreading log directory failed security validation and cannot be opened",
+        "请先将 VoiceTyper 拖入「应用程序」文件夹后重新打开，再开启开机自启。":
+            "Move VoiceTyper to the Applications folder and reopen it before enabling Launch at Login.",
+        "开机自启（需系统批准）": "Launch at Login (Approval Required)",
+        "开机自启需在系统设置中批准后生效。": "Launch at Login requires approval in System Settings to take effect.",
+        "需要在系统设置中允许开机自启": "Approval Required for Launch at Login",
+        "系统要求你手动批准 VoiceTyper 的登录项权限，点击下方按钮即可直达设置页。":
+            "macOS requires your approval to allow VoiceTyper in Login Items. Click below to open System Settings.",
+        "打开登录项设置": "Open Login Items Settings",
+        "稍后": "Later",
+        "常用服务商预设": "Provider presets",
+        "快速填充…": "Quick fill…",
+        "通义千问（DashScope）": "Qwen (DashScope)",
+        "硅基流动（SiliconFlow）": "SiliconFlow",
+        "Ollama（本机）": "Ollama (Local)",
+        "调整超时秒数": "Adjust timeout seconds",
+        "建议 5–15 秒；较长口述会自动适当放宽上限，避免无谓超时。":
+            "Recommended: 5–15 seconds. Longer dictations automatically receive a higher timeout ceiling.",
+        "有未保存的更改": "Unsaved changes",
+        "智能校对有未保存的更改": "Unsaved AI Proofreading Changes",
+        "关闭窗口前是否保存当前修改？选择「不保存」将放弃尚未应用的更改。":
+            "Save your changes before closing? Choosing “Don’t Save” will discard unapplied edits.",
+        "保存并关闭": "Save and Close",
+        "不保存": "Don’t Save",
+        "立即重启": "Restart Now",
+        "刷新麦克风设备列表": "Refresh microphone list",
+        "测试麦克风": "Test Microphone",
+        "停止测试": "Stop Test",
+        "麦克风实时音量": "Live microphone level",
+        "说话确认所选麦克风有音量响应。": "Speak to verify the selected microphone responds.",
+        "正在听写中，请稍后再测试麦克风。": "Dictation is in progress; test the microphone after it finishes.",
+        "无法启动麦克风测试：%@": "Could not start microphone test: %@",
+        "听写热键录制器": "Dictation hotkey recorder",
+        "正在录制快捷键，按 Esc 取消": "Recording shortcut, press Esc to cancel",
+        "识别偏向说明": "About recognition bias",
+        "搜索词汇": "Search vocabulary",
+        "搜索词汇…": "Search vocabulary…",
+        "还没有自定义词汇": "No Custom Vocabulary Yet",
+        "添加常用人名、项目名或专业术语，可同时提高识别准确度并自动替换错字。":
+            "Add names, product names, and domain terms to improve recognition accuracy and auto-replace misrecognitions.",
+        "添加第一条词汇": "Add First Entry",
+        "导入": "Import",
+        "导入…": "Import…",
+        "导出": "Export",
+        "导出…": "Export…",
+        "导入失败：%@": "Import failed: %@",
+        "导出失败：%@": "Export failed: %@",
+        "已导入 %d 条新增、%d 条合并。": "Imported %d added, %d merged.",
+        "未发现可导入的新词汇。": "No new vocabulary entries found to import.",
+        "词汇表已导出。": "Vocabulary exported.",
+        "未检查": "Not checked",
+        "试一试替换输入": "Try replacement input",
+        "正在加载语音模型…": "Loading speech model…",
+        "离线识别引擎正在初始化，很快就好。": "The on-device recognition engine is initializing and will be ready shortly.",
+        "前往更换热键…": "Change Hotkey…",
     ]
 }

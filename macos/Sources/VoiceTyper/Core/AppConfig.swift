@@ -26,12 +26,12 @@ struct AppConfig: Codable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.asr = try container.decodeIfPresent(ASRConfig.self, forKey: .asr) ?? .init()
-        self.llm = try container.decodeIfPresent(LLMConfig.self, forKey: .llm) ?? .init()
-        self.hotkey = try container.decodeIfPresent(HotkeyConfig.self, forKey: .hotkey) ?? .init()
-        self.audio = try container.decodeIfPresent(AudioConfig.self, forKey: .audio) ?? .init()
-        self.ui = try container.decodeIfPresent(UIConfig.self, forKey: .ui) ?? .init()
-        self.vocabulary = try container.decodeIfPresent(VocabularyConfig.self, forKey: .vocabulary) ?? .init()
+        self.asr = decodeLossy(container, ASRConfig.self, forKey: .asr, default: .init(), field: "asr")
+        self.llm = decodeLossy(container, LLMConfig.self, forKey: .llm, default: .init(), field: "llm")
+        self.hotkey = decodeLossy(container, HotkeyConfig.self, forKey: .hotkey, default: .init(), field: "hotkey")
+        self.audio = decodeLossy(container, AudioConfig.self, forKey: .audio, default: .init(), field: "audio")
+        self.ui = decodeLossy(container, UIConfig.self, forKey: .ui, default: .init(), field: "ui")
+        self.vocabulary = decodeLossy(container, VocabularyConfig.self, forKey: .vocabulary, default: .init(), field: "vocabulary")
     }
 
     enum CodingKeys: String, CodingKey {
@@ -50,11 +50,11 @@ struct AppConfig: Codable {
         var config = self
         config.asr.threads = clamp(config.asr.threads, 0, 32, field: "asr.threads")
         config.asr.idleUnloadMinutes = clamp(config.asr.idleUnloadMinutes, 0, 24 * 60, field: "asr.idle_unload_minutes")
-        config.llm.temperature = clamp(config.llm.temperature, 0, 2, field: "llm.temperature")
+        config.llm.temperature = clamp(config.llm.temperature, 0, 2, defaultValue: 0.0, field: "llm.temperature")
         config.llm.maxTokens = clamp(config.llm.maxTokens, 64, 8192, field: "llm.max_tokens")
-        config.llm.timeout = clamp(config.llm.timeout, 1, 120, field: "llm.timeout")
+        config.llm.timeout = clamp(config.llm.timeout, 1, 120, defaultValue: 5.0, field: "llm.timeout")
         config.llm.traceLogPath = Self.validatedTraceLogPath(config.llm.traceLogPath)
-        config.ui.opacity = clamp(config.ui.opacity, 0.1, 1.0, field: "ui.opacity")
+        config.ui.opacity = clamp(config.ui.opacity, 0.1, 1.0, defaultValue: 0.85, field: "ui.opacity")
         config.hotkey = Self.validatedHotkey(config.hotkey)
         config.vocabulary = config.vocabulary.validated()
         return config
@@ -80,7 +80,7 @@ struct AppConfig: Codable {
         // 回落只针对"按哪个键"这件事；`mode`（按住 / 切换）是独立且始终合法的用户选择，
         // 不应被一个非法键名连坐重置。
         guard HotkeyService.isSupportedKey(key) else {
-            AppLog.app.warning("配置字段 hotkey.key 不支持(\(hotkey.key, privacy: .public))，已回落为默认热键 fn")
+            AppLog.app.warning("配置字段 hotkey.key 不支持(\(hotkey.key, privacy: .private))，已回落为默认热键 fn")
             return HotkeyConfig(mode: hotkey.mode)
         }
         // 单独修饰键（右 ⌘ 等）本身就是完整热键；手改配置里多写的 modifiers 会让识别器永远
@@ -112,13 +112,31 @@ struct AppConfig: Codable {
             }
         }
         if !droppedModifiers.isEmpty {
-            AppLog.app.warning("配置字段 hotkey.modifiers 含不支持的修饰键(\(droppedModifiers.joined(separator: ","), privacy: .public))，已忽略")
+            AppLog.app.warning("配置字段 hotkey.modifiers 含不支持的修饰键(\(droppedModifiers.joined(separator: ","), privacy: .private))，已忽略")
         }
         guard !validModifiers.isEmpty else {
-            AppLog.app.warning("配置字段 hotkey 未搭配有效修饰键(\(hotkey.key, privacy: .public))，已回落为默认热键 fn")
+            AppLog.app.warning("配置字段 hotkey 未搭配有效修饰键(\(hotkey.key, privacy: .private))，已回落为默认热键 fn")
             return HotkeyConfig(mode: hotkey.mode)
         }
         return HotkeyConfig(modifiers: validModifiers, key: key, mode: hotkey.mode)
+    }
+}
+
+/// 单字段容错解码：单个配置字段类型损坏（如把数字写成字符串）时记录 warning 并回落该字段默认值，
+/// 不摧毁整份 config.yaml 导致用户的热键、校对配置与自定义词汇全部丢失。
+private func decodeLossy<T: Decodable, K: CodingKey>(
+    _ container: KeyedDecodingContainer<K>,
+    _ type: T.Type,
+    forKey key: K,
+    default defaultValue: T,
+    field: String
+) -> T {
+    guard container.contains(key) else { return defaultValue }
+    do {
+        return try container.decodeIfPresent(type, forKey: key) ?? defaultValue
+    } catch {
+        AppLog.app.warning("配置字段 \(field, privacy: .public) 类型无效，已回落默认值")
+        return defaultValue
     }
 }
 
@@ -129,13 +147,14 @@ private func clamp<T: Comparable>(_ value: T, _ lower: T, _ upper: T, field: Str
     return clamped
 }
 
-/// 浮点重载：`value < lower || value > upper` 对 NaN 两边都是 false，会让 NaN 原样穿透
-/// 通用版本（例如 `llm.temperature = .nan` 会让 JSONSerialization 抛错，每次校对都
-/// 静默回落原文；`ui.opacity = .nan` 会污染窗口 alpha）。非有限数值直接重置为下限（R2-12）。
-private func clamp<T: Comparable & FloatingPoint>(_ value: T, _ lower: T, _ upper: T, field: String) -> T {
+/// 浮点重载：`value < lower || value > upper` 对 NaN 两边都是 false，会让 NaN 原样穿透。
+/// 非有限数值回落到该字段的合理默认值（而非危险下限如 timeout=1s / opacity=0.1）。
+private func clamp<T: Comparable & FloatingPoint>(
+    _ value: T, _ lower: T, _ upper: T, defaultValue: T, field: String
+) -> T {
     guard value.isFinite else {
-        AppLog.app.warning("配置字段 \(field, privacy: .public) 不是有限数值(\(String(describing: value), privacy: .public))，已重置为 \(String(describing: lower), privacy: .public)")
-        return lower
+        AppLog.app.warning("配置字段 \(field, privacy: .public) 不是有限数值(\(String(describing: value), privacy: .public))，已重置为默认值 \(String(describing: defaultValue), privacy: .public)")
+        return defaultValue
     }
     guard value < lower || value > upper else { return value }
     let clamped = min(max(value, lower), upper)
@@ -205,12 +224,12 @@ struct ASRConfig: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let rawLanguage = try container.decodeIfPresent(String.self, forKey: .language) ?? "auto"
+        let rawLanguage = decodeLossy(container, String.self, forKey: .language, default: "auto", field: "asr.language")
         self.language = ASRLanguage(rawValue: rawLanguage) ?? .auto
-        self.threads = try container.decodeIfPresent(Int.self, forKey: .threads) ?? 0
-        self.modelDir = try container.decodeIfPresent(String.self, forKey: .modelDir) ?? ""
-        self.idleUnloadMinutes = try container.decodeIfPresent(Int.self, forKey: .idleUnloadMinutes) ?? 0
-        self.preloadOnLaunch = try container.decodeIfPresent(Bool.self, forKey: .preloadOnLaunch) ?? true
+        self.threads = decodeLossy(container, Int.self, forKey: .threads, default: 0, field: "asr.threads")
+        self.modelDir = decodeLossy(container, String.self, forKey: .modelDir, default: "", field: "asr.model_dir")
+        self.idleUnloadMinutes = decodeLossy(container, Int.self, forKey: .idleUnloadMinutes, default: 0, field: "asr.idle_unload_minutes")
+        self.preloadOnLaunch = decodeLossy(container, Bool.self, forKey: .preloadOnLaunch, default: true, field: "asr.preload_on_launch")
     }
 
     enum CodingKeys: String, CodingKey {
@@ -257,14 +276,14 @@ struct LLMConfig: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
-        self.baseURL = try container.decodeIfPresent(String.self, forKey: .baseURL) ?? ""
-        self.model = try container.decodeIfPresent(String.self, forKey: .model) ?? "gpt-4o-mini"
-        self.temperature = try container.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.0
-        self.maxTokens = try container.decodeIfPresent(Int.self, forKey: .maxTokens) ?? 800
-        self.timeout = try container.decodeIfPresent(Double.self, forKey: .timeout) ?? 5.0
-        self.traceLog = try container.decodeIfPresent(Bool.self, forKey: .traceLog) ?? false
-        self.traceLogPath = try container.decodeIfPresent(String.self, forKey: .traceLogPath) ?? ""
+        self.enabled = decodeLossy(container, Bool.self, forKey: .enabled, default: false, field: "llm.enabled")
+        self.baseURL = decodeLossy(container, String.self, forKey: .baseURL, default: "", field: "llm.base_url")
+        self.model = decodeLossy(container, String.self, forKey: .model, default: "gpt-4o-mini", field: "llm.model")
+        self.temperature = decodeLossy(container, Double.self, forKey: .temperature, default: 0.0, field: "llm.temperature")
+        self.maxTokens = decodeLossy(container, Int.self, forKey: .maxTokens, default: 800, field: "llm.max_tokens")
+        self.timeout = decodeLossy(container, Double.self, forKey: .timeout, default: 5.0, field: "llm.timeout")
+        self.traceLog = decodeLossy(container, Bool.self, forKey: .traceLog, default: false, field: "llm.trace_log")
+        self.traceLogPath = decodeLossy(container, String.self, forKey: .traceLogPath, default: "", field: "llm.trace_log_path")
     }
 
     enum CodingKeys: String, CodingKey {
@@ -315,10 +334,9 @@ struct HotkeyConfig: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.modifiers = try container.decodeIfPresent([String].self, forKey: .modifiers) ?? []
-        self.key = try container.decodeIfPresent(String.self, forKey: .key) ?? "fn"
-        // 无法识别的 mode 回落 hold，而不是解码失败——与本文件其余字段的容错一致。
-        let rawMode = try container.decodeIfPresent(String.self, forKey: .mode) ?? HotkeyMode.hold.rawValue
+        self.modifiers = decodeLossy(container, [String].self, forKey: .modifiers, default: [], field: "hotkey.modifiers")
+        self.key = decodeLossy(container, String.self, forKey: .key, default: "fn", field: "hotkey.key")
+        let rawMode = decodeLossy(container, String.self, forKey: .mode, default: HotkeyMode.hold.rawValue, field: "hotkey.mode")
         self.mode = HotkeyMode(rawValue: rawMode) ?? .hold
     }
 
@@ -330,15 +348,32 @@ struct HotkeyConfig: Codable, Equatable {
         return isModifierOnly ? .modifier : .combo
     }
 
+    /// 按 macOS HIG 规范展示快捷键符号（如 `⌃⌥Space`、`⌘⇧D`），紧凑且不撑爆 HUD 键帽胶囊。
     var displayString: String {
-        if key.lowercased() == "fn" {
+        let normalizedKey = key.lowercased()
+        if normalizedKey == "fn" {
             return "Fn🌐"
         }
-        if let modifier = ModifierHotkey(rawValue: key.lowercased()) {
+        if let modifier = ModifierHotkey(rawValue: normalizedKey) {
             return modifier.displayName
         }
-        let parts = modifiers + [key]
-        return parts.map { $0.uppercased() }.joined(separator: "+")
+        let normalizedMods = Set(modifiers.map { $0.lowercased() })
+        var symbolPrefix = ""
+        // Apple HIG 标准修饰符顺序：⌃ ⌥ ⇧ ⌘
+        if normalizedMods.contains("ctrl") || normalizedMods.contains("control") { symbolPrefix += "⌃" }
+        if normalizedMods.contains("alt") || normalizedMods.contains("option") { symbolPrefix += "⌥" }
+        if normalizedMods.contains("shift") { symbolPrefix += "⇧" }
+        if normalizedMods.contains("cmd") || normalizedMods.contains("command") { symbolPrefix += "⌘" }
+        return symbolPrefix + Self.displayKeyName(normalizedKey)
+    }
+
+    private static func displayKeyName(_ key: String) -> String {
+        switch key {
+        case "space": return "Space"
+        case "tab": return "⇥"
+        case "enter": return "↩"
+        default: return key.uppercased()
+        }
     }
 
     enum CodingKeys: String, CodingKey {
@@ -360,7 +395,7 @@ struct AudioConfig: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let raw = try container.decodeIfPresent(String.self, forKey: .inputDevice) ?? "auto"
+        let raw = decodeLossy(container, String.self, forKey: .inputDevice, default: "auto", field: "audio.input_device")
         // 空串与缺失一样回落默认，避免手改配置留空后落成"指定一个名叫空串的设备"。
         self.inputDevice = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "auto" : raw
     }
@@ -414,13 +449,17 @@ struct UIConfig: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.opacity = try container.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.85
-        let rawPosition = try container.decodeIfPresent(String.self, forKey: .hudPosition)
-            ?? HUDPosition.bottomCenter.rawValue
+        self.opacity = decodeLossy(container, Double.self, forKey: .opacity, default: 0.85, field: "ui.opacity")
+        let rawPosition = decodeLossy(
+            container, String.self, forKey: .hudPosition,
+            default: HUDPosition.bottomCenter.rawValue, field: "ui.hud_position"
+        )
         self.hudPosition = HUDPosition(rawValue: rawPosition) ?? .bottomCenter
         // 无法识别的语言回落中文，与本文件其余字段的容错一致。
-        let rawLanguage = try container.decodeIfPresent(String.self, forKey: .interfaceLanguage)
-            ?? AppLanguage.zh.rawValue
+        let rawLanguage = decodeLossy(
+            container, String.self, forKey: .interfaceLanguage,
+            default: AppLanguage.zh.rawValue, field: "ui.interface_language"
+        )
         self.interfaceLanguage = AppLanguage(rawValue: rawLanguage) ?? .zh
     }
 
@@ -499,10 +538,13 @@ struct VocabularyConfig: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let rawBias = try container.decodeIfPresent(String.self, forKey: .bias) ?? VocabularyBias.standard.rawValue
+        let rawBias = decodeLossy(
+            container, String.self, forKey: .bias,
+            default: VocabularyBias.standard.rawValue, field: "vocabulary.bias"
+        )
         // 未知值回落 standard，与本文件其余枚举字段的容错一致。
         self.bias = VocabularyBias(rawValue: rawBias) ?? .standard
-        self.entries = try container.decodeIfPresent([VocabularyEntry].self, forKey: .entries) ?? []
+        self.entries = decodeLossy(container, [VocabularyEntry].self, forKey: .entries, default: [], field: "vocabulary.entries")
     }
 
     enum CodingKeys: String, CodingKey {

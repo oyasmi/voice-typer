@@ -85,10 +85,29 @@ final class AppCoordinator {
     private var cachedSecureInputWarning: String?
     /// 更新后需要重新授权的引导文案（R8-H1）；权限补齐后清空。
     private var reauthorizationNotice: String?
-    /// 系统唤醒 / 解锁等通知常常成串到达，1 秒内只重装一次热键监听。
-    private var lastHotkeyReinstall: Date?
+    /// 系统唤醒 / 解锁尾沿防抖任务（0.35s）：避免先到的 `didWake` 吃掉真正有效的 `screenIsUnlocked`。
+    private var pendingResumeReinstallWorkItem: DispatchWorkItem?
+    /// 设置页热键录制器主动挂起全局热键期间的保护标志，防止锁屏解锁擅自提前恢复 tap。
+    private var isHotkeySuspendedByRecorder = false
+    /// 唤醒发生在识别/校对进行中时延后到本段听写收尾后补装热键监听。
+    private var needsHotkeyReinstallAfterDictation = false
+    /// 系统睡眠/锁屏通知观察者（RAII 自动在释放时反注册，兼容 Swift 6 nonisolated deinit）。
+    private final class NotificationObserverBag: @unchecked Sendable {
+        private let center: NotificationCenter
+        private let token: any NSObjectProtocol
+        init(center: NotificationCenter, token: any NSObjectProtocol) {
+            self.center = center
+            self.token = token
+        }
+        deinit {
+            center.removeObserver(token)
+        }
+    }
+    private var systemObserverBags: [NotificationObserverBag] = []
     /// 防止用户连点「检查更新」并发弹出多个请求与模态框。
     private var isCheckingForUpdates = false
+    /// 已启用智能校对但 Keychain 读取失败（常见于 ad-hoc 升级重签后 ACL 变更），提示用户重填 Key。
+    private var hasPresentedKeychainReadWarning = false
 
     func start() {
         // 必须先于任何 AX 调用：之后各处只在具体元素上设超时（见 `AXMessaging`）。
@@ -106,7 +125,7 @@ final class AppCoordinator {
         do {
             try reloadConfigurationFromDisk()
         } catch {
-            AppLog.app.error("配置加载失败: \(error.localizedDescription, privacy: .public)")
+            AppLog.app.error("配置加载失败: \(error.localizedDescription, privacy: .private)")
             readiness = .error(L("配置加载失败"))
             updateStatusUI()
             return
@@ -193,37 +212,63 @@ final class AppCoordinator {
 
     // MARK: - 锁屏 / 睡眠 / 切换用户（R8-B3）
 
+    /// 应用退出前即时恢复尚未到点的剪贴板备份，避免 1 秒恢复窗口内退出丢失用户原剪贴板。
+    func handleWillTerminate() {
+        textInsertionService.flushPendingRestoreImmediately()
+    }
+
     private func observeSystemEvents() {
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
-            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            let token = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.systemWillInterrupt() }
             }
+            systemObserverBags.append(NotificationObserverBag(center: workspace, token: token))
         }
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
-            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            let token = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.systemDidResume() }
             }
+            systemObserverBags.append(NotificationObserverBag(center: workspace, token: token))
         }
         let distributed = DistributedNotificationCenter.default()
-        distributed.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+        let lockToken = distributed.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.systemWillInterrupt() }
         }
-        distributed.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
+        systemObserverBags.append(NotificationObserverBag(center: distributed, token: lockToken))
+        let unlockToken = distributed.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.systemDidResume() }
         }
+        systemObserverBags.append(NotificationObserverBag(center: distributed, token: unlockToken))
     }
 
     /// 录音阶段静默丢弃（没有人在听，也不弹「已取消」）；识别阶段不动。
     private func systemWillInterrupt() {
+        pendingResumeReinstallWorkItem?.cancel()
+        pendingResumeReinstallWorkItem = nil
         voiceTyperController?.interruptRecording()
     }
 
-    /// 睡眠唤醒 / 解锁后事件 tap 可能已失效：重新安装一次。失败走既有的就绪重评。
+    /// 睡眠唤醒 / 解锁后事件 tap 可能已失效：采用 0.35s 尾沿防抖（确保晚到的 `screenIsUnlocked` 覆盖早到的 `didWake`），
+    /// 避开热键录制挂起期，若恰逢识别/校对中则推迟到收尾后补装。
     private func systemDidResume() {
-        guard !isPaused, let controller = voiceTyperController, controller.isStarted, !isDictating else { return }
-        if let last = lastHotkeyReinstall, Date().timeIntervalSince(last) < 1 { return }
-        lastHotkeyReinstall = Date()
+        pendingResumeReinstallWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.performHotkeyReinstallAfterResume() }
+        }
+        pendingResumeReinstallWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: item)
+    }
+
+    private func performHotkeyReinstallAfterResume() {
+        pendingResumeReinstallWorkItem = nil
+        guard !isPaused, !isHotkeySuspendedByRecorder,
+              let controller = voiceTyperController, controller.isStarted else { return }
+        if isDictating {
+            needsHotkeyReinstallAfterDictation = true
+            return
+        }
+        needsHotkeyReinstallAfterDictation = false
         controller.suspendHotkeyListening()
         do {
             try controller.resumeHotkeyListening()
@@ -367,9 +412,11 @@ final class AppCoordinator {
                     // 录制热键期间停掉全局监听，避免按 Fn 当场触发录音——但绝不能销毁
                     // 一段正在进行的听写（R2-04）：那样会在用户毫无察觉的情况下丢内容。
                     guard !self.isDictating else { return false }
+                    self.isHotkeySuspendedByRecorder = true
                     self.voiceTyperController?.suspendHotkeyListening()
                     return true
                 } else {
+                    self.isHotkeySuspendedByRecorder = false
                     do {
                         try self.voiceTyperController?.resumeHotkeyListening()
                     } catch {
@@ -455,6 +502,11 @@ final class AppCoordinator {
             }
             controller.onOpenKeyboardSettings = {
                 NSWorkspace.shared.open(SystemSettingsURL.keyboard)
+            }
+            controller.onOpenHotkeySettings = { [weak self] in
+                guard let self else { return }
+                self.userOpenedSetup = true
+                self.setupControllerIfNeeded(forceShow: true, preferredTab: .general)
             }
             controller.onRefreshStatus = { [weak self] in
                 self?.refreshPermissionsWithoutStealingFocus()
@@ -729,14 +781,33 @@ final class AppCoordinator {
         // 就绪：解除门禁，并允许"下次再不就绪时"重新提醒一次。
         voiceTyperController?.blockedReason = nil
         forcedPresentations.removeAll()
-        if let controller = voiceTyperController, !controller.isStarted {
-            do {
-                try controller.start()
-            } catch {
-                readiness = .error(LF("热键监听失败: %@", error.localizedDescription))
-                AppLog.hotkey.error("热键监听启动失败: \(error.localizedDescription, privacy: .public)")
-                recordingHUDController?.hideHUD()
-                return
+        if let controller = voiceTyperController {
+            let needsUpgradeToActiveTap = controller.isStarted
+                && !isDictating
+                && !isHotkeySuspendedByRecorder
+                && AXIsProcessTrusted()
+                && !controller.isUsingActiveTap
+            if needsUpgradeToActiveTap {
+                // 权限从「仅输入监控」补齐到「辅助功能」后，必须重建 tap 才能由 `.listenOnly` 升级为 `.defaultTap`（P0-2）。
+                controller.suspendHotkeyListening()
+                do {
+                    try controller.resumeHotkeyListening()
+                    AppLog.hotkey.info("辅助功能已授权，热键监听已升级为主动拦截模式")
+                } catch {
+                    readiness = .error(LF("热键监听失败: %@", error.localizedDescription))
+                    AppLog.hotkey.error("升级主动热键监听失败: \(error.localizedDescription, privacy: .public)")
+                    recordingHUDController?.hideHUD()
+                    return
+                }
+            } else if !controller.isStarted {
+                do {
+                    try controller.start()
+                } catch {
+                    readiness = .error(LF("热键监听失败: %@", error.localizedDescription))
+                    AppLog.hotkey.error("热键监听启动失败: \(error.localizedDescription, privacy: .public)")
+                    recordingHUDController?.hideHUD()
+                    return
+                }
             }
         }
         hideSetupWindowIfVisible()
@@ -744,7 +815,29 @@ final class AppCoordinator {
 
     private func ensureController() {
         guard voiceTyperController == nil else { return }
-        let apiKey = config.llm.enabled ? KeychainStore.loadLLMAPIKey() : ""
+        let apiKey: String
+        if config.llm.enabled {
+            switch KeychainStore.loadLLMAPIKeyResult() {
+            case .success(let loaded):
+                apiKey = loaded
+                hasPresentedKeychainReadWarning = false
+            case .failure(let error):
+                AppLog.app.error("读取 Keychain 中的 LLM API Key 失败: \(String(describing: error), privacy: .public)")
+                apiKey = ""
+                if !hasPresentedKeychainReadWarning {
+                    hasPresentedKeychainReadWarning = true
+                    DispatchQueue.main.async { [weak self] in
+                        MainActor.assumeIsolated {
+                            self?.recordingHUDController?.showError(
+                                L("无法读取已保存的智能校对 API Key（可能因签名变化），请在设置中重新输入并保存")
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            apiKey = ""
+        }
         appliedLLMAPIKey = apiKey
         voiceTyperController = makeController(llmAPIKey: apiKey)
         voiceTyperController?.onEvent = { [weak self] event in
@@ -764,22 +857,23 @@ final class AppCoordinator {
     }
 
     private func revealTraceLog(configuredPath: String) {
-        let targetURL = CorrectionTraceLogger.resolvePath(configuredPath)
-        let fm = FileManager.default
-        if fm.fileExists(atPath: targetURL.path) {
-            NSWorkspace.shared.activateFileViewerSelecting([targetURL])
-        } else {
-            let dir = targetURL.deletingLastPathComponent()
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            NSWorkspace.shared.open(dir)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let targetURL = await self.traceLogger.prepareParentDirectoryForReveal(configuredPath: configuredPath) else {
+                self.recordingHUDController?.showError(L("校对日志目录安全校验失败，无法打开"))
+                return
+            }
+            if FileManager.default.fileExists(atPath: targetURL.path) {
+                NSWorkspace.shared.activateFileViewerSelecting([targetURL])
+            } else {
+                NSWorkspace.shared.open(targetURL.deletingLastPathComponent())
+            }
         }
     }
 
     private func clearTraceLog(configuredPath: String) async {
-        await traceLogger.updatePath(configuredPath)
-        await traceLogger.clear()
-        // 恢复为当前已落盘配置对应的路径，避免未保存草稿污染写入器目标。
-        await traceLogger.updatePath(config.llm.traceLogPath)
+        // 无副作用清空目标路径，不改动 `traceLogger` 当前活跃写入路径，彻底消除 actor 重入竞态。
+        await traceLogger.clear(configuredPath: configuredPath)
     }
 
     // MARK: - 模型下载（委托给 ModelDownloadCoordinator，S-6）
@@ -1005,6 +1099,10 @@ final class AppCoordinator {
             // 摘要只含数字与枚举（DictationMetrics 禁止承载用户文本），因此可以安全地标 .public，
             // 否则 `log show` 里会显示成 <private>，失去排障价值。
             AppLog.metrics.notice("\(metrics.summaryLine(), privacy: .public)")
+        case .hotkeyTapInvalidated:
+            permissions = permissionCenter.snapshot()
+            voiceTyperController?.stop()
+            reevaluateReadiness()
         }
     }
 
@@ -1037,6 +1135,9 @@ final class AppCoordinator {
             scheduleDictationErrorRecovery()
         }
         updateStatusUI()
+        if needsHotkeyReinstallAfterDictation {
+            performHotkeyReinstallAfterResume()
+        }
     }
 
     /// 未就绪时按下热键。给两层反馈：HUD 立刻说明原因（用户的视线就在屏幕上），
@@ -1139,11 +1240,13 @@ final class AppCoordinator {
         if rebuildsController {
             try reloadAndReevaluateAfterSettingsChange()
         } else {
-            // 只有 ui 段变化：不重建控制器，只更新内存配置、界面语言与 HUD/设置窗口显示。
+            // 只有 ui 段变化：不重建控制器，只更新内存配置、界面语言与 HUD/设置/菜单显示。
             config = updatedConfig.validated()
             L10n.apply(config.ui.interfaceLanguage)
             recordingHUDController?.updateConfig(config.ui)
             setupWindowController?.syncAppliedConfig(config)
+            updateStatusUI()
+            syncAuxiliaryWindows()
         }
     }
 
@@ -1157,11 +1260,14 @@ final class AppCoordinator {
         voiceTyperController?.stop()
         voiceTyperController = nil
         appliedLLMAPIKey = nil
+        defer {
+            // 无论重读是否成功，都同步驱动就绪重评，避免异常路径将应用遗留在无热键监听态。
+            reevaluateReadiness()
+        }
         try reloadConfigurationFromDisk()
         asrService.updateConfig(config.asr)
         asrService.updateVocabulary(config.vocabulary)
         setupWindowController?.syncAppliedConfig(config)
-        reevaluateReadiness()
     }
 
     private func syncAuxiliaryWindows() {

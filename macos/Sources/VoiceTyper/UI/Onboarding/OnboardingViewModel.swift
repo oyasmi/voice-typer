@@ -97,6 +97,10 @@ final class OnboardingViewModel {
     /// 试用输入框的内容。真实听写会通过 AX / 粘贴写进这里——这正是我们要验证的能力，
     /// 所以不能用"把识别结果直接赋值给它"来伪造成功。
     var trialText = ""
+    /// 「试一试」录音期间的归一化实时音量电平（0…1），用于驱动麦克风响应指示条（P1-C3）。
+    var trialCurrentLevel: Float = 0
+    /// 是否经由底部的「完成」或「先跳过」显式结束引导。
+    private(set) var didExplicitlyCompleteOrSkip = false
     /// 本次试用录音里出现过的最大电平。用于在识别结果为空时区分"没出声"与"识别不出"。
     private var trialPeakLevel: Float = 0
 
@@ -105,6 +109,7 @@ final class OnboardingViewModel {
     var onRequestPermission: ((PermissionKind) -> Void)?
     var onOpenSystemSettings: ((PermissionKind) -> Void)?
     var onOpenKeyboardSettings: (() -> Void)?
+    var onOpenHotkeySettings: (() -> Void)?
     var onRefreshStatus: (() -> Void)?
     var onStartModelDownload: (() -> Void)?
     var onCancelModelDownload: (() -> Void)?
@@ -164,6 +169,7 @@ final class OnboardingViewModel {
     }
 
     func finish() {
+        didExplicitlyCompleteOrSkip = true
         OnboardingRecord.markCompleted()
         onFinish?()
     }
@@ -177,6 +183,7 @@ final class OnboardingViewModel {
     func resetTrial() {
         trial = .idle
         trialPeakLevel = 0
+        trialCurrentLevel = 0
     }
 
     // MARK: - 听写事件
@@ -189,23 +196,34 @@ final class OnboardingViewModel {
         switch event {
         case .recordingStarted:
             trialPeakLevel = 0
+            trialCurrentLevel = 0
             trial = .recording
         case .level(let level):
             guard case .recording = trial else { return }
             trialPeakLevel = max(trialPeakLevel, level)
+            let normalized = Float(RollingWaveformModel.normalizeLevel(level))
+            trialCurrentLevel = normalized >= trialCurrentLevel
+                ? normalized
+                : trialCurrentLevel * 0.72 + normalized * 0.28
         case .recognizing:
+            trialCurrentLevel = 0
             trial = .recognizing
         case .inserted(let text):
+            trialCurrentLevel = 0
             trial = .succeeded(text)
         case .emptyResult:
+            trialCurrentLevel = 0
             trial = trialPeakLevel < AppConstants.silenceRMSThreshold ? .noSpeech : .failed(
                 L("采到了声音，但没有识别出文字。请靠近麦克风、放慢一点再试一次。")
             )
         case .cancelled:
+            trialCurrentLevel = 0
             trial = .cancelled
         case .failed(let message):
+            trialCurrentLevel = 0
             trial = .failed(message)
         case .blocked(let reason):
+            trialCurrentLevel = 0
             trial = .blocked(reason)
         }
     }

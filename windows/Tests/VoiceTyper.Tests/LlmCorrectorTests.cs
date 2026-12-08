@@ -248,4 +248,66 @@ public class LlmCorrectorTests
         Assert.True(result.DidFallBack);
         Assert.Equal("原始文本", result.Text);
     }
+
+    [Fact]
+    public void EffectiveTimeout_ScalesForLongText_AndRespectsUserOverride()
+    {
+        Assert.Equal(5.0, LlmCorrector.EffectiveTimeout("短句", 5.0), precision: 6);
+        Assert.Equal(14.0, LlmCorrector.EffectiveTimeout(new string('字', 200), 5.0), precision: 6);
+        Assert.Equal(25.0, LlmCorrector.EffectiveTimeout(new string('字', 1000), 5.0), precision: 6);
+        Assert.Equal(40.0, LlmCorrector.EffectiveTimeout(new string('字', 1000), 40.0), precision: 6);
+    }
+
+    [Fact]
+    public async Task Correct_StripsThinkBlock_AndFallsBackOnUnclosedThink()
+    {
+        var stripCorrector = MakeCorrector(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                """{"choices":[{"message":{"content":"<think>先分析一下</think>\n修正后的文本"},"finish_reason":"stop"}]}"""),
+        });
+        var stripped = await stripCorrector.CorrectAsync("原始文本");
+        Assert.False(stripped.DidFallBack);
+        Assert.Equal("修正后的文本", stripped.Text);
+
+        var leakedCorrector = MakeCorrector(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                """{"choices":[{"message":{"content":"<think>未闭合的思考内容"},"finish_reason":"stop"}]}"""),
+        });
+        var leaked = await leakedCorrector.CorrectAsync("原始文本");
+        Assert.True(leaked.DidFallBack);
+        Assert.Equal("原始文本", leaked.Text);
+    }
+
+    [Fact]
+    public async Task Correct_LengthRatioCircuitBreaker_ProtectsAgainstRunawayAnswerOrTruncation()
+    {
+        const string input = "今天天气怎么样请问需要带伞吗";
+        var chattyCorrector = MakeCorrector(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"choices\":[{\"message\":{\"content\":\"" + new string('答', 120) + "\"},\"finish_reason\":\"stop\"}]}"),
+        });
+        var chatty = await chattyCorrector.CorrectAsync(input);
+        Assert.True(chatty.DidFallBack);
+        Assert.Equal(input, chatty.Text);
+
+        var truncatedCorrector = MakeCorrector(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                """{"choices":[{"message":{"content":"嗯"},"finish_reason":"stop"}]}"""),
+        });
+        var truncated = await truncatedCorrector.CorrectAsync(input);
+        Assert.True(truncated.DidFallBack);
+        Assert.Equal(input, truncated.Text);
+    }
+
+    [Fact]
+    public void UserMessage_SanitizesAngleBracketsAndNewlinesInGlossary()
+    {
+        var msg = LlmCorrector.UserMessage("测试", new[] { "Vector<float>\nHack", "VoiceTyper" });
+        Assert.Contains("<glossary>Vector＜float＞ Hack、VoiceTyper</glossary>", msg);
+        Assert.DoesNotContain("Vector<float>", msg);
+    }
 }

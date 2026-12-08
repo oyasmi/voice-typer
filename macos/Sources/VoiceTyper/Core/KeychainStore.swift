@@ -64,9 +64,23 @@ enum KeychainStore {
         }
     }
 
-    /// 传入空字符串会删除已保存的密钥。
-    @discardableResult
-    static func saveLLMAPIKey(_ key: String) -> Bool {
+    enum KeychainSaveError: LocalizedError {
+        /// 旧条目 ACL 拒绝无交互删除/更新，导致重建时报重复条目（常见于 ad-hoc 重签升级）。
+        case aclConflictDuplicate
+        case status(OSStatus)
+
+        var errorDescription: String? {
+            switch self {
+            case .aclConflictDuplicate:
+                return L("钥匙串中旧版本保存的密钥权限冲突。请在「钥匙串访问」中删除 com.voicetyper.app 的旧条目后重新保存。")
+            case .status(let code):
+                return LF("无法写入系统钥匙串（错误码 %d）。", Int(code))
+            }
+        }
+    }
+
+    /// 传入空字符串会删除已保存的密钥；返回结构化结果以便 UI 对 ACL 冲突给出可操作指引。
+    static func saveLLMAPIKeyResult(_ key: String) -> Result<Void, KeychainSaveError> {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -78,10 +92,11 @@ enum KeychainStore {
 
         guard !trimmed.isEmpty else {
             let status = SecItemDelete(baseQuery as CFDictionary)
-            if status != errSecSuccess && status != errSecItemNotFound {
-                AppLog.app.error("删除 Keychain 密钥失败 (OSStatus=\(status, privacy: .public))")
+            if status == errSecSuccess || status == errSecItemNotFound {
+                return .success(())
             }
-            return status == errSecSuccess || status == errSecItemNotFound
+            AppLog.app.error("删除 Keychain 密钥失败 (OSStatus=\(status, privacy: .public))")
+            return .failure(.status(status))
         }
 
         let data = Data(trimmed.utf8)
@@ -92,7 +107,7 @@ enum KeychainStore {
 
         let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
         if updateStatus == errSecSuccess {
-            return true
+            return .success(())
         }
         // 条目不存在，或因 ad-hoc 重签导致旧条目 ACL 拒绝更新时，删除旧条目后重建。
         if updateStatus == errSecItemNotFound
@@ -107,12 +122,26 @@ enum KeychainStore {
             var addQuery = baseQuery
             attributes.forEach { addQuery[$0.key] = $0.value }
             let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-            if addStatus != errSecSuccess {
-                AppLog.app.error("写入 Keychain 密钥失败 (OSStatus=\(addStatus, privacy: .public))")
+            if addStatus == errSecSuccess {
+                return .success(())
             }
-            return addStatus == errSecSuccess
+            if addStatus == errSecDuplicateItem {
+                AppLog.app.error("写入 Keychain 密钥遭遇旧条目 ACL 冲突 (errSecDuplicateItem)")
+                return .failure(.aclConflictDuplicate)
+            }
+            AppLog.app.error("写入 Keychain 密钥失败 (OSStatus=\(addStatus, privacy: .public))")
+            return .failure(.status(addStatus))
         }
         AppLog.app.error("更新 Keychain 密钥失败 (OSStatus=\(updateStatus, privacy: .public))")
+        return .failure(.status(updateStatus))
+    }
+
+    /// 传入空字符串会删除已保存的密钥。
+    @discardableResult
+    static func saveLLMAPIKey(_ key: String) -> Bool {
+        if case .success = saveLLMAPIKeyResult(key) {
+            return true
+        }
         return false
     }
 }

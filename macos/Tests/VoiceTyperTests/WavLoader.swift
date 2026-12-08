@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import VoiceTyper
 
 /// 极简 WAV 读取：只支持本项目测试夹具用到的形态（PCM float32 或 int16，单声道）。
 /// 不依赖 AVFoundation，纯按 RIFF chunk 结构解析，避免系统解码器的隐式重采样掩盖问题。

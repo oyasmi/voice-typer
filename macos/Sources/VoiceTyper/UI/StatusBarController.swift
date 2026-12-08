@@ -67,7 +67,20 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     /// 重建一次——恰好是这段代码原本想避免的事（B1）。
     private var appliedAppearance: StatusAppearance?
 
-    /// 状态栏图标的三要素。符号 / 着色 / 动效都不变时，就不需要重设图标。
+    /// 无障碍选项变更观察者（RAII 析构自动反注册，兼容 Swift 6 nonisolated deinit）。
+    private final class ObserverBag: @unchecked Sendable {
+        private let center: NotificationCenter
+        private let token: any NSObjectProtocol
+        init(center: NotificationCenter, token: any NSObjectProtocol) {
+            self.center = center
+            self.token = token
+        }
+        deinit {
+            center.removeObserver(token)
+        }
+    }
+    private var a11yObserverBag: ObserverBag?
+    private static let statusSymbolConfig = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
     private struct StatusAppearance: Equatable {
         let symbolName: String
         let tint: StatusTint
@@ -126,7 +139,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         recentMenuItem.isEnabled = false
 
         setupMenuItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-        onboardingMenuItem.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
+        onboardingMenuItem.image = NSImage(systemSymbolName: "hand.wave", accessibilityDescription: nil)
         checkUpdatesMenuItem.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
         aboutMenuItem.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)
         quitMenuItem.image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)
@@ -174,6 +187,19 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let initialAppearance = Self.appearance(for: .booting)
         apply(initialAppearance)
         appliedAppearance = initialAppearance
+
+        let a11yCenter = NSWorkspace.shared.notificationCenter
+        let token = a11yCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let current = self.appliedAppearance else { return }
+                self.apply(current)
+            }
+        }
+        a11yObserverBag = ObserverBag(center: a11yCenter, token: token)
     }
 
     func update(state: AppState, hotkeyDisplay: String, engineStatus: String) {
@@ -202,7 +228,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let tint: StatusTint
         let effect: IconAnimation
         switch state {
-        case .recording, .error:
+        case .recording:
+            tint = .attention
+            effect = .pulse
+        case .error:
             tint = .attention
             effect = .none
         case .setupRequired, .modelMissing:
@@ -225,12 +254,14 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     private func apply(_ appearance: StatusAppearance) {
-        let image = NSImage(systemSymbolName: appearance.symbolName, accessibilityDescription: nil)
+        let image = NSImage(systemSymbolName: appearance.symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(Self.statusSymbolConfig)
         image?.isTemplate = true
         iconView.image = image
         iconView.contentTintColor = menuIsOpen ? .selectedMenuItemTextColor : appearance.tint.color
 
         iconView.removeAllSymbolEffects()
+        guard !HUDMotion.reduceMotion else { return }
         switch appearance.effect {
         case .pulse:
             iconView.addSymbolEffect(.pulse, options: .repeating)
@@ -265,12 +296,19 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     // MARK: - 开机自启
 
     private func refreshLaunchAtLoginItem() {
-        let enabled = LaunchAtLogin.isEnabled
-        launchAtLoginMenuItem.state = enabled ? .on : .off
-        launchAtLoginMenuItem.image = NSImage(
-            systemSymbolName: enabled ? "checkmark.circle" : "circle",
-            accessibilityDescription: nil
-        )
+        // 遵守 macOS HIG：可勾选菜单项只用 `state` 左侧系统对勾，不叠加右侧圆形对勾图标（P1-C3）。
+        launchAtLoginMenuItem.image = nil
+        switch LaunchAtLogin.status {
+        case .enabled:
+            launchAtLoginMenuItem.title = L("开机自启")
+            launchAtLoginMenuItem.state = .on
+        case .requiresApproval:
+            launchAtLoginMenuItem.title = L("开机自启（需系统批准）")
+            launchAtLoginMenuItem.state = .mixed
+        case .disabled:
+            launchAtLoginMenuItem.title = L("开机自启")
+            launchAtLoginMenuItem.state = .off
+        }
     }
 
     // MARK: - NSMenuDelegate
@@ -342,9 +380,22 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             item.isEnabled = !state.isBusy
             microphoneSubmenu.addItem(item)
         }
-        if !choices.contains(where: { $0.value == state.inputDevice }) {
-            // 配置里指定了具体设备：只展示，不在这里改（设备列表属于后续批次）。
-            let item = NSMenuItem(title: L("指定设备"), action: nil, keyEquivalent: "")
+        let devices = AudioInputDevice.allInputDevices()
+        if !devices.isEmpty {
+            microphoneSubmenu.addItem(.separator())
+            for device in devices {
+                let item = NSMenuItem(title: device.name, action: #selector(handleSelectInputDevice(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = device.uid
+                item.state = device.uid == state.inputDevice ? .on : .off
+                item.isEnabled = !state.isBusy
+                microphoneSubmenu.addItem(item)
+            }
+        }
+        let matchedKnown = choices.contains(where: { $0.value == state.inputDevice })
+            || devices.contains(where: { $0.uid == state.inputDevice })
+        if !matchedKnown {
+            let item = NSMenuItem(title: L("指定设备（未连接）"), action: nil, keyEquivalent: "")
             item.state = .on
             item.isEnabled = false
             microphoneSubmenu.addItem(item)
@@ -408,8 +459,24 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func handleToggleLaunchAtLogin() {
+        if LaunchAtLogin.status == .requiresApproval {
+            LaunchAtLogin.openSystemSettingsLoginItems()
+            refreshLaunchAtLoginItem()
+            return
+        }
         do {
             try LaunchAtLogin.setEnabled(!LaunchAtLogin.isEnabled)
+            if LaunchAtLogin.status == .requiresApproval {
+                let alert = NSAlert()
+                alert.messageText = L("需要在系统设置中允许开机自启")
+                alert.informativeText = L("系统要求你手动批准 VoiceTyper 的登录项权限，点击下方按钮即可直达设置页。")
+                alert.alertStyle = .informational
+                alert.addButton(withTitle: L("打开登录项设置"))
+                alert.addButton(withTitle: L("稍后"))
+                if alert.runModal() == .alertFirstButtonReturn {
+                    LaunchAtLogin.openSystemSettingsLoginItems()
+                }
+            }
         } catch {
             AppLog.app.error("切换开机自启失败: \(error.localizedDescription, privacy: .public)")
             let alert = NSAlert()
