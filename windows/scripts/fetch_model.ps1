@@ -12,6 +12,7 @@ $ErrorActionPreference = "Stop"
 
 $DestDir = Join-Path $env:LOCALAPPDATA "VoiceTyper\models\sensevoice-small"
 $BaseUrl = "https://www.modelscope.cn/api/v1/models/iic/SenseVoiceSmall-onnx/repo"
+$MaxAttempts = 4
 
 New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
 
@@ -41,18 +42,37 @@ foreach ($file in $Files) {
         Write-Host "已存在但校验不通过，重新下载: $name"
     }
 
-    Write-Host "下载: $name"
     $url = "${BaseUrl}?Revision=master&FilePath=$name"
-    Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        if ($attempt -gt 1) {
+            Start-Sleep -Seconds (2 * ($attempt - 1))
+        }
 
-    $actual = Get-FileSha256 $part
-    if ($actual -ne $expected) {
-        Write-Error "校验失败: $name (期望 $expected，实际 $actual)"
-        Remove-Item $part -Force -ErrorAction SilentlyContinue
-        exit 1
+        try {
+            Write-Host "下载 $name（第 $attempt/$MaxAttempts 次）"
+            try {
+                Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
+            } catch {
+                if ($attempt -eq $MaxAttempts) {
+                    throw
+                }
+                Write-Warning "${name} 下载失败，将重试。$($_.Exception.Message)"
+                continue
+            }
+
+            $actual = Get-FileSha256 $part
+            if ($actual -ne $expected) {
+                throw "校验失败（$name），期望 $expected，实际 $actual"
+            }
+            Move-Item -Force $part $dest
+            Write-Host "  校验通过: $name"
+            break
+        } finally {
+            if (Test-Path -LiteralPath $part) {
+                Remove-Item -LiteralPath $part -Force
+            }
+        }
     }
-    Move-Item -Force $part $dest
-    Write-Host "  校验通过: $name"
 }
 
 Write-Host ""

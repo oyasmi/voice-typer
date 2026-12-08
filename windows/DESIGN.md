@@ -772,6 +772,8 @@ Booting ──┬─→ SetupRequired（麦克风不可用）──────�
 
 `scripts/fetch_model.ps1`：开发与测试辅助，用同一组 URL 和 sha256 把模型拉到
 `%LOCALAPPDATA%\VoiceTyper\models\`，供跑金标准测试或跳过首启引导用。
+HTTP 下载失败后清理 `.part`，按 2 / 4 / 6 秒退避重试。每个文件最多下载四次，
+通过固定 SHA-256 校验后写入正式路径。下载重试耗尽或校验失败时，脚本返回失败。
 
 ---
 
