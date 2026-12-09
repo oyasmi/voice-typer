@@ -32,14 +32,16 @@ private final class StartupResultBox: @unchecked Sendable {
 /// 所有成员仅由归属的 worker 线程读写，主线程绝不直接清空或修改，彻底消除 `stop()`/`start()`
 /// 超时后主线程置 `filter = nil` 与滞留 worker 并发读写导致的数据竞争。
 private final class WorkerSession: @unchecked Sendable {
-    let hotkey: HotkeyConfig
-    var filter: HotkeyEventFilter
+    let primaryHotkey: HotkeyConfig
+    let secondaryHotkey: HotkeyConfig?
+    var filter: MultiHotkeyEventFilter
     var eventTap: CFMachPort?
     var tapIsActive = false
 
-    init(hotkey: HotkeyConfig) {
-        self.hotkey = hotkey
-        self.filter = HotkeyEventFilter(hotkey: hotkey)
+    init(primary: HotkeyConfig, secondary: HotkeyConfig?) {
+        self.primaryHotkey = primary
+        self.secondaryHotkey = secondary
+        self.filter = MultiHotkeyEventFilter(primary: primary, secondary: secondary)
     }
 }
 
@@ -141,15 +143,20 @@ private final class TapContext: @unchecked Sendable {
 }
 
 final class HotkeyService: @unchecked Sendable {
-    /// 热键按下回调。保证在主线程触发。
+    /// 热键按下回调（兼容单槽调用方）。保证在主线程触发。
     var onPress: (() -> Void)?
-    /// 热键松开回调。保证在主线程触发。
+    /// 热键松开回调（兼容单槽调用方）。保证在主线程触发。
     var onRelease: (() -> Void)?
     /// 录音进行中按下 Esc 的取消回调。保证在主线程触发。
     var onCancel: (() -> Void)?
-    /// 单独修饰键或 Fn 被按住期间又按了别的键 / 点了鼠标（用户其实是在用它做组合快捷键）。
-    /// 保证在主线程触发。
+    /// 单独修饰键或 Fn 被按住期间又按了别的键 / 点了鼠标（兼容单槽调用方）。保证在主线程触发。
     var onGestureCancelled: (() -> Void)?
+    /// 双槽位热键按下回调（RW-6）。保证在主线程触发。
+    var onSlotPress: ((HotkeySlot) -> Void)?
+    /// 双槽位热键松开回调（RW-6）。保证在主线程触发。
+    var onSlotRelease: ((HotkeySlot) -> Void)?
+    /// 双槽位手势作废回调（RW-6）。保证在主线程触发。
+    var onSlotGestureCancelled: ((HotkeySlot) -> Void)?
     /// 事件 tap 被系统禁用且重新启用失败时回调（主线程），供协调器重新评估权限。
     var onTapInvalidated: (() -> Void)?
 
@@ -177,6 +184,11 @@ final class HotkeyService: @unchecked Sendable {
     private var abandonedLifecycle: WorkerLifecycle?
 
     func start(with hotkey: HotkeyConfig) throws {
+        try start(primary: hotkey, secondary: nil)
+    }
+
+    /// 启动单 `CGEventTap` 双槽位热键监听（RW-6 / RW-D11）。
+    func start(primary: HotkeyConfig, secondary: HotkeyConfig?) throws {
         // 上一次超时留下的 worker 可能仍未退出；先做有限等待，且因 session 彼此隔离，即使超时也不存在共享数据竞争。
         if let abandoned = abandonedLifecycle {
             _ = abandoned.shutdownSemaphore.wait(timeout: .now() + 0.5)
@@ -185,13 +197,16 @@ final class HotkeyService: @unchecked Sendable {
 
         stop()
 
-        guard Self.isSupportedKey(hotkey.key) else {
-            throw HotkeyServiceError.unsupportedKey(hotkey.key)
+        guard Self.isSupportedKey(primary.key) else {
+            throw HotkeyServiceError.unsupportedKey(primary.key)
+        }
+        if let secondary, !Self.isSupportedKey(secondary.key) {
+            throw HotkeyServiceError.unsupportedKey(secondary.key)
         }
 
         let startupBox = StartupResultBox()
         let lifecycle = WorkerLifecycle()
-        let session = WorkerSession(hotkey: hotkey)
+        let session = WorkerSession(primary: primary, secondary: secondary)
         let context = TapContext(self, lifecycle: lifecycle, session: session)
         workerLifecycle = lifecycle
         activeSession = session
@@ -281,8 +296,10 @@ final class HotkeyService: @unchecked Sendable {
                 ctx.service?.reenableTap(session: ctx.session, reason: type)
                 return Unmanaged.passUnretained(event)
             }
-            // 忽略本应用自己发出的模拟粘贴合成事件（P0-5），避免回环触发修饰键/组合键状态机。
-            if event.getIntegerValueField(.eventSourceUserData) == TextInsertionService.syntheticPasteEventUserData {
+            // 忽略本应用自己发出的模拟粘贴（VTPA）与安全复制（VTCP）合成事件（P0-5 / RW-6），避免回环污染热键状态机。
+            let userData = event.getIntegerValueField(.eventSourceUserData)
+            if userData == TextInsertionService.syntheticPasteEventUserData
+                || userData == SelectionCaptureService.syntheticCopyEventUserData {
                 return Unmanaged.passUnretained(event)
             }
             if ctx.service?.handle(eventType: type, event: event, session: ctx.session) == true {
@@ -385,9 +402,11 @@ final class HotkeyService: @unchecked Sendable {
         }
         AppLog.hotkey.warning("事件监听被系统禁用，已重新启用")
         if reason == .tapDisabledByTimeout {
-            // 被禁用的窗口内可能漏过了 keyUp/flagsChanged，若物理按键已松开则复位状态机防卡死。
+            // 被禁用的窗口内可能漏过了 keyUp/flagsChanged，若双槽物理按键均已松开则复位状态机防卡死。
             let flags = HotkeyPhysicalState.currentFlags()
-            if !HotkeyPhysicalState.isHeld(session.hotkey, flags: flags) {
+            let primaryHeld = HotkeyPhysicalState.isHeld(session.primaryHotkey, flags: flags)
+            let secondaryHeld = session.secondaryHotkey.map { HotkeyPhysicalState.isHeld($0, flags: flags) } ?? false
+            if !primaryHeld && !secondaryHeld {
                 session.filter.reset()
             }
         }
@@ -420,12 +439,29 @@ final class HotkeyService: @unchecked Sendable {
         let decision = session.filter.handle(input, acceptsCancelWhenInactive: acceptsCancelWhenInactive)
         guard !decision.actions.isEmpty else { return decision.consume && session.tapIsActive }
         DispatchQueue.main.async { [weak self] in
-            for action in decision.actions {
-                switch action {
-                case .press: self?.onPress?()
-                case .release: self?.onRelease?()
-                case .cancel: self?.onCancel?()
-                case .gestureCancelled: self?.onGestureCancelled?()
+            guard let self else { return }
+            for slotted in decision.actions {
+                switch slotted.action {
+                case .press:
+                    if let onSlotPress = self.onSlotPress {
+                        onSlotPress(slotted.slot)
+                    } else if slotted.slot == .dictation {
+                        self.onPress?()
+                    }
+                case .release:
+                    if let onSlotRelease = self.onSlotRelease {
+                        onSlotRelease(slotted.slot)
+                    } else if slotted.slot == .dictation {
+                        self.onRelease?()
+                    }
+                case .cancel:
+                    self.onCancel?()
+                case .gestureCancelled:
+                    if let onSlotGestureCancelled = self.onSlotGestureCancelled {
+                        onSlotGestureCancelled(slotted.slot)
+                    } else if slotted.slot == .dictation {
+                        self.onGestureCancelled?()
+                    }
                 }
             }
         }

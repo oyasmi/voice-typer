@@ -9,6 +9,10 @@ protocol HotkeyListening: AnyObject {
     var onRelease: (() -> Void)? { get set }
     var onCancel: (() -> Void)? { get set }
     var onGestureCancelled: (() -> Void)? { get set }
+    /// 双槽位热键回调（RW-6）。默认实现为空，保持单槽测试替身零改动兼容。
+    var onSlotPress: ((HotkeySlot) -> Void)? { get set }
+    var onSlotRelease: ((HotkeySlot) -> Void)? { get set }
+    var onSlotGestureCancelled: ((HotkeySlot) -> Void)? { get set }
     /// 松开热键之后（识别中）是否仍接受 Esc 取消。见 `HotkeyService` 上的同名属性。
     var acceptsCancelWhenInactive: Bool { get set }
     /// 当前事件监听是否为主动拦截模式（`.defaultTap`，可吞掉组合键主键与 Esc）。
@@ -16,6 +20,7 @@ protocol HotkeyListening: AnyObject {
     /// 系统禁用 tap 且重新启用失败时在主线程触发，供上层重新评估权限与恢复监听。
     var onTapInvalidated: (() -> Void)? { get set }
     func start(with hotkey: HotkeyConfig) throws
+    func start(primary: HotkeyConfig, secondary: HotkeyConfig?) throws
     func stop()
     /// 复位热键的激活态（卡键看门狗确认物理上已松开后调用）。
     func resetActiveState()
@@ -26,6 +31,21 @@ extension HotkeyListening {
     var onTapInvalidated: (() -> Void)? {
         get { nil }
         set {}
+    }
+    var onSlotPress: ((HotkeySlot) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onSlotRelease: ((HotkeySlot) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onSlotGestureCancelled: ((HotkeySlot) -> Void)? {
+        get { nil }
+        set {}
+    }
+    func start(primary: HotkeyConfig, secondary: HotkeyConfig?) throws {
+        try start(with: primary)
     }
 }
 
@@ -45,6 +65,8 @@ protocol AudioCapturing: AnyObject {
 @MainActor
 protocol TextInserting: AnyObject {
     func insert(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult
+    /// 改写模式原子替换选区（跳过 AX 直走安全剪贴板粘贴以保障一步 `⌘Z` 撤销，INV-4 / RW-D12）。
+    func replaceSelection(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult
     func copyToClipboard(text: String)
     /// 最近一次插入的 AX 回读判定（R8-A3a），稍后在主线程回调；未走 AX 时回调 nil。
     func verifyLastInsertion(_ completion: @escaping (InsertionVerification?) -> Void)
@@ -55,11 +77,50 @@ protocol TextInserting: AnyObject {
 }
 
 extension TextInserting {
+    func replaceSelection(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult {
+        insert(text: text, expectedFrontmostPID: expectedFrontmostPID)
+    }
     func verifyLastInsertion(_ completion: @escaping (InsertionVerification?) -> Void) { completion(nil) }
     func prepareForInsert() -> UInt64? { nil }
     func discardPreparedBackup() {}
 }
 
+@MainActor
+protocol SelectionCapturing: AnyObject {
+    func captureSyncL1(maxChars: Int) -> SelectionCaptureResult
+    func capture(allowClipboardFallback: Bool, maxChars: Int) async -> SelectionCaptureResult
+    func isSelectionStillPresent(for context: SelectionContext) -> Bool
+}
+
+extension SelectionCapturing {
+    func isSelectionStillPresent(for context: SelectionContext) -> Bool { true }
+}
+
+/// 改写/生成执行器抽象（RW-3），供 `VoiceTyperController` 脱离真实网络单测。
+protocol RewriteExecuting: Sendable {
+    var sourceTag: DictationMetrics.RewriteSourceTag { get }
+    func rewrite(
+        selectedText: String,
+        instruction: String,
+        glossary: [String],
+        scene: AppSceneCategory,
+        onDelta: (@Sendable (String) -> Void)?
+    ) async -> RewriteOutcome
+    func generate(
+        instruction: String,
+        glossary: [String],
+        scene: AppSceneCategory,
+        onDelta: (@Sendable (String) -> Void)?
+    ) async -> RewriteOutcome
+}
+
+extension LLMRewriter: RewriteExecuting {
+    nonisolated var sourceTag: DictationMetrics.RewriteSourceTag {
+        DictationMetrics.RewriteSourceTag(source: config.source)
+    }
+}
+
 extension HotkeyService: HotkeyListening {}
 extension AudioCaptureService: AudioCapturing {}
 extension TextInsertionService: TextInserting {}
+extension SelectionCaptureService: SelectionCapturing {}

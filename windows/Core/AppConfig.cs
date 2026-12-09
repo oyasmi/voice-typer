@@ -14,6 +14,9 @@ internal sealed class AppConfig
     [YamlMember(Alias = "llm")]
     public LlmConfig Llm { get; set; } = new();
 
+    [YamlMember(Alias = "rewrite")]
+    public RewriteConfig Rewrite { get; set; } = new();
+
     [YamlMember(Alias = "hotkey")]
     public HotkeyConfig Hotkey { get; set; } = new();
 
@@ -32,6 +35,7 @@ internal sealed class AppConfig
     {
         Asr = Asr.Clone(),
         Llm = Llm.Clone(),
+        Rewrite = (Rewrite ?? new RewriteConfig()).Clone(),
         Hotkey = Hotkey.Clone(),
         Audio = Audio.Clone(),
         UI = UI.Clone(),
@@ -57,6 +61,7 @@ internal sealed class AppConfig
         config.Llm.TraceLogPath = ValidatedTraceLogPath(config.Llm.TraceLogPath);
         config.UI.Opacity = ClampDouble(config.UI.Opacity, ConfigLimits.OpacityMin, ConfigLimits.OpacityMax, "ui.opacity");
         config.Hotkey = ValidatedHotkey(config.Hotkey);
+        config.Rewrite = ValidatedRewrite(config.Rewrite ?? new RewriteConfig(), config.Hotkey);
         config.Audio ??= new AudioConfig();
         config.Audio.InputDevice = string.IsNullOrWhiteSpace(config.Audio.InputDevice)
             ? AudioConfig.Auto
@@ -90,16 +95,67 @@ internal sealed class AppConfig
     /// 结果是在任何应用里正常打字敲字母 d 都会触发一次录音（R4-05）。这里补上手改配置文件
     /// 绕过 UI 校验的第二道防线，越界回落到默认热键（单独的右 Ctrl），不静默接受。
     /// </summary>
-    private static HotkeyConfig ValidatedHotkey(HotkeyConfig hotkey)
+    private static RewriteConfig ValidatedRewrite(RewriteConfig rewrite, HotkeyConfig primaryHotkey)
     {
+        var r = rewrite.Clone();
+        r.TriggerValue = RewriteTriggerModeExtensions.Parse(r.Trigger, warnUnknown: true);
+        r.LlmSourceValue = RewriteLlmSourceExtensions.Parse(r.LlmSource, warnUnknown: true);
+        r.MaxSelectionChars = ClampInt(
+            r.MaxSelectionChars,
+            ConfigLimits.RewriteMaxSelectionCharsMin,
+            ConfigLimits.RewriteMaxSelectionCharsMax,
+            "rewrite.max_selection_chars");
+        r.Llm ??= new RewriteLlmConfig();
+        r.Llm.Temperature = ClampDouble(
+            r.Llm.Temperature,
+            ConfigLimits.TemperatureMin,
+            ConfigLimits.TemperatureMax,
+            "rewrite.llm.temperature",
+            nonFiniteFallback: 0.3);
+        r.Llm.MaxTokens = ClampInt(
+            r.Llm.MaxTokens,
+            ConfigLimits.RewriteMaxTokensMin,
+            ConfigLimits.RewriteMaxTokensMax,
+            "rewrite.llm.max_tokens");
+        r.Llm.Timeout = ClampDouble(
+            r.Llm.Timeout,
+            ConfigLimits.RewriteTimeoutSecondsMin,
+            ConfigLimits.RewriteTimeoutSecondsMax,
+            "rewrite.llm.timeout",
+            nonFiniteFallback: 20.0);
+        r.Hotkey = ValidatedHotkey(r.Hotkey ?? RewriteConfig.CreateDefaultHotkey(), RewriteConfig.CreateDefaultHotkey(), "rewrite.hotkey");
+
+        if (r.Enabled && r.TriggerValue == RewriteTriggerMode.DedicatedHotkey && r.Hotkey.ConflictsWith(primaryHotkey))
+        {
+            var fallback = RewriteConfig.CreateDefaultHotkey(r.Hotkey.ModeValue);
+            if (fallback.ConflictsWith(primaryHotkey))
+            {
+                AppLog.Warn("config", "配置字段 rewrite.hotkey 与主热键冲突且默认热键亦冲突，已回落为 shared_hotkey");
+                r.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            }
+            else
+            {
+                AppLog.Warn("config", "配置字段 rewrite.hotkey 与主热键冲突，已回落为默认专属热键 Ctrl+Alt+Space");
+                r.Hotkey = fallback;
+            }
+        }
+        return r;
+    }
+
+    private static HotkeyConfig ValidatedHotkey(
+        HotkeyConfig hotkey,
+        HotkeyConfig? fallback = null,
+        string fieldPrefix = "hotkey")
+    {
+        var defaultHotkey = fallback ?? new HotkeyConfig();
         // 回落只针对"按哪个键"这件事；mode（按住 / 切换）是独立且始终合法的用户选择，
         // 不应被一个非法键名连坐重置（对齐 macOS validatedHotkey）。
         var mode = HotkeyModeExtensions.Parse(hotkey.Mode);
         var key = (hotkey.Key ?? "").Trim().ToLowerInvariant();
         if (!HotkeyService.IsSupportedKey(key))
         {
-            AppLog.Warn("config", $"配置字段 hotkey.key 不支持({hotkey.Key})，已回落为默认热键右 Ctrl");
-            return new HotkeyConfig { ModeValue = mode };
+            AppLog.Warn("config", $"配置字段 {fieldPrefix}.key 不支持({hotkey.Key})，已回落为默认热键");
+            return new HotkeyConfig { Modifiers = new List<string>(defaultHotkey.Modifiers), Key = defaultHotkey.Key, ModeValue = mode };
         }
         // 单独修饰键（右 Ctrl / 右 Alt）本身就是完整热键；手改配置里多写的 modifiers 会让识别器永远
         // 对不上，忽略并记 warning。
@@ -107,7 +163,7 @@ internal sealed class AppConfig
         {
             if (hotkey.Modifiers is { Count: > 0 })
             {
-                AppLog.Warn("config", $"配置字段 hotkey.modifiers 与单独修饰键({key})同时出现，已忽略 modifiers");
+                AppLog.Warn("config", $"配置字段 {fieldPrefix}.modifiers 与单独修饰键({key})同时出现，已忽略 modifiers");
             }
             return new HotkeyConfig { Modifiers = new List<string>(), Key = key, ModeValue = mode };
         }
@@ -115,8 +171,8 @@ internal sealed class AppConfig
         if (modifiers.Count == 0)
         {
             // 含"写了修饰键但全是未知值"：HotkeyService 会忽略未知值，放行就会退化成裸主键全局热键。
-            AppLog.Warn("config", $"配置字段 hotkey 未搭配有效修饰键({hotkey.Key})，已回落为默认热键右 Ctrl");
-            return new HotkeyConfig { ModeValue = mode };
+            AppLog.Warn("config", $"配置字段 {fieldPrefix} 未搭配有效修饰键({hotkey.Key})，已回落为默认热键");
+            return new HotkeyConfig { Modifiers = new List<string>(defaultHotkey.Modifiers), Key = defaultHotkey.Key, ModeValue = mode };
         }
         return new HotkeyConfig { Modifiers = modifiers, Key = key, ModeValue = mode };
     }
@@ -158,12 +214,13 @@ internal sealed class AppConfig
 
     /// <summary>非有限数值（NaN/Infinity）直接重置为下限：<c>temperature: .nan</c> 会让
     /// JSON 序列化产出非法字面量，每次纠错静默失败；<c>opacity: .nan</c> 会污染窗口 alpha（R2-12）。</summary>
-    private static double ClampDouble(double value, double lower, double upper, string field)
+    private static double ClampDouble(double value, double lower, double upper, string field, double? nonFiniteFallback = null)
     {
         if (double.IsNaN(value) || double.IsInfinity(value))
         {
-            AppLog.Warn("config", $"配置字段 {field} 不是有限数值({value})，已重置为 {lower}");
-            return lower;
+            var fallback = nonFiniteFallback ?? lower;
+            AppLog.Warn("config", $"配置字段 {field} 不是有限数值({value})，已重置为 {fallback}");
+            return fallback;
         }
         if (value >= lower && value <= upper) return value;
         var clamped = Math.Clamp(value, lower, upper);
@@ -200,6 +257,16 @@ internal static class ConfigLimits
     // `(decimal)0.1` 产生 0.1000000000000000055511151231m，与 .NET 10 运行期 0.1m 不一致。
     public const decimal OpacityMinDecimal = 0.1m;
     public const decimal OpacityMaxDecimal = 1.0m;
+
+    // 改写模式（RW-2）边界常数
+    public const int RewriteMaxSelectionCharsMin = 500;
+    public const int RewriteMaxSelectionCharsMax = 20_000;
+    public const int RewriteMaxTokensMin = 128;
+    public const int RewriteMaxTokensMax = 16_384;
+    public const double RewriteTimeoutSecondsMin = 3.0;
+    public const double RewriteTimeoutSecondsMax = 120.0;
+    public const decimal RewriteTimeoutSecondsMinDecimal = 3m;
+    public const decimal RewriteTimeoutSecondsMaxDecimal = 120m;
 }
 
 /// <summary>支持的 SenseVoice 识别语言。与 client-server/server/voice_typer_server/recognizer.py 的 _SENSEVOICE_LID 表一一对应。</summary>
@@ -395,6 +462,18 @@ internal sealed class HotkeyConfig
     /// <summary>热键是单独的修饰键（右 Ctrl / 右 Alt）：干净单击即触发，按住它再按别的键或点鼠标则
     /// 作为普通快捷键使用（本次录音被静默丢弃）。</summary>
     public bool IsModifierOnly => ModifierHotkeys.IsModifierOnlyKey(Key);
+
+    /// <summary>比较两个热键的物理按键组合是否冲突（忽略 mode 与修饰键别名差异）。</summary>
+    public bool ConflictsWith(HotkeyConfig other)
+    {
+        if (!string.Equals((Key ?? "").Trim(), (other.Key ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        var a = new HashSet<string>(AppConfig.NormalizeModifiers(Modifiers), StringComparer.OrdinalIgnoreCase);
+        var b = new HashSet<string>(AppConfig.NormalizeModifiers(other.Modifiers), StringComparer.OrdinalIgnoreCase);
+        return a.SetEquals(b);
+    }
 
     public HotkeyConfig Clone() => new()
     {

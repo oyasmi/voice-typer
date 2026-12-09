@@ -70,4 +70,10 @@ public class HudWaveformModelTests
         var heights = model.Step(1.0 / 60.0, 0.5, motionEnabled: false).ToArray();
         Assert.Equal(HudWaveformModel.StaticArcHeights, heights);
     }
+
+    [Fact]
+    public void HudTheme_DistinguishesDictationAndRewrite()
+    {
+        Assert.NotEqual(HudTheme.Dictation, HudTheme.Rewrite);
+    }
 }

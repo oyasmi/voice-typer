@@ -53,5 +53,8 @@
     <!-- 局部声学低置信度备选（HINT-1 – HINT-4）的共享用例，规则见 macos/docs/ASR_HINTS_SPEC.md。同样是必需夹具。 -->
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\asr_hints_cases.json"
           Link="Fixtures\asr_hints_cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 选中文本 + 语音指令改写模式（RW-D13）的共享用例，规则见 macos/docs/REWRITE_MODE_SPEC.md。必需夹具。 -->
+    <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\rewrite_cases.json"
+          Link="Fixtures\rewrite_cases.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,634 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using VoiceTyper.Core;
+using VoiceTyper.Llm;
+using VoiceTyper.Services;
+using Xunit;
+
+namespace VoiceTyper.Tests;
+
+/// <summary>
+/// 覆盖 <c>REWRITE_MODE_PLAN.md §3.3</c> 全部 12 条控制器核心路径与 INV-2 故障安全不变量（对等 macOS <c>RewriteControllerTests.swift</c>）。
+/// </summary>
+public class RewriteControllerTests
+{
+    private sealed class FakeDualHotkey : IHotkeyListening
+    {
+        public Action? OnPress { get; set; }
+        public Action? OnRelease { get; set; }
+        public Action? OnForcedRelease { get; set; }
+        public Action? OnCancel { get; set; }
+        public Action? OnGestureCancelled { get; set; }
+        public Action<HotkeySlot>? OnSlotPress { get; set; }
+        public Action<HotkeySlot>? OnSlotRelease { get; set; }
+        public Action<HotkeySlot>? OnSlotForcedRelease { get; set; }
+        public Action<HotkeySlot>? OnSlotGestureCancelled { get; set; }
+        public Action<bool>? OnHealthChanged { get; set; }
+        public bool AcceptsCancelWhenInactive { get; set; }
+        public HotkeyTriggerStamp? LastTrigger { get; set; }
+        public HotkeyConfig? StartedPrimary { get; private set; }
+        public HotkeyConfig? StartedSecondary { get; private set; }
+
+        public void Start(HotkeyConfig hotkey) => StartedPrimary = hotkey;
+        public void Start(HotkeyConfig primary, HotkeyConfig? secondary)
+        {
+            StartedPrimary = primary;
+            StartedSecondary = secondary;
+        }
+        public void Stop() => AcceptsCancelWhenInactive = false;
+        public void Dispose() { }
+
+        public void Press(HotkeySlot slot) => OnSlotPress?.Invoke(slot);
+        public void Release(HotkeySlot slot) => OnSlotRelease?.Invoke(slot);
+        public void Cancel() => OnCancel?.Invoke();
+        public void CancelGesture(HotkeySlot slot) => OnSlotGestureCancelled?.Invoke(slot);
+    }
+
+    private sealed class FakeAudio : IAudioCapturing
+    {
+        public Action<byte[]>? OnChunk { get; set; }
+        public Action<byte[]>? OnTailChunk { get; set; }
+        public Action? OnDeviceChanged { get; set; }
+        public Action<float>? OnLevel { get; set; }
+        public ActiveInputDevice? ActiveDevice { get; set; } = new("Test Mic", AudioTransport.BuiltIn, false);
+        public int StartCount { get; private set; }
+        public int StopCount { get; private set; }
+        public int StopWithoutResultCount { get; private set; }
+
+        public void PrepareInput(AudioInputPolicy policy) { }
+        public void BeginStart(AudioInputPolicy policy, Action<AudioStartResult> completed)
+        {
+            StartCount++;
+            completed(new AudioStartResult.Started(new AudioStartTimings()));
+        }
+        public void Stop()
+        {
+            StopCount++;
+            OnTailChunk?.Invoke(Array.Empty<byte>());
+        }
+        public void StopWithoutResult() => StopWithoutResultCount++;
+        public void Dispose() { }
+    }
+
+    private sealed class FakeText : ITextInserting
+    {
+        public TextInsertionResult InsertResult = TextInsertionResult.Inserted;
+        public TextInsertionResult ReplaceResult = TextInsertionResult.Inserted;
+        public ForegroundTarget CurrentTarget = new(new IntPtr(101), 77);
+        public readonly List<string> Inserted = new();
+        public readonly List<string> Replaced = new();
+        public readonly List<string> Copied = new();
+
+        public ForegroundTarget CaptureForegroundTarget() => CurrentTarget;
+
+        public TextInsertionResult Insert(string text, ForegroundTarget expected)
+        {
+            if (expected != CurrentTarget) return TextInsertionResult.FocusChanged;
+            Inserted.Add(text);
+            return InsertResult;
+        }
+
+        public TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected)
+        {
+            if (expected != CurrentTarget) return TextInsertionResult.FocusChanged;
+            Replaced.Add(text);
+            return ReplaceResult;
+        }
+
+        public bool CopyToClipboard(string text)
+        {
+            Copied.Add(text);
+            return true;
+        }
+
+        public ForegroundElevation CheckForegroundElevation() => ForegroundElevation.NotElevated;
+    }
+
+    private sealed class FakeSelectionCapture : ISelectionCapturing
+    {
+        public int SyncL1Calls { get; private set; }
+        public int AsyncCalls { get; private set; }
+        public SelectionCaptureResult SyncL1Result = SelectionCaptureResult.None;
+        public SelectionCaptureResult AsyncResult = SelectionCaptureResult.None;
+        public TaskCompletionSource<SelectionCaptureResult>? DeferredAsyncTcs;
+
+        public SelectionCaptureResult CaptureSyncL1(int maxChars)
+        {
+            SyncL1Calls++;
+            return SyncL1Result;
+        }
+
+        public Task<SelectionCaptureResult> CaptureAsync(bool allowClipboardFallback, int maxChars, CancellationToken cancellationToken = default)
+        {
+            AsyncCalls++;
+            if (DeferredAsyncTcs is { } tcs)
+            {
+                cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+                return tcs.Task;
+            }
+            return Task.FromResult(AsyncResult);
+        }
+    }
+
+    private sealed class FakeSession : IDictationSession
+    {
+        public Action<string>? OnPartial { get; set; }
+        public Action<string>? OnFinal { get; set; }
+        public Action<string>? OnWarning { get; set; }
+        public Action<string>? OnError { get; set; }
+        public Action? OnSessionCapped { get; set; }
+        public Action? OnCorrectionStarted { get; set; }
+        public Action<bool>? OnEngineWait { get; set; }
+        public AsrSessionTimings Timings { get; } = new();
+        public string ScriptedFinalText = "";
+        public LlmCorrector? ReceivedCorrector;
+        public bool ReceivedTraceEnabled;
+
+        public void SendAudio(byte[] data) { }
+        public void SkipCorrection() { }
+        public void FinalizeStream(TimeSpan timeout) => OnFinal?.Invoke(ScriptedFinalText);
+        public void Close() { }
+    }
+
+    private sealed class FakeSessionFactory : IDictationSessionFactory
+    {
+        public string NextFinalText = "";
+        public FakeSession? LastSession;
+
+        public IDictationSession MakeSession(LlmCorrector? corrector, VocabularyReplacer vocabulary) =>
+            MakeSession(corrector, vocabulary, traceEnabled: false);
+
+        public IDictationSession MakeSession(LlmCorrector? corrector, VocabularyReplacer vocabulary, bool traceEnabled)
+        {
+            var s = new FakeSession
+            {
+                ScriptedFinalText = NextFinalText,
+                ReceivedCorrector = corrector,
+                ReceivedTraceEnabled = traceEnabled,
+            };
+            LastSession = s;
+            return s;
+        }
+
+        public void SessionEnded() { }
+    }
+
+    private sealed class FakeRewriter : IRewriteExecuting
+    {
+        public RewriteSourceTag SourceTag => RewriteSourceTag.Reuse;
+        public RewriteOutcome NextOutcome = RewriteOutcome.Ok("rewritten", null, false);
+        public bool SuspendUntilCancelled;
+        public int RewriteCalls { get; private set; }
+        public int GenerateCalls { get; private set; }
+        public TaskCompletionSource<bool> StartedSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<RewriteOutcome> RewriteAsync(
+            string selectedText,
+            string instruction,
+            IReadOnlyList<string>? glossary = null,
+            AppSceneCategory scene = AppSceneCategory.General,
+            Action<string>? onDelta = null,
+            CancellationToken cancellationToken = default)
+        {
+            RewriteCalls++;
+            StartedSignal.TrySetResult(true);
+            if (SuspendUntilCancelled)
+            {
+                try { await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) { return RewriteOutcome.Fail(RewriteFailureReason.Cancelled); }
+            }
+            return NextOutcome;
+        }
+
+        public async Task<RewriteOutcome> GenerateAsync(
+            string instruction,
+            IReadOnlyList<string>? glossary = null,
+            AppSceneCategory scene = AppSceneCategory.General,
+            Action<string>? onDelta = null,
+            CancellationToken cancellationToken = default)
+        {
+            GenerateCalls++;
+            StartedSignal.TrySetResult(true);
+            if (SuspendUntilCancelled)
+            {
+                try { await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) { return RewriteOutcome.Fail(RewriteFailureReason.Cancelled); }
+            }
+            return NextOutcome;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class FakeClock
+    {
+        private long _ticks = Stopwatch.Frequency;
+        public long Now() => _ticks;
+        public void AdvanceMs(double ms) => _ticks += (long)(ms * Stopwatch.Frequency / 1000.0);
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public void Dispose() { }
+    }
+
+    private sealed class Harness : IDisposable
+    {
+        public required VoiceTyperController Controller { get; init; }
+        public required FakeDualHotkey Hotkey { get; init; }
+        public required FakeAudio Audio { get; init; }
+        public required FakeText Text { get; init; }
+        public required FakeSelectionCapture Selection { get; init; }
+        public required FakeSessionFactory Sessions { get; init; }
+        public required FakeRewriter Rewriter { get; init; }
+        public required FakeClock Clock { get; init; }
+        public readonly List<DictationMetrics> Metrics = new();
+        public readonly List<(RewriteRejectReason Reason, string Message)> Rejections = new();
+        public readonly List<string> FinalTexts = new();
+        public readonly List<RewriteMode> RewritingModes = new();
+        public readonly List<AppStateInfo> States = new();
+        public int CancelledCount;
+        public int EmptyCount;
+
+        public void Dispose() => Controller.Dispose();
+    }
+
+    private static Harness CreateHarness(Action<AppConfig>? configure = null, bool injectRewriter = true)
+    {
+        var config = new AppConfig();
+        configure?.Invoke(config);
+        var hotkey = new FakeDualHotkey();
+        var audio = new FakeAudio();
+        var text = new FakeText();
+        var selection = new FakeSelectionCapture();
+        var sessions = new FakeSessionFactory();
+        var rewriter = new FakeRewriter();
+        var clock = new FakeClock();
+        var h = new Harness
+        {
+            Controller = new VoiceTyperController(
+                config,
+                sessions,
+                hotkey,
+                audio,
+                text,
+                llmCorrector: null,
+                now: clock.Now,
+                post: action => action(),
+                schedule: (_, _) => new NoopDisposable(),
+                releaseTailCapture: TimeSpan.Zero,
+                selectionCapture: selection,
+                llmRewriter: injectRewriter ? rewriter : null),
+            Hotkey = hotkey,
+            Audio = audio,
+            Text = text,
+            Selection = selection,
+            Sessions = sessions,
+            Rewriter = rewriter,
+            Clock = clock,
+        };
+        h.Controller.MetricsReported = m => h.Metrics.Add(m);
+        h.Controller.RewriteRejected = (r, msg) => h.Rejections.Add((r, msg));
+        h.Controller.FinalTextReady = s => h.FinalTexts.Add(s);
+        h.Controller.RewritingStarted = mode => h.RewritingModes.Add(mode);
+        h.Controller.StateChanged = st => h.States.Add(st);
+        h.Controller.Cancelled = () => h.CancelledCount++;
+        h.Controller.EmptyRecognition = () => h.EmptyCount++;
+        h.Controller.Start();
+        return h;
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 2000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (!condition() && Environment.TickCount64 < deadline)
+        {
+            await Task.Delay(10);
+        }
+    }
+
+    /// <summary>#1: rewrite.enabled == false 按主热键 → 0 次调用选区捕获，正常进入 Dictate。</summary>
+    [Fact]
+    public void Path01_DisabledRewriteNeverCallsSelectionCapture()
+    {
+        using var h = CreateHarness(cfg => cfg.Rewrite.Enabled = false);
+        h.Sessions.NextFinalText = "你好世界";
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        Assert.Equal(0, h.Selection.SyncL1Calls);
+        Assert.Equal(0, h.Selection.AsyncCalls);
+        Assert.IsType<VoiceTyperController.SessionIntent.Dictate>(h.Controller.ActiveSessionIntent);
+
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+
+        Assert.Equal(new[] { "你好世界" }, h.Text.Inserted);
+        Assert.Empty(h.Text.Replaced);
+        Assert.Equal(0, h.Rewriter.RewriteCalls);
+    }
+
+    /// <summary>#2: shared_hotkey + L1 无选区 → 平稳进入 Dictate。</summary>
+    [Fact]
+    public void Path02_SharedHotkeyNoSelectionDictatesSmoothly()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+        });
+        h.Selection.SyncL1Result = SelectionCaptureResult.None;
+        h.Sessions.NextFinalText = "普通听写";
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        Assert.Equal(1, h.Selection.SyncL1Calls);
+        Assert.Empty(h.Rejections);
+        Assert.IsType<VoiceTyperController.SessionIntent.Dictate>(h.Controller.ActiveSessionIntent);
+
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        Assert.Equal(new[] { "普通听写" }, h.Text.Inserted);
+    }
+
+    /// <summary>#3: shared_hotkey + L1 有效选区 → 进入 Rewrite，跳过 OutputFormatter，走 ReplaceSelection 写回。</summary>
+    [Fact]
+    public async Task Path03_SharedHotkeyValidSelectionRewritesAndReplacesAtomically()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+        });
+        var ctx = new SelectionContext("hello", 5, SelectionSource.UiAutomation, h.Text.CurrentTarget);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
+        h.Sessions.NextFinalText = "改成中文注释";
+        // 含紧邻中英文，验证跳过 OutputFormatter 不被强插空格
+        h.Rewriter.NextOutcome = RewriteOutcome.Ok("// 你好World", null, false);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        Assert.IsType<VoiceTyperController.SessionIntent.Rewrite>(h.Controller.ActiveSessionIntent);
+        Assert.Null(h.Sessions.LastSession!.ReceivedCorrector);
+
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+
+        Assert.Equal(1, h.Rewriter.RewriteCalls);
+        Assert.Equal(new[] { RewriteMode.Rewrite }, h.RewritingModes);
+        Assert.Equal(new[] { "// 你好World" }, h.Text.Replaced);
+        Assert.Empty(h.Text.Inserted);
+        Assert.Equal(new[] { "// 你好World" }, h.FinalTexts);
+    }
+
+    /// <summary>#4: INV-5 shared_hotkey + 超限选区 → 不开麦、不退回听写，outcome == SelectionTooLong。</summary>
+    [Fact]
+    public void Path04_SharedHotkeyOversizedSelectionRejectsWithoutOpeningMic()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            cfg.Rewrite.MaxSelectionChars = 8000;
+        });
+        h.Selection.SyncL1Result = SelectionCaptureResult.Oversized(12_000);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+
+        Assert.Equal(0, h.Audio.StartCount);
+        Assert.False(h.Controller.HasActiveDictation);
+        Assert.Single(h.Rejections);
+        Assert.Equal(RewriteRejectReason.SelectionTooLong, h.Rejections[0].Reason);
+        Assert.Equal(DictationOutcome.SelectionTooLong, h.Metrics[^1].Outcome);
+    }
+
+    /// <summary>#5: shared_hotkey + 有效选区 + LLM 未配置 → 不开麦，outcome == RewriteNotConfigured。</summary>
+    [Fact]
+    public void Path05_SharedHotkeyUnconfiguredRejectsWithoutDictating()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+        }, injectRewriter: false);
+        var ctx = new SelectionContext("原文", 2, SelectionSource.UiAutomation, h.Text.CurrentTarget);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+
+        Assert.Equal(0, h.Audio.StartCount);
+        Assert.Single(h.Rejections);
+        Assert.Equal(RewriteRejectReason.RewriteNotConfigured, h.Rejections[0].Reason);
+        Assert.Equal(DictationOutcome.RewriteNotConfigured, h.Metrics[^1].Outcome);
+    }
+
+    /// <summary>#6: RW-D4 dedicated_hotkey + 无选区 + allow_without_selection == false → 拒止且 outcome == NoSelection。</summary>
+    [Fact]
+    public async Task Path06_DedicatedHotkeyNoSelectionWithoutAllowRejects()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.DedicatedHotkey;
+            cfg.Rewrite.AllowWithoutSelection = false;
+        });
+        h.Selection.AsyncResult = SelectionCaptureResult.None;
+
+        h.Hotkey.Press(HotkeySlot.Rewrite);
+        await WaitUntilAsync(() => h.Rejections.Count == 1);
+
+        Assert.Equal(0, h.Audio.StartCount);
+        Assert.Equal(RewriteRejectReason.NoSelection, h.Rejections[0].Reason);
+        Assert.Equal(DictationOutcome.NoSelection, h.Metrics[^1].Outcome);
+    }
+
+    /// <summary>#7: dedicated_hotkey + 无选区 + allow_without_selection == true → 进入 Generate 并插入。</summary>
+    [Fact]
+    public async Task Path07_DedicatedHotkeyNoSelectionWithAllowGeneratesAndInserts()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.DedicatedHotkey;
+            cfg.Rewrite.AllowWithoutSelection = true;
+        });
+        h.Selection.AsyncResult = SelectionCaptureResult.None;
+        h.Sessions.NextFinalText = "写一个查找大文件的命令";
+        h.Rewriter.NextOutcome = RewriteOutcome.Ok("dir /s", null, false);
+
+        h.Hotkey.Press(HotkeySlot.Rewrite);
+        await WaitUntilAsync(() => h.Controller.ActiveSessionIntent is VoiceTyperController.SessionIntent.Generate);
+
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Rewrite);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+
+        Assert.Equal(1, h.Rewriter.GenerateCalls);
+        Assert.Equal(new[] { RewriteMode.Generate }, h.RewritingModes);
+        Assert.Equal(new[] { "dir /s" }, h.Text.Inserted);
+        Assert.Empty(h.Text.Replaced);
+    }
+
+    /// <summary>#8: INV-2 改写中空口令 / 短录音 &lt;300ms / 手势取消 → 0 次调用改写器、0 次插入/替换。</summary>
+    [Fact]
+    public void Path08_EmptyShortOrGestureCancelNeverTouchesSelection()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+        });
+        var ctx = new SelectionContext("珍贵选区", 4, SelectionSource.UiAutomation, h.Text.CurrentTarget);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
+
+        // (a) 空口令
+        h.Sessions.NextFinalText = "";
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        Assert.Equal(1, h.EmptyCount);
+
+        // (b) 录音 < 300ms
+        h.Sessions.NextFinalText = "翻译成英文";
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(100);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+
+        // (c) 手势取消
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.CancelGesture(HotkeySlot.Dictation);
+
+        Assert.Equal(0, h.Rewriter.RewriteCalls);
+        Assert.Empty(h.Text.Inserted);
+        Assert.Empty(h.Text.Replaced);
+    }
+
+    /// <summary>#9: INV-2 改写失败枚举（超时 / HTTP / Auth / 截断 / 标签泄漏 / 空响应 / 复读）→ 0 次插入/替换，outcome == RewriteFailed。</summary>
+    [Fact]
+    public async Task Path09_RewriteFailuresNeverTouchSelection()
+    {
+        var reasons = new[]
+        {
+            RewriteFailureReason.Timeout,
+            RewriteFailureReason.HttpError,
+            RewriteFailureReason.Auth,
+            RewriteFailureReason.Truncated,
+            RewriteFailureReason.TagLeak,
+            RewriteFailureReason.EmptyResponse,
+            RewriteFailureReason.DegenerateLoop,
+        };
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+        });
+        var ctx = new SelectionContext("原始段落", 4, SelectionSource.UiAutomation, h.Text.CurrentTarget);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
+        h.Sessions.NextFinalText = "翻译成英文";
+
+        for (int i = 0; i < reasons.Length; i++)
+        {
+            var reason = reasons[i];
+            h.Rewriter.NextOutcome = RewriteOutcome.Fail(reason);
+            h.Hotkey.Press(HotkeySlot.Dictation);
+            h.Clock.AdvanceMs(500);
+            h.Hotkey.Release(HotkeySlot.Dictation);
+            await WaitUntilAsync(() => h.Metrics.Count == i + 1);
+
+            Assert.Equal(DictationOutcome.RewriteFailed, h.Metrics[^1].Outcome);
+            Assert.Equal(reason, h.Metrics[^1].RewriteFailure);
+            Assert.Empty(h.Text.Inserted);
+            Assert.Empty(h.Text.Replaced);
+        }
+    }
+
+    /// <summary>#10: INV-2 &amp; RW-D10 等待 LLM 期间按 Esc 或再按热键 → 取消请求、0 次写入。</summary>
+    [Fact]
+    public async Task Path10_CancelOrPressHotkeyDuringRewriteCancelsSafely()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+        });
+        var ctx = new SelectionContext("等待中原文", 5, SelectionSource.UiAutomation, h.Text.CurrentTarget);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
+        h.Sessions.NextFinalText = "润色一下";
+        h.Rewriter.SuspendUntilCancelled = true;
+
+        // (a) Esc 取消
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await h.Rewriter.StartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        h.Hotkey.Cancel();
+        await WaitUntilAsync(() => h.CancelledCount == 1);
+        Assert.Empty(h.Text.Inserted);
+        Assert.Empty(h.Text.Replaced);
+
+        // (b) 再按热键同样取消（RW-D10）
+        h.Rewriter.StartedSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await h.Rewriter.StartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.CancelledCount == 2);
+        Assert.Empty(h.Text.Inserted);
+        Assert.Empty(h.Text.Replaced);
+    }
+
+    /// <summary>#11: INV-4 改写完成时前台窗口已切换 → 不盲目替换，改为复制到剪贴板并记历史。</summary>
+    [Fact]
+    public async Task Path11_FocusChangedDegradesToClipboardWithoutReplacing()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+        });
+        var ctx = new SelectionContext("原文", 2, SelectionSource.UiAutomation, h.Text.CurrentTarget);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
+        h.Sessions.NextFinalText = "翻译成英文";
+        h.Rewriter.NextOutcome = RewriteOutcome.Ok("Translated text", null, false);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        // 录音途中用户切到别的窗口
+        h.Text.CurrentTarget = new ForegroundTarget(new IntPtr(999), 888);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+
+        Assert.Empty(h.Text.Replaced);
+        Assert.Equal(new[] { "Translated text" }, h.Text.Copied);
+        Assert.Equal(new[] { "Translated text" }, h.FinalTexts);
+        Assert.Equal(DictationOutcome.FocusChanged, h.Metrics[^1].Outcome);
+    }
+
+    /// <summary>#12: dedicated_hotkey 异步 L2 捕获期间松键 → generation 作废迟到回调，不产生孤儿录音。</summary>
+    [Fact]
+    public async Task Path12_AsyncL2CancelledByReleaseDropsStaleCallback()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.DedicatedHotkey;
+            cfg.Rewrite.Hotkey.ModeValue = HotkeyMode.Hold;
+        });
+        var tcs = new TaskCompletionSource<SelectionCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Selection.DeferredAsyncTcs = tcs;
+
+        h.Hotkey.Press(HotkeySlot.Rewrite);
+        await WaitUntilAsync(() => h.Selection.AsyncCalls == 1);
+        h.Hotkey.Release(HotkeySlot.Rewrite);
+
+        // 模拟迟到回调（即使强行完成也绝不能产生孤儿录音）
+        tcs.TrySetResult(SelectionCaptureResult.Captured(new SelectionContext("迟到选区", 4, SelectionSource.Clipboard, h.Text.CurrentTarget)));
+        await Task.Delay(50);
+
+        Assert.Equal(0, h.Audio.StartCount);
+        Assert.False(h.Controller.HasActiveDictation);
+    }
+}

@@ -12,6 +12,7 @@ struct ConfigChangeScope: OptionSet, Equatable, Sendable {
     static let vocabulary = ConfigChangeScope(rawValue: 1 << 3)
     static let llm = ConfigChangeScope(rawValue: 1 << 4)
     static let hotkey = ConfigChangeScope(rawValue: 1 << 5)
+    static let rewrite = ConfigChangeScope(rawValue: 1 << 6)
 
     /// 除纯界面设置外，其余任一子域变更都不允许在听写进行中保存，避免中途改变当前会话契约。
     var blocksDuringDictation: Bool {
@@ -23,16 +24,17 @@ struct ConfigChangeScope: OptionSet, Equatable, Sendable {
         contains(.hotkey)
     }
 
-    /// 是否需要原地刷新 `VoiceTyperController` 持有的运行时配置快照（音频策略 / 词汇替换 / LLM 校对器 / 热键）。
+    /// 是否需要原地刷新 `VoiceTyperController` 持有的运行时配置快照（音频策略 / 词汇替换 / LLM 校对器 / 改写器 / 热键）。
     var requiresControllerHotUpdate: Bool {
-        !intersection([.audio, .asr, .vocabulary, .llm, .hotkey]).isEmpty
+        !intersection([.audio, .asr, .vocabulary, .llm, .rewrite, .hotkey]).isEmpty
     }
 
-    /// 纯函数：比对新旧配置与 Keychain API Key 变化，返回最小影响子域集合。
+    /// 纯函数：比对新旧配置与 Keychain API Key 变化，返回最小影响子域集合（P2-1 / RW-2 §4.5）。
     static func diff(
         from old: AppConfig,
         to new: AppConfig,
-        llmAPIKeyChanged: Bool
+        llmAPIKeyChanged: Bool,
+        rewriteAPIKeyChanged: Bool = false
     ) -> ConfigChangeScope {
         var scope: ConfigChangeScope = []
         if old.ui != new.ui { scope.insert(.ui) }
@@ -42,7 +44,21 @@ struct ConfigChangeScope: OptionSet, Equatable, Sendable {
         if old.llm != new.llm || (new.llm.enabled && llmAPIKeyChanged) {
             scope.insert(.llm)
         }
-        if old.hotkey != new.hotkey { scope.insert(.hotkey) }
+
+        let rewriteHotkeyChanged = old.rewrite.enabled != new.rewrite.enabled
+            || old.rewrite.trigger != new.rewrite.trigger
+            || (new.rewrite.trigger == .dedicatedHotkey && old.rewrite.hotkey != new.rewrite.hotkey)
+        if old.hotkey != new.hotkey || rewriteHotkeyChanged {
+            scope.insert(.hotkey)
+        }
+
+        let rewriteSharedProviderChanged = new.rewrite.enabled && new.rewrite.llmSource != .custom
+            && (old.llm.baseURL != new.llm.baseURL || old.llm.model != new.llm.model || llmAPIKeyChanged)
+        let rewriteOwnKeyChanged = new.rewrite.enabled && new.rewrite.llmSource == .custom && rewriteAPIKeyChanged
+        if old.rewrite != new.rewrite || rewriteSharedProviderChanged || rewriteOwnKeyChanged {
+            scope.insert(.rewrite)
+        }
+
         return scope
     }
 }

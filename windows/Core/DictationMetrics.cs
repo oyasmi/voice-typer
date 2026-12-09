@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using VoiceTyper.Asr.Hotword;
+using VoiceTyper.Llm;
 using VoiceTyper.Services;
 
 namespace VoiceTyper.Core;
@@ -62,6 +63,52 @@ internal enum DictationOutcome
     StartFailed,
     /// <summary>麦克风还没启动完成就松开了热键：没有录到任何音频。</summary>
     NotReady,
+    /// <summary>专属改写热键触发时未检测到选中文本，或被终端/敏感剪贴板拦截（RW-1 / RW-8）。</summary>
+    NoSelection,
+    /// <summary>选区字数超出 <c>rewrite.max_selection_chars</c> 上限（INV-5）。</summary>
+    SelectionTooLong,
+    /// <summary>触发改写/生成但改写 LLM 配置不完整（RW-1）。</summary>
+    RewriteNotConfigured,
+    /// <summary>改写/生成 LLM 调用失败或未通过安全校验，原选区保持未动（INV-2）。</summary>
+    RewriteFailed,
+}
+
+internal enum DictationIntentKind
+{
+    Dictate,
+    Rewrite,
+    Generate,
+}
+
+internal enum RewriteSourceTag
+{
+    Reuse,
+    Model,
+    Custom,
+}
+
+internal static class RewriteMetricsTags
+{
+    public static RewriteSourceTag FromSource(RewriteLlmSource source) => source switch
+    {
+        RewriteLlmSource.SameProviderModel => RewriteSourceTag.Model,
+        RewriteLlmSource.Custom => RewriteSourceTag.Custom,
+        _ => RewriteSourceTag.Reuse,
+    };
+
+    public static string ToLogValue(this DictationIntentKind intent) => intent switch
+    {
+        DictationIntentKind.Rewrite => "rewrite",
+        DictationIntentKind.Generate => "generate",
+        _ => "dictate",
+    };
+
+    public static string ToLogValue(this RewriteSourceTag tag) => tag switch
+    {
+        RewriteSourceTag.Model => "model",
+        RewriteSourceTag.Custom => "custom",
+        _ => "reuse",
+    };
 }
 
 internal enum HotkeyKind { Combo, Modifier }
@@ -113,6 +160,14 @@ internal sealed class DictationMetrics
     /// <summary>本进程是否已成功退出 EcoQoS 节流（见 <see cref="Support.PowerThrottling"/>）。</summary>
     public bool? EcoQosOptedOut;
 
+    // ─── 改写模式零文本度量字段（RW-8 §10.1，严禁任何 string 字段）────────
+    public DictationIntentKind Intent = DictationIntentKind.Dictate;
+    public SelectionSource? SelectionSource;
+    public int? SelectionCharCount;
+    public long? SelectionProbeTicks;
+    public RewriteSourceTag? RewriteSource;
+    public RewriteFailureReason? RewriteFailure;
+
     private static long? Interval(long? from, long? to) => from is { } f && to is { } t && t >= f ? t - f : null;
 
     private static string Ms(long? ticks) =>
@@ -130,6 +185,10 @@ internal sealed class DictationMetrics
         DictationOutcome.GestureCancelled => "gesture_cancelled",
         DictationOutcome.StartFailed => "start_failed",
         DictationOutcome.NotReady => "not_ready",
+        DictationOutcome.NoSelection => "no_selection",
+        DictationOutcome.SelectionTooLong => "selection_too_long",
+        DictationOutcome.RewriteNotConfigured => "rewrite_not_configured",
+        DictationOutcome.RewriteFailed => "rewrite_failed",
         _ => "failed",
     };
 
@@ -221,6 +280,14 @@ internal sealed class DictationMetrics
             // HINT-7：未启用校对时输出 -，启用校对时输出非负整数。
             ("asr_hints", Timings.LlmResult is null or AsrSessionTimings.LlmOutcome.Off
                 ? "-" : Timings.AsrHintCount.ToString(inv)),
+            // RW-8：改写模式零文本扩展字段，追加在末尾。
+            ("intent", Intent.ToLogValue()),
+            ("sel_src", SelectionSource is { } selSrc ? selSrc.ToMetricsTag() : "-"),
+            ("sel_chars", SelectionCharCount is { } selChars ? selChars.ToString(inv) : "-"),
+            ("sel_ms", Ms(SelectionProbeTicks)),
+            ("rw_source", RewriteSource is { } rwSrc ? rwSrc.ToLogValue() : "-"),
+            ("rw_fail", RewriteFailure is { } rwFail && rwFail != RewriteFailureReason.None
+                ? rwFail.ToCode() : "-"),
         };
         return "dictation " + string.Join(" ", fields.ConvertAll(f => f.Key + "=" + f.Value));
     }

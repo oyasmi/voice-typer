@@ -100,6 +100,14 @@ Connect any OpenAI-compatible endpoint (including local models via Ollama or LM 
 - If the request times out or fails, VoiceTyper falls back to the raw transcript automatically and briefly notes why in the overlay.
 - To evaluate proofreading quality, you can optionally enable **Record proofreading logs (for evaluation)** (off by default); entries stay strictly on your Mac in the temporary folder or a custom path, are never uploaded, and can be cleared anytime from Settings.
 
+### Voice rewrite (optional, off by default)
+
+Enable **Voice Rewrite for Selected Text** in **Settings → Rewrite** to edit selected text in any app by voice:
+
+- **Two trigger modes**: Defaults to **Share primary hotkey** (automatically enters violet rewrite mode when text is selected, or normal dictation otherwise). If an app does not expose selections via Accessibility, switch to **Dedicated rewrite hotkey** (default <kbd>⌃</kbd><kbd>⌥</kbd><kbd>Space</kbd>, with safe clipboard fallback and an optional toggle to generate text when nothing is selected).
+- **Three-tier model configuration**: Reuse your AI proofreading model, keep the same provider with a stronger rewrite model, or configure an independent endpoint, model, and Keychain API key slot (works even when daily proofreading is off), with a built-in **Test Rewrite** sandbox.
+- **Privacy & fail-safe guarantees**: Reads the selection strictly on hotkey press (never polls in the background), blocks password fields and sensitive clipboards, rejects selections exceeding the safety limit (default 8,000 chars), never modifies your selection on errors/timeouts/<kbd>Esc</kbd>, and supports single-step <kbd>⌘</kbd><kbd>Z</kbd> undo.
+
 ## Privacy
 
 - Audio stays strictly in RAM — never written to disk and never uploaded.

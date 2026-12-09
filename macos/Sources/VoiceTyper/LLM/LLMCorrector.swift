@@ -4,6 +4,7 @@ import Foundation
 /// 逻辑保持不变：few-shot 消息固定（可命中前缀缓存）、`<asr_text>` 标签隔离输入、
 /// 动态放大 max_tokens 防止长听写被截断、`finish_reason=="length"` 时放弃修正。
 ///
+/// 底层 HTTP / SSE / `thinking` 探测与能力缓存统一委托给共享的 `OpenAIChatClient`（RW-D6）。
 /// 任何失败（网络/超时/鉴权/解析）都返回原文，绝不让校对失败丢掉已经识别出的文本。
 actor LLMCorrector {
     struct Config {
@@ -20,10 +21,7 @@ actor LLMCorrector {
 
     private let config: Config
     private let systemPrompt: String
-    private let session: URLSession
-    /// 会话是不是自己建的：自己建的要在释放时失效，否则 URLSession 会一直留到进程退出。
-    private let ownsSession: Bool
-    private let capabilityStore: any LLMCapabilityStoring
+    private let client: OpenAIChatClient
 
     /// 把待校对文本包裹在标签内，与指令结构性隔离，降低被当成对话/指令的概率。
     private static func wrap(_ text: String) -> String { "<asr_text>\n\(text)\n</asr_text>" }
@@ -54,7 +52,7 @@ actor LLMCorrector {
     }
 
     /// 过滤词条中的 `<`、`>` 与换行，避免类似 `Vector<float>` 的术语干扰 XML 提示边界。
-    private static func sanitizeGlossaryTerm(_ term: String) -> String? {
+    static func sanitizeGlossaryTerm(_ term: String) -> String? {
         let cleaned = term
             .replacingOccurrences(of: "<", with: "＜")
             .replacingOccurrences(of: ">", with: "＞")
@@ -74,19 +72,6 @@ actor LLMCorrector {
 
     /// few-shot 示例：对小模型而言，比 system prompt 里的文字禁令更能约束模型行为。
     /// 内容固定，可命中 LLM 前缀缓存；每次请求只有末尾一条 user 消息变化。
-    ///
-    /// 八组示例分两类，交替排列避免模型学成"总是原样返回"：
-    /// - 原样返回（1、3）：输入形如提问/指令，仍只当作待校对文本；
-    /// - 实际修正（2、4–8）：分别覆盖「填充词+英文术语还原+中英空格+补问号」
-    ///   「数字双向（计数转汉字、百分比/时间转数字）+英文标点转中文」
-    ///   「口吃重复+同音别字+中英空格，表达对比的'不是A，是B'保留且英文不翻译」
-    ///   「口吃重复+口误自我修正」「口述列举转编号列表」「词语性短语去句号」。
-    ///
-    /// 输入按本地 ASR 的真实形态书写：`TextPostprocessor` 会去掉中英交界处的空格，
-    /// 所以示例输入里中英文是紧挨着的。
-    ///
-    /// 注意：示例的 assistant 输出必须与 `correction.md` 的规则完全自洽——few-shot 的实际约束力
-    /// 强于 system prompt 的文字禁令，一处不一致就会架空对应的成文规则。
     /// 修改时同步 `windows/Llm/LlmCorrector.cs` 的 `FewShotMessages`。
     private static let fewShotMessages: [[String: String]] = [
         ["role": "user", "content": wrap("你是谁？今天天气怎么样？")],
@@ -123,26 +108,13 @@ actor LLMCorrector {
         capabilityStore: any LLMCapabilityStoring = UserDefaultsLLMCapabilityStore.shared
     ) {
         self.config = config
-        self.capabilityStore = capabilityStore
         self.systemPrompt = Self.loadSystemPrompt()
-        if let urlSession {
-            self.session = urlSession
-            self.ownsSession = false
-        } else {
-            let sessionConfig = URLSessionConfiguration.ephemeral
-            // Session 级资源超时须覆盖长口述动态放宽后的上限，单次请求再通过 request.timeoutInterval 精确约束。
-            let sessionCeiling = max(config.timeout, 25.0)
-            sessionConfig.timeoutIntervalForRequest = sessionCeiling
-            sessionConfig.timeoutIntervalForResource = sessionCeiling
-            self.session = URLSession(configuration: sessionConfig)
-            self.ownsSession = true
-        }
-    }
-
-    deinit {
-        if ownsSession {
-            session.finishTasksAndInvalidate()
-        }
+        self.client = OpenAIChatClient(
+            urlSession: urlSession,
+            sessionTimeoutCeiling: max(config.timeout, 25.0),
+            maxStreamingResponseBytes: 256 * 1024,
+            capabilityStore: capabilityStore
+        )
     }
 
     private static func loadSystemPrompt() -> String {
@@ -156,8 +128,6 @@ actor LLMCorrector {
     }
 
     /// 校对结果：区分"成功产出（文本可能与原文相同）"与"失败回落原文"。
-    /// 调用方在 `.fellBack` 时应按 DESIGN.md §「LLM 校对」约定触发 `onWarning`，
-    /// 让用户知道这次上屏的是未经校对的识别原文。
     enum CorrectionOutcome {
         case corrected(String)
         case fellBack(String)
@@ -171,7 +141,7 @@ actor LLMCorrector {
     }
 
     /// `thinking` 字段的使用情况，供耗时日志与「测试校对」展示。
-    enum ThinkingParameterUsage {
+    enum ThinkingParameterUsage: Sendable {
         /// 带着字段发出，服务接受。
         case sent
         /// 缓存显示该接口不支持，本次没带字段。
@@ -225,7 +195,6 @@ actor LLMCorrector {
             default: return .server
             }
         }
-        // 响应无法解析、内部错误等：服务端行为异常，按「服务出错」处理。
         return .server
     }
 
@@ -247,72 +216,71 @@ actor LLMCorrector {
         scene: AppSceneCategory = .general,
         onDelta: (@Sendable (String) -> Void)? = nil
     ) async -> CorrectionReport {
-        var usage = ThinkingParameterUsage.sent
-        do {
-            let parsed = try await correctOrThrow(
-                text, glossary: glossary, hints: hints, scene: scene,
-                probeFresh: false, onDelta: onDelta, usage: &usage
+        let (result, thinkingParam) = await sendRequestWithReport(
+            text: text,
+            glossary: glossary,
+            hints: hints,
+            scene: scene,
+            probeFresh: false,
+            onDelta: onDelta
+        )
+        switch result {
+        case .success(let response):
+            let parsed = Self.finalizeContent(
+                response.content,
+                original: text,
+                finishReason: response.finishReason,
+                tokenUsage: response.usage
             )
             if case .fellBack = parsed.outcome {
                 return CorrectionReport(
                     outcome: parsed.outcome,
-                    thinkingParameter: usage,
+                    thinkingParameter: response.thinkingParameter,
                     fallbackReason: .emptyResult,
                     tokenUsage: parsed.tokenUsage
                 )
             }
             return CorrectionReport(
                 outcome: parsed.outcome,
-                thinkingParameter: usage,
+                thinkingParameter: response.thinkingParameter,
                 tokenUsage: parsed.tokenUsage
             )
-        } catch is CancellationError {
-            return CorrectionReport(outcome: .fellBack(text), thinkingParameter: usage, fallbackReason: nil)
-        } catch let urlError as URLError where urlError.code == .cancelled {
-            return CorrectionReport(outcome: .fellBack(text), thinkingParameter: usage, fallbackReason: nil)
-        } catch {
-            // 不直接打印 String(describing: error)：URLError 的 userInfo 含完整请求 URL，
-            // 可能泄露用户私有域名或附带的 query token。只记录脱敏后的分类与错误码。
+        case .failure(let error):
+            if error is CancellationError {
+                return CorrectionReport(outcome: .fellBack(text), thinkingParameter: thinkingParam, fallbackReason: nil)
+            }
+            if let urlError = error as? URLError, urlError.code == .cancelled {
+                return CorrectionReport(outcome: .fellBack(text), thinkingParameter: thinkingParam, fallbackReason: nil)
+            }
             let reason = Self.fallbackReason(for: error)
-            let summary = Self.sanitizedErrorSummary(error)
+            let summary = OpenAIChatClient.sanitizedErrorSummary(error)
             AppLog.llm.warning("LLM 校对失败，使用原始文本（reason=\(reason.rawValue, privacy: .public), detail=\(summary, privacy: .public)）")
             return CorrectionReport(
-                outcome: .fellBack(text), thinkingParameter: usage, fallbackReason: reason
+                outcome: .fellBack(text), thinkingParameter: thinkingParam, fallbackReason: reason
             )
         }
     }
 
-    private static func sanitizedErrorSummary(_ error: Error) -> String {
-        if let urlError = error as? URLError {
-            return "URLError(\(urlError.code.rawValue))"
-        }
-        if let llmError = error as? LLMError {
-            switch llmError {
-            case .invalidResponse: return "invalidResponse"
-            case .httpStatus(let code): return "httpStatus(\(code))"
-            case .malformedResponse: return "malformedResponse"
-            case .thinkingParameterRejected: return "thinkingParameterRejected"
-            }
-        }
-        return String(describing: type(of: error))
-    }
-
-    /// 供设置页「测试校对」按钮使用：与 `correct` 不同，失败时把具体错误抛出而不是回落
-    /// 原文——用户需要看到"401 未授权 / 超时 / 网络不通"等真实原因，而不是笼统的"未通过"，
-    /// 否则"网络不通"和"模型认为无需修改"会被显示成同一个结果（R3-13）。
-    ///
-    /// 总是忽略缓存、先带 `thinking` 字段探测：用户换了服务或服务升级后，点一次测试就能纠正缓存。
+    /// 供设置页「测试校对」按钮使用：失败时抛出具体错误，总是忽略缓存探测 `thinking` 字段（R3-13）。
     func test(_ text: String) async throws -> TestResult {
-        var usage = ThinkingParameterUsage.sent
-        let parsed = try await correctOrThrow(
-            text, glossary: [], hints: [], scene: .general,
-            probeFresh: true, onDelta: nil, usage: &usage
+        let response = try await sendRequest(
+            text: text,
+            glossary: [],
+            hints: [],
+            scene: .general,
+            probeFresh: true,
+            onDelta: nil
         )
-        return TestResult(text: parsed.outcome.text, thinkingParameter: usage)
+        let parsed = Self.finalizeContent(
+            response.content,
+            original: text,
+            finishReason: response.finishReason,
+            tokenUsage: response.usage
+        )
+        return TestResult(text: parsed.outcome.text, thinkingParameter: response.thinkingParameter)
     }
 
-    /// 请求体。`thinking: {"type": "disabled"}` 是火山方舟、智谱等服务的混合推理模型
-    /// 关闭深度思考的写法；不支持的服务会以 400/422 拒绝，由 `correctOrThrow` 去掉字段重发。
+    /// 请求体构建（保留静态入口供测试校验与 `OpenAIChatClient` 一致）。
     static func buildPayload(
         config: Config,
         systemPrompt: String,
@@ -323,319 +291,93 @@ actor LLMCorrector {
         scene: AppSceneCategory = .general,
         stream: Bool = false
     ) -> [String: Any] {
-        // 校对输出长度与输入相当，按输入动态放大上限，防止长听写被默认 max_tokens 截断。
-        // 中文大致 1 字 ≈ 1~2 token，留足冗余。
         let dynamicMaxTokens = max(config.maxTokens, text.count * 2 + 128)
+        let messages = buildMessages(
+            systemPrompt: systemPrompt,
+            text: text,
+            glossary: glossary,
+            hints: hints,
+            scene: scene
+        )
+        return OpenAIChatClient.buildPayload(
+            model: config.model,
+            messages: messages,
+            temperature: config.temperature,
+            maxTokens: dynamicMaxTokens,
+            includeThinking: includeThinking,
+            stream: stream
+        )
+    }
 
+    private static func buildMessages(
+        systemPrompt: String,
+        text: String,
+        glossary: [String],
+        hints: [AcousticHint],
+        scene: AppSceneCategory
+    ) -> [[String: String]] {
         var messages: [[String: String]] = [["role": "system", "content": systemPrompt]]
         messages.append(contentsOf: fewShotMessages)
         messages.append([
             "role": "user",
             "content": userMessage(text, glossary: glossary, hints: hints, scene: scene),
         ])
-
-        var payload: [String: Any] = [
-            "model": config.model,
-            "messages": messages,
-            "temperature": config.temperature,
-            "max_tokens": dynamicMaxTokens,
-        ]
-        if includeThinking {
-            payload["thinking"] = ["type": "disabled"]
-        }
-        if stream {
-            payload["stream"] = true
-        }
-        return payload
+        return messages
     }
 
-    /// 抛出：网络/超时/鉴权/HTTP/解析异常。返回：
-    /// - `.corrected` 模型给出非空校对文本；
-    /// - `.fellBack` 语义回落原文（`finish_reason==length` 截断、空 content、剥标签后为空）。
-    private func correctOrThrow(
-        _ text: String,
+    private func sendRequestWithReport(
+        text: String,
         glossary: [String],
         hints: [AcousticHint],
         scene: AppSceneCategory,
         probeFresh: Bool,
-        onDelta: (@Sendable (String) -> Void)?,
-        usage: inout ThinkingParameterUsage
-    ) async throws -> (outcome: CorrectionOutcome, tokenUsage: TokenUsage?) {
-        let fingerprint = LLMCapabilityFingerprint.make(chatURL: config.chatCompletionsURL, model: config.model)
-        let startedAt = Date()
+        onDelta: (@Sendable (String) -> Void)?
+    ) async -> (result: Result<OpenAIChatResponse, Error>, thinkingParameter: ThinkingParameterUsage) {
+        let dynamicMaxTokens = max(config.maxTokens, text.count * 2 + 128)
         let requestTimeout = Self.effectiveTimeout(for: text, configuredTimeout: config.timeout)
-
-        if !probeFresh, capabilityStore.isThinkingParameterUnsupported(fingerprint: fingerprint) {
-            usage = .omittedByCache
-            return try await sendAndParse(
-                text: text, glossary: glossary, hints: hints, scene: scene,
-                includeThinking: false, timeout: requestTimeout, onDelta: onDelta
-            )
-        }
-
-        usage = .sent
-        do {
-            let parsed = try await sendAndParse(
-                text: text, glossary: glossary, hints: hints, scene: scene,
-                includeThinking: true, timeout: requestTimeout, onDelta: onDelta
-            )
-            if probeFresh {
-                capabilityStore.setThinkingParameterUnsupported(false, fingerprint: fingerprint)
-            }
-            return parsed
-        } catch LLMError.thinkingParameterRejected {
-            capabilityStore.setThinkingParameterUnsupported(true, fingerprint: fingerprint)
-            usage = .rejectedThenOmitted
-            // 重发只吃"剩余预算"，保证整体不会比单次动态超时多出太多。
-            let remaining = max(1, requestTimeout - Date().timeIntervalSince(startedAt))
-            return try await sendAndParse(
-                text: text, glossary: glossary, hints: hints, scene: scene,
-                includeThinking: false, timeout: remaining, onDelta: onDelta
-            )
-        }
+        let messages = Self.buildMessages(
+            systemPrompt: systemPrompt,
+            text: text,
+            glossary: glossary,
+            hints: hints,
+            scene: scene
+        )
+        let chatRequest = OpenAIChatRequest(
+            chatCompletionsURL: config.chatCompletionsURL,
+            apiKey: config.apiKey,
+            model: config.model,
+            messages: messages,
+            temperature: config.temperature,
+            maxTokens: dynamicMaxTokens,
+            timeout: requestTimeout,
+            stream: config.stream,
+            allowThinking: false,
+            probeFresh: probeFresh
+        )
+        return await client.completeWithReport(
+            chatRequest,
+            previewSanitizer: { raw in Self.sanitizedStreamingPreview(for: raw) },
+            onPreview: onDelta
+        )
     }
 
-    private func buildRequest(
+    private func sendRequest(
         text: String,
         glossary: [String],
         hints: [AcousticHint],
         scene: AppSceneCategory,
-        includeThinking: Bool,
-        stream: Bool,
-        timeout: TimeInterval
-    ) throws -> URLRequest {
-        let payload = Self.buildPayload(
-            config: config,
-            systemPrompt: systemPrompt,
+        probeFresh: Bool,
+        onDelta: (@Sendable (String) -> Void)?
+    ) async throws -> OpenAIChatResponse {
+        let (result, _) = await sendRequestWithReport(
             text: text,
-            includeThinking: includeThinking,
             glossary: glossary,
             hints: hints,
             scene: scene,
-            stream: stream
+            probeFresh: probeFresh,
+            onDelta: onDelta
         )
-        var request = URLRequest(url: config.chatCompletionsURL)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if stream {
-            request.setValue("text/event-stream, application/json", forHTTPHeaderField: "Accept")
-        }
-        request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        request.timeoutInterval = timeout
-        return request
-    }
-
-    private func sendAndParse(
-        text: String,
-        glossary: [String],
-        hints: [AcousticHint],
-        scene: AppSceneCategory,
-        includeThinking: Bool,
-        timeout: TimeInterval,
-        onDelta: (@Sendable (String) -> Void)?
-    ) async throws -> (outcome: CorrectionOutcome, tokenUsage: TokenUsage?) {
-        if config.stream {
-            return try await sendStreaming(
-                text: text, glossary: glossary, hints: hints, scene: scene,
-                includeThinking: includeThinking, timeout: timeout, onDelta: onDelta
-            )
-        }
-        let data = try await send(
-            text: text, glossary: glossary, hints: hints, scene: scene,
-            includeThinking: includeThinking, timeout: timeout
-        )
-        return try Self.parseOutcome(data, original: text)
-    }
-
-    /// 发送一次非流式请求并返回 2xx 响应体。
-    /// 400/422 且响应体提到 `thinking`（只在本次确实带了该字段时判定）→ `thinkingParameterRejected`。
-    /// 响应体只用于判定，绝不写日志。
-    private func send(
-        text: String,
-        glossary: [String],
-        hints: [AcousticHint],
-        scene: AppSceneCategory,
-        includeThinking: Bool,
-        timeout: TimeInterval
-    ) async throws -> Data {
-        let request = try buildRequest(
-            text: text, glossary: glossary, hints: hints, scene: scene,
-            includeThinking: includeThinking, stream: false, timeout: timeout
-        )
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw LLMError.invalidResponse
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            if includeThinking, http.statusCode == 400 || http.statusCode == 422,
-               Self.isThinkingRejectionBody(data) {
-                throw LLMError.thinkingParameterRejected
-            }
-            throw LLMError.httpStatus(http.statusCode)
-        }
-        return data
-    }
-
-    /// 最大流式响应读取字节上限（256 KB），防御异常服务端无限输出。
-    private static let maxStreamingResponseBytes = 256 * 1024
-
-    /// 发送一次 SSE 流式请求（P2-3）：
-    /// - 400/422 拒绝 `thinking` 时仍按同一逻辑抛出 `thinkingParameterRejected` 触发缓存与重发；
-    /// - 网关忽略 `stream: true` 返回 `application/json` 时透明降级到 `parseOutcome`；
-    /// - 流式增量经 `sanitizedStreamingPreview` 实时过滤 `<think>` 与协议标签后通过 `onDelta` 推给 HUD；
-    /// - 完整响应结束前绝不返回 `.corrected`，流结束后统一走 `finalizeContent` 全量熔断校验。
-    private func sendStreaming(
-        text: String,
-        glossary: [String],
-        hints: [AcousticHint],
-        scene: AppSceneCategory,
-        includeThinking: Bool,
-        timeout: TimeInterval,
-        onDelta: (@Sendable (String) -> Void)?
-    ) async throws -> (outcome: CorrectionOutcome, tokenUsage: TokenUsage?) {
-        let request = try buildRequest(
-            text: text, glossary: glossary, hints: hints, scene: scene,
-            includeThinking: includeThinking, stream: true, timeout: timeout
-        )
-        let deadline = Date().addingTimeInterval(timeout)
-        let (asyncBytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw LLMError.invalidResponse
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            if includeThinking, http.statusCode == 400 || http.statusCode == 422 {
-                var errorBytes = Data()
-                errorBytes.reserveCapacity(1024)
-                for try await byte in asyncBytes {
-                    errorBytes.append(byte)
-                    if errorBytes.count >= 4096 { break }
-                }
-                if Self.isThinkingRejectionBody(errorBytes) {
-                    throw LLMError.thinkingParameterRejected
-                }
-            }
-            throw LLMError.httpStatus(http.statusCode)
-        }
-
-        let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-        if contentType.contains("application/json") {
-            // 网关忽略 stream: true 直接返回完整 JSON：透明降级为一次性解析。
-            var body = Data()
-            for try await byte in asyncBytes {
-                try Task.checkCancellation()
-                if Date() > deadline { throw URLError(.timedOut) }
-                body.append(byte)
-                if body.count > Self.maxStreamingResponseBytes { throw LLMError.malformedResponse }
-            }
-            return try Self.parseOutcome(body, original: text)
-        }
-
-        var accumulated = ""
-        var lastEmittedPreview = ""
-        var finishReason: String?
-        var tokenUsage: TokenUsage?
-        var sawSSEDataEvent = false
-        var sawValidSSEChunk = false
-        var rawFallbackBytes = Data()
-        var lineBytes: [UInt8] = []
-        lineBytes.reserveCapacity(512)
-        var totalBytesRead = 0
-
-        func processSSELine(_ rawLine: String) throws -> Bool {
-            let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : rawLine
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty || trimmed.hasPrefix(":") {
-                return false
-            }
-            guard trimmed.hasPrefix("data:") else {
-                return false
-            }
-            sawSSEDataEvent = true
-            let payloadText = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
-            if payloadText == "[DONE]" {
-                return true
-            }
-            guard let jsonData = payloadText.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
-                // 跳过非 JSON 心跳或兼容扩展数据行，不因个别扩展行中断整段校对。
-                return false
-            }
-            sawValidSSEChunk = true
-            if let chunkUsage = Self.parseTokenUsage(obj) {
-                tokenUsage = chunkUsage
-            }
-            if let choices = obj["choices"] as? [[String: Any]], let first = choices.first {
-                if let reason = first["finish_reason"] as? String, !reason.isEmpty {
-                    finishReason = reason
-                }
-                if let delta = first["delta"] as? [String: Any],
-                   let piece = delta["content"] as? String,
-                   !piece.isEmpty {
-                    accumulated += piece
-                    if let onDelta,
-                       let preview = Self.sanitizedStreamingPreview(for: accumulated),
-                       preview != lastEmittedPreview {
-                        lastEmittedPreview = preview
-                        onDelta(preview)
-                    }
-                }
-            }
-            return false
-        }
-
-        var done = false
-        for try await byte in asyncBytes {
-            try Task.checkCancellation()
-            if Date() > deadline { throw URLError(.timedOut) }
-            totalBytesRead += 1
-            if totalBytesRead > Self.maxStreamingResponseBytes {
-                throw LLMError.malformedResponse
-            }
-            if !sawSSEDataEvent, rawFallbackBytes.count < Self.maxStreamingResponseBytes {
-                rawFallbackBytes.append(byte)
-            }
-            if byte == 0x0A { // '\n'
-                let line = String(decoding: lineBytes, as: UTF8.self)
-                lineBytes.removeAll(keepingCapacity: true)
-                if try processSSELine(line) {
-                    done = true
-                    break
-                }
-            } else {
-                lineBytes.append(byte)
-            }
-        }
-        if !done, !lineBytes.isEmpty {
-            let line = String(decoding: lineBytes, as: UTF8.self)
-            _ = try processSSELine(line)
-        }
-
-        // 部分非标代理不设置 Content-Type: application/json 却直接返回普通 JSON 对象：兜底降级解析。
-        if !sawSSEDataEvent {
-            if !rawFallbackBytes.isEmpty {
-                return try Self.parseOutcome(rawFallbackBytes, original: text)
-            }
-            throw LLMError.malformedResponse
-        }
-        guard sawValidSSEChunk else {
-            throw LLMError.malformedResponse
-        }
-        return Self.finalizeContent(accumulated, original: text, finishReason: finishReason, tokenUsage: tokenUsage)
-    }
-
-    /// 识别严格 OpenAI 兼容网关拒绝额外 `thinking` 字段的常见错误文案（只读前 4KB，绝不写日志）。
-    private static func isThinkingRejectionBody(_ data: Data) -> Bool {
-        let lowered = String(decoding: data.prefix(4096), as: UTF8.self).lowercased()
-        let keywords = [
-            "thinking",
-            "additional properties",
-            "unrecognized",
-            "unknown field",
-            "extra_forbidden",
-            "extra inputs are not permitted",
-        ]
-        return keywords.contains(where: { lowered.contains($0) })
+        return try result.get()
     }
 
     private static let thinkBlockPattern = try! NSRegularExpression(
@@ -661,19 +403,14 @@ actor LLMCorrector {
         "<asr_hints>", "</asr_hints>",
     ]
 
-    /// 流式输出期间的实时安全预览过滤器（P2-3）：
-    /// 剥离完整及未闭合的 `<think>` / `<scene>` / `<glossary>` / `<asr_hints>` 块，
-    /// 并抑制尾部尚在吐字中的不完整协议标签前缀（如 `<th`、`</asr_t`），避免思维链或协议标签闪现到 HUD；
-    /// 同时保留正常文本中的 `<`（如 `a < b`）。
+    /// 流式输出期间的实时安全预览过滤器（P2-3）。
     static func sanitizedStreamingPreview(for raw: String) -> String? {
         var text = raw
-        // 1. 剥离已闭合的 <think>...</think> 与协议回显块。
         let thinkRange = NSRange(text.startIndex..<text.endIndex, in: text)
         text = thinkBlockPattern.stringByReplacingMatches(in: text, range: thinkRange, withTemplate: "")
         let echoRange = NSRange(text.startIndex..<text.endIndex, in: text)
         text = echoBlockPattern.stringByReplacingMatches(in: text, range: echoRange, withTemplate: "")
 
-        // 2. 截断尚未闭合的 <think / <scene / <glossary / <asr_hints 起始段。
         let lowered = text.lowercased()
         var earliestOpen: String.Index?
         for tag in streamingHiddenOpenTags {
@@ -687,7 +424,6 @@ actor LLMCorrector {
             text = String(text[..<cut])
         }
 
-        // 3. 剥离包裹标签 <asr_text> / </asr_text>（模型回显包裹标签时）。
         let trimmedLeading = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedLeading.lowercased().hasPrefix("<asr_text>") {
             text = String(trimmedLeading.dropFirst("<asr_text>".count))
@@ -696,7 +432,6 @@ actor LLMCorrector {
             text = String(text.dropLast("</asr_text>".count))
         }
 
-        // 4. 若末尾正处于不完整协议标签前缀（如 `<`, `</`, `<th`, `</asr_`），暂不展示该片段。
         if let lastLt = text.lastIndex(of: "<"), text[lastLt...].firstIndex(of: ">") == nil {
             let tailLower = text[lastLt...].lowercased()
             if streamingKnownTags.contains(where: { $0.hasPrefix(tailLower) }) {
@@ -706,43 +441,6 @@ actor LLMCorrector {
 
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? nil : cleaned
-    }
-
-    private static func parseTokenUsage(_ json: [String: Any]) -> TokenUsage? {
-        guard let usageObj = json["usage"] as? [String: Any] else { return nil }
-        let prompt = (usageObj["prompt_tokens"] as? NSNumber)?.intValue
-        let completion = (usageObj["completion_tokens"] as? NSNumber)?.intValue
-        var cached: Int?
-        if let details = usageObj["prompt_tokens_details"] as? [String: Any] {
-            cached = (details["cached_tokens"] as? NSNumber)?.intValue
-        }
-        if prompt == nil && completion == nil && cached == nil { return nil }
-        return TokenUsage(promptTokens: prompt, completionTokens: completion, cachedTokens: cached)
-    }
-
-    private static func parseOutcome(
-        _ data: Data, original text: String
-    ) throws -> (outcome: CorrectionOutcome, tokenUsage: TokenUsage?) {
-        let responseObject: Any
-        do {
-            responseObject = try JSONSerialization.jsonObject(with: data)
-        } catch {
-            // 对外只暴露稳定的领域错误，避免把 NSJSONSerialization 的实现细节
-            // 直接写入系统日志；响应正文仍然不会被记录。
-            throw LLMError.malformedResponse
-        }
-
-        guard let json = responseObject as? [String: Any],
-              let choices = json["choices"] as? [[String: Any]],
-              let first = choices.first,
-              let message = first["message"] as? [String: Any],
-              let content = message["content"] as? String else {
-            throw LLMError.malformedResponse
-        }
-
-        let tokenUsage = parseTokenUsage(json)
-        let finishReason = first["finish_reason"] as? String
-        return finalizeContent(content, original: text, finishReason: finishReason, tokenUsage: tokenUsage)
     }
 
     /// 非流式与流式共用的终稿清洗与熔断校验，确保两条路径拥有完全一致的安全契约。
@@ -758,33 +456,25 @@ actor LLMCorrector {
         }
 
         var content = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 防御：若推理模型忽略 `thinking: disabled` 并在正文输出 `<think>...</think>`，必须先剥离，
-        // 避免将思维链直接输入用户光标位置。
         let thinkRange = NSRange(content.startIndex..<content.endIndex, in: content)
         content = thinkBlockPattern.stringByReplacingMatches(in: content, range: thinkRange, withTemplate: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        // 防御（HINT-6.4 / P2-3）：剥离意外回显的成对 `<asr_hints>` / `<glossary>` / `<scene>` 块。
         let fullRange = NSRange(content.startIndex..<content.endIndex, in: content)
         content = echoBlockPattern.stringByReplacingMatches(in: content, range: fullRange, withTemplate: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // 防御：个别模型可能把输入包裹标签一并回显。
         if content.hasPrefix("<asr_text>"), content.hasSuffix("</asr_text>") {
             content = String(content.dropFirst("<asr_text>".count).dropLast("</asr_text>".count))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        // 剥离后若仍残留未闭合的内部协议或思考标签片段，说明模型输出已跑偏，直接回落原文（HINT-6.4）。
         let loweredContent = content.lowercased()
         if leakedTagMarkers.contains(where: { loweredContent.contains($0) }) {
             AppLog.llm.warning("LLM 输出残留内部协议或思考标签，放弃修正并返回原文")
             return (.fellBack(text), tokenUsage)
         }
-        // 剥标签之后再判空：tags-only 响应（如 `<asr_text>\n</asr_text>`）剥离前非空、
-        // 剥离后才变空，若判空放在剥标签前会漏判这种情况（R2-08）。
         if content.isEmpty {
             return (.fellBack(text), tokenUsage)
         }
-        // 输出长度比熔断：防止小模型把口述问句当对话长篇回答或严重吞字删减。
         if text.count >= 8 {
             let maxAllowed = text.count * 2 + 24
             let minAllowed = max(1, Int(Double(text.count) * 0.35))

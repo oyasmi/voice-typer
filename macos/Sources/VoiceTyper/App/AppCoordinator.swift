@@ -42,6 +42,10 @@ final class AppCoordinator {
     private var dictationError: String?
     /// 当前控制器里校对器所用的 API Key，用来发现"只改了 Key"的保存。
     var appliedLLMAPIKey: String?
+    /// 当前控制器里改写器独立槽位（`.llmRewrite`）所用的 API Key。
+    var appliedRewriteAPIKey: String?
+    /// 当前活跃听写会话的意图，用于 HUD 主题与收尾文案匹配。
+    private var activeDictationIntent: VoiceTyperController.SessionIntent = .dictate
     /// 用户是否已从菜单主动暂停听写。暂停时不监听热键。
     private var isPaused = false
     /// 用户是否主动打开了设置窗口。为 true 时保存设置不会自动关闭窗口。
@@ -108,6 +112,8 @@ final class AppCoordinator {
     private var isCheckingForUpdates = false
     /// 已启用智能校对但 Keychain 读取失败（常见于 ad-hoc 升级重签后 ACL 变更），提示用户重填 Key。
     var hasPresentedKeychainReadWarning = false
+    /// 已启用独立改写模型但改写 Keychain 槽位读取失败时只提示一次。
+    var hasPresentedRewriteKeychainReadWarning = false
 
     func start() {
         // 必须先于任何 AX 调用：之后各处只在具体元素上设超时（见 `AXMessaging`）。
@@ -288,8 +294,24 @@ final class AppCoordinator {
             llmEnabled: config.llm.enabled,
             llmConfigured: !config.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             llmTraceLog: config.llm.traceLog,
-            isBusy: isDictating
+            rewriteEnabled: config.rewrite.enabled,
+            rewriteConfigured: isRewriteConfiguredForQuickToggle(),
+            isBusy: isDictating || (setupWindowController?.hasUnsavedDraft == true)
         )
+    }
+
+    private func isRewriteConfiguredForQuickToggle() -> Bool {
+        let correctionKey = appliedLLMAPIKey ?? KeychainStore.loadAPIKey(slot: .llmCorrection)
+        let rewriteKey = appliedRewriteAPIKey ?? KeychainStore.loadAPIKey(slot: .llmRewrite)
+        if case .success = RewriteLLMResolver.resolve(
+            correction: config.llm,
+            correctionKey: correctionKey,
+            rewrite: config.rewrite,
+            rewriteKey: rewriteKey
+        ) {
+            return true
+        }
+        return false
     }
 
     /// 与设置页同一事务（`applyConfig`）：保存、按需重建控制器、重新评估就绪。
@@ -372,6 +394,15 @@ final class AppCoordinator {
         statusBarController.onToggleLLM = { [weak self] in
             self?.applyQuickSetting { $0.llm.enabled.toggle() }
         }
+        statusBarController.onToggleRewrite = { [weak self] in
+            guard let self else { return }
+            if !self.config.rewrite.enabled, !self.isRewriteConfiguredForQuickToggle() {
+                self.userOpenedSetup = true
+                self.setupControllerIfNeeded(forceShow: true, preferredTab: .rewrite)
+                return
+            }
+            self.applyQuickSetting { $0.rewrite.enabled.toggle() }
+        }
         statusBarController.secureInputWarningProvider = { [weak self] in
             guard let self else { return nil }
             return SecureInput.currentWarning(for: self.config.hotkey)
@@ -450,6 +481,9 @@ final class AppCoordinator {
             }
             controller.onTestLLMCorrection = { [weak self] llmConfig, apiKey in
                 await self?.testLLMCorrection(llmConfig: llmConfig, apiKey: apiKey) ?? .failure(SimpleMessageError(message: L("应用未就绪")))
+            }
+            controller.onTestLLMRewrite = { [weak self] resolvedConfig in
+                await self?.testLLMRewrite(resolvedConfig: resolvedConfig) ?? .failure(SimpleMessageError(message: L("应用未就绪")))
             }
             controller.onRevealTraceLog = { [weak self] draftPath in
                 self?.revealTraceLog(configuredPath: draftPath)
@@ -710,6 +744,7 @@ final class AppCoordinator {
         AppLog.app.warning("就绪状态变化，进行中的听写已中止")
         voiceTyperController?.stop()
         dictationPhase = nil
+        activeDictationIntent = .dictate
         pendingRecordingHUDItem?.cancel()
         pendingRecordingHUDItem = nil
         recordingHUDController?.hideHUD()
@@ -815,21 +850,24 @@ final class AppCoordinator {
 
     private func ensureController() {
         guard voiceTyperController == nil else { return }
-        let apiKey = loadEffectiveLLMAPIKey(for: config.llm)
+        let apiKey = loadEffectiveCorrectionAPIKey(for: config)
+        let rewriteKey = loadEffectiveRewriteAPIKey(for: config.rewrite)
         appliedLLMAPIKey = apiKey
-        voiceTyperController = makeController(llmAPIKey: apiKey)
+        appliedRewriteAPIKey = rewriteKey
+        voiceTyperController = makeController(llmAPIKey: apiKey, rewriteAPIKey: rewriteKey)
         voiceTyperController?.onEvent = { [weak self] event in
             self?.handleControllerEvent(event)
         }
     }
 
     /// 总是注入同一个文本插入服务（R8-A2）；单独成函数以便测试断言。
-    func makeController(llmAPIKey: String? = nil) -> VoiceTyperController {
+    func makeController(llmAPIKey: String? = nil, rewriteAPIKey: String? = nil) -> VoiceTyperController {
         VoiceTyperController(
             config: config,
             asrService: asrService,
             textInsertionService: textInsertionService,
             llmAPIKey: llmAPIKey,
+            rewriteAPIKey: rewriteAPIKey,
             traceLogger: traceLogger
         )
     }
@@ -930,6 +968,19 @@ final class AppCoordinator {
         }
     }
 
+    /// 设置页「测试改写」沙盒：固定中文样例选区 + 翻译口令，不接触真实前台选区。
+    private func testLLMRewrite(resolvedConfig: ResolvedLLMConfig) async -> Result<String, SimpleMessageError> {
+        let rewriter = LLMRewriter(config: resolvedConfig)
+        let sampleSelected = "不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。"
+        let sampleInstruction = "翻译成自然地道的英文"
+        do {
+            let output = try await rewriter.testRewrite(selectedText: sampleSelected, instruction: sampleInstruction)
+            return .success(output)
+        } catch {
+            return .failure(SimpleMessageError(message: error.localizedDescription))
+        }
+    }
+
     // MARK: - 检查更新
 
     /// 只在用户主动点菜单时跑一次，不做后台自动检查（见 `UpdateChecker` 的注释）。
@@ -1001,11 +1052,25 @@ final class AppCoordinator {
         let device = voiceTyperController?.recordingInputDevice
         let deviceName = voiceTyperController?.recordingInputDeviceName
         let switchedByAuto = device?.switchedByAuto ?? false
-        guard config.hotkey.isModifierOnly else {
+        let intent = activeDictationIntent
+        let activeHotkey = voiceTyperController?.activeHotkeyConfig ?? config.hotkey
+        let theme: HUDTheme = intent.isRewriteFamily ? .rewrite : .dictation
+        let customStatus: String?
+        switch intent {
+        case .dictate:
+            customStatus = nil
+        case .rewrite(let ctx):
+            customStatus = LF("改写 · 已选 %d 字", ctx.charCount)
+        case .generate:
+            customStatus = L("指令生成")
+        }
+        guard activeHotkey.isModifierOnly else {
             recordingHUDController?.showHUD(
                 inputDeviceName: deviceName,
                 switchedByAuto: switchedByAuto,
-                hint: nextRecordingHint()
+                hint: nextRecordingHint(for: activeHotkey),
+                theme: theme,
+                customStatus: customStatus
             )
             return
         }
@@ -1014,7 +1079,9 @@ final class AppCoordinator {
             self.recordingHUDController?.showHUD(
                 inputDeviceName: deviceName,
                 switchedByAuto: switchedByAuto,
-                hint: self.nextRecordingHint()
+                hint: self.nextRecordingHint(for: activeHotkey),
+                theme: theme,
+                customStatus: customStatus
             )
         }
         pendingRecordingHUDItem = item
@@ -1023,13 +1090,13 @@ final class AppCoordinator {
 
     /// 录音状态行右侧的键帽操作提示（R8-C4 / HUD-3）：toggle 模式每次提示 `[X] 结束`；hold 模式只在前 5 次
     /// 提示 `[Esc] 取消`，计数存 `UserDefaults`。浮窗设为「不显示」时不计数。
-    private func nextRecordingHint() -> HUDShortcutBadge? {
+    private func nextRecordingHint(for hotkey: HotkeyConfig) -> HUDShortcutBadge? {
         let defaults = UserDefaults.standard
         let shown = defaults.integer(forKey: RecordingHint.escShownCountDefaultsKey)
         guard let badge = RecordingHint.badge(
-            mode: config.hotkey.mode, hotkeyDisplay: config.hotkey.displayString, escShownCount: shown
+            mode: hotkey.mode, hotkeyDisplay: hotkey.displayString, escShownCount: shown
         ) else { return nil }
-        if config.hotkey.mode == .hold, config.ui.hudPosition != .hidden {
+        if hotkey.mode == .hold, config.ui.hudPosition != .hidden {
             defaults.set(shown + 1, forKey: RecordingHint.escShownCountDefaultsKey)
         }
         return badge
@@ -1043,11 +1110,13 @@ final class AppCoordinator {
             pendingRecordingHUDItem = nil
             switch phase {
             case .recording:
+                activeDictationIntent = voiceTyperController?.activeSessionIntent ?? .dictate
                 clearDictationError()
                 showRecordingHUD()
                 forwardToOnboarding(.recordingStarted)
             case .recognizing:
-                recordingHUDController?.setRecognizing()
+                let status = activeDictationIntent.isRewriteFamily ? L("识别指令中") : nil
+                recordingHUDController?.setRecognizing(customStatus: status)
                 forwardToOnboarding(.recognizing)
             case .inserting:
                 break
@@ -1063,6 +1132,10 @@ final class AppCoordinator {
         case .correctionStarted:
             // 菜单栏保持「识别中」：细分到底在等本地推理还是网络是 HUD 的职责。
             recordingHUDController?.setCorrecting(hotkeyDisplay: config.hotkey.displayString)
+        case .rewritingStarted(let mode):
+            recordingHUDController?.setRewriting(mode: mode)
+        case .rewriteRejected(_, let detail):
+            recordingHUDController?.showRewriteRejection(detail)
         case .engineWait(let stage):
             recordingHUDController?.setEngineWait(stage)
         case .blocked(let reason):
@@ -1086,6 +1159,8 @@ final class AppCoordinator {
     }
 
     private func handleDictationFinished(_ completion: VoiceTyperController.Completion) {
+        let finishedIntent = activeDictationIntent
+        activeDictationIntent = .dictate
         dictationPhase = nil
         pendingRecordingHUDItem?.cancel()
         pendingRecordingHUDItem = nil
@@ -1093,7 +1168,14 @@ final class AppCoordinator {
         case .inserted(let text, let note):
             clearDictationError()
             AppLog.app.info("识别完成 chars=\(text.count, privacy: .public)")
-            recordingHUDController?.showSuccess(note: note)
+            switch finishedIntent {
+            case .dictate:
+                recordingHUDController?.showSuccess(note: note)
+            case .rewrite:
+                recordingHUDController?.showSuccess(note: note, customStatus: L("已改写"), theme: .rewrite)
+            case .generate:
+                recordingHUDController?.showSuccess(note: note, customStatus: L("已生成"), theme: .rewrite)
+            }
             forwardToOnboarding(.inserted(text))
         case .empty:
             // 识别跑通但一个字都没有：给一个明确的、指向输入设备的提示（B4）。

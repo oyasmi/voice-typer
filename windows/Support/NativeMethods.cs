@@ -16,8 +16,13 @@ internal static class NativeMethods
     public const int WM_SYSKEYUP = 0x0105;
 
     public const int LLKHF_EXTENDED = 0x01;
+    public const int LLKHF_INJECTED = 0x10;
     public const int LLKHF_ALTDOWN = 0x20;
     public const int LLKHF_UP = 0x80;
+
+    /// <summary>模拟粘贴（Ctrl+V）与 L2 安全复制（Ctrl+C）的合成事件魔数（RW-6）。</summary>
+    public static readonly IntPtr SyntheticPasteMagic = new(0x56545041); // "VTPA"
+    public static readonly IntPtr SyntheticCopyMagic = new(0x56544350);  // "VTCP"
 
     public const int VK_ESCAPE = 0x1B;
 
@@ -42,9 +47,16 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
 
-    // ─── 剪贴板序列号（用于恢复前判断期间是否被其它进程改写）──────
+    // ─── 剪贴板序列号与敏感格式查询（用于恢复守卫与 L2 敏感剪贴板拦截）──────
     [DllImport("user32.dll")]
     public static extern uint GetClipboardSequenceNumber();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint RegisterClipboardFormatW(string lpszFormat);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsClipboardFormatAvailable(uint format);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct KBDLLHOOKSTRUCT
@@ -85,6 +97,7 @@ internal static class NativeMethods
     public const int VK_SHIFT = 0x10;
     public const int VK_LWIN = 0x5B;
     public const int VK_RWIN = 0x5C;
+    public const int VK_C = 0x43;
     public const int VK_V = 0x56;
 
     [StructLayout(LayoutKind.Sequential)]

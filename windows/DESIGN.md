@@ -2435,6 +2435,35 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 | Windows `.NET 10` 编译与 `dotnet test` | **待验证** | 当前执行环境为 macOS（未安装 `dotnet` SDK），尚未运行 `dotnet build` / `dotnet test`；需由 Windows CI（`windows-build.yml`）或 Windows 开发机执行验证 |
 | Windows x64 / arm64 真机 | **未验证** | 待真机执行实测（流式开关默认关闭、开启后 HUD 滚动流畅度与兼容网关回退、VS Code/微信/Word 下场景感知效果） |
 
+---
+
+## 42. 选中文本 + 语音指令改写模式（RW-1–RW-8，2026-12-09，未发布）
+
+按 `AGENTS.md` 跨平台同步原则及权威规格 `macos/docs/REWRITE_MODE_SPEC.md`、`macos/docs/REWRITE_MODE_PLAN.md`，分三阶段完成 Windows 对等实现（`rewrite.enabled` 默认 `false`，关闭时零选区探测开销；严守 `windows/DESIGN.md §35` 不引入输入框/密码框检测、不启用 `<UseWPF>true</UseWPF>`、保持 `RecordingHud._useDwmRoundCorners` 双圆角不变量）。
+
+### 42.1 改动清单
+
+1. **Phase 1 — 传输内核、配置与改写器**：
+   - 抽出共享 `Llm/OpenAiChatClient.cs`（HTTP/SSE、`thinking` 探测缓存、忽略 `reasoning_content`），`LlmCorrector` 改由其委托传输并保留 `WarmUp` / `BuildPayload` / `SanitizedStreamingPreview` 等既有契约。
+   - 新增 `Core/RewriteConfig.cs`（`RewriteConfig`、三档 `RewriteLlmResolver`、`RewriteTriggerRouter` 16 行真值表）、`AppConfig` 边界校验与双热键冲突防护、`ConfigStore.SerializeYaml` 落盘 `rewrite:` 段、`SecretStore` 双 DPAPI 槽位（`LlmCorrection` 与 `LlmRewrite` 独立熵值与原子写回）。
+   - 新增 `Llm/LlmRewriter.cs`、`Resources/rewrite.md`、`Resources/generate.md`（与 macOS 逐字节一致），在 `VoiceTyper.csproj` 纳入资源并在 `VoiceTyper.Tests.csproj` 无条件链接共享夹具 `rewrite_cases.json`。
+2. **Phase 2 — 单钩子双槽热键与 UIA/剪贴板分级安全读写**：
+   - 新增 `Services/MultiHotkeyCoordinator.cs`，`HotkeyService` 保持唯一 `HookThread` + 唯一 `WH_KEYBOARD_LL` 钩子驱动双槽状态机，放行 `LLKHF_INJECTED` 及 `VTPA`/`VTCP` 魔数。
+   - 新增 `Services/SelectionCaptureService.cs`：L1 在独立单线程 MTA COM 工作线程上以 80ms 硬超时直调原生 `UIAutomationCore.dll`（零 WPF）；L2 仅 `dedicated_hotkey` 且 L1 落空时执行，严格屏蔽 19 类终端与 8 类密码管理器进程、检查剪贴板排除标记、清场物理修饰键并打 `VTCP` 魔数、≤120ms 轮询并立即恢复原剪贴板（含排除格式）。
+   - `TextInsertionService` 新增 `ReplaceSelection` 与 `SnapshotClipboard` / `RestoreClipboardSnapshotUnconditionally` 供 L2 与一步 `Ctrl+Z` 撤销写回复用。
+3. **Phase 3 — 控制器闭环、Fluent 紫光 HUD、设置页与托盘**：
+   - `VoiceTyperController` 接入 `SessionIntent`、双槽路由、同步 L1 与 `generation`/`CancellationTokenSource` 保护的异步 L2、`BeginRewritePhase`（跳过日常 `LlmCorrector` / `OutputFormatter`）、INV-2 故障安全熔断与 RW-D10 取消语义；`DictationMetrics` 保持零 `string` 字段并追加 6 个改写度量字段与 4 个 `DictationOutcome`。
+   - `HudWaveformModel` / `RecordingHud` 新增 `HudTheme.Rewrite` Fluent 紫光色板（`Color.FromArgb(177, 123, 255)` → `Color.FromArgb(143, 117, 255)`，高对比度回落系统高亮色）、`SetRewriting`（键帽仅显示 `[Esc] 取消`）、`ShowRewriteRejection`，未改动 `_useDwmRoundCorners`。
+   - `SetupTab` 扩展至 7 页（新增 `SetupTab.Rewrite`「语音改写」），新建 `UI/SetupForm.Rewrite.cs`（三段式卡片 + 专属热键录制与预设 + 三档模型与独立密钥槽 + 测试改写沙盒）；`TrayController` 新增「语音改写」快捷开关；`AppCoordinator` 完成统一事务双密钥保存/回滚与 HUD 联动。
+
+### 42.2 验证状态（诚实口径）
+
+| 维度 | 状态 | 说明 |
+| --- | --- | --- |
+| 代码、对等单测与静态校验 | **已完成** | 新增 `RewriteConfigTests`、`LlmRewriterTests`、`MultiHotkeyTests`、`SelectionCaptureTests`、`RewriteControllerTests`（12 条核心路径）并扩展 `DictationMetricsTests`、`AcousticHintExtractorTests`、`HudWaveformModelTests`、`SetupFormTests`；通过 Python 静态校验确认 34 个 C# 文件括号平衡、`Strings.en.cs` 491 键 0 缺失/0 冗余/占位符 100% 一致、`DictationMetrics` 零 `string` 字段、`_useDwmRoundCorners` 完好、无 `<UseWPF>`、双端 Prompt 逐字节一致 |
+| Windows `.NET 10` 编译与 `dotnet test` | **待验证** | 当前实施主机为 macOS（无 `.NET 10` SDK），须在 Windows CI（`windows-build.yml`）或带 `.NET 10` SDK 的环境跑通 `dotnet build` 与 `dotnet test`（含 `SetupFormTests` 自动遍历 `SetupTab.Rewrite` 与 `HudCornerStrategyTests`） |
+| Windows x64 / arm64 真机（Phase 4 14 类应用矩阵） | **未验证** | 重点核验终端黑名单不发 `Ctrl+C`、多 DPI/高对比度紫光 HUD 与一步 `Ctrl+Z` 撤销 |
+
 
 
 

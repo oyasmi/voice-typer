@@ -4,9 +4,14 @@ import Security
 
 /// LLM API Key 的 Keychain 封装。不落配置文件——配置文件在 Application Support 下
 /// 权限 0644，长期有效的密钥明文写进去不合适。
+/// 支持日常校对（`.llmCorrection`）与改写独立槽（`.llmRewrite`）双密钥槽隔离（RW-2）。
 enum KeychainStore {
+    enum SecretSlot: String, Sendable {
+        case llmCorrection = "llm_api_key"
+        case llmRewrite = "rewrite_llm_api_key"
+    }
+
     private static let service = AppConstants.bundleIdentifier
-    private static let account = "llm_api_key"
 
     /// 构造禁止交互弹窗的认证上下文（替代在 macOS 11 废弃的 `kSecUseAuthenticationUIFail`）。
     private static func nonInteractiveAuthContext() -> LAContext {
@@ -25,11 +30,11 @@ enum KeychainStore {
         case malformedData
     }
 
-    static func loadLLMAPIKeyResult() -> Result<String, KeychainReadError> {
+    static func loadAPIKeyResult(slot: SecretSlot) -> Result<String, KeychainReadError> {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: slot.rawValue,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
             // ad-hoc 签名每次构建的 cdhash 都会变化，可能与已保存条目的 ACL 信任记录不匹配；
@@ -52,16 +57,24 @@ enum KeychainStore {
         return .success(key)
     }
 
-    /// 便利入口：不区分"从未保存"与"读取失败"，两者都返回空字符串。
-    /// 需要区分二者的调用方（设置页展示、保存前的回滚判断）应改用 `loadLLMAPIKeyResult()`。
-    static func loadLLMAPIKey() -> String {
-        switch loadLLMAPIKeyResult() {
+    static func loadLLMAPIKeyResult() -> Result<String, KeychainReadError> {
+        loadAPIKeyResult(slot: .llmCorrection)
+    }
+
+    static func loadAPIKey(slot: SecretSlot) -> String {
+        switch loadAPIKeyResult(slot: slot) {
         case .success(let key):
             return key
         case .failure(let error):
-            AppLog.app.error("读取 Keychain 中的 LLM API Key 失败: \(String(describing: error), privacy: .public)")
+            AppLog.app.error("读取 Keychain 中的 API Key 失败（slot=\(slot.rawValue, privacy: .public)）: \(String(describing: error), privacy: .public)")
             return ""
         }
+    }
+
+    /// 便利入口：不区分"从未保存"与"读取失败"，两者都返回空字符串。
+    /// 需要区分二者的调用方（设置页展示、保存前的回滚判断）应改用 `loadLLMAPIKeyResult()`。
+    static func loadLLMAPIKey() -> String {
+        loadAPIKey(slot: .llmCorrection)
     }
 
     enum KeychainSaveError: LocalizedError {
@@ -80,13 +93,13 @@ enum KeychainStore {
     }
 
     /// 传入空字符串会删除已保存的密钥；返回结构化结果以便 UI 对 ACL 冲突给出可操作指引。
-    static func saveLLMAPIKeyResult(_ key: String) -> Result<Void, KeychainSaveError> {
+    static func saveAPIKeyResult(_ key: String, slot: SecretSlot) -> Result<Void, KeychainSaveError> {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            // 禁止阻塞式系统授权弹窗（与 loadLLMAPIKeyResult 保持一致，避免 ad-hoc 重签后卡住主线程）。
+            kSecAttrAccount as String: slot.rawValue,
+            // 禁止阻塞式系统授权弹窗（与 loadAPIKeyResult 保持一致，避免 ad-hoc 重签后卡住主线程）。
             kSecUseAuthenticationContext as String: nonInteractiveAuthContext(),
         ]
 
@@ -136,12 +149,21 @@ enum KeychainStore {
         return .failure(.status(updateStatus))
     }
 
-    /// 传入空字符串会删除已保存的密钥。
+    static func saveLLMAPIKeyResult(_ key: String) -> Result<Void, KeychainSaveError> {
+        saveAPIKeyResult(key, slot: .llmCorrection)
+    }
+
     @discardableResult
-    static func saveLLMAPIKey(_ key: String) -> Bool {
-        if case .success = saveLLMAPIKeyResult(key) {
+    static func saveAPIKey(_ key: String, slot: SecretSlot) -> Bool {
+        if case .success = saveAPIKeyResult(key, slot: slot) {
             return true
         }
         return false
+    }
+
+    /// 传入空字符串会删除已保存的密钥。
+    @discardableResult
+    static func saveLLMAPIKey(_ key: String) -> Bool {
+        saveAPIKey(key, slot: .llmCorrection)
     }
 }

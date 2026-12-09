@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using VoiceTyper.Core;
+using VoiceTyper.Llm;
 using VoiceTyper.Services;
 using Xunit;
 
@@ -70,10 +71,30 @@ public class DictationMetricsTests
             "hud_shown=16", "hud_ready=190",
             "release_to_finalize=10", "engine_wait=0", "asr=400", "llm=150", "llm_result=corrected", "llm_retry=1",
             "insert=45", "release_to_done=600", "previews=4", "previews_skipped=2", "preview_max=310", "cold=1",
+            "intent=dictate", "sel_src=-", "sel_chars=-", "sel_ms=-", "rw_source=-", "rw_fail=-",
         })
         {
             Assert.Contains(expected, line);
         }
+    }
+
+    [Fact]
+    public void SummaryLine_IncludesRewriteFieldsAndOutcomes()
+    {
+        var metrics = new DictationMetrics
+        {
+            SessionId = 0x2a,
+            Outcome = DictationOutcome.RewriteFailed,
+            Intent = DictationIntentKind.Rewrite,
+            SelectionSource = SelectionSource.UiAutomation,
+            SelectionCharCount = 128,
+            SelectionProbeTicks = Ms(3),
+            RewriteSource = RewriteSourceTag.Model,
+            RewriteFailure = RewriteFailureReason.Timeout,
+        };
+        var line = metrics.SummaryLine();
+        Assert.Contains("outcome=rewrite_failed", line);
+        Assert.EndsWith("intent=rewrite sel_src=uia sel_chars=128 sel_ms=3 rw_source=model rw_fail=timeout", line, StringComparison.Ordinal);
     }
 
 }

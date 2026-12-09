@@ -33,6 +33,14 @@ internal sealed class HotkeyService : IHotkeyListening
     public Action? OnCancel { get; set; }
     /// <summary>单独修饰键被用作组合快捷键，本次录音应静默丢弃。在 UI 线程触发。</summary>
     public Action? OnGestureCancelled { get; set; }
+    /// <summary>双槽位热键按下回调（RW-6）。在 UI 线程触发。</summary>
+    public Action<HotkeySlot>? OnSlotPress { get; set; }
+    /// <summary>双槽位热键松开回调（RW-6）。在 UI 线程触发。</summary>
+    public Action<HotkeySlot>? OnSlotRelease { get; set; }
+    /// <summary>双槽位卡键看门狗强制释放回调（RW-6）。在 UI 线程触发。</summary>
+    public Action<HotkeySlot>? OnSlotForcedRelease { get; set; }
+    /// <summary>双槽位单独修饰键手势作废回调（RW-6）。在 UI 线程触发。</summary>
+    public Action<HotkeySlot>? OnSlotGestureCancelled { get; set; }
     /// <summary>钩子健康状态变化（R3-5）：false = 钩子已失效且自愈失败中（应向用户显示不可用），
     /// true = （重新）安装成功。在 UI 线程触发。</summary>
     public Action<bool>? OnHealthChanged { get; set; }
@@ -48,8 +56,8 @@ internal sealed class HotkeyService : IHotkeyListening
         set
         {
             _acceptsCancelWhenInactive = value;
-            var machine = _stateMachine;
-            if (machine is not null) machine.AcceptsCancelWhenInactive = value;
+            var coordinator = _coordinator;
+            if (coordinator is not null) coordinator.AcceptsCancelWhenInactive = value;
         }
     }
 
@@ -78,13 +86,12 @@ internal sealed class HotkeyService : IHotkeyListening
     private IntPtr _mouseHookHandle = IntPtr.Zero;
     private LowLevelKeyboardProc? _mouseProc;
     private HotkeyConfig? _hotkey;
-    /// <summary>当前热键目标键的 vkCode（自愈重装用 MapKeyToVk 重算，与钩子同生命周期）。</summary>
-    private int _targetVk;
+    private HotkeyConfig? _secondaryHotkey;
     /// <summary>右 Alt 作为单独修饰键时为 true：干净手势开始需要注入哑键掩掉菜单栏激活。</summary>
-    private bool _needsMenuBarMask;
-    /// <summary>按键判定逻辑抽到 <see cref="HotkeyStateMachine"/>（纯逻辑、可单测，R2-1）。
-    /// 钩子回调只做注入过滤 + 委派 + 把动作异步投递到 UI 线程。</summary>
-    private volatile HotkeyStateMachine? _stateMachine;
+    private bool _primaryNeedsMenuBarMask;
+    private bool _secondaryNeedsMenuBarMask;
+    /// <summary>双槽位按键协调器（RW-6），单槽时退化为单个 <see cref="HotkeyStateMachine"/>。</summary>
+    private volatile MultiHotkeyCoordinator? _coordinator;
     private UIntPtr _healthTimerId;
     private UIntPtr _watchdogTimerId;
     /// <summary>最近一次钩子回调被系统调用的时间戳（<see cref="Environment.TickCount"/>）。</summary>
@@ -100,34 +107,52 @@ internal sealed class HotkeyService : IHotkeyListening
     /// （定时器不受影响、按键状态会被清理）。</summary>
     private const uint SilenceSuspectMs = 4 * HealthCheckIntervalMs;
 
-    public void Start(HotkeyConfig hotkey)
+    public void Start(HotkeyConfig hotkey) => Start(hotkey, null);
+
+    /// <summary>启动单钩子双槽位热键监听（RW-6 / RW-D11）。</summary>
+    public void Start(HotkeyConfig primary, HotkeyConfig? secondary)
     {
-        var vk = MapKeyToVk(hotkey.Key);
-        if (vk == 0)
+        var primaryVk = MapKeyToVk(primary.Key);
+        if (primaryVk == 0)
         {
-            throw new HotkeyServiceException(L10n.F("不支持的热键主键: {0}", hotkey.Key));
+            throw new HotkeyServiceException(L10n.F("不支持的热键主键: {0}", primary.Key));
+        }
+
+        int secondaryVk = 0;
+        if (secondary is not null)
+        {
+            secondaryVk = MapKeyToVk(secondary.Key);
+            if (secondaryVk == 0)
+            {
+                throw new HotkeyServiceException(L10n.F("不支持的热键主键: {0}", secondary.Key));
+            }
         }
 
         var thread = _thread ??= new HookThread("VoiceTyper.HotkeyHook");
-        var config = hotkey.Clone();
+        var primaryCopy = primary.Clone();
+        var secondaryCopy = secondary?.Clone();
         thread.Invoke(() =>
         {
             StopOnHookThread();
-            _hotkey = config;
+            _hotkey = primaryCopy;
+            _secondaryHotkey = secondaryCopy;
             _recoveryFailures = 0;
             _healthSuspectLastTick = false;
-            InstallHook(vk, config);
+            InstallHook(primaryVk, primaryCopy, secondaryVk, secondaryCopy);
 
             // 健康检查定时器的生命周期独立于钩子实例：重装失败也不销毁它，靠它按退避重试（R3-5）。
             _healthTimerId = thread.StartTimer(HealthCheckIntervalMs, CheckHookHealth);
             ReportHealth(true);
         });
 
-        AppLog.Info("hotkey", $"热键监听启动: {hotkey.DisplayString}");
+        var desc = secondaryCopy is null
+            ? primary.DisplayString
+            : $"{primary.DisplayString} + {secondaryCopy.DisplayString}";
+        AppLog.Info("hotkey", $"热键监听启动: {desc}");
     }
 
     /// <summary>安装（或重装）低级键盘钩子。失败抛 <see cref="HotkeyServiceException"/>。只在钩子线程上调用。</summary>
-    private void InstallHook(int vk, HotkeyConfig hotkey)
+    private void InstallHook(int primaryVk, HotkeyConfig primary, int secondaryVk, HotkeyConfig? secondary)
     {
         if (_hookHandle != IntPtr.Zero)
         {
@@ -142,13 +167,21 @@ internal sealed class HotkeyService : IHotkeyListening
             _mouseProc = null;
         }
 
-        _stateMachine = hotkey.IsModifierOnly
-            ? HotkeyStateMachine.ForModifierOnly(vk)
-            : new HotkeyStateMachine(vk, BuildExpected(hotkey.Modifiers));
-        _stateMachine.AcceptsCancelWhenInactive = _acceptsCancelWhenInactive;
-        _targetVk = vk;
-        _needsMenuBarMask = hotkey.IsModifierOnly && ModifierHotkeys.NeedsMenuBarMask(hotkey.Key);
-        // 只在安装这一刻取一次 GetAsyncKeyState 快照播种物理修饰键（区别于"在事件里推断释放"）。
+        var primaryMachine = primary.IsModifierOnly
+            ? HotkeyStateMachine.ForModifierOnly(primaryVk)
+            : new HotkeyStateMachine(primaryVk, BuildExpected(primary.Modifiers));
+        HotkeyStateMachine? secondaryMachine = secondary is not null
+            ? (secondary.IsModifierOnly
+                ? HotkeyStateMachine.ForModifierOnly(secondaryVk)
+                : new HotkeyStateMachine(secondaryVk, BuildExpected(secondary.Modifiers)))
+            : null;
+
+        _coordinator = new MultiHotkeyCoordinator(primaryMachine, secondaryMachine)
+        {
+            AcceptsCancelWhenInactive = _acceptsCancelWhenInactive,
+        };
+        _primaryNeedsMenuBarMask = primary.IsModifierOnly && ModifierHotkeys.NeedsMenuBarMask(primary.Key);
+        _secondaryNeedsMenuBarMask = secondary is not null && secondary.IsModifierOnly && ModifierHotkeys.NeedsMenuBarMask(secondary.Key);
         SeedPhysicalModifierState();
 
         _proc = HookCallback;
@@ -162,13 +195,12 @@ internal sealed class HotkeyService : IHotkeyListening
         }
         _lastHookActivityTick = Environment.TickCount;
 
-        if (hotkey.IsModifierOnly)
+        if (primary.IsModifierOnly || (secondary?.IsModifierOnly ?? false))
         {
             _mouseProc = MouseHookCallback;
             _mouseHookHandle = SetWindowsHookExW(WH_MOUSE_LL, _mouseProc, GetModuleHandleW(null), 0);
             if (_mouseHookHandle == IntPtr.Zero)
             {
-                // 不致命：只是「按住右 Ctrl 再点鼠标」不会作废本次录音。
                 AppLog.Warn("hotkey", $"安装鼠标钩子失败 (Win32 error {Marshal.GetLastWin32Error()})，Ctrl+点击将不会作废录音");
                 _mouseProc = null;
             }
@@ -217,7 +249,8 @@ internal sealed class HotkeyService : IHotkeyListening
         }
         _mouseProc = null;
         _hotkey = null;
-        _stateMachine = null;
+        _secondaryHotkey = null;
+        _coordinator = null;
         _lastReportedHealthy = true;
     }
 
@@ -274,10 +307,13 @@ internal sealed class HotkeyService : IHotkeyListening
     /// </summary>
     private void ReinstallOnHookThread(HotkeyConfig hotkey, int vk)
     {
-        bool wasEngaged = _stateMachine?.IsEngaged ?? false;
+        bool wasEngaged = _coordinator?.IsAnyEngaged ?? false;
+        var secondary = _secondaryHotkey;
+        int secondaryVk = secondary is not null ? MapKeyToVk(secondary.Key) : 0;
+        if (secondary is not null && secondaryVk == 0) secondary = null;
         try
         {
-            InstallHook(vk, hotkey);
+            InstallHook(vk, hotkey, secondaryVk, secondary);
             _recoveryFailures = 0;
             _healthSuspectLastTick = false;
             AppLog.Info("hotkey", "全局键盘钩子已重新安装");
@@ -337,16 +373,17 @@ internal sealed class HotkeyService : IHotkeyListening
 
     private void WatchdogTick()
     {
-        var machine = _stateMachine;
-        if (machine is null || !machine.IsEngaged)
+        var coordinator = _coordinator;
+        if (coordinator is null || !coordinator.IsAnyEngaged)
         {
             StopWatchdog();
             return;
         }
-        if (machine.ResetIfReleased(static vk => (GetAsyncKeyState(vk) & 0x8000) != 0) == HotkeyAction.Release)
+        var (slot, action) = coordinator.ResetIfReleased(static vk => (GetAsyncKeyState(vk) & 0x8000) != 0);
+        if (action == HotkeyAction.Release)
         {
             AppLog.Warn("hotkey", "热键在物理上已松开但没有收到松键事件（可能切换到了安全桌面），按松键处理");
-            UiDispatcher.PostAsync(() => (OnForcedRelease ?? OnRelease)?.Invoke());
+            UiDispatcher.PostAsync(() => DispatchForcedRelease(slot));
         }
     }
 
@@ -470,10 +507,10 @@ internal sealed class HotkeyService : IHotkeyListening
         var msg = wParam.ToInt32();
         var data = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
 
-        // 忽略 SendInput 注入的事件（我们自己注入 Ctrl+V 时不希望被自己截到）
-        // 标准的 KBDLLHOOKSTRUCT.flags 的 LLKHF_INJECTED = 0x10
-        const uint LLKHF_INJECTED = 0x10;
-        if ((data.flags & LLKHF_INJECTED) != 0)
+        // 忽略 SendInput 注入的事件（含 VTPA 粘贴与 VTCP 安全复制魔数，RW-6），绝不污染热键状态机。
+        if ((data.flags & LLKHF_INJECTED) != 0
+            || data.dwExtraInfo == SyntheticPasteMagic
+            || data.dwExtraInfo == SyntheticCopyMagic)
         {
             return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
         }
@@ -487,22 +524,19 @@ internal sealed class HotkeyService : IHotkeyListening
         }
 
         int vk = (int)data.vkCode;
-        var (action, consume) = _stateMachine?.OnKey(vk, isKeyDown) ?? (HotkeyAction.None, false);
+        var (slot, action, consume) = _coordinator?.OnKey(vk, isKeyDown) ?? (HotkeySlot.Dictation, HotkeyAction.None, false);
 
         switch (action)
         {
             case HotkeyAction.Press:
                 var pressStamp = StampOf(data);
-                // 右 Alt 的干净手势刚开始：在 Alt down 送达前台应用之前/之后紧跟一对哑键，
-                // 让系统把这次 Alt 记为"按住期间出现过别的键"，松开时不进入菜单栏模式。
-                // 必须在钩子回调里同步注入，保证排在用户松开 Alt 之前（见 SendMenuBarMask 注释）。
-                if (_needsMenuBarMask) SendMenuBarMask();
+                bool needsMask = slot == HotkeySlot.Rewrite ? _secondaryNeedsMenuBarMask : _primaryNeedsMenuBarMask;
+                if (needsMask) SendMenuBarMask();
                 EnsureWatchdog();
-                // LastTrigger 在 UI 线程上、紧挨着回调赋值：回调执行时读到的就是触发它的那次按键，且没有跨线程撕裂。
                 UiDispatcher.PostAsync(() =>
                 {
                     LastTrigger = pressStamp;
-                    OnPress?.Invoke();
+                    DispatchPress(slot);
                 });
                 break;
             case HotkeyAction.Release:
@@ -510,20 +544,43 @@ internal sealed class HotkeyService : IHotkeyListening
                 UiDispatcher.PostAsync(() =>
                 {
                     LastTrigger = releaseStamp;
-                    OnRelease?.Invoke();
+                    DispatchRelease(slot);
                 });
                 break;
             case HotkeyAction.Cancel:
                 UiDispatcher.PostAsync(() => OnCancel?.Invoke());
                 break;
             case HotkeyAction.GestureCancel:
-                UiDispatcher.PostAsync(() => OnGestureCancelled?.Invoke());
+                UiDispatcher.PostAsync(() => DispatchGestureCancelled(slot));
                 break;
         }
 
-        // 被接管的主键 down/repeat/up 与生效的 Esc 一律消费掉，不再下发给前台应用；
-        // 修饰键事件必须继续传递，否则会破坏其他应用看到的修饰键 down/up 配对（R2-1）。
         return consume ? (IntPtr)1 : CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
+    }
+
+    private void DispatchPress(HotkeySlot slot)
+    {
+        if (OnSlotPress is not null) OnSlotPress(slot);
+        else if (slot == HotkeySlot.Dictation) OnPress?.Invoke();
+    }
+
+    private void DispatchRelease(HotkeySlot slot)
+    {
+        if (OnSlotRelease is not null) OnSlotRelease(slot);
+        else if (slot == HotkeySlot.Dictation) OnRelease?.Invoke();
+    }
+
+    private void DispatchForcedRelease(HotkeySlot slot)
+    {
+        if (OnSlotForcedRelease is not null) OnSlotForcedRelease(slot);
+        else if (OnSlotRelease is not null) OnSlotRelease(slot);
+        else if (slot == HotkeySlot.Dictation) (OnForcedRelease ?? OnRelease)?.Invoke();
+    }
+
+    private void DispatchGestureCancelled(HotkeySlot slot)
+    {
+        if (OnSlotGestureCancelled is not null) OnSlotGestureCancelled(slot);
+        else if (slot == HotkeySlot.Dictation) OnGestureCancelled?.Invoke();
     }
 
     /// <summary>
@@ -585,9 +642,13 @@ internal sealed class HotkeyService : IHotkeyListening
         {
             var msg = wParam.ToInt32();
             if (msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN or WM_MOUSEWHEEL or WM_MOUSEHWHEEL
-                && _stateMachine?.OnMouseButton() == HotkeyAction.GestureCancel)
+                && _coordinator is { } coordinator)
             {
-                UiDispatcher.PostAsync(() => OnGestureCancelled?.Invoke());
+                var (slot, action) = coordinator.OnMouseButton();
+                if (action == HotkeyAction.GestureCancel)
+                {
+                    UiDispatcher.PostAsync(() => DispatchGestureCancelled(slot));
+                }
             }
         }
         return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
@@ -627,12 +688,12 @@ internal sealed class HotkeyService : IHotkeyListening
     /// <summary>安装钩子这一刻取一次系统快照，播种已按住的修饰键（应对自愈重装时用户仍按着键）。</summary>
     private void SeedPhysicalModifierState()
     {
-        if (_stateMachine is null) return;
+        if (_coordinator is null) return;
         foreach (var vk in HotkeyStateMachine.AllModifierVks)
         {
             if ((GetAsyncKeyState(vk) & 0x8000) != 0)
             {
-                _stateMachine.SeedModifier(vk);
+                _coordinator.SeedModifier(vk);
             }
         }
     }

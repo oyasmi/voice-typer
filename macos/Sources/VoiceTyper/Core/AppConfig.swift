@@ -3,6 +3,7 @@ import Foundation
 struct AppConfig: Codable {
     var asr: ASRConfig
     var llm: LLMConfig
+    var rewrite: RewriteConfig
     var hotkey: HotkeyConfig
     var audio: AudioConfig
     var ui: UIConfig
@@ -11,6 +12,7 @@ struct AppConfig: Codable {
     init(
         asr: ASRConfig = .init(),
         llm: LLMConfig = .init(),
+        rewrite: RewriteConfig = .init(),
         hotkey: HotkeyConfig = .init(),
         audio: AudioConfig = .init(),
         ui: UIConfig = .init(),
@@ -18,6 +20,7 @@ struct AppConfig: Codable {
     ) {
         self.asr = asr
         self.llm = llm
+        self.rewrite = rewrite
         self.hotkey = hotkey
         self.audio = audio
         self.ui = ui
@@ -28,6 +31,7 @@ struct AppConfig: Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.asr = decodeLossy(container, ASRConfig.self, forKey: .asr, default: .init(), field: "asr")
         self.llm = decodeLossy(container, LLMConfig.self, forKey: .llm, default: .init(), field: "llm")
+        self.rewrite = decodeLossy(container, RewriteConfig.self, forKey: .rewrite, default: .init(), field: "rewrite")
         self.hotkey = decodeLossy(container, HotkeyConfig.self, forKey: .hotkey, default: .init(), field: "hotkey")
         self.audio = decodeLossy(container, AudioConfig.self, forKey: .audio, default: .init(), field: "audio")
         self.ui = decodeLossy(container, UIConfig.self, forKey: .ui, default: .init(), field: "ui")
@@ -37,6 +41,7 @@ struct AppConfig: Codable {
     enum CodingKeys: String, CodingKey {
         case asr
         case llm
+        case rewrite
         case hotkey
         case audio
         case ui
@@ -56,8 +61,57 @@ struct AppConfig: Codable {
         config.llm.traceLogPath = Self.validatedTraceLogPath(config.llm.traceLogPath)
         config.ui.opacity = clamp(config.ui.opacity, 0.1, 1.0, defaultValue: 0.85, field: "ui.opacity")
         config.hotkey = Self.validatedHotkey(config.hotkey)
+        config.rewrite = Self.validatedRewrite(config.rewrite, primaryHotkey: config.hotkey)
         config.vocabulary = config.vocabulary.validated()
         return config
+    }
+
+    /// 校验 `rewrite:` 段边界与主/专属热键冲突兜底（RW-2 / §4.2）。
+    private static func validatedRewrite(_ rewrite: RewriteConfig, primaryHotkey: HotkeyConfig) -> RewriteConfig {
+        var r = rewrite
+        r.maxSelectionChars = clamp(
+            r.maxSelectionChars,
+            RewriteConfig.minSelectionChars,
+            RewriteConfig.maxSelectionCharsLimit,
+            field: "rewrite.max_selection_chars"
+        )
+        r.llm.temperature = clamp(
+            r.llm.temperature,
+            RewriteConfig.minTemperature,
+            RewriteConfig.maxTemperature,
+            defaultValue: RewriteConfig.defaultTemperature,
+            field: "rewrite.llm.temperature"
+        )
+        r.llm.maxTokens = clamp(
+            r.llm.maxTokens,
+            RewriteConfig.minMaxTokens,
+            RewriteConfig.maxMaxTokens,
+            field: "rewrite.llm.max_tokens"
+        )
+        r.llm.timeout = clamp(
+            r.llm.timeout,
+            RewriteConfig.minTimeout,
+            RewriteConfig.maxTimeout,
+            defaultValue: RewriteConfig.defaultTimeout,
+            field: "rewrite.llm.timeout"
+        )
+        r.hotkey = validatedHotkey(r.hotkey, fallback: RewriteConfig.defaultHotkey, fieldPrefix: "rewrite.hotkey")
+
+        if r.enabled && r.trigger == .dedicatedHotkey && r.hotkey.conflicts(with: primaryHotkey) {
+            let fallback = HotkeyConfig(
+                modifiers: RewriteConfig.defaultHotkey.modifiers,
+                key: RewriteConfig.defaultHotkey.key,
+                mode: r.hotkey.mode
+            )
+            if fallback.conflicts(with: primaryHotkey) {
+                AppLog.app.warning("配置字段 rewrite.hotkey 与主热键冲突且默认热键亦冲突，已回落为 shared_hotkey")
+                r.trigger = .sharedHotkey
+            } else {
+                AppLog.app.warning("配置字段 rewrite.hotkey 与主热键冲突，已回落为默认专属热键")
+                r.hotkey = fallback
+            }
+        }
+        return r
     }
 
     /// 校验 `llm.trace_log_path`（TRACE-1）：去首尾空白；含 NUL 或控制字符时回落空串并记 warning（不打印原串）。
@@ -75,25 +129,29 @@ struct AppConfig: Codable {
     /// 必须搭配至少一个修饰键"，但手改过的 config.yaml 会绕过 UI：一个 `key: "d"` 且不带修饰键的
     /// 配置会让任何 App 里正常敲字母 d 都触发一次录音（`HotkeyService` 只检查键名是否受支持，
     /// R4-05）。这里是第二道防线，越界回落到默认热键 fn，不静默接受。
-    private static func validatedHotkey(_ hotkey: HotkeyConfig) -> HotkeyConfig {
+    private static func validatedHotkey(
+        _ hotkey: HotkeyConfig,
+        fallback: HotkeyConfig = HotkeyConfig(),
+        fieldPrefix: String = "hotkey"
+    ) -> HotkeyConfig {
         let key = hotkey.key.lowercased()
         // 回落只针对"按哪个键"这件事；`mode`（按住 / 切换）是独立且始终合法的用户选择，
         // 不应被一个非法键名连坐重置。
         guard HotkeyService.isSupportedKey(key) else {
-            AppLog.app.warning("配置字段 hotkey.key 不支持(\(hotkey.key, privacy: .private))，已回落为默认热键 fn")
-            return HotkeyConfig(mode: hotkey.mode)
+            AppLog.app.warning("配置字段 \(fieldPrefix, privacy: .public).key 不支持(\(hotkey.key, privacy: .private))，已回落为默认热键")
+            return HotkeyConfig(modifiers: fallback.modifiers, key: fallback.key, mode: hotkey.mode)
         }
         // 单独修饰键（右 ⌘ 等）本身就是完整热键；手改配置里多写的 modifiers 会让识别器永远
         // 对不上，忽略并记 warning。
         if ModifierHotkey(rawValue: key) != nil {
             if !hotkey.modifiers.isEmpty {
-                AppLog.app.warning("配置字段 hotkey.modifiers 与单独修饰键(\(key, privacy: .public))同时出现，已忽略 modifiers")
+                AppLog.app.warning("配置字段 \(fieldPrefix, privacy: .public).modifiers 与单独修饰键(\(key, privacy: .public))同时出现，已忽略 modifiers")
             }
             return HotkeyConfig(modifiers: [], key: key, mode: hotkey.mode)
         }
         if key == "fn" {
             if !hotkey.modifiers.isEmpty {
-                AppLog.app.warning("配置字段 hotkey.modifiers 与 fn 同时出现，已忽略 modifiers")
+                AppLog.app.warning("配置字段 \(fieldPrefix, privacy: .public).modifiers 与 fn 同时出现，已忽略 modifiers")
             }
             return HotkeyConfig(modifiers: [], key: "fn", mode: hotkey.mode)
         }
@@ -112,11 +170,11 @@ struct AppConfig: Codable {
             }
         }
         if !droppedModifiers.isEmpty {
-            AppLog.app.warning("配置字段 hotkey.modifiers 含不支持的修饰键(\(droppedModifiers.joined(separator: ","), privacy: .private))，已忽略")
+            AppLog.app.warning("配置字段 \(fieldPrefix, privacy: .public).modifiers 含不支持的修饰键(\(droppedModifiers.joined(separator: ","), privacy: .private))，已忽略")
         }
         guard !validModifiers.isEmpty else {
-            AppLog.app.warning("配置字段 hotkey 未搭配有效修饰键(\(hotkey.key, privacy: .private))，已回落为默认热键 fn")
-            return HotkeyConfig(mode: hotkey.mode)
+            AppLog.app.warning("配置字段 \(fieldPrefix, privacy: .public) 未搭配有效修饰键(\(hotkey.key, privacy: .private))，已回落为默认热键")
+            return HotkeyConfig(modifiers: fallback.modifiers, key: fallback.key, mode: hotkey.mode)
         }
         return HotkeyConfig(modifiers: validModifiers, key: key, mode: hotkey.mode)
     }
@@ -124,7 +182,7 @@ struct AppConfig: Codable {
 
 /// 单字段容错解码：单个配置字段类型损坏（如把数字写成字符串）时记录 warning 并回落该字段默认值，
 /// 不摧毁整份 config.yaml 导致用户的热键、校对配置与自定义词汇全部丢失。
-private func decodeLossy<T: Decodable, K: CodingKey>(
+func decodeLossy<T: Decodable, K: CodingKey>(
     _ container: KeyedDecodingContainer<K>,
     _ type: T.Type,
     forKey key: K,
@@ -140,7 +198,7 @@ private func decodeLossy<T: Decodable, K: CodingKey>(
     }
 }
 
-private func clamp<T: Comparable>(_ value: T, _ lower: T, _ upper: T, field: String) -> T {
+func clamp<T: Comparable>(_ value: T, _ lower: T, _ upper: T, field: String) -> T {
     guard value < lower || value > upper else { return value }
     let clamped = min(max(value, lower), upper)
     AppLog.app.warning("配置字段 \(field, privacy: .public) 越界(\(String(describing: value), privacy: .public))，已夹逼为 \(String(describing: clamped), privacy: .public)")
@@ -149,7 +207,7 @@ private func clamp<T: Comparable>(_ value: T, _ lower: T, _ upper: T, field: Str
 
 /// 浮点重载：`value < lower || value > upper` 对 NaN 两边都是 false，会让 NaN 原样穿透。
 /// 非有限数值回落到该字段的合理默认值（而非危险下限如 timeout=1s / opacity=0.1）。
-private func clamp<T: Comparable & FloatingPoint>(
+func clamp<T: Comparable & FloatingPoint>(
     _ value: T, _ lower: T, _ upper: T, defaultValue: T, field: String
 ) -> T {
     guard value.isFinite else {
@@ -348,6 +406,27 @@ struct HotkeyConfig: Codable, Equatable {
 
     /// 热键是单独的修饰键（右 ⌘ 等）：单击即触发，按住它再按别的键则作为快捷键照常使用。
     var isModifierOnly: Bool { ModifierHotkey(rawValue: key.lowercased()) != nil }
+
+    /// 规范化后的修饰键集合（合并 `cmd`/`command`、`ctrl`/`control`、`alt`/`option` 别名），用于检测双热键冲突。
+    var canonicalModifiers: Set<String> {
+        var result: Set<String> = []
+        for raw in modifiers {
+            switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "cmd", "command": result.insert("cmd")
+            case "ctrl", "control": result.insert("ctrl")
+            case "alt", "option": result.insert("alt")
+            case "shift": result.insert("shift")
+            default: break
+            }
+        }
+        return result
+    }
+
+    /// 两个热键的物理按键组合是否相同（忽略 `mode` 与修饰键别名差异）。
+    func conflicts(with other: HotkeyConfig) -> Bool {
+        key.lowercased() == other.key.lowercased()
+            && canonicalModifiers == other.canonicalModifiers
+    }
 
     var kind: DictationMetrics.HotkeyKind {
         if key.lowercased() == "fn" { return .fn }

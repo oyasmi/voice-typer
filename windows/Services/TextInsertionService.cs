@@ -103,7 +103,7 @@ internal sealed class TextInsertionService : ITextInserting
     /// 而不是持有对原剪贴板所有者的 COM 引用——原所有者进程若在恢复前退出，
     /// 持有引用的恢复会静默失败，用户原剪贴板内容永久丢失（W-08b）。
     /// </summary>
-    private sealed class ClipboardSnapshot
+    internal sealed class ClipboardSnapshot
     {
         public List<(string Format, object Data)> Entries { get; } = new();
         /// <summary>true = 读取原剪贴板本身失败（区别于"原剪贴板为空"）。恢复阶段绝不
@@ -161,6 +161,10 @@ internal sealed class TextInsertionService : ITextInserting
     }
 
     public TextInsertionResult Insert(string text, ForegroundTarget expected) =>
+        Insert(text, expected.Window, expected.ProcessId);
+
+    /// <summary>改写模式原子替换选区写回（INV-4 / RW-D12）：复用安全剪贴板 + SendInput Ctrl+V 保障一步 Ctrl+Z 撤销。</summary>
+    public TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected) =>
         Insert(text, expected.Window, expected.ProcessId);
 
     ForegroundElevation ITextInserting.CheckForegroundElevation() => CheckForegroundWindowElevation();
@@ -335,7 +339,7 @@ internal sealed class TextInsertionService : ITextInserting
 
     /// <summary>遍历原剪贴板每个原生格式立即取走数据，构成一份不依赖原剪贴板所有者存活的快照。
     /// 单个格式读取失败会被跳过并只计数，不记内容（AGENTS.md 日志约束）。</summary>
-    private static ClipboardSnapshot SnapshotClipboard()
+    internal static ClipboardSnapshot SnapshotClipboard()
     {
         var snapshot = new ClipboardSnapshot();
         IDataObject? original;
@@ -371,7 +375,7 @@ internal sealed class TextInsertionService : ITextInserting
         return snapshot;
     }
 
-    private static void RestoreClipboardSnapshotUnconditionally(ClipboardSnapshot snapshot)
+    internal static void RestoreClipboardSnapshotUnconditionally(ClipboardSnapshot snapshot, bool applyExclusionFormats = false)
     {
         try
         {
@@ -392,6 +396,10 @@ internal sealed class TextInsertionService : ITextInserting
             foreach (var (format, data) in snapshot.Entries)
             {
                 restored.SetData(format, false, data);
+            }
+            if (applyExclusionFormats)
+            {
+                ApplyClipboardExclusionFormats(restored);
             }
             Clipboard.SetDataObject(restored, copy: true, retryTimes: 5, retryDelay: 20);
         }
@@ -520,7 +528,7 @@ internal sealed class TextInsertionService : ITextInserting
                 wScan = (ushort)MapVirtualKeyW(vk, 0),
                 dwFlags = keyUp ? KEYEVENTF_KEYUP : 0,
                 time = 0,
-                dwExtraInfo = IntPtr.Zero,
+                dwExtraInfo = SyntheticPasteMagic,
             },
         },
     };

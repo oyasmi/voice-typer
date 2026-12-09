@@ -130,4 +130,38 @@ public class AppConfigValidationTests
         Assert.Equal(ConfigLimits.TimeoutSecondsMax, hi.Llm.Timeout);
         Assert.Equal(ConfigLimits.OpacityMax, hi.UI.Opacity);
     }
+
+    // ─── RW-2：改写配置边界夹逼与双热键冲突兜底 ──────────────────
+
+    [Fact]
+    public void RewriteConfig_ClampsBoundsAndResolvesHotkeyConflict()
+    {
+        var config = new AppConfig();
+        config.Hotkey = new HotkeyConfig { Modifiers = new() { "ctrl", "shift" }, Key = "d", ModeValue = HotkeyMode.Hold };
+        config.Rewrite.Enabled = true;
+        config.Rewrite.TriggerValue = RewriteTriggerMode.DedicatedHotkey;
+        config.Rewrite.MaxSelectionChars = 50;
+        config.Rewrite.Llm.Temperature = double.NaN;
+        config.Rewrite.Llm.MaxTokens = 99_999;
+        config.Rewrite.Llm.Timeout = 0.5;
+        config.Rewrite.Hotkey = new HotkeyConfig { Modifiers = new() { "control", "shift" }, Key = "D", ModeValue = HotkeyMode.Toggle };
+
+        var validated = config.Validated();
+        Assert.Equal(ConfigLimits.RewriteMaxSelectionCharsMin, validated.Rewrite.MaxSelectionChars);
+        Assert.Equal(0.3, validated.Rewrite.Llm.Temperature, 4);
+        Assert.Equal(ConfigLimits.RewriteMaxTokensMax, validated.Rewrite.Llm.MaxTokens);
+        Assert.Equal(ConfigLimits.RewriteTimeoutSecondsMin, validated.Rewrite.Llm.Timeout, 4);
+        Assert.Equal("space", validated.Rewrite.Hotkey.Key);
+        Assert.Equal(new[] { "ctrl", "alt" }, validated.Rewrite.Hotkey.Modifiers);
+        Assert.Equal(HotkeyMode.Toggle, validated.Rewrite.Hotkey.ModeValue);
+        Assert.Equal(RewriteTriggerMode.DedicatedHotkey, validated.Rewrite.TriggerValue);
+
+        // 若主热键本身就是 Ctrl+Alt+Space，再冲突则退回 shared_hotkey
+        var doubleConflict = new AppConfig();
+        doubleConflict.Hotkey = new HotkeyConfig { Modifiers = new() { "ctrl", "alt" }, Key = "space" };
+        doubleConflict.Rewrite.Enabled = true;
+        doubleConflict.Rewrite.TriggerValue = RewriteTriggerMode.DedicatedHotkey;
+        doubleConflict.Rewrite.Hotkey = new HotkeyConfig { Modifiers = new() { "control", "option" }, Key = "space" };
+        Assert.Equal(RewriteTriggerMode.SharedHotkey, doubleConflict.Validated().Rewrite.TriggerValue);
+    }
 }

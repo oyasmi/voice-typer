@@ -3,6 +3,28 @@ import Foundation
 
 @MainActor
 final class VoiceTyperController {
+    /// 当前会话意图（RW-1 §3.1）。
+    enum SessionIntent: Equatable, Sendable {
+        case dictate
+        case rewrite(SelectionContext)
+        case generate
+
+        var metricsIntent: DictationMetrics.IntentKind {
+            switch self {
+            case .dictate: return .dictate
+            case .rewrite: return .rewrite
+            case .generate: return .generate
+            }
+        }
+
+        var isRewriteFamily: Bool {
+            switch self {
+            case .dictate: return false
+            case .rewrite, .generate: return true
+            }
+        }
+    }
+
     /// 一段听写的结局，随 `Event.finished` 恰好发出一次（`stop()` 收尾的除外）。
     enum Completion: Equatable {
         /// 已上屏。`note` 是校对回落 / 被跳过的说明（R8-C1/C2），`nil` 表示一切正常。
@@ -32,6 +54,10 @@ final class VoiceTyperController {
         case audioLevel(Float)
         /// 本地识别已出结果、开始等 LLM 校对：浮窗据此把「识别中」改成「校对中」（R6-03）。
         case correctionStarted
+        /// 改写/生成口令已识别完毕、开始调用 `LLMRewriter`（RW-7）。
+        case rewritingStarted(RewriteMode)
+        /// 改写前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板，RW-1）。
+        case rewriteRejected(RewriteRouteDecision.RejectReason, String)
         /// 引擎未就绪而用户在等待（R8-A1）。
         case engineWait(EngineWaitStage)
         /// 未就绪时按下热键，参数是 `blockedReason`（B3）。
@@ -58,11 +84,18 @@ final class VoiceTyperController {
     private final class Utterance {
         let id: UInt64
         let session: LocalASRSession
+        let intent: SessionIntent
+        let slot: HotkeySlot
+        let hotkeyConfig: HotkeyConfig
+        let scene: AppSceneCategory
         /// 录音开始时的前台应用 pid；插入前据此判断焦点是否已变化（F-10）。
         let expectedFrontmostPID: pid_t?
         /// 只会是 `.recording` 或 `.recognizing`：插入在 `finish(_:)` 里同步完成。
         var phase: DictationPhase = .recording
         var metrics: DictationMetrics
+        /// 是否正在等待 `LLMRewriter` 返回（RW-D10：此时再按热键或 Esc 一律取消，绝不上屏口令）。
+        var isRewriting = false
+        var rewriteTask: Task<Void, Never>?
         /// 松键后的补录窗口（R8-D2b）：音频仍在采集，但用户视角已经进入「识别中」。
         var isStoppingCapture = false
         /// 「识别中」状态是否已经对外宣布过（补录时松键即宣布，尾音到达时不再重复）。
@@ -78,13 +111,25 @@ final class VoiceTyperController {
         /// 卡键看门狗（R8-B3）：按住模式录音期间定期读热键的物理状态。
         var stuckKeyTimer: Timer?
         var stuckKeyReleasedPolls = 0
-        /// 本次录音是否至少有一次观察到「物理上按着」。从没观察到过，说明这条信号在当前机器上不可靠
-        /// （或用户在第一个轮询前就松了手，那由短录音过滤处理）——此时绝不据此结束录音，宁可不救卡键也不误杀正常录音。
+        /// 本次录音是否至少有一次观察到「物理上按着」。
         var stuckKeyObservedHeld = false
 
-        init(id: UInt64, session: LocalASRSession, expectedFrontmostPID: pid_t?, metrics: DictationMetrics) {
+        init(
+            id: UInt64,
+            session: LocalASRSession,
+            intent: SessionIntent = .dictate,
+            slot: HotkeySlot = .dictation,
+            hotkeyConfig: HotkeyConfig,
+            scene: AppSceneCategory = .general,
+            expectedFrontmostPID: pid_t?,
+            metrics: DictationMetrics
+        ) {
             self.id = id
             self.session = session
+            self.intent = intent
+            self.slot = slot
+            self.hotkeyConfig = hotkeyConfig
+            self.scene = scene
             self.expectedFrontmostPID = expectedFrontmostPID
             self.metrics = metrics
         }
@@ -100,17 +145,21 @@ final class VoiceTyperController {
             silenceProbes.removeAll()
         }
 
-        /// 收尾时撤掉这段听写挂着的全部定时器。
+        /// 收尾时撤掉这段听写挂着的全部定时器与在飞改写请求。
         func cancelTimers() {
             pendingStop?.cancel()
             pendingStop = nil
             cancelSilenceProbes()
             stopStuckKeyWatchdog()
+            rewriteTask?.cancel()
+            rewriteTask = nil
         }
     }
 
     private enum Outcome {
         case text(String)
+        case rewriteSucceeded(String, RewriteMode)
+        case rewriteFailed(RewriteFailureReason)
         case failed(String)
         case cancelled
         case discarded
@@ -127,6 +176,8 @@ final class VoiceTyperController {
     private var llmCorrector: LLMCorrector?
     /// 仅供单测注入外部打桩校对器；非 nil 时热更新不会覆盖该测试桩。
     private let hasLLMCorrectorOverride: Bool
+    private var llmRewriter: (any RewriteExecuting)?
+    private let hasLLMRewriterOverride: Bool
     /// 独立本机校对效果诊断记录器（TRACE-4）；仅在 `config.llm.traceLog == true` 时启用。
     private let traceLogger: CorrectionTraceLogger?
     /// 由 `config.vocabulary` 编译；词汇变化时通过 `applyConfigInPlace` 原地热更新，无需重启热键监听（P2-1）。
@@ -135,6 +186,7 @@ final class VoiceTyperController {
     private let audioCaptureService: AudioCapturing
     /// 内部可见仅为测试断言「协调器重建控制器后仍是同一个插入服务」（R8-A2）。
     let textInsertionService: TextInserting
+    private let selectionCaptureService: SelectionCapturing
     private let focusInspector: FocusInspecting
     private let finalizeWatchdogTimeoutProvider: (Double) -> TimeInterval
     private let releaseTailCapture: TimeInterval
@@ -146,9 +198,18 @@ final class VoiceTyperController {
     private var active: Utterance?
     private var nextUtteranceID: UInt64 = 0
     private var isRunning = false
-    /// 单独修饰键（hold）按下时确因焦点在密码框而跳过录音的标记，供干净单击松开时定向提示，
-    /// 避免麦克风启动失败等其他原因导致 `active == nil` 时误做多余 AX 查询。
+    /// 单独修饰键（hold）按下时确因焦点在密码框而跳过录音的标记，供干净单击松开时定向提示。
     private var pendingModifierSecureRefusal = false
+    /// `dedicated_hotkey` 异步 L2 选区捕获代号：捕获期间松键 / 按 Esc / 手势作废时递增以作废迟到回调（Plan §3.3 #12）。
+    private var pendingCaptureGeneration: UInt64 = 0
+    private var pendingCaptureTask: Task<Void, Never>?
+    private var isCapturingSelection: Bool { pendingCaptureTask != nil }
+
+    /// 当前活跃会话的意图与对应热键配置，供 `AppCoordinator` 驱动紫光 HUD（RW-7）。
+    var activeSessionIntent: SessionIntent { active?.intent ?? .dictate }
+    var activeHotkeyConfig: HotkeyConfig { active?.hotkeyConfig ?? config.hotkey }
+    /// 是否存在进行中的会话（听写、改写或生成）。
+    var hasActiveSession: Bool { active != nil }
     /// 供 `AppCoordinator` 在 `activateReadyState()` 中判断门禁态启动的 `.listenOnly` tap 是否需升级为主动 tap。
     var isUsingActiveTap: Bool { hotkeyService.isActiveTap }
 
@@ -237,9 +298,12 @@ final class VoiceTyperController {
         hotkeyService: HotkeyListening = HotkeyService(),
         audioCaptureService: AudioCapturing = AudioCaptureService(),
         textInsertionService: TextInserting = TextInsertionService(),
+        selectionCaptureService: SelectionCapturing? = nil,
         focusInspector: FocusInspecting = AXFocusInspector(),
         llmAPIKey: String? = nil,
+        rewriteAPIKey: String? = nil,
         llmCorrectorOverride: LLMCorrector? = nil,
+        llmRewriterOverride: (any RewriteExecuting)? = nil,
         traceLogger: CorrectionTraceLogger? = nil,
         finalizeWatchdogTimeout: @escaping (Double) -> TimeInterval = VoiceTyperController.finalizeWatchdogTimeout(audioSeconds:),
         releaseTailCapture: TimeInterval = VoiceTyperController.defaultReleaseTailCapture,
@@ -261,15 +325,39 @@ final class VoiceTyperController {
         self.hotkeyService = hotkeyService
         self.audioCaptureService = audioCaptureService
         self.textInsertionService = textInsertionService
+        if let selectionCaptureService {
+            self.selectionCaptureService = selectionCaptureService
+        } else if let realInsertion = textInsertionService as? TextInsertionService {
+            self.selectionCaptureService = SelectionCaptureService(
+                focusInspector: focusInspector,
+                textInsertionService: realInsertion
+            )
+        } else {
+            self.selectionCaptureService = SelectionCaptureService(
+                focusInspector: focusInspector,
+                textInsertionService: TextInsertionService()
+            )
+        }
         self.traceLogger = traceLogger
 
         if let llmCorrectorOverride {
-            // 仅测试注入：让校对请求可被桩替换。
             self.llmCorrector = llmCorrectorOverride
             self.hasLLMCorrectorOverride = true
         } else {
             self.hasLLMCorrectorOverride = false
             self.llmCorrector = Self.makeLLMCorrector(from: config, apiKey: llmAPIKey)
+        }
+
+        if let llmRewriterOverride {
+            self.llmRewriter = llmRewriterOverride
+            self.hasLLMRewriterOverride = true
+        } else {
+            self.hasLLMRewriterOverride = false
+            self.llmRewriter = Self.makeLLMRewriter(
+                from: config,
+                correctionKey: llmAPIKey,
+                rewriteKey: rewriteAPIKey
+            )
         }
     }
 
@@ -290,13 +378,42 @@ final class VoiceTyperController {
         ))
     }
 
-    /// 原地热更新运行期配置（P2-1）：
-    /// - 修改音频策略、ASR 语言/卸载参数、自定义词汇或 LLM 配置/API Key 时原地生效，**绝不重启 `CGEventTap`**；
-    /// - 仅在 `scope.requiresHotkeyRestart`（即热键本身变化）且当前处于监听态时重启 `hotkeyService`。
-    /// 调用方须先确保当前没有进行中的听写。
+    private static func makeLLMRewriter(
+        from config: AppConfig,
+        correctionKey: String?,
+        rewriteKey: String?
+    ) -> LLMRewriter? {
+        guard config.rewrite.enabled else { return nil }
+        let effectiveCorrectionKey = correctionKey ?? KeychainStore.loadAPIKey(slot: .llmCorrection)
+        let effectiveRewriteKey = rewriteKey ?? KeychainStore.loadAPIKey(slot: .llmRewrite)
+        switch RewriteLLMResolver.resolve(
+            correction: config.llm,
+            correctionKey: effectiveCorrectionKey,
+            rewrite: config.rewrite,
+            rewriteKey: effectiveRewriteKey
+        ) {
+        case .success(let resolved):
+            return LLMRewriter(config: resolved)
+        case .failure:
+            return nil
+        }
+    }
+
+    private var secondaryHotkeyConfig: HotkeyConfig? {
+        (config.rewrite.enabled && config.rewrite.trigger == .dedicatedHotkey) ? config.rewrite.hotkey : nil
+    }
+
+    private func hotkeyConfig(for slot: HotkeySlot) -> HotkeyConfig {
+        slot == .rewrite ? config.rewrite.hotkey : config.hotkey
+    }
+
+    /// 原地热更新运行期配置（P2-1 / RW-2）：
+    /// - 修改音频策略、ASR 语言/卸载参数、自定义词汇、校对或改写 LLM 参数/API Key 时原地生效，**绝不重启 `CGEventTap`**；
+    /// - 仅在 `scope.requiresHotkeyRestart` 且当前处于监听态时重启 `hotkeyService`。
     func applyConfigInPlace(
         _ newConfig: AppConfig,
         llmAPIKey: String?,
+        rewriteAPIKey: String? = nil,
         scope: ConfigChangeScope
     ) throws {
         let validated = newConfig.validated()
@@ -307,10 +424,17 @@ final class VoiceTyperController {
         if scope.contains(.llm), !hasLLMCorrectorOverride {
             llmCorrector = Self.makeLLMCorrector(from: validated, apiKey: llmAPIKey)
         }
+        if scope.contains(.rewrite), !hasLLMRewriterOverride {
+            llmRewriter = Self.makeLLMRewriter(
+                from: validated,
+                correctionKey: llmAPIKey,
+                rewriteKey: rewriteAPIKey
+            )
+        }
         if scope.requiresHotkeyRestart, isRunning {
             hotkeyService.stop()
             do {
-                try hotkeyService.start(with: validated.hotkey)
+                try hotkeyService.start(primary: validated.hotkey, secondary: secondaryHotkeyConfig)
             } catch {
                 isRunning = false
                 throw error
@@ -321,24 +445,31 @@ final class VoiceTyperController {
     func start() throws {
         guard !isRunning else { return }
 
-        // 热键回调保证在主线程触发（见 `HotkeyListening`）：同步处理，按键顺序即处理顺序。
+        // 同时绑定单槽（兼容旧单测替身）与双槽回调（实机 HotkeyService 仅触发 onSlot*，不双发）。
         hotkeyService.onPress = { [weak self] in
-            MainActor.assumeIsolated { self?.handleHotkeyPress() }
+            MainActor.assumeIsolated { self?.handleHotkeyPress(slot: .dictation) }
         }
         hotkeyService.onRelease = { [weak self] in
-            MainActor.assumeIsolated { self?.handleHotkeyRelease() }
+            MainActor.assumeIsolated { self?.handleHotkeyRelease(slot: .dictation) }
+        }
+        hotkeyService.onGestureCancelled = { [weak self] in
+            MainActor.assumeIsolated { self?.discardByGesture(slot: .dictation) }
+        }
+        hotkeyService.onSlotPress = { [weak self] slot in
+            MainActor.assumeIsolated { self?.handleHotkeyPress(slot: slot) }
+        }
+        hotkeyService.onSlotRelease = { [weak self] slot in
+            MainActor.assumeIsolated { self?.handleHotkeyRelease(slot: slot) }
+        }
+        hotkeyService.onSlotGestureCancelled = { [weak self] slot in
+            MainActor.assumeIsolated { self?.discardByGesture(slot: slot) }
         }
         hotkeyService.onCancel = { [weak self] in
             MainActor.assumeIsolated { self?.cancelByUser() }
         }
-        hotkeyService.onGestureCancelled = { [weak self] in
-            MainActor.assumeIsolated { self?.discardByGesture() }
-        }
         hotkeyService.onTapInvalidated = { [weak self] in
             MainActor.assumeIsolated { self?.emit(.hotkeyTapInvalidated) }
         }
-        // 电平回调在音频线程触发：首帧时间必须在那里取，跳到主线程之后再取会把调度延迟算进去。
-        // 音频引擎仅在录音期间运行，故无需按会话单独装卸此回调。
         let clock = now
         audioCaptureService.onLevel = { [weak self] level in
             let receivedAt = clock()
@@ -346,15 +477,15 @@ final class VoiceTyperController {
                 MainActor.assumeIsolated { self?.handleLevel(level, receivedAt: receivedAt) }
             }
         }
-        // 设备变化通知本来就在主线程触发。
         audioCaptureService.onDeviceChanged = { [weak self] in
             MainActor.assumeIsolated { self?.handleDeviceChanged() }
         }
-        try hotkeyService.start(with: config.hotkey)
+        try hotkeyService.start(primary: config.hotkey, secondary: secondaryHotkeyConfig)
         isRunning = true
     }
 
     func stop() {
+        cancelPendingSelectionCapture()
         hotkeyService.acceptsCancelWhenInactive = false
         hotkeyService.stop()
         audioCaptureService.stopWithoutResult()
@@ -364,23 +495,21 @@ final class VoiceTyperController {
         isRunning = false
     }
 
-    /// 暂停全局热键监听但不销毁进行中的听写（R2-04）：设置页录制新热键、重新加载
-    /// 模型等操作只应停掉按键 tap，不应该销毁用户正在说的内容。调用方须先确认
-    /// 当前没有进行中的听写，否则应拒绝暂停请求。
+    private func cancelPendingSelectionCapture() {
+        pendingCaptureGeneration &+= 1
+        pendingCaptureTask?.cancel()
+        pendingCaptureTask = nil
+    }
+
+    /// 暂停全局热键监听但不销毁进行中的听写（R2-04）。
     func suspendHotkeyListening() {
         hotkeyService.stop()
     }
 
-    /// 恢复热键监听。控制器已 `start()` 过才有效。
-    ///
-    /// 恢复失败时把 `isRunning` 复位为 false 再把错误抛出：`suspendHotkeyListening()`
-    /// 已经停掉了底层 tap，如果这里失败又不复位，控制器会"自认为在跑、实际热键已死"，
-    /// UI 却显示就绪。复位后 `isStarted` 变为 false，交由 `AppCoordinator` 既有的
-    /// `activateReadyState()` → `start()` 重试路径重新拉起（失败会落到 `.error`）。
     func resumeHotkeyListening() throws {
         guard isRunning else { return }
         do {
-            try hotkeyService.start(with: config.hotkey)
+            try hotkeyService.start(primary: config.hotkey, secondary: secondaryHotkeyConfig)
         } catch {
             isRunning = false
             throw error
@@ -399,120 +528,353 @@ final class VoiceTyperController {
 
     // MARK: - 录音流程
 
-    /// 热键按下的唯一入口，按 `hotkey.mode` 分发。
-    ///
-    /// - `.hold`：按下开始，交给 `handleHotkeyRelease()` 结束（默认）。
-    /// - `.toggle`：按下开始，**再按一次**结束；松开事件被忽略。
-    private func handleHotkeyPress() {
+    /// 热键按下的唯一入口，按槽位与对应 `hotkey.mode` 分发（RW-1 / RW-6）。
+    private func handleHotkeyPress(slot: HotkeySlot) {
         let pressedAt = now()
         guard isRunning else { return }
+        let slotHotkey = hotkeyConfig(for: slot)
         if let blockedReason {
-            // 单独修饰键会在每次组合快捷键时"按下"，此时提示会变成骚扰；
-            // 改为在干净的单击（松开）时才说明原因，见 `handleHotkeyRelease`。
-            if !config.hotkey.isModifierOnly { emit(.blocked(blockedReason)) }
+            if !slotHotkey.isModifierOnly { emit(.blocked(blockedReason)) }
             return
         }
-        // 校对中再按热键 = 跳过校对（R8-C2）。单独修饰键只认干净的单击（在松开时处理），
-        // 避免 ⌘C 之类的组合快捷键误触发；按下时也不要再弹「上一段听写尚未完成」。
-        if active?.phase == .recognizing, active?.session.isCorrecting == true {
-            if !config.hotkey.isModifierOnly { skipCorrectionByUser() }
+
+        // 若有活跃会话，另一槽位按下直接忽略（RW-6 单会话独占）。
+        if let utterance = active, utterance.slot != slot {
             return
         }
-        switch config.hotkey.mode {
+
+        // 等待 LLM 期间再按触发它的热键（RW-D10）：
+        // - 常规听写校对中 = 跳过校对直接上屏识别原文（R8-C2）；
+        // - 改写/生成 LLM 等待期 = 取消本次改写，原选区保持不变（INV-2：严禁上屏口令！）。
+        if let utterance = active, utterance.phase == .recognizing {
+            if utterance.isRewriting {
+                if !slotHotkey.isModifierOnly { cancelByUser() }
+                return
+            }
+            if utterance.session.isCorrecting {
+                if !slotHotkey.isModifierOnly { skipCorrectionByUser() }
+                return
+            }
+        }
+
+        switch slotHotkey.mode {
         case .hold:
-            // 单独修饰键（hold）每次组合快捷键都会"按下"：密码框里的拒绝提示留到干净单击时再说。
-            beginRecording(pressedAt: pressedAt, announcesRefusal: !config.hotkey.isModifierOnly)
+            beginRecording(slot: slot, pressedAt: pressedAt, announcesRefusal: !slotHotkey.isModifierOnly)
         case .toggle:
-            // 单独修饰键的 toggle：只有干净的单击才算，改在 `handleHotkeyRelease` 里切换，
-            // 这样按住右 ⌘ 再按 C 之类的组合快捷键不会误开录音。
-            if config.hotkey.isModifierOnly { return }
+            if slotHotkey.isModifierOnly { return }
             if isRecording {
                 finishRecording()
             } else {
-                // 非录音态（含 active 已进入 .recognizing）统一走 beginRecording()：
-                // 它自带"上一段听写尚未完成"的拒绝分支，toggle 模式无需重复判断。
-                beginRecording(pressedAt: pressedAt)
+                beginRecording(slot: slot, pressedAt: pressedAt)
             }
         }
     }
 
     /// 热键松开。仅 `.hold` 模式与单独修饰键的 `.toggle` 模式有意义。
-    private func handleHotkeyRelease() {
+    private func handleHotkeyRelease(slot: HotkeySlot) {
         guard isRunning else { return }
+        let slotHotkey = hotkeyConfig(for: slot)
         if let blockedReason {
-            if config.hotkey.isModifierOnly { emit(.blocked(blockedReason)) }
+            if slotHotkey.isModifierOnly { emit(.blocked(blockedReason)) }
             return
         }
-        // 干净单击且正在校对：跳过校对（R8-C2）。
-        if config.hotkey.isModifierOnly, active?.phase == .recognizing, active?.session.isCorrecting == true {
-            skipCorrectionByUser()
+
+        // L2 异步选区捕获尚未完成时用户已松手（hold 模式）：作废本次捕获，不产生孤儿录音（Plan §3.3 #12）。
+        if isCapturingSelection, slot == .rewrite, slotHotkey.mode == .hold {
+            cancelPendingSelectionCapture()
             return
         }
-        // 单独修饰键 hold 模式在识别中按下时抑制了忙提示（避免组合快捷键误弹），干净单击松开时再告知。
-        if config.hotkey.isModifierOnly, config.hotkey.mode == .hold, active?.phase == .recognizing {
-            emit(.warning(L("上一段听写尚未完成")))
+
+        if let utterance = active, utterance.slot != slot {
             return
         }
-        switch config.hotkey.mode {
+
+        if slotHotkey.isModifierOnly, let utterance = active, utterance.phase == .recognizing {
+            if utterance.isRewriting {
+                cancelByUser()
+                return
+            }
+            if utterance.session.isCorrecting {
+                skipCorrectionByUser()
+                return
+            }
+            if slotHotkey.mode == .hold {
+                emit(.warning(L("上一段听写尚未完成")))
+                return
+            }
+        }
+
+        switch slotHotkey.mode {
         case .hold:
-            if active == nil, config.hotkey.isModifierOnly, pendingModifierSecureRefusal {
+            if active == nil, slotHotkey.isModifierOnly, pendingModifierSecureRefusal {
                 pendingModifierSecureRefusal = false
-                // 按下时确因密码框未开始录音：干净单击到这里才说明原因。
-                _ = refuseIfFocusIsSecure(pressedAt: now(), alreadyChecked: true)
+                _ = refuseIfFocusIsSecure(slot: slot, pressedAt: now(), alreadyChecked: true)
             } else {
                 pendingModifierSecureRefusal = false
                 finishRecording()
             }
         case .toggle:
-            // 普通热键的松开不是结束信号；单独修饰键的松开才是"一次干净的单击"。
-            guard config.hotkey.isModifierOnly else { return }
+            guard slotHotkey.isModifierOnly else { return }
             if isRecording {
                 finishRecording()
             } else {
-                beginRecording(pressedAt: now())
+                beginRecording(slot: slot, pressedAt: now())
             }
         }
     }
 
     /// 单独修饰键（hold 模式）或 Fn 在按住期间被用作组合快捷键：静默丢弃本次录音，不弹任何提示。
-    /// 已进入 150ms 补录窗口（`isStoppingCapture == true`）或识别中阶段必须忽略，绝不误杀已说完整段录音（P0-1）。
-    private func discardByGesture() {
+    private func discardByGesture(slot: HotkeySlot) {
         pendingModifierSecureRefusal = false
-        let acceptsDiscard = (config.hotkey.mode == .hold) || (config.hotkey.kind == .fn)
+        if isCapturingSelection, slot == .rewrite {
+            cancelPendingSelectionCapture()
+            return
+        }
+        let slotHotkey = hotkeyConfig(for: slot)
+        let acceptsDiscard = (slotHotkey.mode == .hold) || (slotHotkey.kind == .fn)
         guard acceptsDiscard,
               let utterance = active,
+              utterance.slot == slot,
               utterance.phase == .recording,
               !utterance.isStoppingCapture else { return }
         audioCaptureService.stopWithoutResult()
         finish(.gestureDiscarded)
     }
 
-    private func beginRecording(pressedAt: UInt64, announcesRefusal: Bool = true) {
+    private func beginRecording(slot: HotkeySlot, pressedAt: UInt64, announcesRefusal: Bool = true) {
         pendingModifierSecureRefusal = false
         guard isRunning else { return }
-        guard active == nil else {
+        guard active == nil, !isCapturingSelection else {
             if announcesRefusal { emit(.warning(L("上一段听写尚未完成"))) }
             return
         }
-        // 密码框里不听写：开了智能校对会把口述内容发给第三方服务，口述密码本身也不安全（R8-D-3）。
-        if focusInspector.isFocusedElementSecure() {
+        let slotHotkey = hotkeyConfig(for: slot)
+        let isSecure = focusInspector.isFocusedElementSecure()
+
+        // 关闭改写或独立热键模式下按主热键：0 次选区探测（INV-1 / 规则 #1–#3）。
+        let needsSelectionProbe = config.rewrite.enabled
+            && (slot == .rewrite || config.rewrite.trigger == .sharedHotkey)
+
+        if !needsSelectionProbe {
+            let decision = RewriteTriggerRouter.route(
+                rewriteEnabled: config.rewrite.enabled,
+                trigger: config.rewrite.trigger,
+                slot: slot,
+                isSecureField: isSecure,
+                probe: .none,
+                allowWithoutSelection: config.rewrite.allowWithoutSelection,
+                llmConfigured: llmRewriter != nil
+            )
+            applyRouteDecision(
+                decision,
+                slot: slot,
+                captureResult: .none,
+                probeNanos: nil,
+                pressedAt: pressedAt,
+                announcesRefusal: announcesRefusal
+            )
+            return
+        }
+
+        if isSecure {
             if announcesRefusal {
-                _ = refuseIfFocusIsSecure(pressedAt: pressedAt, alreadyChecked: true)
-            } else if config.hotkey.isModifierOnly {
+                _ = refuseIfFocusIsSecure(slot: slot, pressedAt: pressedAt, alreadyChecked: true)
+            } else if slotHotkey.isModifierOnly {
                 pendingModifierSecureRefusal = true
             }
             return
         }
-        beginDictationSession(pressedAt: pressedAt)
+
+        let probeStartedAt = now()
+        if slot == .dictation {
+            // shared_hotkey：纯同步只读 L1（≤80ms），零剪贴板/按键副作用（RW-D3）。
+            let captureResult = selectionCaptureService.captureSyncL1(maxChars: config.rewrite.maxSelectionChars)
+            let probeNanos = now() &- probeStartedAt
+            let decision = RewriteTriggerRouter.route(
+                rewriteEnabled: config.rewrite.enabled,
+                trigger: config.rewrite.trigger,
+                slot: slot,
+                isSecureField: false,
+                probe: captureResult.probeOutcome,
+                allowWithoutSelection: config.rewrite.allowWithoutSelection,
+                llmConfigured: llmRewriter != nil
+            )
+            applyRouteDecision(
+                decision,
+                slot: slot,
+                captureResult: captureResult,
+                probeNanos: probeNanos,
+                pressedAt: pressedAt,
+                announcesRefusal: announcesRefusal
+            )
+            return
+        }
+
+        // dedicated_hotkey：L1 命中则直接同步进入；仅 L1 落空时才执行异步 L2 剪贴板兜底并用 generation 防孤儿录音。
+        let l1Result = selectionCaptureService.captureSyncL1(maxChars: config.rewrite.maxSelectionChars)
+        switch l1Result {
+        case .captured, .oversized, .secureField:
+            let probeNanos = now() &- probeStartedAt
+            let decision = RewriteTriggerRouter.route(
+                rewriteEnabled: config.rewrite.enabled,
+                trigger: config.rewrite.trigger,
+                slot: slot,
+                isSecureField: false,
+                probe: l1Result.probeOutcome,
+                allowWithoutSelection: config.rewrite.allowWithoutSelection,
+                llmConfigured: llmRewriter != nil
+            )
+            applyRouteDecision(
+                decision,
+                slot: slot,
+                captureResult: l1Result,
+                probeNanos: probeNanos,
+                pressedAt: pressedAt,
+                announcesRefusal: announcesRefusal
+            )
+        case .none, .unavailable, .whitespaceOnly, .blockedSensitiveClipboard:
+            pendingCaptureGeneration &+= 1
+            let generation = pendingCaptureGeneration
+            let maxChars = config.rewrite.maxSelectionChars
+            pendingCaptureTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let captureResult = await self.selectionCaptureService.capture(
+                    allowClipboardFallback: true,
+                    maxChars: maxChars
+                )
+                guard self.pendingCaptureGeneration == generation else { return }
+                self.pendingCaptureTask = nil
+                guard self.isRunning, self.active == nil else { return }
+                let probeNanos = self.now() &- probeStartedAt
+                let decision = RewriteTriggerRouter.route(
+                    rewriteEnabled: self.config.rewrite.enabled,
+                    trigger: self.config.rewrite.trigger,
+                    slot: slot,
+                    isSecureField: false,
+                    probe: captureResult.probeOutcome,
+                    allowWithoutSelection: self.config.rewrite.allowWithoutSelection,
+                    llmConfigured: self.llmRewriter != nil
+                )
+                self.applyRouteDecision(
+                    decision,
+                    slot: slot,
+                    captureResult: captureResult,
+                    probeNanos: probeNanos,
+                    pressedAt: pressedAt,
+                    announcesRefusal: announcesRefusal
+                )
+            }
+        }
+    }
+
+    private func applyRouteDecision(
+        _ decision: RewriteRouteDecision,
+        slot: HotkeySlot,
+        captureResult: SelectionCaptureResult,
+        probeNanos: UInt64?,
+        pressedAt: UInt64,
+        announcesRefusal: Bool
+    ) {
+        let slotHotkey = hotkeyConfig(for: slot)
+        switch decision {
+        case .dictate:
+            beginDictationSession(
+                slot: slot,
+                intent: .dictate,
+                probeNanos: probeNanos,
+                pressedAt: pressedAt
+            )
+        case .rewrite:
+            guard case .captured(let ctx) = captureResult else { return }
+            beginDictationSession(
+                slot: slot,
+                intent: .rewrite(ctx),
+                probeNanos: probeNanos,
+                pressedAt: pressedAt
+            )
+        case .generate:
+            beginDictationSession(
+                slot: slot,
+                intent: .generate,
+                probeNanos: probeNanos,
+                pressedAt: pressedAt
+            )
+        case .reject(let reason):
+            if reason == .secureField {
+                if announcesRefusal {
+                    _ = refuseIfFocusIsSecure(slot: slot, pressedAt: pressedAt, alreadyChecked: true)
+                } else if slotHotkey.isModifierOnly {
+                    pendingModifierSecureRefusal = true
+                }
+                return
+            }
+            emitRewriteRejection(
+                reason,
+                slot: slot,
+                captureResult: captureResult,
+                probeNanos: probeNanos,
+                pressedAt: pressedAt
+            )
+        }
+    }
+
+    private func emitRewriteRejection(
+        _ reason: RewriteRouteDecision.RejectReason,
+        slot: HotkeySlot,
+        captureResult: SelectionCaptureResult,
+        probeNanos: UInt64?,
+        pressedAt: UInt64
+    ) {
+        let slotHotkey = hotkeyConfig(for: slot)
+        var metrics = DictationMetrics(
+            sessionID: UInt16.random(in: .min ... .max),
+            mode: slotHotkey.mode,
+            hotkey: slotHotkey.kind,
+            pressedAt: pressedAt
+        )
+        metrics.intent = .rewrite
+        metrics.selectionProbeNanos = probeNanos
+        metrics.selectionSource = captureResult.source
+        if case .oversized(let count) = captureResult {
+            metrics.selectionCharCount = count
+        } else if case .captured(let ctx) = captureResult {
+            metrics.selectionCharCount = ctx.charCount
+        }
+
+        let detail: String
+        switch reason {
+        case .noSelection:
+            metrics.outcome = .noSelection
+            detail = L("请先选中需要改写的文本")
+        case .sensitiveClipboard:
+            metrics.outcome = .noSelection
+            detail = L("当前剪贴板含受保护内容，已跳过改写")
+        case .terminalBlocked:
+            metrics.outcome = .noSelection
+            detail = L("请先选中需要改写的文本")
+        case .selectionTooLong:
+            metrics.outcome = .selectionTooLong
+            detail = LF("选中文本超过 %d 字，已跳过改写", config.rewrite.maxSelectionChars)
+        case .rewriteNotConfigured:
+            metrics.outcome = .rewriteNotConfigured
+            detail = L("请先在「改写」设置中配置模型与 API Key")
+        case .secureField:
+            metrics.outcome = .secureField
+            detail = L("当前是密码输入框，VoiceTyper 不会在这里听写")
+        }
+        metrics.doneAt = now()
+        emit(.rewriteRejected(reason, detail))
+        emit(.metrics(metrics))
     }
 
     /// 焦点在密码框时拒绝听写并说明原因，度量照常上报一行。返回是否拒绝。
-    private func refuseIfFocusIsSecure(pressedAt: UInt64, alreadyChecked: Bool = false) -> Bool {
+    private func refuseIfFocusIsSecure(slot: HotkeySlot = .dictation, pressedAt: UInt64, alreadyChecked: Bool = false) -> Bool {
         guard alreadyChecked || focusInspector.isFocusedElementSecure() else { return false }
+        let slotHotkey = hotkeyConfig(for: slot)
         var metrics = DictationMetrics(
             sessionID: UInt16.random(in: .min ... .max),
-            mode: config.hotkey.mode,
-            hotkey: config.hotkey.kind,
+            mode: slotHotkey.mode,
+            hotkey: slotHotkey.kind,
             pressedAt: pressedAt
         )
         metrics.outcome = .secureField
@@ -613,7 +975,7 @@ final class VoiceTyperController {
     // MARK: 卡键看门狗（R8-B3）
 
     private func startStuckKeyWatchdog(for utterance: Utterance) {
-        guard config.hotkey.mode == .hold else { return }
+        guard utterance.hotkeyConfig.mode == .hold else { return }
         let id = utterance.id
         let timer = Timer(timeInterval: stuckKeyPollInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pollHotkeyPhysicalState(utteranceID: id) }
@@ -626,7 +988,7 @@ final class VoiceTyperController {
     private func pollHotkeyPhysicalState(utteranceID: UInt64) {
         guard let utterance = activeUtterance(utteranceID), utterance.phase == .recording,
               !utterance.isStoppingCapture else { return }
-        if HotkeyPhysicalState.isHeld(config.hotkey, flags: physicalHotkeyFlags()) {
+        if HotkeyPhysicalState.isHeld(utterance.hotkeyConfig, flags: physicalHotkeyFlags()) {
             utterance.stuckKeyObservedHeld = true
             utterance.stuckKeyReleasedPolls = 0
             return
@@ -641,16 +1003,16 @@ final class VoiceTyperController {
         finishRecording(captureTail: false)
     }
 
-    /// 用户按 Esc 主动取消。
-    ///
-    /// 录音中与识别中都受理。`finish(.cancelled)` 里的 `session.close()` 会通过 ORT
-    /// `RunOptionsSetTerminate` 尽快中止在飞推理并抑制迟到回调、不插入任何文本。
+    /// 用户按 Esc 主动取消（录音中、识别中、改写等待期、L2 捕获期均受理，RW-D10）。
     private func cancelByUser() {
+        if isCapturingSelection {
+            cancelPendingSelectionCapture()
+            return
+        }
         guard let utterance = active else { return }
         if utterance.phase == .recording {
             audioCaptureService.stopWithoutResult()
         }
-        // 识别中：采集早已停止，收尾时 session.close() 会抑制迟到回调。
         finish(.cancelled)
     }
 
@@ -671,52 +1033,82 @@ final class VoiceTyperController {
 
     // MARK: - 识别路径
 
-    private func beginDictationSession(pressedAt: UInt64) {
+    private func beginDictationSession(
+        slot: HotkeySlot,
+        intent: SessionIntent,
+        probeNanos: UInt64?,
+        pressedAt: UInt64
+    ) {
         let frontmostApp = NSWorkspace.shared.frontmostApplication
         let scene = AppSceneCategory.from(bundleIdentifier: frontmostApp?.bundleIdentifier)
-        let traceEnabled = config.llm.traceLog && traceLogger != nil
+        let isRewrite = intent.isRewriteFamily
+        // RW-D8 / RW-D14：改写/生成模式下跳过日常校对 LLM、不提取 <asr_hints>、不写校对诊断日志。
+        let sessionCorrector: LLMCorrector? = isRewrite ? nil : llmCorrector
+        let traceEnabled = !isRewrite && config.llm.traceLog && traceLogger != nil
         let session = asrService.makeSession(
-            llmCorrector: llmCorrector,
+            llmCorrector: sessionCorrector,
             vocabulary: vocabularyReplacer,
-            scene: scene,
+            scene: isRewrite ? .general : scene,
             traceEnabled: traceEnabled,
             canRunCorrection: { [weak self] in
                 guard let self else { return false }
-                // 发起云端 LLM 请求前再检查一次密码框：防止 toggle 中途焦点切入密码框后把口述发往云端。
                 return !self.focusInspector.isFocusedElementSecure()
             },
             now: now
         )
+        let slotHotkey = hotkeyConfig(for: slot)
         nextUtteranceID &+= 1
         let id = nextUtteranceID
+        var initialMetrics = DictationMetrics(
+            sessionID: UInt16.random(in: .min ... .max),
+            mode: slotHotkey.mode,
+            hotkey: slotHotkey.kind,
+            pressedAt: pressedAt
+        )
+        initialMetrics.intent = intent.metricsIntent
+        initialMetrics.selectionProbeNanos = probeNanos
+        if case .rewrite(let ctx) = intent {
+            initialMetrics.selectionSource = ctx.source
+            initialMetrics.selectionCharCount = ctx.charCount
+        }
+        if isRewrite {
+            initialMetrics.rewriteSource = llmRewriter?.sourceTag
+        }
+
+        let expectedPID: pid_t?
+        if case .rewrite(let ctx) = intent, let capturedPID = ctx.frontmostPID {
+            expectedPID = capturedPID
+        } else {
+            expectedPID = frontmostApp?.processIdentifier
+        }
+
         let utterance = Utterance(
             id: id,
             session: session,
-            expectedFrontmostPID: frontmostApp?.processIdentifier,
-            metrics: DictationMetrics(
-                sessionID: UInt16.random(in: .min ... .max),
-                mode: config.hotkey.mode,
-                hotkey: config.hotkey.kind,
-                pressedAt: pressedAt
-            )
+            intent: intent,
+            slot: slot,
+            hotkeyConfig: slotHotkey,
+            scene: scene,
+            expectedFrontmostPID: expectedPID,
+            metrics: initialMetrics
         )
 
-        // partial 是全量预览文本，直接替换：本地识别引擎对已累积音频整段/滑窗重跑，
-        // 后一次结果会修正前一次的文字，增量语义无法表达这种回溯修改。
         session.onPartial = { [weak self] text in
             guard let self, let utterance = self.activeUtterance(id) else { return }
-            // previewText 保存原始文本（供识别失败时兜底）；浮窗显示的是上屏用的格式化文本（R8-F2）。
             utterance.previewText = text
             self.emit(.preview(OutputFormatter.formatForOutput(text, vocabulary: self.vocabularyReplacer)))
         }
-        // 流式校对中间预览只刷新 HUD，不覆盖完整 ASR 原文兜底（取消/失败仍保留完整原文）。
         session.onCorrectionPartial = { [weak self] text in
             guard let self, self.activeUtterance(id) != nil else { return }
             self.emit(.preview(OutputFormatter.formatForOutput(text, vocabulary: self.vocabularyReplacer)))
         }
         session.onFinal = { [weak self] text in
-            guard let self, self.activeUtterance(id) != nil else { return }
-            self.finish(.text(text))
+            guard let self, let utterance = self.activeUtterance(id) else { return }
+            if utterance.intent.isRewriteFamily {
+                self.beginRewritePhase(utterance: utterance, instructionText: text)
+            } else {
+                self.finish(.text(text))
+            }
         }
         session.onWarning = { [weak self] message in
             guard let self, self.activeUtterance(id) != nil else { return }
@@ -831,6 +1223,95 @@ final class VoiceTyperController {
         }
     }
 
+    // MARK: - 改写/生成 LLM 阶段（RW-3 / INV-2 / RW-D8 / RW-D9 / RW-D10）
+
+    private func beginRewritePhase(utterance: Utterance, instructionText: String) {
+        let instruction = instructionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // INV-2：口令为空时绝不调用 LLM，也绝不覆写选区。
+        guard !instruction.isEmpty else {
+            AppLog.asr.info("改写口令为空，保持原选区未修改")
+            finish(.text(""))
+            return
+        }
+        guard let rewriter = llmRewriter else {
+            finish(.rewriteFailed(.auth))
+            return
+        }
+        // INV-3：送入云端前再次核验安全输入/密码框。
+        if focusInspector.isFocusedElementSecure() {
+            finish(.cancelled)
+            return
+        }
+
+        let mode: RewriteMode
+        let selectedText: String?
+        switch utterance.intent {
+        case .rewrite(let ctx):
+            mode = .rewrite
+            selectedText = ctx.text
+        case .generate:
+            mode = .generate
+            selectedText = nil
+        case .dictate:
+            return
+        }
+
+        utterance.isRewriting = true
+        utterance.metrics.rewriteSource = rewriter.sourceTag
+        utterance.metrics.timings.llmStartedAt = now()
+        hotkeyService.acceptsCancelWhenInactive = true
+        emit(.rewritingStarted(mode))
+
+        let id = utterance.id
+        let glossary = vocabularyReplacer.terms
+        let scene = utterance.scene
+
+        utterance.rewriteTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let onDelta: @Sendable (String) -> Void = { [weak self] preview in
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.activeUtterance(id) != nil else { return }
+                        // RW-D9：改写流式预览原样展示，不经 OutputFormatter 强加空格。
+                        self.emit(.preview(preview))
+                    }
+                }
+            }
+
+            let outcome: RewriteOutcome
+            if let selectedText {
+                outcome = await rewriter.rewrite(
+                    selectedText: selectedText,
+                    instruction: instruction,
+                    glossary: glossary,
+                    scene: scene,
+                    onDelta: onDelta
+                )
+            } else {
+                outcome = await rewriter.generate(
+                    instruction: instruction,
+                    glossary: glossary,
+                    scene: scene,
+                    onDelta: onDelta
+                )
+            }
+
+            guard let current = self.activeUtterance(id) else { return }
+            current.metrics.timings.llmCompletedAt = self.now()
+            switch outcome {
+            case .succeeded(let rewrittenText, _, let retried):
+                current.metrics.timings.llmRetriedWithoutThinking = retried
+                self.finish(.rewriteSucceeded(rewrittenText, mode))
+            case .failed(let reason):
+                if reason == .cancelled {
+                    self.finish(.cancelled)
+                } else {
+                    self.finish(.rewriteFailed(reason))
+                }
+            }
+        }
+    }
+
     // MARK: - 唯一收尾入口
 
     /// 所有终止路径（onFinal、onError、Esc 取消、短录音丢弃、stop()）都只调用这里。
@@ -842,7 +1323,17 @@ final class VoiceTyperController {
         hotkeyService.acceptsCancelWhenInactive = false
         // 必须在 close() 之前取：这是会话内分阶段打点的唯一读取点。
         var metrics = utterance.metrics
-        metrics.timings = utterance.session.timings
+        let sessionTimings = utterance.session.timings
+        // 保留改写阶段的 llmStartedAt/llmCompletedAt/llmRetriedWithoutThinking 打点。
+        let savedLlmStart = metrics.timings.llmStartedAt
+        let savedLlmEnd = metrics.timings.llmCompletedAt
+        let savedLlmRetry = metrics.timings.llmRetriedWithoutThinking
+        metrics.timings = sessionTimings
+        if utterance.intent.isRewriteFamily {
+            metrics.timings.llmStartedAt = savedLlmStart
+            metrics.timings.llmCompletedAt = savedLlmEnd
+            metrics.timings.llmRetriedWithoutThinking = savedLlmRetry
+        }
         let traceDraft = utterance.session.traceDraft
         utterance.session.close()
         asrService.sessionEnded()
@@ -850,9 +1341,8 @@ final class VoiceTyperController {
         audioCaptureService.onTailChunk = nil
         if case .shutdown = outcome {
             textInsertionService.discardPreparedBackup()
-            return // stop() 不是一次完整听写，不发事件、不上报
+            return
         }
-        // 识别失败 / 取消时，已识别出的预览是用户唯一能找回的内容（R8-A1/A2）。
         let partial = utterance.previewText.trimmingCharacters(in: .whitespacesAndNewlines)
         emit(.preview(""))
 
@@ -865,13 +1355,30 @@ final class VoiceTyperController {
                 traceDraft: traceDraft,
                 metrics: &metrics
             )
+        case .rewriteSucceeded(let finalText, let mode):
+            result = handleRewriteSuccess(
+                finalText,
+                mode: mode,
+                utterance: utterance,
+                metrics: &metrics
+            )
+        case .rewriteFailed(let reason):
+            // INV-2：改写失败绝不写入选区或把口令原文送入剪贴板。
+            metrics.rewriteFailure = reason
+            emit(.finished(.error(Self.rewriteFailureMessage(for: reason))))
+            result = .rewriteFailed
         case .failed(let message):
-            handleRecognitionFailure(message, partial: partial, timedOut: metrics.timings.finalizeTimedOut)
+            if utterance.intent.isRewriteFamily {
+                // INV-2：改写口令识别失败时绝不把口令片段粘贴或当成正文。
+                emit(.finished(.error(L("改写失败，原选区未修改"))))
+            } else {
+                handleRecognitionFailure(message, partial: partial, timedOut: metrics.timings.finalizeTimedOut)
+            }
             result = .failed
         case .cancelled:
             if isRunning {
                 AppLog.audio.info("用户取消录音")
-                if !partial.isEmpty {
+                if !utterance.intent.isRewriteFamily, !partial.isEmpty {
                     emit(.resultAvailable(OutputFormatter.formatForOutput(partial, vocabulary: vocabularyReplacer), .cancelled))
                 }
                 emit(.finished(.cancelled))
@@ -892,7 +1399,6 @@ final class VoiceTyperController {
         case .shutdown:
             return
         }
-        // 提前备份的剪贴板只服务于粘贴兜底；不论本次是否真的用到，收尾都要丢弃。
         textInsertionService.discardPreparedBackup()
 
         metrics.outcome = result
@@ -901,14 +1407,96 @@ final class VoiceTyperController {
             emit(.metrics(metrics))
             return
         }
-        // AX 回读在插入约 50ms 后异步完成，度量行随之延后（R8-A3a）。直接持有出口：
-        // 这期间控制器即使被重建，这一行度量也不会丢。
         let sink = onEvent
         let reported = metrics
         textInsertionService.verifyLastInsertion { verification in
             var completed = reported
             completed.insertVerify = verification
             sink?(.metrics(completed))
+        }
+    }
+
+    private static func rewriteFailureMessage(for reason: RewriteFailureReason) -> String {
+        switch reason {
+        case .auth:
+            return L("改写失败（请检查改写 API Key），原选区未修改")
+        case .timeout:
+            return L("改写超时，原选区未修改")
+        case .truncated:
+            return L("改写输出过长被截断，原选区未修改")
+        case .rateLimited:
+            return L("改写请求过于频繁，原选区未修改")
+        default:
+            return L("改写失败，原选区未修改")
+        }
+    }
+
+    /// 改写/生成成功后的安全写回（INV-4 / RW-D9 / RW-D12）：
+    /// - 绝不经 `OutputFormatter` 强加空格；
+    /// - 写回前复核密码框、前台 PID 与（macOS L1 可用时的）选区存活；
+    /// - 改写模式走 `replaceSelection`（纯安全粘贴保证单步 `⌘Z` 撤销）。
+    private func handleRewriteSuccess(
+        _ finalText: String,
+        mode: RewriteMode,
+        utterance: Utterance,
+        metrics: inout DictationMetrics
+    ) -> DictationMetrics.Outcome {
+        guard isRunning else { return .discarded }
+
+        if focusInspector.isFocusedElementSecure() {
+            textInsertionService.copyToClipboard(text: finalText)
+            emit(.resultAvailable(finalText, .copiedFocusChanged))
+            emit(.finished(.error(L("目标是密码输入框，结果已复制到剪贴板"))))
+            return .focusChanged
+        }
+
+        if case .rewrite(let ctx) = utterance.intent,
+           !selectionCaptureService.isSelectionStillPresent(for: ctx) {
+            textInsertionService.copyToClipboard(text: finalText)
+            AppLog.app.warning("改写完成但原选区已取消，改为复制到剪贴板")
+            emit(.resultAvailable(finalText, .copiedFocusChanged))
+            emit(.finished(.error(L("选区已取消，改写结果已复制到剪贴板"))))
+            return .focusChanged
+        }
+
+        emit(.phaseChanged(.inserting))
+        let insertStartedAt = now()
+        let insertResult: TextInsertionResult
+        if mode == .rewrite {
+            insertResult = textInsertionService.replaceSelection(
+                text: finalText,
+                expectedFrontmostPID: utterance.expectedFrontmostPID
+            )
+        } else {
+            insertResult = textInsertionService.insert(
+                text: finalText,
+                expectedFrontmostPID: utterance.expectedFrontmostPID
+            )
+        }
+        metrics.insertNanos = now() &- insertStartedAt
+
+        switch insertResult {
+        case .inserted(let path):
+            metrics.insertPath = path
+            emit(.resultAvailable(finalText, .inserted))
+            emit(.finished(.inserted(text: finalText, note: nil)))
+            return .inserted
+        case .focusChanged:
+            textInsertionService.copyToClipboard(text: finalText)
+            AppLog.app.warning("目标窗口已切换，改写结果已复制到剪贴板")
+            emit(.resultAvailable(finalText, .copiedFocusChanged))
+            emit(.finished(.error(L("目标窗口已切换，改写结果已复制到剪贴板"))))
+            return .focusChanged
+        case .unconfirmed:
+            textInsertionService.copyToClipboard(text: finalText)
+            emit(.resultAvailable(finalText, .copiedInsertFailed))
+            emit(.finished(.error(L("目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板"))))
+            return .insertFailed
+        case .failed:
+            textInsertionService.copyToClipboard(text: finalText)
+            emit(.resultAvailable(finalText, .copiedInsertFailed))
+            emit(.finished(.error(L("插入失败，已复制到剪贴板，可手动粘贴"))))
+            return .insertFailed
         }
     }
 

@@ -156,6 +156,24 @@ llm:
   max_tokens: 800
   timeout: 5
   stream: false              # true = 开启 SSE 流式校对进度预览（默认关闭）
+rewrite:                     # 选中文本 + 语音指令改写（macos/docs/REWRITE_MODE_SPEC.md），与 macOS 同一 schema
+  enabled: false             # 默认关闭，关闭时零选区探测开销
+  trigger: "shared_hotkey"   # shared_hotkey（仅只读 L1 UIA）/ dedicated_hotkey（L1 + 安全 L2 Ctrl+C）
+  allow_without_selection: false  # 仅 dedicated_hotkey 生效：无选区时按口述直接生成内容
+  max_selection_chars: 8000  # 500–20000；超限拒止，绝不退回普通听写覆盖文档
+  hotkey:
+    modifiers: ["ctrl", "alt"]
+    key: "space"
+    mode: "hold"
+  llm_source: "reuse_correction"  # reuse_correction / same_provider_model / custom
+  llm:
+    base_url: ""             # 独立 API Key 存在独立 DPAPI 密钥槽（rewrite_llm_api_key.bin）
+    model: ""
+    temperature: 0.3
+    max_tokens: 2048
+    timeout: 20
+    stream: false
+    allow_thinking: false
 hotkey:
   modifiers: []
   key: "right_ctrl"          # 默认单独的右 Ctrl；次选组合键 modifiers: ["ctrl"] + key: "tab"；right_alt 仅保留兼容

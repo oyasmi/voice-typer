@@ -102,6 +102,14 @@ Connect any OpenAI-compatible endpoint (including local models via Ollama or LM 
 - If correction times out or errors out, the raw transcript is inserted automatically.
 - To evaluate correction quality, you can optionally enable **Record proofreading logs (for evaluation)** (off by default); entries stay strictly on your PC in the temporary folder or a custom path, are never uploaded, and can be cleared anytime from Settings.
 
+### Voice rewrite (optional, off by default)
+
+Enable **Voice Rewrite for Selected Text** in **Settings → Voice Rewrite** to edit selected text in any app by voice:
+
+- **Two trigger modes**: Defaults to **Share primary hotkey** (read-only UI Automation probe; enters violet rewrite mode when text is selected, or normal dictation otherwise). If an app does not expose selections via UIA, switch to **Dedicated rewrite hotkey** (default <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>, with safe clipboard fallback that strictly blocks terminals and password managers, plus an optional toggle to generate text when nothing is selected).
+- **Three-tier model configuration**: Reuse your AI text correction model, keep the same provider with a stronger rewrite model, or configure an independent endpoint, model, and DPAPI key slot (works even when daily correction is off), with a built-in **Test Rewrite** sandbox.
+- **Privacy & fail-safe guarantees**: Reads the selection strictly on hotkey press (never polls in the background), rejects selections exceeding the safety limit (default 8,000 chars), never modifies your selection on errors/timeouts/<kbd>Esc</kbd>, and supports single-step <kbd>Ctrl</kbd> + <kbd>Z</kbd> undo.
+
 ## Privacy
 
 - Audio stays strictly in RAM — never written to disk and never uploaded.

@@ -112,6 +112,8 @@ final class RecordingHUDController: NSWindowController {
     private var recordingStatusText = L("录音中")
     /// 识别 / 校对阶段状态行的基准文案。
     private var recognizingStatusText = L("识别中")
+    /// 当前会话的 HUD 色板主题（常规听写 vs 紫光改写，RW-7 §9.2）。
+    private(set) var currentTheme: HUDTheme = .dictation
 
     // MARK: - 初始化
 
@@ -168,7 +170,9 @@ final class RecordingHUDController: NSWindowController {
     func showHUD(
         inputDeviceName: String?,
         switchedByAuto: Bool = false,
-        hint: HUDShortcutBadge? = nil
+        hint: HUDShortcutBadge? = nil,
+        theme: HUDTheme = .dictation,
+        customStatus: String? = nil
     ) {
         guard !suppressesProgressHUD else { return }
         ensureUIBuilt()
@@ -176,23 +180,27 @@ final class RecordingHUDController: NSWindowController {
         endCorrectingShimmer()
         previousPreviewText = ""
         currentFittedPreviewText = ""
-        // 新的一次听写：重新确定落在哪块屏、哪个插入点及锁定展开方向。
         refreshAnchors()
 
         phase = .recording
+        currentTheme = theme
+        waveformView.theme = theme
         startDate = Date()
         isExpanded = false
         previewDidScroll = false
         activeInputDeviceName = inputDeviceName
 
-        recordingStatusText = Self.recordingStatus(inputDeviceName: inputDeviceName, switchedByAuto: switchedByAuto)
+        if let customStatus, !customStatus.isEmpty {
+            recordingStatusText = customStatus
+        } else {
+            recordingStatusText = Self.recordingStatus(inputDeviceName: inputDeviceName, switchedByAuto: switchedByAuto)
+            if switchedByAuto, Self.shortenedDeviceName(inputDeviceName) != nil {
+                scheduleDeviceHintRestore()
+            }
+        }
         setStatus(recordingStatusText)
         setShortcutBadge(hint)
-        if switchedByAuto, Self.shortenedDeviceName(inputDeviceName) != nil {
-            scheduleDeviceHintRestore()
-        }
 
-        // 新的一次听写从紧凑小胶囊宽度起步，不继承上一次的宽度。
         widthFloor = 0
         currentHudWidth = Self.compactWidth(status: recordingStatusText, badge: hint)
         resetTimeLabel()
@@ -204,7 +212,8 @@ final class RecordingHUDController: NSWindowController {
 
         showIndicator(.waveform)
         waveformView.startListening()
-        ambientGlowView.setTint(HUDMotion.recordingColor, animated: window?.isVisible == true)
+        let tint = theme == .rewrite ? HUDMotion.rewriteColor : HUDMotion.recordingColor
+        ambientGlowView.setTint(tint, animated: window?.isVisible == true)
 
         present(height: Self.compactHeight, cornerRadius: Self.compactCornerRadius)
         startTimer()
@@ -279,32 +288,61 @@ final class RecordingHUDController: NSWindowController {
     }
 
     /// 切换到"识别中"状态（松键后等待 final）。
-    func setRecognizing() {
+    func setRecognizing(customStatus: String? = nil) {
         guard !suppressesProgressHUD else { return }
-        // 统一取消录音阶段遗留的收起、延迟收矮、警告恢复、设备名恢复等定时任务（P0-4），
-        // 避免松键瞬间 0.6s 收起定时器在识别阶段突然把预览收空。
         cancelAllPendingPhaseTimers(includeRecordingTimer: true)
         endCorrectingShimmer()
         hidePreviewCaret()
-        // 松键后录音结束，冻结计时（保留最后时长）。上限倒计时的橙色「还剩 N 秒」不应带进识别阶段。
         if let startDate {
             timeLabel.stringValue = Self.timeString(Int(Date().timeIntervalSince(startDate)))
             timeLabel.textColor = effectiveTimeTextColor
         }
         phase = .recognizing
-        recognizingStatusText = L("识别中")
+        recognizingStatusText = customStatus ?? L("识别中")
         setStatus(recognizingStatusText)
         setShortcutBadge(nil)
+        widenForHeaderIfNeeded()
         showIndicator(.waveform)
         waveformView.startRecognizing()
-        ambientGlowView.setTint(HUDMotion.recognizingColor, animated: true)
+        let tint = currentTheme == .rewrite ? HUDMotion.rewriteAccentColor : HUDMotion.recognizingColor
+        ambientGlowView.setTint(tint, animated: true)
 
-        // 录音结束的"呼气"：前景内容轻微收缩再回弹，给"收声"一个触感。
         for view in [topRow, previewClipView] {
             if let exhale = HUDMotion.exhaleAnimation(bounds: view.bounds) {
                 view.layer?.add(exhale, forKey: "hudExhale")
             }
         }
+    }
+
+    /// 本地识别口令已出结果，正在等 `LLMRewriter` 改写或生成（RW-7 / RW-D10）。
+    /// 键帽严格仅显示 `[Esc] 取消`，绝不显示「跳过」。
+    func setRewriting(mode: RewriteMode) {
+        guard !suppressesProgressHUD else { return }
+        guard phase == .recognizing else { return }
+        cancelWarningRestore()
+        currentTheme = .rewrite
+        waveformView.theme = .rewrite
+        recognizingStatusText = mode == .generate ? L("生成中…") : L("改写中…")
+        setStatus(recognizingStatusText)
+        setShortcutBadge(HUDShortcutBadge(key: "Esc", action: L("取消")))
+        widenForHeaderIfNeeded()
+        waveformView.startCorrecting()
+        ambientGlowView.setTint(HUDMotion.rewriteColor, animated: true)
+        isCorrecting = true
+        startShimmer()
+    }
+
+    /// 改写前置拒止（无选区 / 超限 / 未配置 / 敏感剪贴板）的短时浮窗提示（1.8s，不受「不显示」隐藏，§9.1）。
+    func showRewriteRejection(_ message: String) {
+        showTransient(
+            status: L("改写已跳过"),
+            message: message,
+            glyph: "wand.and.stars",
+            color: HUDMotion.rewriteAccentColor,
+            expanded: true,
+            autoHideAfter: 1.8
+        )
+        postVoiceOverAnnouncement(message)
     }
 
     /// 本地识别已出结果，正在等 LLM 校对（R6-03 / R8-C2 / HUD-2 / HUD-3）。
@@ -352,8 +390,8 @@ final class RecordingHUDController: NSWindowController {
         waveformView.updateLevel(level)
     }
 
-    /// final 文本插入成功后的一次性反馈（绿色对钩），约 0.7s 后淡出。
-    func showSuccess(note: VoiceTyperController.InsertionNote? = nil) {
+    /// final 文本插入成功后的一次性反馈（绿色对钩或紫光改写确认），约 0.7s 后淡出。
+    func showSuccess(note: VoiceTyperController.InsertionNote? = nil, customStatus: String? = nil, theme: HUDTheme = .dictation) {
         if let note {
             guard !suppressesProgressHUD || note.showsWhenHUDHidden else { return }
             showTransient(
@@ -368,10 +406,10 @@ final class RecordingHUDController: NSWindowController {
         }
         guard !suppressesProgressHUD else { return }
         showTransient(
-            status: L("已输入"),
+            status: customStatus ?? L("已输入"),
             message: "",
-            glyph: "checkmark.circle.fill",
-            color: HUDMotion.successColor,
+            glyph: theme == .rewrite ? "wand.and.stars" : "checkmark.circle.fill",
+            color: theme == .rewrite ? HUDMotion.rewriteAccentColor : HUDMotion.successColor,
             expanded: false,
             autoHideAfter: 0.7
         )

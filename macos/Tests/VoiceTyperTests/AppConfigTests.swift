@@ -174,4 +174,60 @@ final class AppConfigTests: XCTestCase {
         fnWithMods.hotkey = HotkeyConfig(modifiers: ["command"], key: "fn", mode: .toggle)
         XCTAssertEqual(fnWithMods.validated().hotkey, HotkeyConfig(modifiers: [], key: "fn", mode: .toggle))
     }
+
+    // MARK: - RW-2：改写配置向后兼容、边界夹逼与双热键冲突兜底
+
+    func testLegacyYAMLWithoutRewriteSectionUsesDefaults() throws {
+        let yaml = """
+        asr:
+          language: zh
+        llm:
+          enabled: false
+          base_url: https://api.example.com/v1
+          model: gpt-4o-mini
+        """
+        let decoded = try YAMLDecoder().decode(AppConfig.self, from: yaml)
+        XCTAssertFalse(decoded.rewrite.enabled)
+        XCTAssertEqual(decoded.rewrite.trigger, .sharedHotkey)
+        XCTAssertFalse(decoded.rewrite.allowWithoutSelection)
+        XCTAssertEqual(decoded.rewrite.maxSelectionChars, 8000)
+        XCTAssertEqual(decoded.rewrite.hotkey, RewriteConfig.defaultHotkey)
+        XCTAssertEqual(decoded.rewrite.llmSource, .reuseCorrection)
+        XCTAssertEqual(decoded.rewrite.llm.temperature, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(decoded.rewrite.llm.maxTokens, 2048)
+        XCTAssertEqual(decoded.rewrite.llm.timeout, 20.0, accuracy: 0.0001)
+        XCTAssertFalse(decoded.rewrite.llm.stream)
+        XCTAssertFalse(decoded.rewrite.llm.allowThinking)
+    }
+
+    func testRewriteConfigClampsOutOfRangeValuesAndResolvesHotkeyConflict() {
+        var config = AppConfig()
+        config.hotkey = HotkeyConfig(modifiers: ["cmd", "shift"], key: "d", mode: .hold)
+        config.rewrite.enabled = true
+        config.rewrite.trigger = .dedicatedHotkey
+        config.rewrite.maxSelectionChars = 50
+        config.rewrite.llm.temperature = Double.nan
+        config.rewrite.llm.maxTokens = 99_999
+        config.rewrite.llm.timeout = 0.5
+        // 与主热键物理冲突（修饰键使用别名）
+        config.rewrite.hotkey = HotkeyConfig(modifiers: ["command", "shift"], key: "D", mode: .toggle)
+
+        let validated = config.validated()
+        XCTAssertEqual(validated.rewrite.maxSelectionChars, 500)
+        XCTAssertEqual(validated.rewrite.llm.temperature, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(validated.rewrite.llm.maxTokens, 16_384)
+        XCTAssertEqual(validated.rewrite.llm.timeout, 3.0, accuracy: 0.0001)
+        // 回落到默认专属热键 ⌃⌥Space，并保留用户选定的 toggle 模式
+        XCTAssertEqual(validated.rewrite.hotkey, HotkeyConfig(modifiers: ["ctrl", "alt"], key: "space", mode: .toggle))
+        XCTAssertEqual(validated.rewrite.trigger, .dedicatedHotkey)
+
+        // 若主热键本身就是默认专属热键 ⌃⌥Space，再冲突则退回 shared_hotkey
+        var doubleConflict = AppConfig()
+        doubleConflict.hotkey = HotkeyConfig(modifiers: ["control", "option"], key: "space", mode: .hold)
+        doubleConflict.rewrite.enabled = true
+        doubleConflict.rewrite.trigger = .dedicatedHotkey
+        doubleConflict.rewrite.hotkey = HotkeyConfig(modifiers: ["ctrl", "alt"], key: "space", mode: .hold)
+        let validatedDouble = doubleConflict.validated()
+        XCTAssertEqual(validatedDouble.rewrite.trigger, .sharedHotkey)
+    }
 }

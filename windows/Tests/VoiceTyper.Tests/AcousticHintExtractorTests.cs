@@ -188,11 +188,11 @@ public class AcousticHintExtractorTests
     public void DictationMetricsSummaryLineAppendsAsrHints()
     {
         var m = new DictationMetrics { SessionId = 0x1a2b, Timings = { LlmResult = AsrSessionTimings.LlmOutcome.Off } };
-        Assert.EndsWith(" asr_hints=-", m.SummaryLine(), StringComparison.Ordinal);
+        Assert.Contains(" asr_hints=- ", m.SummaryLine(), StringComparison.Ordinal);
 
         m.Timings.LlmResult = AsrSessionTimings.LlmOutcome.Corrected;
         m.Timings.AsrHintCount = 2;
-        Assert.EndsWith(" asr_hints=2", m.SummaryLine(), StringComparison.Ordinal);
+        Assert.Contains(" asr_hints=2 ", m.SummaryLine(), StringComparison.Ordinal);
     }
 
     private static LlmCorrector.Config MakeConfig() => new()

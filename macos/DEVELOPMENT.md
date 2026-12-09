@@ -143,6 +143,24 @@ llm:
   max_tokens: 800
   timeout: 5                  # api_key 存在 Keychain（service com.voicetyper.app, account llm_api_key）
   stream: false               # true = 开启 SSE 流式校对进度预览（默认关闭）
+rewrite:                      # 选中文本 + 语音指令改写（docs/REWRITE_MODE_SPEC.md），Windows 同一 schema
+  enabled: false              # 默认关闭，关闭时零选区探测开销
+  trigger: "shared_hotkey"    # shared_hotkey（仅只读 L1 AX）/ dedicated_hotkey（L1 + 安全 L2 ⌘C）
+  allow_without_selection: false  # 仅 dedicated_hotkey 生效：无选区时按口述直接生成内容
+  max_selection_chars: 8000   # 500–20000；超限拒止，绝不退回普通听写覆盖文档
+  hotkey:
+    modifiers: ["ctrl", "alt"]
+    key: "space"
+    mode: "hold"
+  llm_source: "reuse_correction"  # reuse_correction / same_provider_model / custom
+  llm:
+    base_url: ""              # 独立 API Key 存在 Keychain 独立槽位（account rewrite_llm_api_key）
+    model: ""
+    temperature: 0.3
+    max_tokens: 2048
+    timeout: 20
+    stream: false
+    allow_thinking: false
 hotkey:
   modifiers: []
   key: "fn"                   # 或 right_command / right_option / left_option / right_control（modifiers 须为空）

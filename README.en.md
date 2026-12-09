@@ -47,7 +47,7 @@ VoiceTyper lives quietly in your macOS menu bar or Windows system tray, built ar
   - Uses your built-in microphone automatically when Bluetooth headphones are connected so music won't pause or drop into low-bitrate call audio;
   - Automatically skips password fields on macOS. Transcripts from cancelled or unsuccessful dictation can be recovered from recent history.
   - Supports both **hold-to-talk** and **press-to-toggle** for longer passages.
-- **Optional AI proofreading**: Off by default. Connect any OpenAI-compatible endpoint (including local models via Ollama or LM Studio), which uses your custom vocabulary and candidate alternatives for low-confidence segments to clean up slips of the tongue and homophones.
+- **Optional AI proofreading & voice rewrite**: Both off by default. Connect any OpenAI-compatible endpoint (including local models via Ollama or LM Studio): proofreading cleans up slips of the tongue and homophones using your custom vocabulary and acoustic alternatives; with **Voice Rewrite** enabled, select text in any app and speak an instruction (translate, polish, summarize, refactor code) to replace the selection in place with single-step undo (`⌘Z` / `Ctrl+Z`) and fail-safe protection (failures never touch your selection).
 
 ## Quick Start
 

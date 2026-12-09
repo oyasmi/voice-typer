@@ -125,4 +125,41 @@ public class ConfigParityTests
         Assert.Equal(HotkeyMode.Toggle, back.ModeValue);
     }
 
+    [Fact]
+    public void RewriteSection_DefaultsAndRoundTripsThroughYaml()
+    {
+        var defaults = new AppConfig();
+        Assert.False(defaults.Rewrite.Enabled);
+        Assert.Equal(RewriteTriggerMode.SharedHotkey, defaults.Rewrite.TriggerValue);
+        Assert.False(defaults.Rewrite.AllowWithoutSelection);
+        Assert.Equal(8000, defaults.Rewrite.MaxSelectionChars);
+        Assert.Equal(RewriteLlmSource.ReuseCorrection, defaults.Rewrite.LlmSourceValue);
+        Assert.Equal(0.3, defaults.Rewrite.Llm.Temperature, 4);
+        Assert.Equal(2048, defaults.Rewrite.Llm.MaxTokens);
+        Assert.Equal(20.0, defaults.Rewrite.Llm.Timeout, 4);
+        Assert.False(defaults.Rewrite.Llm.Stream);
+        Assert.False(defaults.Rewrite.Llm.AllowThinking);
+
+        defaults.Rewrite.Enabled = true;
+        defaults.Rewrite.TriggerValue = RewriteTriggerMode.DedicatedHotkey;
+        defaults.Rewrite.AllowWithoutSelection = true;
+        defaults.Rewrite.MaxSelectionChars = 12000;
+        defaults.Rewrite.LlmSourceValue = RewriteLlmSource.Custom;
+        defaults.Rewrite.Llm.BaseUrl = "https://rw.example.com/v1";
+        defaults.Rewrite.Llm.Model = "gpt-4.1";
+        defaults.Rewrite.Llm.Stream = true;
+        defaults.Rewrite.Llm.AllowThinking = true;
+
+        var back = Parse(Serialize(defaults));
+        Assert.True(back.Rewrite.Enabled);
+        Assert.Equal(RewriteTriggerMode.DedicatedHotkey, back.Rewrite.TriggerValue);
+        Assert.True(back.Rewrite.AllowWithoutSelection);
+        Assert.Equal(12000, back.Rewrite.MaxSelectionChars);
+        Assert.Equal(RewriteLlmSource.Custom, back.Rewrite.LlmSourceValue);
+        Assert.Equal("https://rw.example.com/v1", back.Rewrite.Llm.BaseUrl);
+        Assert.Equal("gpt-4.1", back.Rewrite.Llm.Model);
+        Assert.True(back.Rewrite.Llm.Stream);
+        Assert.True(back.Rewrite.Llm.AllowThinking);
+    }
+
 }

@@ -594,6 +594,7 @@ final class SettingsViewModelTests: XCTestCase {
 
     func testLLMStreamToggleDefaultsFalseAndParticipatesInDraftDirtyState() {
         let vm = SettingsViewModel()
+        vm.loadAPIKeySlot = { _ in .success("") }
         vm.load(config: AppConfig(), launchAtLogin: false)
         XCTAssertFalse(vm.llmStream)
         XCTAssertFalse(vm.isLLMDraftDirty)

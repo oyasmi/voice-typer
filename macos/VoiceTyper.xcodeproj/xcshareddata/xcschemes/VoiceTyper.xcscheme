@@ -14,7 +14,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "ABF71F0AC07D19052E4913D1"
+               BlueprintIdentifier = "DAE19DC1517B02FF4C9F8080"
                BuildableName = "VoiceTyper.app"
                BlueprintName = "VoiceTyper"
                ReferencedContainer = "container:VoiceTyper.xcodeproj">
@@ -30,7 +30,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "ABF71F0AC07D19052E4913D1"
+            BlueprintIdentifier = "DAE19DC1517B02FF4C9F8080"
             BuildableName = "VoiceTyper.app"
             BlueprintName = "VoiceTyper"
             ReferencedContainer = "container:VoiceTyper.xcodeproj">
@@ -41,7 +41,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "1F63AC22D9070B8BCE0783DE"
+               BlueprintIdentifier = "1B18D0C006F6BADBA728B8F0"
                BuildableName = "VoiceTyperTests.xctest"
                BlueprintName = "VoiceTyperTests"
                ReferencedContainer = "container:VoiceTyper.xcodeproj">
@@ -63,7 +63,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "ABF71F0AC07D19052E4913D1"
+            BlueprintIdentifier = "DAE19DC1517B02FF4C9F8080"
             BuildableName = "VoiceTyper.app"
             BlueprintName = "VoiceTyper"
             ReferencedContainer = "container:VoiceTyper.xcodeproj">
@@ -80,7 +80,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "ABF71F0AC07D19052E4913D1"
+            BlueprintIdentifier = "DAE19DC1517B02FF4C9F8080"
             BuildableName = "VoiceTyper.app"
             BlueprintName = "VoiceTyper"
             ReferencedContainer = "container:VoiceTyper.xcodeproj">

@@ -1789,6 +1789,37 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 3. **热更新免重启 `CGEventTap` 与可缩放设置窗（P2-1）**：打开设置页修改识别语言、词汇表、麦克风或 LLM 模型并保存，随后立刻按热键听写，确认热键无任何延迟或失灵；拖动设置窗口至 900×760 并在四个分页间来回切换，确认窗口尺寸保持稳定、「词汇」表格随窗展开。
 4. **macOS 26 Liquid Glass（可选，若在 macOS 26 真机）**：验证浮窗玻璃材质、圆角连续性及开启系统「降低透明度」「增强对比度」后的清晰可读性。
 
+### 11.13 选中文本 + 语音指令改写模式（RW-1–RW-8，2026-12-09，未发布）
+
+严格按权威规格 [`docs/REWRITE_MODE_SPEC.md`](docs/REWRITE_MODE_SPEC.md) 与分阶段计划 [`docs/REWRITE_MODE_PLAN.md`](docs/REWRITE_MODE_PLAN.md) 分三阶段完成双端实现（`rewrite.enabled` 默认 `false`，关闭时零回归、零选区探测开销）。
+
+#### 一、核心落点
+
+- **Phase 1 — 传输内核、配置与改写器**：
+  - 抽出共享 `LLM/OpenAIChatClient.swift`（统一 HTTP/SSE、`thinking` 能力探测缓存与防内存放大熔断，并忽略 `delta.reasoning_content`），`LLMCorrector` 改由其委托传输，保持全部既有公共接口与重试语义不变。
+  - 新增 `Core/RewriteConfig.swift`（`rewrite:` 配置段、三档 `RewriteLLMResolver` 不检查 `llm.enabled`、`RewriteTriggerRouter` 16 行状态路由真值表）、`KeychainStore.SecretSlot`（`.llmCorrection` / `.llmRewrite` 双槽隔离）、`AppConfig` 双热键冲突防护与 `ConfigUpdatePolicy` `.rewrite` 热更新子域。
+  - 新增 `LLM/LLMRewriter.swift`、`Resources/rewrite.md`、`Resources/generate.md`（与 Windows 逐字节一致），含 8+3 组固定 Few-Shot、XML 防注入转义、动态 `effectiveMaxTokens` / `effectiveTimeout`、`<think>` 与外层包裹剥离、标签泄漏/截断/死循环复读安全熔断与 `testRewrite` 沙盒。
+  - 新增双端共享夹具 `Tests/VoiceTyperTests/Fixtures/rewrite_cases.json`（5 组用例：21 条路由、7 条解析器、3 条 Prompt 组装、13 条输出校验、7 条动态预算）。
+- **Phase 2 — 单 Tap 双槽热键与 L1/L2 选区安全读写**：
+  - 新增 `Services/MultiHotkeyEventFilter.swift`，`HotkeyService` 维持唯一 `CGEventTap` 驱动双槽位互斥状态机与单 Esc 取消，并放行 `VTPA` (`0x5654_5041`) 与 `VTCP` (`0x5654_4350`) 合成事件。
+  - 新增 `Services/SelectionCaptureService.swift`：`shared_hotkey` 仅走 80ms 硬超时只读 L1 AX（零剪贴板/按键副作用）；`dedicated_hotkey` L1 落空时走 L2 安全 `⌘C`（敏感剪贴板类型与密码管理器 Bundle ID 拦截、≤120ms 异步轮询与立即无损恢复）；写回前提供 50ms 选区存活复核（INV-4）。
+  - `TextInsertionService` 新增 `replaceSelection`（跳过 AX 直走剪贴板粘贴以保障一步 `⌘Z` 撤销，INV-4 / RW-D12）并复用立即恢复原剪贴板机制。
+- **Phase 3 — 控制器闭环、紫光 HUD、设置页与度量**：
+  - `VoiceTyperController` 接入 `SessionIntent`（`.dictate` / `.rewrite(ctx)` / `.generate`）、同步 L1 与 `generation` 保护的异步 L2 捕获、跳过日常 `LLMCorrector` / `<asr_hints>` / `CorrectionTraceLogger` / `OutputFormatter`、贯彻 INV-2（任意失败/空口令/超时/截断/取消 0 次触碰选区，绝不写入口令原文）与 RW-D10（改写等待期按 Esc 或再按热键一律取消）。
+  - `HUDMotion` / `HUDIndicatorViews` / `RecordingHUDController` 新增 `.rewrite` 紫光主题色板（`#A855F7` → `#C084FC` / 波峰 `#F3E8FF`）、`setRewriting(mode:)`（键帽严格仅显示 `[Esc] 取消`）、`showRewriteRejection` 与 `已改写`/`已生成` 状态文案；`StatusBarController` 新增「语音改写」快捷开关。
+  - `SetupTab` 扩展为 5 页（`权限` · `识别` · **`改写`** · `词汇` · `通用`），新增 `UI/Settings/RewriteSettingsView.swift` 三段式页面与 `SettingsViewModel` 改写草稿/独立 Keychain 回滚/测试改写沙盒。
+  - `DictationMetrics` 严格遵守反射零 `String` 红线，末尾追加 `intent` / `sel_src` / `sel_chars` / `sel_ms` / `rw_source` / `rw_fail` 及 4 个新 `Outcome`。
+
+#### 二、验证状态（诚实口径）
+
+| 验证维度 | 状态 | 结果 |
+| --- | --- | --- |
+| macOS 原生 Debug 全量单元测试（Apple Silicon / Xcode 26.3） | **已通过** | `460 tests executed, 0 failures, 1 skipped`（新增 `RewriteConfigTests`、`LLMRewriterTests`、`MultiHotkeyEventFilterTests`、`SelectionCaptureTests`、`RewriteControllerTests` 12 条核心路径、`SettingsViewModelRewriteTests`、`DictationMetricsTests` / `HUDMotionTests` 扩展，`LocalizationTests` 5/5 通过） |
+| macOS Release (`-O`) 构建检查 | **已通过** | **0 Swift 警告，0 错误** |
+| macOS 严格真实模型门禁（`VOICETYPER_REQUIRE_MODEL=1`） | **已通过** | `6/6 passed`，`0 skipped`（`EndToEndRecognitionTests` 2/2、`StreamingRecognitionTests` 2/2、`FbankParityTests/testLFRCMVNMatchesPythonReference` 1/1、`HotwordCompilerTests/testRealTokensSplitHanPerCharacterAndEnglishIntoRealPieces` 1/1） |
+| Windows 跨平台同步（`windows/`） | **代码、测试与静态校验已完成（待 Windows CI 编译测试）** | 见 `windows/DESIGN.md` §42 |
+| 双端真机验收（Phase 4 14 类应用矩阵） | **待手工验收** | 严格按 `docs/REWRITE_MODE_PLAN.md §Phase 4` 逐项实测 |
+
 ---
 
 ## 12. 决策记录

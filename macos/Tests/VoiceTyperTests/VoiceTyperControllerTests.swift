@@ -215,6 +215,8 @@ final class VoiceTyperControllerTests: XCTestCase {
                 break
             case .correctionStarted:
                 correctionStartedCount += 1
+            case .rewritingStarted, .rewriteRejected:
+                break
             case .engineWait:
                 break
             case .blocked(let reason):

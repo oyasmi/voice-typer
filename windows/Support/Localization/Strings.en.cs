@@ -540,5 +540,105 @@ internal static partial class L10n
         ["流式显示校对进度"] = "Stream proofreading progress",
         ["开启后通过流式接口在浮窗实时预览校对进度，待整段校验通过后再一次性上屏；默认关闭以兼容所有接口网关。"] =
             "Streams incremental proofreading progress in the HUD via SSE and inserts only after full validation. Off by default for broad gateway compatibility.",
+
+        // ── 选中改写模式（RW） ────────────────────────────────
+        ["改写输出未通过安全校验（{0}）"] = "Rewrite output failed safety validation ({0})",
+        ["语音改写"] = "Voice Rewrite",
+        ["语音改写（在设置中配置）"] = "Voice Rewrite (configure in Settings)",
+        ["麦克风启动中… · 改写"] = "Starting microphone… · Rewrite",
+        ["改写 · 已选 {0} 字"] = "Rewrite · {0} chars selected",
+        ["指令生成"] = "Generate",
+        ["识别指令中"] = "Recognizing instruction",
+        ["改写中…"] = "Rewriting…",
+        ["生成中…"] = "Generating…",
+        ["已改写"] = "Rewritten",
+        ["已生成"] = "Generated",
+        ["改写已跳过"] = "Rewrite skipped",
+        ["请先选中需要改写的文本"] = "Select text to rewrite first",
+        ["当前剪贴板含受保护内容，已跳过改写"] = "Clipboard contains protected content; rewrite skipped",
+        ["当前终端窗口不支持剪贴板读取选区，已跳过改写"] = "Clipboard selection capture is disabled in terminals; rewrite skipped",
+        ["选中文本超过 {0} 字，已跳过改写"] = "Selection exceeds {0} characters; rewrite skipped",
+        ["请先在「语音改写」设置中配置模型与 API Key"] = "Configure a rewrite model and API key in Settings → Voice Rewrite first",
+        ["改写失败，原选区未修改"] = "Rewrite failed; original selection unchanged",
+        ["改写失败（请检查改写 API Key），原选区未修改"] = "Rewrite failed (check Rewrite API key); original selection unchanged",
+        ["改写超时，原选区未修改"] = "Rewrite timed out; original selection unchanged",
+        ["改写输出过长被截断，原选区未修改"] = "Rewrite output was truncated; original selection unchanged",
+        ["改写请求过于频繁，原选区未修改"] = "Too many rewrite requests; original selection unchanged",
+        ["改写 API Key 写入失败，请重试（配置尚未保存）"] = "Failed to save Rewrite API key. Please try again (settings not saved).",
+        ["无法读取已保存的改写 API Key，请重新填写并保存。"] = "Could not read the saved Rewrite API key. Please re-enter and save it.",
+        ["选中任意文本后说出修改指令，由大模型直接改写并替换原选区（支持 Ctrl+Z 一步撤销）。"] =
+            "Select any text and speak an instruction to rewrite and replace it in place (supports single-step Ctrl+Z undo).",
+        ["开关与触发"] = "Activation & Trigger",
+        ["启用「选中文本 + 语音改写」"] = "Enable Voice Rewrite for Selected Text",
+        ["仅在按下热键瞬间按需读取当前选区，绝不在后台轮询或读屏；关闭本项时完全保持原听写行为。"] =
+            "Reads the current selection only on hotkey press — never polls or inspects the screen in the background. When off, standard dictation is completely unchanged.",
+        ["选择复用主听写热键或独立改写热键。"] = "Choose whether to share the primary dictation hotkey or use a dedicated rewrite hotkey.",
+        ["复用主热键（有选区自动改写，无选区正常听写）"] = "Share primary hotkey (rewrite when text is selected, dictate otherwise)",
+        ["使用独立专属热键"] = "Use dedicated rewrite hotkey",
+        ["复用主热键时，无选区将直接开始常规听写。若常用应用无法自动识别选区，可切换为独立专属改写热键（支持安全剪贴板读取）。"] =
+            "When sharing the primary hotkey, no selection starts normal dictation. If an app cannot expose its selection via UI Automation, switch to a dedicated rewrite hotkey (supports safe clipboard read).",
+        ["录制改写热键"] = "Record Rewrite Hotkey",
+        ["使用 Ctrl + Alt + Space"] = "Use Ctrl + Alt + Space",
+        ["使用 Ctrl + Shift + Space"] = "Use Ctrl + Shift + Space",
+        ["按键模式"] = "Key Mode",
+        ["字母、数字、F1–F12、Space 或 Tab。"] = "Letters, digits, F1–F12, Space, or Tab.",
+        ["手动编辑改写快捷键"] = "Edit rewrite shortcut manually",
+        ["无选区时按口述指令直接生成内容"] = "Generate text from spoken instruction when nothing is selected",
+        ["开启后在没有选中文本时按改写热键，将直接根据语音指令生成正文并插入光标；默认关闭以避免误触发。"] =
+            "When enabled, pressing the rewrite hotkey with no selection generates text directly at the cursor. Off by default to prevent accidental triggers.",
+        ["改写模型"] = "Rewrite Model",
+        ["模型来源"] = "Model Source",
+        ["支持关闭日常「智能纠错」仅单独启用改写；独立密钥单独加密保存。"] =
+            "Works even when daily AI proofreading is off; independent keys are encrypted separately.",
+        ["沿用智能校对模型"] = "Reuse AI Proofreading model",
+        ["同服务商，仅换用更强模型"] = "Same provider, stronger model",
+        ["完全独立配置（独立地址、密钥与模型）"] = "Independent configuration (custom URL, key & model)",
+        ["尚未配置智能纠错服务商"] = "AI Proofreading provider not configured yet",
+        ["当前复用：{0}"] = "Currently reusing: {0}",
+        ["复用接口地址：{0}"] = "Reused Base URL: {0}",
+        ["前往「智能纠错」页配置服务商"] = "Configure Provider in AI Proofreading",
+        ["独立改写服务的 OpenAI 兼容 API 地址。"] = "OpenAI-compatible Base URL for the dedicated rewrite service.",
+        ["独立 API Key"] = "Rewrite API Key",
+        ["使用独立 DPAPI 密钥槽加密保存，与智能纠错互不干扰。"] = "Encrypted with Windows DPAPI in an independent slot separate from AI proofreading.",
+        ["清除独立 API Key"] = "Clear Rewrite API Key",
+        ["改写模型名称"] = "Rewrite Model",
+        ["可填更强指令遵循模型（如 gpt-4.1 / qwen-max / claude-sonnet-4）。"] =
+            "Enter a stronger instruction-following model (e.g. gpt-4.1 / qwen-max / claude-sonnet-4).",
+        ["高级参数"] = "Advanced Parameters",
+        ["默认 0.3，兼顾改写自然度与指令遵循稳定度。"] = "Default 0.3 for balanced naturalness and instruction adherence.",
+        ["最大输出 Token"] = "Max Output Tokens",
+        ["默认 2048；较长选区会自动按选区字数放大上限。"] = "Default 2048; longer selections automatically raise the limit.",
+        ["默认 20 秒；长选区与推理模型会自动放宽上限。"] = "Default 20 s; automatically extended for long selections and reasoning models.",
+        ["启用流式预览"] = "Enable streaming preview",
+        ["开启后通过流式接口在浮窗实时预览改写进度，待整段安全校验通过后再一次性替换选区。"] =
+            "Streams incremental rewrite progress in the HUD via SSE and replaces the selection once full validation succeeds.",
+        ["允许推理模型深度思考"] = "Allow reasoning model thinking",
+        ["默认关闭以追求低延迟；仅在使用推理模型（如 o3/R1/Qwen3）做复杂重构时建议开启，会增加首字耗时。"] =
+            "Off by default for lower latency. Enable only when using reasoning models (e.g. o3/R1/Qwen3) for complex rewrites; increases time-to-first-token.",
+        ["测试改写"] = "Test Rewrite",
+        ["正在测试改写..."] = "Testing rewrite...",
+        ["改写测试成功（耗时 {0:F2} 秒）。返回结果：{1}"] = "Rewrite test succeeded ({0:F2} s). Output: {1}",
+        ["改写测试失败：{0}"] = "Rewrite test failed: {0}",
+        ["改写测试失败：{0}（耗时 {1:F2} 秒）。"] = "Rewrite test failed: {0} ({1:F2} s).",
+        ["安全上限"] = "Safety Limit",
+        ["最大选中文本字数"] = "Max Selected Characters",
+        ["选中字数超过上限时将拒绝改写且不会覆盖选区，防止误全选整篇长文时意外发送给模型。"] =
+            "Selections above this limit are rejected without touching the text, preventing accidental full-document sends.",
+        ["请为语音改写设置有效的专属快捷键；组合键至少需要一个修饰键。"] =
+            "Set a valid dedicated shortcut for Voice Rewrite; key combinations require at least one modifier.",
+        ["改写热键不能与主听写热键（{0}）冲突。"] =
+            "Rewrite hotkey cannot conflict with the primary dictation hotkey ({0}).",
+        ["Base URL 无法解析为合法请求地址。"] = "Base URL cannot be resolved to a valid request address.",
+        ["请填写改写服务的 Base URL。"] = "Enter the rewrite service Base URL.",
+        ["请先在「智能纠错」页配置服务地址，或切换为「完全独立配置」。"] =
+            "Configure the Base URL in AI Proofreading, or switch to Independent configuration.",
+        ["请先在「智能纠错」页填写模型名称，或选择「同服务商，仅换用更强模型」。"] =
+            "Enter a model name in AI Proofreading, or choose “Same provider, stronger model”.",
+        ["请填写改写模型名称。"] = "Enter the rewrite model name.",
+        ["请填写独立的改写 API Key（本机 localhost 服务可留空）。"] =
+            "Enter the independent Rewrite API key (may be blank for localhost).",
+        ["请先在「智能纠错」页填写 API Key，或切换为「完全独立配置」。"] =
+            "Enter the API key in AI Proofreading, or switch to Independent configuration.",
+        ["改写模型配置不完整。"] = "Rewrite model configuration is incomplete.",
     };
 }

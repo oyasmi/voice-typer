@@ -52,6 +52,8 @@ internal sealed class AppCoordinator : IDisposable
     private readonly DictationHistory _history = new();
     /// <summary>本次听写成功插入时附带的 HUD 副标题（纠错回落说明）；在 Idle 分支消费一次。</summary>
     private string? _pendingSuccessNote;
+    /// <summary>当前活跃会话的意图，用于 HUD 紫光主题与收尾文案匹配。</summary>
+    private VoiceTyperController.SessionIntent _activeIntent = new VoiceTyperController.SessionIntent.Dictate();
 
     private AppConfig _config = new();
     private AppStateInfo _currentState = AppStateInfo.Booting;
@@ -106,6 +108,16 @@ internal sealed class AppCoordinator : IDisposable
         _tray.OnChangeLanguage = language => ApplyQuickSetting(draft => draft.Asr.LanguageValue = language);
         _tray.OnChangeInput = policy => ApplyQuickSetting(draft => draft.Audio.InputDevice = policy);
         _tray.OnChangeCorrection = enabled => ApplyQuickSetting(draft => draft.Llm.Enabled = enabled);
+        _tray.IsRewriteConfigured = IsRewriteConfiguredForQuickToggle;
+        _tray.OnChangeRewrite = enabled =>
+        {
+            if (enabled && !IsRewriteConfiguredForQuickToggle())
+            {
+                OpenSetup(SetupTab.Rewrite);
+                return;
+            }
+            ApplyQuickSetting(draft => draft.Rewrite.Enabled = enabled);
+        };
 
         _asrService.OnStateChange = OnAsrStateChanged;
         _asrService.OnVocabularyReport = report => _setupForm?.UpdateVocabularyReport(report);
@@ -253,7 +265,19 @@ internal sealed class AppCoordinator : IDisposable
     /// 不出现"密钥已落盘但提示保存失败"，也不出现"只改密钥后实际听写仍用旧密钥"
     /// （密钥变化被当作显式更新信号，走控制器重建路径，让新密钥立即在下次听写生效）。
     /// </summary>
-    private void SaveRecognition(AppConfig draft, string? newApiKey)
+    private bool IsRewriteConfiguredForQuickToggle()
+    {
+        var (corrStatus, corrKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection);
+        var (rwStatus, rwKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmRewrite);
+        var resolved = RewriteLlmResolver.Resolve(
+            _config.Llm,
+            corrStatus == SecretReadStatus.Loaded ? corrKey : "",
+            _config.Rewrite,
+            rwStatus == SecretReadStatus.Loaded ? rwKey : "");
+        return resolved.IsOk;
+    }
+
+    private void SaveRecognition(AppConfig draft, string? newApiKey, string? newRewriteApiKey = null)
     {
         if (draft.Llm.Enabled)
         {
@@ -262,21 +286,63 @@ internal sealed class AppCoordinator : IDisposable
             if (string.IsNullOrWhiteSpace(draft.Llm.Model))
                 throw new InvalidOperationException(L10n.T("启用智能纠错时必须填写模型名称。"));
         }
+        if (draft.Rewrite.Enabled)
+        {
+            if (draft.Rewrite.TriggerValue == RewriteTriggerMode.DedicatedHotkey)
+            {
+                if (!HotkeyService.IsSupportedKey(draft.Rewrite.Hotkey.Key)
+                    || (!ModifierHotkeys.IsModifierOnlyKey(draft.Rewrite.Hotkey.Key) && draft.Rewrite.Hotkey.Modifiers.Count == 0))
+                {
+                    throw new InvalidOperationException(L10n.T("请为语音改写设置有效的专属快捷键；组合键至少需要一个修饰键。"));
+                }
+                if (draft.Rewrite.Hotkey.ConflictsWith(draft.Hotkey))
+                {
+                    throw new InvalidOperationException(
+                        L10n.F("改写热键不能与主听写热键（{0}）冲突。", draft.Hotkey.DisplayString));
+                }
+            }
+            var (corrStatus, existingCorrKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection);
+            var (rwStatus, existingRwKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmRewrite);
+            var effectiveCorrKey = newApiKey ?? (corrStatus == SecretReadStatus.Loaded ? existingCorrKey : "");
+            var effectiveRwKey = newRewriteApiKey ?? (rwStatus == SecretReadStatus.Loaded ? existingRwKey : "");
+            var resolvedRewrite = RewriteLlmResolver.Resolve(draft.Llm, effectiveCorrKey, draft.Rewrite, effectiveRwKey);
+            if (!resolvedRewrite.IsOk)
+            {
+                throw new InvalidOperationException(RewriteConfigIssueMessage(resolvedRewrite, draft.Rewrite.LlmSourceValue));
+            }
+        }
+        else if (draft.Rewrite.LlmSourceValue == RewriteLlmSource.Custom && !string.IsNullOrWhiteSpace(draft.Rewrite.Llm.BaseUrl))
+        {
+            var endpoint = LlmEndpoint.Resolve(draft.Rewrite.Llm.BaseUrl);
+            if (endpoint.Url is null) throw new InvalidOperationException(endpoint.ErrorMessage);
+        }
+
         bool keyChanged = newApiKey is not null;
+        bool rewriteKeyChanged = newRewriteApiKey is not null;
         bool audioChanged = !AudioConfigEquals(_config.Audio, draft.Audio);
         bool sectionsChanged = !(AsrConfigEquals(_config.Asr, draft.Asr) && LlmConfigEquals(_config.Llm, draft.Llm)
             && HotkeyConfigEquals(_config.Hotkey, draft.Hotkey) && AudioConfigEquals(_config.Audio, draft.Audio)
-            && _config.Vocabulary.ContentEquals(draft.Vocabulary));
+            && _config.Vocabulary.ContentEquals(draft.Vocabulary)
+            && _config.Rewrite.ValueEquals(draft.Rewrite));
 
-        if ((keyChanged || sectionsChanged) && IsDictating)
+        if ((keyChanged || rewriteKeyChanged || sectionsChanged) && IsDictating)
         {
             // 尚未写任何东西就拒绝。
             throw new InvalidOperationException(L10n.T("正在录音/识别/输入，请等待当前听写完成后再保存此项设置"));
         }
 
-        if (keyChanged && !SecretStore.SaveLlmApiKey(newApiKey!))
+        var prevCorrKeyResult = keyChanged ? SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection) : default;
+        var prevRwKeyResult = rewriteKeyChanged ? SecretStore.LoadApiKeyResult(SecretSlot.LlmRewrite) : default;
+
+        if (keyChanged && !SecretStore.SaveApiKey(newApiKey!, SecretSlot.LlmCorrection))
         {
             throw new InvalidOperationException(L10n.T("API Key 写入失败，请重试（配置尚未保存）"));
+        }
+        if (rewriteKeyChanged && !SecretStore.SaveApiKey(newRewriteApiKey!, SecretSlot.LlmRewrite))
+        {
+            if (keyChanged && prevCorrKeyResult.Status != SecretReadStatus.Failed)
+                SecretStore.SaveApiKey(prevCorrKeyResult.ApiKey, SecretSlot.LlmCorrection);
+            throw new InvalidOperationException(L10n.T("改写 API Key 写入失败，请重试（配置尚未保存）"));
         }
 
         try
@@ -285,14 +351,18 @@ internal sealed class AppCoordinator : IDisposable
         }
         catch (Exception error)
         {
-            // 密钥与 YAML 分开存放：明确告知部分成功，不能声称两者都未写入。
+            // YAML 写盘失败时尽力回滚刚刚写入的密钥槽，避免密钥与配置状态分裂。
+            if (keyChanged && prevCorrKeyResult.Status != SecretReadStatus.Failed)
+                SecretStore.SaveApiKey(prevCorrKeyResult.ApiKey, SecretSlot.LlmCorrection);
+            if (rewriteKeyChanged && prevRwKeyResult.Status != SecretReadStatus.Failed)
+                SecretStore.SaveApiKey(prevRwKeyResult.ApiKey, SecretSlot.LlmRewrite);
             AppLog.Error("config", "设置文件写入失败", error);
-            throw new InvalidOperationException(keyChanged
+            throw new InvalidOperationException((keyChanged || rewriteKeyChanged)
                 ? L10n.T("API Key 已更新，但配置保存失败，请重试保存。")
                 : L10n.T("配置保存失败，请检查配置目录的写入权限。"), error);
         }
 
-        if (keyChanged || sectionsChanged)
+        if (keyChanged || rewriteKeyChanged || sectionsChanged)
         {
             // 走重建路径：控制器构造时会重新从 SecretStore 读密钥，新密钥立即生效。
             ReloadAndReevaluate();
@@ -307,6 +377,21 @@ internal sealed class AppCoordinator : IDisposable
         }
     }
 
+    internal static string RewriteConfigIssueMessage(RewriteResolveResult result, RewriteLlmSource source) => result.Issue switch
+    {
+        RewriteConfigIssueKind.MissingBaseUrl => source == RewriteLlmSource.Custom
+            ? L10n.T("请填写改写服务的 Base URL。")
+            : L10n.T("请先在「智能纠错」页配置服务地址，或切换为「完全独立配置」。"),
+        RewriteConfigIssueKind.InvalidBaseUrl => result.DetailMessage ?? L10n.T("Base URL 无法解析为合法请求地址。"),
+        RewriteConfigIssueKind.MissingModel => source == RewriteLlmSource.ReuseCorrection
+            ? L10n.T("请先在「智能纠错」页填写模型名称，或选择「同服务商，仅换用更强模型」。")
+            : L10n.T("请填写改写模型名称。"),
+        RewriteConfigIssueKind.MissingApiKey => source == RewriteLlmSource.Custom
+            ? L10n.T("请填写独立的改写 API Key（本机 localhost 服务可留空）。")
+            : L10n.T("请先在「智能纠错」页填写 API Key，或切换为「完全独立配置」。"),
+        _ => L10n.T("改写模型配置不完整。"),
+    };
+
     private static bool AsrConfigEquals(AsrConfig a, AsrConfig b) =>
         a.Language == b.Language && a.Threads == b.Threads && a.ModelDir == b.ModelDir
         && a.PreviewWindowSeconds == b.PreviewWindowSeconds && a.IdleUnloadMinutes == b.IdleUnloadMinutes
@@ -314,7 +399,8 @@ internal sealed class AppCoordinator : IDisposable
 
     private static bool LlmConfigEquals(LlmConfig a, LlmConfig b) =>
         a.Enabled == b.Enabled && a.BaseUrl == b.BaseUrl && a.Model == b.Model
-        && a.Temperature.Equals(b.Temperature) && a.MaxTokens == b.MaxTokens && a.Timeout.Equals(b.Timeout);
+        && a.Temperature.Equals(b.Temperature) && a.MaxTokens == b.MaxTokens && a.Timeout.Equals(b.Timeout)
+        && a.Stream == b.Stream && a.TraceLog == b.TraceLog && a.TraceLogPath == b.TraceLogPath;
 
     private static bool HotkeyConfigEquals(HotkeyConfig a, HotkeyConfig b) =>
         a.Key == b.Key && a.Modifiers.SequenceEqual(b.Modifiers) && a.ModeValue == b.ModeValue;
@@ -620,11 +706,12 @@ internal sealed class AppCoordinator : IDisposable
                 case AppState.Recording:
                     StopMicTest(L10n.T("已开始听写，测试已停止。")); // 两路采集同时开没有意义，测试让位给真正的听写
                     CancelDictationErrorRecovery();
+                    _activeIntent = controller.ActiveSessionIntent;
                     _microphoneReady = false;
                     ShowRecordingHud(controller);
                     break;
                 case AppState.Recognizing:
-                    _hud?.SetRecognizing();
+                    _hud?.SetRecognizing(_activeIntent.IsRewriteFamily ? L10n.T("识别指令中") : null);
                     ForwardToOnboarding(new OnboardingDictationEvent.Recognizing());
                     break;
                 case AppState.Inserting:
@@ -632,6 +719,7 @@ internal sealed class AppCoordinator : IDisposable
                     _hud?.SetInserting();
                     break;
                 case AppState.Error:
+                    _activeIntent = new VoiceTyperController.SessionIntent.Dictate();
                     _hud?.ShowError(state.Message ?? "");
                     ScheduleDictationErrorRecovery(state);
                     ForwardToOnboarding(new OnboardingDictationEvent.Failed(state.Message ?? ""));
@@ -640,10 +728,21 @@ internal sealed class AppCoordinator : IDisposable
                     CancelDictationErrorRecovery();
                     var successNote = _pendingSuccessNote;
                     _pendingSuccessNote = null;
-                    if (previous.State == AppState.Inserting) _hud?.ShowSuccess(successNote);
+                    var finishedIntent = _activeIntent;
+                    _activeIntent = new VoiceTyperController.SessionIntent.Dictate();
+                    if (previous.State == AppState.Inserting)
+                    {
+                        if (finishedIntent is VoiceTyperController.SessionIntent.Rewrite)
+                            _hud?.ShowSuccess(successNote, L10n.T("已改写"), HudTheme.Rewrite);
+                        else if (finishedIntent is VoiceTyperController.SessionIntent.Generate)
+                            _hud?.ShowSuccess(successNote, L10n.T("已生成"), HudTheme.Rewrite);
+                        else
+                            _hud?.ShowSuccess(successNote);
+                    }
                     else _hud?.HideHud();
                     break;
                 default:
+                    _activeIntent = new VoiceTyperController.SessionIntent.Dictate();
                     _hud?.HideHud();
                     break;
             }
@@ -667,6 +766,8 @@ internal sealed class AppCoordinator : IDisposable
         controller.PreviewUpdate = preview => _hud?.ShowPreview(preview);
         controller.PreviewWarning = message => _hud?.FlashWarning(message);
         controller.CorrectionStarted = () => _hud?.SetCorrecting(_config.Hotkey.DisplayString);
+        controller.RewritingStarted = mode => _hud?.SetRewriting(mode);
+        controller.RewriteRejected = (_, detail) => _hud?.ShowRewriteRejection(detail);
         controller.EngineWait = waiting => _hud?.SetEngineWait(waiting);
         controller.AudioLevel = level =>
         {
@@ -675,6 +776,7 @@ internal sealed class AppCoordinator : IDisposable
         };
         controller.Cancelled = () =>
         {
+            _activeIntent = new VoiceTyperController.SessionIntent.Dictate();
             _currentState = AppStateInfo.Idle;
             _hud?.ShowCanceled();
             ForwardToOnboarding(new OnboardingDictationEvent.Cancelled());
@@ -725,9 +827,11 @@ internal sealed class AppCoordinator : IDisposable
     private void ShowRecordingHud(VoiceTyperController controller)
     {
         CancelPendingHudShow();
-        if (!_config.Hotkey.IsModifierOnly)
+        var activeHotkey = controller.ActiveHotkeyConfig;
+        var theme = _activeIntent.IsRewriteFamily ? HudTheme.Rewrite : HudTheme.Dictation;
+        if (!activeHotkey.IsModifierOnly)
         {
-            _hud?.ShowPreparing();
+            _hud?.ShowPreparing(theme);
             return;
         }
         var timer = new System.Windows.Forms.Timer { Interval = 150 };
@@ -736,7 +840,7 @@ internal sealed class AppCoordinator : IDisposable
             CancelPendingHudShow();
             if (_currentState.State != AppState.Recording) return;
             if (_microphoneReady) ShowHudRecording(controller);
-            else _hud?.ShowPreparing();
+            else _hud?.ShowPreparing(theme);
         };
         _hudShowTimer = timer;
         timer.Start();
@@ -745,10 +849,18 @@ internal sealed class AppCoordinator : IDisposable
     private void ShowHudRecording(VoiceTyperController controller)
     {
         var device = controller.RecordingInputDevice;
-        var badge = _config.Hotkey.ModeValue == HotkeyMode.Toggle
-            ? new HudShortcutBadge(_config.Hotkey.DisplayString, L10n.T("结束"))
+        var activeHotkey = controller.ActiveHotkeyConfig;
+        var badge = activeHotkey.ModeValue == HotkeyMode.Toggle
+            ? new HudShortcutBadge(activeHotkey.DisplayString, L10n.T("结束"))
             : (HudShortcutBadge?)null;
-        _hud?.ShowRecording(controller.RecordingInputDeviceName, device?.SwitchedByAuto ?? false, badge);
+        var theme = _activeIntent.IsRewriteFamily ? HudTheme.Rewrite : HudTheme.Dictation;
+        string? customStatus = _activeIntent switch
+        {
+            VoiceTyperController.SessionIntent.Rewrite rw => L10n.F("改写 · 已选 {0} 字", rw.Context.CharCount),
+            VoiceTyperController.SessionIntent.Generate => L10n.T("指令生成"),
+            _ => null,
+        };
+        _hud?.ShowRecording(controller.RecordingInputDeviceName, device?.SwitchedByAuto ?? false, badge, theme, customStatus);
     }
 
     private void CancelPendingHudShow()
@@ -935,6 +1047,26 @@ internal sealed class AppCoordinator : IDisposable
         }
     }
 
+    /// <summary>设置页「测试改写」沙盒：固定中文样例选区 + 翻译口令，不接触真实前台选区。</summary>
+    private async Task<LlmTestResult> TestLlmRewriteAsync(ResolvedLlmConfig resolved)
+    {
+        using var rewriter = new LlmRewriter(resolved, capabilityStore: FileLlmCapabilityStore.Shared);
+        const string sampleSelected = "不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。";
+        const string sampleInstruction = "翻译成自然地道的英文";
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            var output = await rewriter.TestRewriteAsync(sampleSelected, sampleInstruction).ConfigureAwait(true);
+            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds;
+            return new LlmTestResult(true, L10n.F("改写测试成功（耗时 {0:F2} 秒）。返回结果：{1}", elapsed, output));
+        }
+        catch (Exception ex)
+        {
+            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds;
+            return new LlmTestResult(false, L10n.F("改写测试失败：{0}（耗时 {1:F2} 秒）。", ex.Message, elapsed));
+        }
+    }
+
     // ─── 设置窗口 ──────────────────────────────────────────────
 
     private void OpenSetup(SetupTab? preferredTab = null)
@@ -984,16 +1116,18 @@ internal sealed class AppCoordinator : IDisposable
         if (_setupForm is not null && !_setupForm.IsDisposed) return;
 
         var form = new SetupForm();
-        form.OnSaveRecognition = (draft, apiKey) =>
+        form.OnSaveAll = (draft, apiKey, rewriteApiKey) =>
         {
-            SaveRecognition(draft, apiKey);
+            SaveRecognition(draft, apiKey, rewriteApiKey);
             return Task.CompletedTask;
         };
-        form.OnLoadLlmApiKey = () => SecretStore.LoadLlmApiKeyResult();
+        form.OnLoadLlmApiKey = () => SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection);
+        form.OnLoadRewriteApiKey = () => SecretStore.LoadApiKeyResult(SecretSlot.LlmRewrite);
         form.OnStartModelDownload = _download.Start;
         form.OnCancelModelDownload = _download.Cancel;
         form.OnReloadModel = ReloadModel;
         form.OnTestLlmCorrection = (llmConfig, apiKey) => TestLlmCorrectionAsync(llmConfig, apiKey);
+        form.OnTestLlmRewrite = resolved => TestLlmRewriteAsync(resolved);
         form.OnRevealTraceLog = RevealTraceLog;
         form.OnClearTraceLog = ClearTraceLog;
         form.OnRetryMicProbe = () => ProbeMicrophone(isFirstProbe: false);

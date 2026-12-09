@@ -209,6 +209,12 @@ final class WaveformView: NSView {
     private static let recognizingRGB = RGB(HUDMotion.recognizingColor)
     private static let correctingRGB = RGB(HUDMotion.correctingColor)
     private static let correctingAccentRGB = RGB(HUDMotion.correctingAccentColor)
+    private static let rewriteRGB = RGB(HUDMotion.rewriteColor)
+    private static let rewriteAccentRGB = RGB(HUDMotion.rewriteAccentColor)
+    private static let rewritePeakRGB = RGB(HUDMotion.rewritePeakColor)
+
+    /// 当前色板主题（`.dictation` 默认，`.rewrite` 紫光主题，RW-7 §9.2）。
+    var theme: HUDTheme = .dictation
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -387,6 +393,22 @@ final class WaveformView: NSView {
     private func barCGColor(for mode: RollingWaveformModel.Mode, index: Int, energyRatio: CGFloat) -> CGColor {
         let distance = CGFloat(abs(index - RollingWaveformModel.centerIndex))
         let edgeAlpha = max(0.70, 1.0 - distance * 0.065)
+        if theme == .rewrite {
+            switch mode {
+            case .idle, .listening:
+                let mix = min(max(energyRatio * 0.60, 0), 0.60)
+                return Self.rewriteRGB.blended(fraction: mix, to: Self.rewritePeakRGB, alpha: edgeAlpha)
+            case .recognizing:
+                return Self.rewriteAccentRGB.cgColor(alpha: edgeAlpha)
+            case .correcting:
+                let progress = CGFloat(index) / CGFloat(max(bars.count - 1, 1))
+                return Self.rewriteRGB.blended(
+                    fraction: progress * 0.85,
+                    to: Self.rewriteAccentRGB,
+                    alpha: max(0.76, edgeAlpha)
+                )
+            }
+        }
         switch mode {
         case .idle, .listening:
             // 能量越高，中心波峰越向暖白提亮，呈现柔和光泽感。

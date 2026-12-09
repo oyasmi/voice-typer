@@ -44,6 +44,7 @@ internal sealed class ConfigStore
             var cfg = _deserializer.Deserialize<AppConfig>(content) ?? new AppConfig();
             cfg.Asr ??= new AsrConfig();
             cfg.Llm ??= new LlmConfig();
+            cfg.Rewrite ??= new RewriteConfig();
             cfg.Hotkey ??= new HotkeyConfig();
             cfg.Audio ??= new AudioConfig();
             cfg.UI ??= new UIConfig();
@@ -109,6 +110,13 @@ internal sealed class ConfigStore
             : "  entries:\n" + string.Join("\n", config.Vocabulary.Entries.Select(e =>
                 $"    - term: {YamlString(e.Term)}\n      aliases: [{string.Join(", ", e.Aliases.Select(YamlString))}]"));
 
+        var rewrite = config.Rewrite ?? new RewriteConfig();
+        var rewriteHotkey = rewrite.Hotkey ?? RewriteConfig.CreateDefaultHotkey();
+        var rewriteLlm = rewrite.Llm ?? new RewriteLlmConfig();
+        var rewriteModifiersBlock = rewriteHotkey.Modifiers.Count == 0
+            ? "    modifiers: []"
+            : "    modifiers:\n" + string.Join("\n", rewriteHotkey.Modifiers.Select(m => $"      - {YamlString(m)}"));
+
         return string.Join("\n",
             "asr:",
             $"  language: {YamlString(config.Asr.Language)}",
@@ -127,6 +135,24 @@ internal sealed class ConfigStore
             $"  stream: {YamlBool(config.Llm.Stream)}",
             $"  trace_log: {YamlBool(config.Llm.TraceLog)}",
             $"  trace_log_path: {YamlString(config.Llm.TraceLogPath)}",
+            "rewrite:",
+            $"  enabled: {YamlBool(rewrite.Enabled)}",
+            $"  trigger: {YamlString(rewrite.Trigger)}",
+            $"  allow_without_selection: {YamlBool(rewrite.AllowWithoutSelection)}",
+            $"  max_selection_chars: {rewrite.MaxSelectionChars}",
+            "  hotkey:",
+            rewriteModifiersBlock,
+            $"    key: {YamlString(rewriteHotkey.Key)}",
+            $"    mode: {YamlString(rewriteHotkey.Mode)}",
+            $"  llm_source: {YamlString(rewrite.LlmSource)}",
+            "  llm:",
+            $"    base_url: {YamlString(rewriteLlm.BaseUrl)}",
+            $"    model: {YamlString(rewriteLlm.Model)}",
+            $"    temperature: {YamlNumber(rewriteLlm.Temperature)}",
+            $"    max_tokens: {rewriteLlm.MaxTokens}",
+            $"    timeout: {YamlNumber(rewriteLlm.Timeout)}",
+            $"    stream: {YamlBool(rewriteLlm.Stream)}",
+            $"    allow_thinking: {YamlBool(rewriteLlm.AllowThinking)}",
             "hotkey:",
             modifiersBlock,
             $"  key: {YamlString(config.Hotkey.Key)}",

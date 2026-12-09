@@ -1,0 +1,123 @@
+import Carbon.HIToolbox
+import CoreGraphics
+import XCTest
+@testable import VoiceTyper
+
+/// 验证单 `CGEventTap` 双槽位热键协调器（RW-6 / RW-D11）：
+/// - 双槽互斥（`.dictation` 活跃时忽略 `.rewrite`，反之亦然）；
+/// - 单独修饰键组合手势作废；
+/// - Esc 取消统一路由与配对吞键不变量；
+/// - 双合成事件魔数 `VTPA` / `VTCP` 数值稳定。
+final class MultiHotkeyEventFilterTests: XCTestCase {
+    private let fnPrimary = HotkeyConfig(modifiers: [], key: "fn", mode: .hold)
+    private let ctrlAltSpace = HotkeyConfig(modifiers: ["ctrl", "alt"], key: "space", mode: .hold)
+    private let rightOption = HotkeyConfig(modifiers: [], key: "right_option", mode: .hold)
+
+    func testPrimaryAndSecondarySlotsTriggerIndependently() {
+        var filter = MultiHotkeyEventFilter(primary: fnPrimary, secondary: ctrlAltSpace)
+
+        // 按下 Fn -> .dictation press
+        let p1 = filter.handle(.flagsChanged(keyCode: Int64(kVK_Function), flags: CGEventFlags.maskSecondaryFn.rawValue), acceptsCancelWhenInactive: false)
+        XCTAssertEqual(p1.actions, [SlottedHotkeyAction(slot: .dictation, action: .press)])
+        XCTAssertFalse(p1.consume)
+
+        // 松开 Fn -> .dictation release
+        let r1 = filter.handle(.flagsChanged(keyCode: Int64(kVK_Function), flags: 0), acceptsCancelWhenInactive: false)
+        XCTAssertEqual(r1.actions, [SlottedHotkeyAction(slot: .dictation, action: .release)])
+
+        // 按下 ⌃⌥Space -> .rewrite press & consume
+        let mods = CGEventFlags([.maskControl, .maskAlternate]).rawValue
+        let p2 = filter.handle(.keyDown(keyCode: Int64(kVK_Space), flags: mods, isRepeat: false), acceptsCancelWhenInactive: false)
+        XCTAssertEqual(p2.actions, [SlottedHotkeyAction(slot: .rewrite, action: .press)])
+        XCTAssertTrue(p2.consume)
+
+        // 松开 Space -> .rewrite release & consume (配对吞键)
+        let r2 = filter.handle(.keyUp(keyCode: Int64(kVK_Space)), acceptsCancelWhenInactive: false)
+        XCTAssertEqual(r2.actions, [SlottedHotkeyAction(slot: .rewrite, action: .release)])
+        XCTAssertTrue(r2.consume)
+    }
+
+    func testMutualExclusionIgnoresSecondaryWhilePrimaryIsActive() {
+        let primaryCombo = HotkeyConfig(modifiers: ["cmd", "shift"], key: "d", mode: .hold)
+        var filter = MultiHotkeyEventFilter(primary: primaryCombo, secondary: ctrlAltSpace)
+
+        let cmdShift = CGEventFlags([.maskCommand, .maskShift]).rawValue
+        let p1 = filter.handle(.keyDown(keyCode: Int64(kVK_ANSI_D), flags: cmdShift, isRepeat: false), acceptsCancelWhenInactive: false)
+        XCTAssertEqual(p1.actions, [SlottedHotkeyAction(slot: .dictation, action: .press)])
+
+        // 主槽活跃期间按下副槽 ⌃⌥Space -> 绝不触发 .rewrite press
+        let ctrlAlt = CGEventFlags([.maskControl, .maskAlternate]).rawValue
+        let p2 = filter.handle(.keyDown(keyCode: Int64(kVK_Space), flags: ctrlAlt, isRepeat: false), acceptsCancelWhenInactive: false)
+        XCTAssertTrue(p2.actions.isEmpty)
+        XCTAssertFalse(p2.consume)
+
+        // 松开主键 -> 恢复空闲，随后副槽可正常触发
+        _ = filter.handle(.keyUp(keyCode: Int64(kVK_ANSI_D)), acceptsCancelWhenInactive: false)
+        let p3 = filter.handle(.keyDown(keyCode: Int64(kVK_Space), flags: ctrlAlt, isRepeat: false), acceptsCancelWhenInactive: false)
+        XCTAssertEqual(p3.actions, [SlottedHotkeyAction(slot: .rewrite, action: .press)])
+    }
+
+    func testMutualExclusionIgnoresPrimaryWhileSecondaryIsActive() {
+        var filter = MultiHotkeyEventFilter(primary: fnPrimary, secondary: ctrlAltSpace)
+
+        let ctrlAlt = CGEventFlags([.maskControl, .maskAlternate]).rawValue
+        let p2 = filter.handle(.keyDown(keyCode: Int64(kVK_Space), flags: ctrlAlt, isRepeat: false), acceptsCancelWhenInactive: false)
+        XCTAssertEqual(p2.actions, [SlottedHotkeyAction(slot: .rewrite, action: .press)])
+
+        // 副槽活跃期间按下 Fn -> 忽略 .dictation press
+        let p1 = filter.handle(.flagsChanged(keyCode: Int64(kVK_Function), flags: CGEventFlags.maskSecondaryFn.rawValue), acceptsCancelWhenInactive: false)
+        XCTAssertTrue(p1.actions.isEmpty)
+    }
+
+    func testEscapeCancelsActiveSecondarySlotAndInactiveWaitStateOnce() {
+        var filter = MultiHotkeyEventFilter(primary: fnPrimary, secondary: ctrlAltSpace)
+
+        let ctrlAlt = CGEventFlags([.maskControl, .maskAlternate]).rawValue
+        _ = filter.handle(.keyDown(keyCode: Int64(kVK_Space), flags: ctrlAlt, isRepeat: false), acceptsCancelWhenInactive: false)
+
+        // 副槽活跃期按 Esc -> 消费并发出单次 .cancel
+        let escDown = filter.handle(.keyDown(keyCode: Int64(kVK_Escape), flags: 0, isRepeat: false), acceptsCancelWhenInactive: false)
+        XCTAssertEqual(escDown.actions.count, 1)
+        XCTAssertEqual(escDown.actions.first?.action, .cancel)
+        XCTAssertTrue(escDown.consume)
+        let escUp = filter.handle(.keyUp(keyCode: Int64(kVK_Escape)), acceptsCancelWhenInactive: false)
+        XCTAssertTrue(escUp.consume)
+        // 清理 Space keyUp
+        let spaceUp = filter.handle(.keyUp(keyCode: Int64(kVK_Space)), acceptsCancelWhenInactive: false)
+        XCTAssertTrue(spaceUp.consume)
+
+        // 非活跃等待期（LLM 改写中）acceptsCancelWhenInactive == true 按 Esc -> 仅发一次 .cancel
+        let waitEsc = filter.handle(.keyDown(keyCode: Int64(kVK_Escape), flags: 0, isRepeat: false), acceptsCancelWhenInactive: true)
+        XCTAssertEqual(waitEsc.actions.count, 1)
+        XCTAssertEqual(waitEsc.actions.first?.action, .cancel)
+        XCTAssertTrue(waitEsc.consume)
+    }
+
+    func testSecondaryModifierOnlyGestureCancelledOnOtherKey() {
+        var filter = MultiHotkeyEventFilter(primary: fnPrimary, secondary: rightOption)
+        let rightOptFlags = ModifierHotkey.rightOption.genericMask | ModifierHotkey.rightOption.deviceMask
+
+        let optDown = filter.handle(
+            .flagsChanged(keyCode: ModifierHotkey.rightOption.keyCode, flags: rightOptFlags),
+            acceptsCancelWhenInactive: false
+        )
+        XCTAssertEqual(optDown.actions, [SlottedHotkeyAction(slot: .rewrite, action: .press)])
+
+        // 按住右 Option 期间敲其它键 -> 作废手势
+        let cancelled = filter.handle(
+            .keyDown(keyCode: Int64(kVK_ANSI_C), flags: rightOptFlags, isRepeat: false),
+            acceptsCancelWhenInactive: false
+        )
+        XCTAssertEqual(cancelled.actions, [SlottedHotkeyAction(slot: .rewrite, action: .gestureCancelled)])
+        XCTAssertFalse(cancelled.consume)
+    }
+
+    func testSyntheticEventMagicConstantsAreDistinctAndMatchSpec() {
+        XCTAssertEqual(TextInsertionService.syntheticPasteEventUserData, 0x5654_5041)
+        XCTAssertEqual(SelectionCaptureService.syntheticCopyEventUserData, 0x5654_4350)
+        XCTAssertNotEqual(
+            TextInsertionService.syntheticPasteEventUserData,
+            SelectionCaptureService.syntheticCopyEventUserData
+        )
+    }
+}

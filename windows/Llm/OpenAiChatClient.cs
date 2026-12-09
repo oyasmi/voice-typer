@@ -1,0 +1,524 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using VoiceTyper.Support;
+
+namespace VoiceTyper.Llm;
+
+/// <summary>OpenAI 兼容聊天补全单次请求参数（RW-3 / RW-D6）。</summary>
+internal sealed class OpenAiChatRequest
+{
+    public required Uri ChatCompletionsUrl { get; init; }
+    public required string ApiKey { get; init; }
+    public required string Model { get; init; }
+    public required IReadOnlyList<(string Role, string Content)> Messages { get; init; }
+    public required double Temperature { get; init; }
+    public required int MaxTokens { get; init; }
+    public required double TimeoutSeconds { get; init; }
+    public bool Stream { get; init; }
+    /// <summary>false = 发送 thinking:disabled（支持 400/422 降级缓存）；true = 省略 thinking 字段（RW-D7）。</summary>
+    public bool AllowThinking { get; init; }
+    /// <summary>true 时忽略能力缓存重新探测 thinking 字段支持性。</summary>
+    public bool ProbeFresh { get; init; }
+}
+
+/// <summary>OpenAI 兼容聊天补全原始响应（不含业务层清洗与熔断）。</summary>
+internal sealed record OpenAiChatResponse(
+    string Content,
+    string? FinishReason,
+    LlmCorrector.TokenUsage? Usage,
+    bool RetriedWithoutThinking,
+    LlmCorrector.ThinkingParameterUsage ThinkingParameter);
+
+/// <summary>
+/// 共享的 OpenAI 兼容传输内核（RW-3 / RW-D6），供 <see cref="LlmCorrector"/> 与 <see cref="LlmRewriter"/> 共同委托：
+/// 统一请求构建与 Bearer 鉴权、<c>thinking</c> 发送/省略与 400/422 能力缓存重试、
+/// SSE 流式读取（忽略 <c>delta.reasoning_content</c>）与 <c>application/json</c> 透明降级、<c>TokenUsage</c> 解析与脱敏错误分类。
+/// </summary>
+internal sealed class OpenAiChatClient : IDisposable
+{
+    private readonly HttpClient _http;
+    private readonly bool _ownsHttpClient;
+    private readonly ILlmCapabilityStore _capabilityStore;
+    private readonly int _maxStreamingResponseChars;
+
+    private sealed class ThinkingParameterRejectedException : Exception { }
+
+    public OpenAiChatClient(
+        HttpClient? httpClient = null,
+        ILlmCapabilityStore? capabilityStore = null,
+        int maxStreamingResponseChars = 512 * 1024)
+    {
+        _capabilityStore = capabilityStore ?? new InMemoryLlmCapabilityStore();
+        _maxStreamingResponseChars = maxStreamingResponseChars;
+        if (httpClient is not null)
+        {
+            _http = httpClient;
+            _ownsHttpClient = false;
+        }
+        else
+        {
+            _http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            _ownsHttpClient = true;
+        }
+    }
+
+    public HttpClient HttpClient => _http;
+
+    public static Dictionary<string, object> BuildPayload(
+        string model,
+        IReadOnlyList<(string Role, string Content)> messages,
+        double temperature,
+        int maxTokens,
+        bool includeThinking,
+        bool stream)
+    {
+        var serializedMessages = new List<object>(messages.Count);
+        foreach (var (role, content) in messages)
+        {
+            serializedMessages.Add(new { role, content });
+        }
+
+        var payload = new Dictionary<string, object>
+        {
+            ["model"] = model,
+            ["messages"] = serializedMessages,
+            ["temperature"] = temperature,
+            ["max_tokens"] = maxTokens,
+        };
+        if (includeThinking)
+        {
+            payload["thinking"] = new Dictionary<string, string> { ["type"] = "disabled" };
+        }
+        if (stream)
+        {
+            payload["stream"] = true;
+        }
+        return payload;
+    }
+
+    public async Task<OpenAiChatResponse> CompleteAsync(
+        OpenAiChatRequest request,
+        Func<string, string?>? previewSanitizer = null,
+        Action<string>? onPreview = null,
+        Action<LlmCorrector.ThinkingParameterUsage>? reportThinkingUsage = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (request.AllowThinking)
+        {
+            reportThinkingUsage?.Invoke(LlmCorrector.ThinkingParameterUsage.OmittedByCache);
+            var raw = await SendOnceAsync(
+                request, includeThinking: false, request.TimeoutSeconds,
+                previewSanitizer, onPreview, cancellationToken).ConfigureAwait(false);
+            return new OpenAiChatResponse(
+                raw.Content, raw.FinishReason, raw.Usage,
+                RetriedWithoutThinking: false,
+                ThinkingParameter: LlmCorrector.ThinkingParameterUsage.OmittedByCache);
+        }
+
+        var fingerprint = LlmCapabilityFingerprint.Make(request.ChatCompletionsUrl, request.Model);
+        var startedAt = Stopwatch.GetTimestamp();
+
+        if (!request.ProbeFresh && _capabilityStore.IsThinkingParameterUnsupported(fingerprint))
+        {
+            reportThinkingUsage?.Invoke(LlmCorrector.ThinkingParameterUsage.OmittedByCache);
+            var raw = await SendOnceAsync(
+                request, includeThinking: false, request.TimeoutSeconds,
+                previewSanitizer, onPreview, cancellationToken).ConfigureAwait(false);
+            return new OpenAiChatResponse(
+                raw.Content, raw.FinishReason, raw.Usage,
+                RetriedWithoutThinking: false,
+                ThinkingParameter: LlmCorrector.ThinkingParameterUsage.OmittedByCache);
+        }
+
+        reportThinkingUsage?.Invoke(LlmCorrector.ThinkingParameterUsage.Sent);
+        try
+        {
+            var raw = await SendOnceAsync(
+                request, includeThinking: true, request.TimeoutSeconds,
+                previewSanitizer, onPreview, cancellationToken).ConfigureAwait(false);
+            if (request.ProbeFresh)
+            {
+                _capabilityStore.SetThinkingParameterUnsupported(false, fingerprint);
+            }
+            return new OpenAiChatResponse(
+                raw.Content, raw.FinishReason, raw.Usage,
+                RetriedWithoutThinking: false,
+                ThinkingParameter: LlmCorrector.ThinkingParameterUsage.Sent);
+        }
+        catch (ThinkingParameterRejectedException)
+        {
+            _capabilityStore.SetThinkingParameterUnsupported(true, fingerprint);
+            reportThinkingUsage?.Invoke(LlmCorrector.ThinkingParameterUsage.RejectedThenOmitted);
+            var remaining = Math.Max(1.0, request.TimeoutSeconds - Stopwatch.GetElapsedTime(startedAt).TotalSeconds);
+            var raw = await SendOnceAsync(
+                request, includeThinking: false, remaining,
+                previewSanitizer, onPreview, cancellationToken).ConfigureAwait(false);
+            return new OpenAiChatResponse(
+                raw.Content, raw.FinishReason, raw.Usage,
+                RetriedWithoutThinking: true,
+                ThinkingParameter: LlmCorrector.ThinkingParameterUsage.RejectedThenOmitted);
+        }
+    }
+
+    private readonly record struct RawCompletion(
+        string Content,
+        string? FinishReason,
+        LlmCorrector.TokenUsage? Usage);
+
+    private async Task<RawCompletion> SendOnceAsync(
+        OpenAiChatRequest request,
+        bool includeThinking,
+        double timeoutSeconds,
+        Func<string, string?>? previewSanitizer,
+        Action<string>? onPreview,
+        CancellationToken cancellationToken)
+    {
+        if (request.Stream)
+        {
+            return await SendStreamingAsync(
+                request, includeThinking, timeoutSeconds, previewSanitizer, onPreview, cancellationToken).ConfigureAwait(false);
+        }
+        return await SendNonStreamingAsync(
+            request, includeThinking, timeoutSeconds, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<RawCompletion> SendNonStreamingAsync(
+        OpenAiChatRequest request,
+        bool includeThinking,
+        double timeoutSeconds,
+        CancellationToken cancellationToken)
+    {
+        var payload = BuildPayload(
+            request.Model, request.Messages, request.Temperature, request.MaxTokens,
+            includeThinking, stream: false);
+
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, request.ChatCompletionsUrl);
+        httpRequest.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", request.ApiKey);
+
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token, cancellationToken);
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(httpRequest, linkedCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw new LlmException(LlmErrorKind.RequestFailed, L10n.T("LLM 请求超时"));
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new LlmException(LlmErrorKind.RequestFailed, L10n.F("LLM 服务连接失败: {0}", ex.Message));
+        }
+
+        using (response)
+        {
+            string body;
+            try
+            {
+                body = await response.Content.ReadAsStringAsync(linkedCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                throw new LlmException(LlmErrorKind.RequestFailed, L10n.T("LLM 请求超时"));
+            }
+            catch (HttpRequestException ex)
+            {
+                throw new LlmException(LlmErrorKind.RequestFailed, L10n.F("LLM 服务连接失败: {0}", ex.Message));
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var code = (int)response.StatusCode;
+                if (includeThinking && code is 400 or 422 && IsThinkingRejectionBody(body))
+                {
+                    throw new ThinkingParameterRejectedException();
+                }
+                throw new LlmException(LlmErrorKind.HttpStatus, L10n.F("LLM API 错误 ({0})", code));
+            }
+            return ParseNonStreamingJson(body);
+        }
+    }
+
+    private async Task<RawCompletion> SendStreamingAsync(
+        OpenAiChatRequest request,
+        bool includeThinking,
+        double timeoutSeconds,
+        Func<string, string?>? previewSanitizer,
+        Action<string>? onPreview,
+        CancellationToken cancellationToken)
+    {
+        var payload = BuildPayload(
+            request.Model, request.Messages, request.Temperature, request.MaxTokens,
+            includeThinking, stream: true);
+
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, request.ChatCompletionsUrl);
+        httpRequest.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", request.ApiKey);
+        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token, cancellationToken);
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw new LlmException(LlmErrorKind.RequestFailed, L10n.T("LLM 请求超时"));
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new LlmException(LlmErrorKind.RequestFailed, L10n.F("LLM 服务连接失败: {0}", ex.Message));
+        }
+
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                var code = (int)response.StatusCode;
+                if (includeThinking && code is 400 or 422)
+                {
+                    string errBody = "";
+                    try { errBody = await response.Content.ReadAsStringAsync(linkedCts.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                    catch (OperationCanceledException) { throw new LlmException(LlmErrorKind.RequestFailed, L10n.T("LLM 请求超时")); }
+                    catch { /* 忽略错误正文读取失败，退回 HTTP 状态码异常 */ }
+                    if (IsThinkingRejectionBody(errBody))
+                    {
+                        throw new ThinkingParameterRejectedException();
+                    }
+                }
+                throw new LlmException(LlmErrorKind.HttpStatus, L10n.F("LLM API 错误 ({0})", code));
+            }
+
+            var mediaType = response.Content.Headers.ContentType?.MediaType ?? "";
+            if (mediaType.Contains("application/json", StringComparison.OrdinalIgnoreCase))
+            {
+                string jsonBody;
+                try { jsonBody = await response.Content.ReadAsStringAsync(linkedCts.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (OperationCanceledException) { throw new LlmException(LlmErrorKind.RequestFailed, L10n.T("LLM 请求超时")); }
+                catch (HttpRequestException ex) { throw new LlmException(LlmErrorKind.RequestFailed, L10n.F("LLM 服务连接失败: {0}", ex.Message)); }
+                return ParseNonStreamingJson(jsonBody);
+            }
+
+            var accumulated = new StringBuilder();
+            var rawFallback = new StringBuilder();
+            string lastEmittedPreview = "";
+            string? finishReason = null;
+            LlmCorrector.TokenUsage? tokenUsage = null;
+            bool sawSseDataEvent = false;
+            bool sawValidSseChunk = false;
+            int totalCharsRead = 0;
+
+            try
+            {
+                await using var stream = await response.Content.ReadAsStreamAsync(linkedCts.Token).ConfigureAwait(false);
+                using var reader = new StreamReader(stream, Encoding.UTF8);
+                while (true)
+                {
+                    var line = await reader.ReadLineAsync(linkedCts.Token).ConfigureAwait(false);
+                    if (line is null) break;
+                    totalCharsRead += line.Length + 1;
+                    if (totalCharsRead > _maxStreamingResponseChars)
+                    {
+                        throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
+                    }
+                    if (!sawSseDataEvent && rawFallback.Length < _maxStreamingResponseChars)
+                    {
+                        rawFallback.AppendLine(line);
+                    }
+                    var trimmed = line.Trim();
+                    if (trimmed.Length == 0 || trimmed[0] == ':') continue;
+                    if (!trimmed.StartsWith("data:", StringComparison.Ordinal)) continue;
+
+                    sawSseDataEvent = true;
+                    var dataText = trimmed[5..].Trim();
+                    if (dataText == "[DONE]") break;
+
+                    JsonDocument? chunkDoc = null;
+                    try { chunkDoc = JsonDocument.Parse(dataText); }
+                    catch (JsonException) { continue; }
+
+                    using (chunkDoc)
+                    {
+                        if (chunkDoc.RootElement.ValueKind != JsonValueKind.Object) continue;
+                        sawValidSseChunk = true;
+                        if (ParseTokenUsage(chunkDoc.RootElement) is { } chunkUsage)
+                        {
+                            tokenUsage = chunkUsage;
+                        }
+                        if (chunkDoc.RootElement.TryGetProperty("choices", out var choices)
+                            && choices.ValueKind == JsonValueKind.Array
+                            && choices.GetArrayLength() > 0)
+                        {
+                            var first = choices[0];
+                            if (first.ValueKind == JsonValueKind.Object)
+                            {
+                                if (first.TryGetProperty("finish_reason", out var reasonEl)
+                                    && reasonEl.ValueKind == JsonValueKind.String
+                                    && reasonEl.GetString() is { Length: > 0 } reason)
+                                {
+                                    finishReason = reason;
+                                }
+                                // 仅读取 delta.content，忽略 delta.reasoning_content / delta.thinking（RW-D7）。
+                                if (first.TryGetProperty("delta", out var deltaEl)
+                                    && deltaEl.ValueKind == JsonValueKind.Object
+                                    && deltaEl.TryGetProperty("content", out var contentEl)
+                                    && contentEl.ValueKind == JsonValueKind.String
+                                    && contentEl.GetString() is { Length: > 0 } piece)
+                                {
+                                    accumulated.Append(piece);
+                                    if (onPreview is not null)
+                                    {
+                                        var candidate = previewSanitizer is not null
+                                            ? previewSanitizer(accumulated.ToString())
+                                            : accumulated.ToString();
+                                        if (candidate is { Length: > 0 } preview && preview != lastEmittedPreview)
+                                        {
+                                            lastEmittedPreview = preview;
+                                            onPreview(preview);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (LlmException) { throw; }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (OperationCanceledException) { throw new LlmException(LlmErrorKind.RequestFailed, L10n.T("LLM 请求超时")); }
+            catch (HttpRequestException ex) { throw new LlmException(LlmErrorKind.RequestFailed, L10n.F("LLM 服务连接失败: {0}", ex.Message)); }
+            catch (IOException ex) { throw new LlmException(LlmErrorKind.RequestFailed, L10n.F("LLM 服务连接失败: {0}", ex.Message)); }
+
+            if (!sawSseDataEvent)
+            {
+                var fallbackBody = rawFallback.ToString().Trim();
+                if (fallbackBody.Length > 0) return ParseNonStreamingJson(fallbackBody);
+                throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
+            }
+            if (!sawValidSseChunk)
+            {
+                throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
+            }
+            return new RawCompletion(accumulated.ToString(), finishReason, tokenUsage);
+        }
+    }
+
+    private static readonly string[] ThinkingRejectionKeywords =
+    {
+        "thinking",
+        "additional properties",
+        "unrecognized",
+        "unknown field",
+        "extra_forbidden",
+        "extra inputs are not permitted",
+    };
+
+    private static bool IsThinkingRejectionBody(string body)
+    {
+        var sample = body.AsSpan(0, Math.Min(body.Length, 4096));
+        foreach (var keyword in ThinkingRejectionKeywords)
+        {
+            if (sample.Contains(keyword.AsSpan(), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static LlmCorrector.TokenUsage? ParseTokenUsage(JsonElement root)
+    {
+        if (!root.TryGetProperty("usage", out var usageEl) || usageEl.ValueKind != JsonValueKind.Object)
+            return null;
+        int? prompt = TryGetInt(usageEl, "prompt_tokens");
+        int? completion = TryGetInt(usageEl, "completion_tokens");
+        int? cached = null;
+        if (usageEl.TryGetProperty("prompt_tokens_details", out var detailsEl)
+            && detailsEl.ValueKind == JsonValueKind.Object)
+        {
+            cached = TryGetInt(detailsEl, "cached_tokens");
+        }
+        return prompt is null && completion is null && cached is null
+            ? null
+            : new LlmCorrector.TokenUsage(prompt, completion, cached);
+    }
+
+    private static int? TryGetInt(JsonElement obj, string property)
+    {
+        if (obj.TryGetProperty(property, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var val))
+            return val;
+        return null;
+    }
+
+    private static RawCompletion ParseNonStreamingJson(string body)
+    {
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(body);
+        }
+        catch (JsonException)
+        {
+            throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
+        }
+
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("choices", out var choices)
+                || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
+            {
+                throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
+            }
+            var first = choices[0];
+            if (first.ValueKind != JsonValueKind.Object
+                || !first.TryGetProperty("message", out var messageEl) || messageEl.ValueKind != JsonValueKind.Object
+                || !messageEl.TryGetProperty("content", out var contentEl) || contentEl.ValueKind != JsonValueKind.String
+                || contentEl.GetString() is not { } content)
+            {
+                throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
+            }
+
+            var tokenUsage = ParseTokenUsage(doc.RootElement);
+            string? finishReason = first.TryGetProperty("finish_reason", out var finishReasonEl)
+                && finishReasonEl.ValueKind == JsonValueKind.String
+                ? finishReasonEl.GetString()
+                : null;
+            return new RawCompletion(content, finishReason, tokenUsage);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_ownsHttpClient) _http.Dispose();
+    }
+}

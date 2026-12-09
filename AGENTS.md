@@ -44,7 +44,7 @@ Windows 的识别、热词、声学备选与文本格式化管线是 macOS Swift
 - fbank、LFR/CMVN、CTC 解码与热词前缀束搜索、`<asr_hints>` 提取、文本后处理、词汇替换、中英文空格格式化、模型输入输出契约。
 - 两端共用 `macos/Tests/VoiceTyperTests/Fixtures/`（Windows 测试工程以 `Link` 直接引用）：
   - 数值金标准：`fbank_*`、`lfrcmvn_reference.f32`、`speech_zh_en_mixed.wav`
-  - 共享规则用例：`text_format_cases.json`、`vocabulary_cases.json`、`ctc_hotword_cases.json`、`asr_hints_cases.json`
+  - 共享规则用例：`text_format_cases.json`、`vocabulary_cases.json`、`ctc_hotword_cases.json`、`asr_hints_cases.json`、`rewrite_cases.json`
 - 规则变更先更新对应规格文档；既有用例的期望值不得擅自删改，新增用例须在两平台同时通过。
 
 ## 常用命令与发布
@@ -131,6 +131,7 @@ build.bat
   - `VOCABULARY_SPEC.md`（`VOC-xx`，自定义词汇与 CTC 热词偏置，3.6.0 双端实施，四档参数待真实录音校准）
   - `ASR_HINTS_SPEC.md`（`HINT-xx`）与 `ASR_HINTS_TRACE_SPEC.md`（`TRACE-xx`）（局部声学备选与校对诊断记录，3.6.3 双端实施，待真实录音离线评测与参数微调）
   - `HUD_REDESIGN_SPEC.md`（`HUD-xx`，桌面 HUD 视觉与动效重设计，3.6.5 实施，待真机观感核验）
+  - `REWRITE_MODE_SPEC.md`（`RW-1`–`RW-8`）与 `REWRITE_MODE_PLAN.md`（选中文本 + 语音指令改写模式权威规格与分阶段实施计划，Phase 1–3 双端已完成实施，待 Windows CI 与 Phase 4 真机验收）
 - `windows/docs/`：
   - `REVIEW_HISTORY.md`：历轮评审索引、WR/VW/WT/W5 等编号反查、未完成遗留项与已否决方案（历轮原文可从 git 历史找回）
   - `VERIFICATION.md`：真机验证清单与性能测量方法

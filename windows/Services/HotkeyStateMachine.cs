@@ -122,6 +122,14 @@ internal sealed class HotkeyStateMachine
         }
     }
 
+    /// <summary>仅同步物理修饰键集合（不产出动作），供双槽位协调器在另一槽位活跃时防止修饰键状态漂移。</summary>
+    internal void TrackModifierOnly(int vk, bool isDown)
+    {
+        if (NormalizeModifier(vk) == HotkeyModifiers.None) return;
+        if (isDown) _pressedModifierKeys.Add(vk);
+        else _pressedModifierKeys.Remove(vk);
+    }
+
     /// <summary>是否处于"已接管组合键"的任一状态（Engaged 或等待整组释放）——
     /// 自愈重装时据此决定是否要替正在进行的听写补一个收尾信号（R3-5）。</summary>
     public bool IsEngaged => _state is S.Engaged or S.AwaitingFullRelease or S.HoldingClean or S.Invalidated;

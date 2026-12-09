@@ -49,6 +49,7 @@ internal sealed partial class SetupForm
         AddNavigation(sidebar, SetupTab.Recognition, L10n.T("语音模型"));
         AddNavigation(sidebar, SetupTab.Vocabulary, L10n.T("词汇"));
         AddNavigation(sidebar, SetupTab.Correction, L10n.T("智能纠错"));
+        AddNavigation(sidebar, SetupTab.Rewrite, L10n.T("语音改写"));
         AddNavigation(sidebar, SetupTab.General, L10n.T("外观与通用"));
         AddNavigation(sidebar, SetupTab.Permissions, L10n.T("诊断与帮助"));
         _versionLabel.Text = L10n.F("版本 {0}", AppConstants.Version);
@@ -83,6 +84,7 @@ internal sealed partial class SetupForm
         BuildModelSettings();
         BuildVocabularySettings();
         BuildCorrectionSettings();
+        BuildRewriteSettings();
         BuildAppearanceSettings();
         BuildDiagnosticsSettings();
         BuildSaveFooter();
@@ -540,6 +542,7 @@ internal sealed partial class SetupForm
             Stream = _llmStreamCheck.Checked,
             TraceLog = _llmTraceLogCheck.Checked, TraceLogPath = _llmTraceLogPathField.Text.Trim() };
         draft.Vocabulary = BuildVocabularyDraft();
+        draft.Rewrite = BuildRewriteDraft();
         return draft;
     }
 
@@ -550,10 +553,13 @@ internal sealed partial class SetupForm
         if (_loading || _saving) return;
         _loadedConfigJson ??= JsonSerializer.Serialize(_loadedConfig);
         _dirty = JsonSerializer.Serialize(BuildDraft()) != _loadedConfigJson
-            || _llmApiKeyField.Text != _loadedApiKey || _startupCheck.Checked != _loadedStartup;
+            || _llmApiKeyField.Text != _loadedApiKey
+            || _rewriteApiKeyField.Text != _loadedRewriteApiKey
+            || _startupCheck.Checked != _loadedStartup;
         _saveRecognitionButton.Enabled = _discardButton.Enabled = _dirty;
         _generalMessage.Text = _dirty ? L10n.T("有未保存的更改") : L10n.T("所有更改已保存");
         _generalMessage.ForeColor = _dirty ? Accent : Muted;
+        UpdateRewriteSharedSummary();
     }
 
     internal void DiscardChanges()
@@ -566,7 +572,7 @@ internal sealed partial class SetupForm
 
     internal async Task HandleSaveAll()
     {
-        if (_saving || OnSaveRecognition is null) return;
+        if (_saving || (OnSaveAll is null && OnSaveRecognition is null)) return;
         StopHotkeyRecording();
         _vocabularyGrid.EndEdit(); // 正在编辑的单元格先提交，保存的就是用户看到的内容
         var draft = BuildDraft();
@@ -577,18 +583,41 @@ internal sealed partial class SetupForm
             SetMessage(_generalMessage, L10n.T("请录制有效快捷键；组合键至少需要一个修饰键。"), Color.Firebrick);
             return;
         }
+        if (draft.Rewrite.Enabled && draft.Rewrite.TriggerValue == RewriteTriggerMode.DedicatedHotkey)
+        {
+            if (!HotkeyService.IsSupportedKey(draft.Rewrite.Hotkey.Key)
+                || (!ModifierHotkeys.IsModifierOnlyKey(draft.Rewrite.Hotkey.Key) && draft.Rewrite.Hotkey.Modifiers.Count == 0))
+            {
+                ShowSettingsPage(SetupTab.Rewrite);
+                SetMessage(_generalMessage, L10n.T("请为语音改写设置有效的专属快捷键；组合键至少需要一个修饰键。"), Color.Firebrick);
+                return;
+            }
+            if (draft.Rewrite.Hotkey.ConflictsWith(draft.Hotkey))
+            {
+                ShowSettingsPage(SetupTab.Rewrite);
+                SetMessage(_generalMessage, L10n.F("改写热键不能与主听写热键（{0}）冲突。", draft.Hotkey.DisplayString), Color.Firebrick);
+                return;
+            }
+        }
         var startup = _startupCheck.Checked;
         var startupChanged = startup != _loadedStartup;
         var languageChanged = draft.UI.InterfaceLanguageValue != _loadedConfig.UI.InterfaceLanguageValue;
         var apiKey = _llmApiKeyField.Text;
         string? newKey = apiKey == _loadedApiKey ? null : apiKey;
+        var rewriteApiKey = _rewriteApiKeyField.Text;
+        string? newRewriteKey = rewriteApiKey == _loadedRewriteApiKey ? null : rewriteApiKey;
         _saving = true;
         _pageHost.Enabled = _saveRecognitionButton.Enabled = _discardButton.Enabled = false;
         SetMessage(_generalMessage, L10n.T("保存中..."), Muted);
         try
         {
-            await OnSaveRecognition(draft, newKey).ConfigureAwait(true);
-            SetLoadedConfig(draft.Clone()); _loadedApiKey = apiKey;
+            if (OnSaveAll is not null)
+                await OnSaveAll(draft, newKey, newRewriteKey).ConfigureAwait(true);
+            else
+                await OnSaveRecognition!(draft, newKey).ConfigureAwait(true);
+            SetLoadedConfig(draft.Clone());
+            _loadedApiKey = apiKey;
+            _loadedRewriteApiKey = rewriteApiKey;
             // 先保存并应用配置，之后才改变自启；拒绝保存不会偷偷改变注册表。
             var startupOk = !startupChanged || StartupRegistration.SetEnabled(startup);
             _loadedStartup = StartupRegistration.IsEnabled;

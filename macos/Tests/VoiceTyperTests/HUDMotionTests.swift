@@ -113,4 +113,18 @@ final class HUDMotionTests: XCTestCase {
         view.stop()
         XCTAssertFalse(view.isAnimatingFrames, "停止后必须立刻回收 60fps 定时器")
     }
+
+    func testRewriteThemeUsesVioletPaletteAndRespectsReduceMotion() {
+        XCTAssertNotEqual(HUDMotion.recordingColor, HUDMotion.rewriteColor)
+        XCTAssertNotEqual(HUDMotion.recordingPeakColor, HUDMotion.rewritePeakColor)
+        XCTAssertNotEqual(HUDMotion.correctingColor, HUDMotion.rewriteColor)
+
+        HUDMotion.reduceMotionProvider = { true }
+        let view = WaveformView(frame: NSRect(x: 0, y: 0, width: 44, height: 22))
+        view.theme = .rewrite
+        view.startListening()
+        XCTAssertEqual(view.theme, .rewrite)
+        XCTAssertFalse(view.isAnimatingFrames, "紫光主题在减少动态效果下同样不启动 60fps 定时器")
+        view.stop()
+    }
 }

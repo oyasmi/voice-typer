@@ -1,0 +1,203 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using VoiceTyper.Core;
+using VoiceTyper.Llm;
+using Xunit;
+
+namespace VoiceTyper.Tests;
+
+/// <summary>验证 <see cref="LlmRewriter"/> 的传输、thinking 策略、SSE 脱敏与失败分类（RW-3 / INV-2）。</summary>
+public class LlmRewriterTests
+{
+    private sealed class StubHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, string, HttpResponseMessage> _responder;
+        public List<string> RequestBodies { get; } = new();
+
+        public StubHandler(Func<HttpRequestMessage, string, HttpResponseMessage> responder)
+        {
+            _responder = responder;
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = request.Content is not null
+                ? await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)
+                : "";
+            RequestBodies.Add(body);
+            return _responder(request, body);
+        }
+    }
+
+    private static LlmRewriter MakeRewriter(
+        StubHandler handler,
+        bool stream = false,
+        bool allowThinking = false,
+        ILlmCapabilityStore? store = null)
+    {
+        var resolved = new ResolvedLlmConfig(
+            ChatCompletionsUrl: new Uri("https://rewrite-stub.invalid/v1/chat/completions"),
+            BaseUrl: "https://rewrite-stub.invalid/v1",
+            ApiKey: "sk-rewrite-test",
+            Model: "gpt-4.1",
+            Temperature: 0.3,
+            MaxTokens: 2048,
+            Timeout: 20.0,
+            Stream: stream,
+            AllowThinking: allowThinking,
+            Source: RewriteLlmSource.Custom);
+        return new LlmRewriter(resolved, new HttpClient(handler), store ?? new InMemoryLlmCapabilityStore());
+    }
+
+    [Fact]
+    public async Task Rewrite_SendsEightFewShotsAndThinkingDisabled()
+    {
+        var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"choices\":[{\"message\":{\"content\":\"Polished text.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":12}}",
+                Encoding.UTF8, "application/json"),
+        });
+
+        using var rewriter = MakeRewriter(handler, allowThinking: false);
+        var outcome = await rewriter.RewriteAsync("原始文本", "翻译成英文", new[] { "VoiceTyper" }, AppSceneCategory.Document);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal("Polished text.", outcome.Text);
+        Assert.Equal(100, outcome.Usage?.PromptTokens);
+        Assert.False(outcome.RetriedWithoutThinking);
+
+        Assert.Single(handler.RequestBodies);
+        using var reqDoc = JsonDocument.Parse(handler.RequestBodies[0]);
+        Assert.True(reqDoc.RootElement.TryGetProperty("thinking", out _));
+        Assert.Equal(18, reqDoc.RootElement.GetProperty("messages").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task AllowThinking_OmitsThinkingFieldAndStripsLeadingThinkBlock()
+    {
+        var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"choices\":[{\"message\":{\"content\":\"<think>推理过程</think>\\nFinal answer\",\"reasoning_content\":\"ignored\"},\"finish_reason\":\"stop\"}]}",
+                Encoding.UTF8, "application/json"),
+        });
+
+        using var rewriter = MakeRewriter(handler, allowThinking: true);
+        var outcome = await rewriter.RewriteAsync("你好", "翻成英文");
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal("Final answer", outcome.Text);
+        using var reqDoc = JsonDocument.Parse(handler.RequestBodies[0]);
+        Assert.False(reqDoc.RootElement.TryGetProperty("thinking", out _));
+    }
+
+    [Fact]
+    public async Task GenerateMode_UsesThreeFewShotsAndNoSelectedText()
+    {
+        var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"choices\":[{\"message\":{\"content\":\"find . -type f -size +100M\"},\"finish_reason\":\"stop\"}]}",
+                Encoding.UTF8, "application/json"),
+        });
+
+        using var rewriter = MakeRewriter(handler);
+        var outcome = await rewriter.GenerateAsync("找大文件命令", scene: AppSceneCategory.Code);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal("find . -type f -size +100M", outcome.Text);
+        using var reqDoc = JsonDocument.Parse(handler.RequestBodies[0]);
+        var messages = reqDoc.RootElement.GetProperty("messages");
+        Assert.Equal(8, messages.GetArrayLength());
+        Assert.DoesNotContain("<selected_text>", messages[7].GetProperty("content").GetString());
+    }
+
+    [Fact]
+    public async Task ThinkingRejected_RetriesOnceAndCaches()
+    {
+        int calls = 0;
+        var handler = new StubHandler((_, _) =>
+        {
+            calls++;
+            if (calls == 1)
+            {
+                return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                {
+                    Content = new StringContent("{\"error\":{\"message\":\"Extra inputs are not permitted: thinking\"}}", Encoding.UTF8, "application/json"),
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"choices\":[{\"message\":{\"content\":\"Retried ok\"},\"finish_reason\":\"stop\"}]}", Encoding.UTF8, "application/json"),
+            };
+        });
+
+        using var rewriter = MakeRewriter(handler, allowThinking: false);
+        var outcome = await rewriter.RewriteAsync("原文", "润色");
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal("Retried ok", outcome.Text);
+        Assert.True(outcome.RetriedWithoutThinking);
+        Assert.Equal(2, handler.RequestBodies.Count);
+    }
+
+    [Fact]
+    public async Task Streaming_IgnoresReasoningContentAndHidesThinkInPreview()
+    {
+        var sse = string.Join("\n\n",
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"secret thought\"}}]}",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"<think>内部\"}}]}",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"思考</think>Hello\"}}]}",
+            "data: {\"choices\":[{\"delta\":{\"content\":\" world\"},\"finish_reason\":\"stop\"}]}",
+            "data: [DONE]") + "\n\n";
+
+        var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(sse, Encoding.UTF8, "text/event-stream"),
+        });
+
+        var previews = new List<string>();
+        using var rewriter = MakeRewriter(handler, stream: true, allowThinking: true);
+        var outcome = await rewriter.RewriteAsync("测试", "翻成英文", onDelta: p => previews.Add(p));
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal("Hello world", outcome.Text);
+        Assert.All(previews, p =>
+        {
+            Assert.DoesNotContain("secret", p);
+            Assert.DoesNotContain("内部", p);
+            Assert.DoesNotContain("<think", p);
+        });
+        Assert.Equal(new[] { "Hello", "Hello world" }, previews);
+    }
+
+    [Fact]
+    public async Task FailureStatuses_ClassifyWithoutThrowing()
+    {
+        using (var rw = MakeRewriter(new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.Unauthorized))))
+        {
+            var r = await rw.RewriteAsync("a", "b");
+            Assert.False(r.Succeeded);
+            Assert.Equal(RewriteFailureReason.Auth, r.FailureReason);
+        }
+        using (var rw = MakeRewriter(new StubHandler((_, _) => new HttpResponseMessage((HttpStatusCode)429))))
+        {
+            var r = await rw.RewriteAsync("a", "b");
+            Assert.False(r.Succeeded);
+            Assert.Equal(RewriteFailureReason.RateLimited, r.FailureReason);
+        }
+        using (var rw = MakeRewriter(new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.InternalServerError))))
+        {
+            var r = await rw.RewriteAsync("a", "b");
+            Assert.False(r.Succeeded);
+            Assert.Equal(RewriteFailureReason.HttpError, r.FailureReason);
+        }
+    }
+}

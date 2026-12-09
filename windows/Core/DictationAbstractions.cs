@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using VoiceTyper.Llm;
 using VoiceTyper.Services;
 
@@ -18,6 +21,11 @@ internal interface IHotkeyListening : IDisposable
     Action? OnCancel { get; set; }
     /// <summary>单独修饰键被用作组合快捷键（按住期间又按了别的键 / 点了鼠标）。</summary>
     Action? OnGestureCancelled { get; set; }
+    /// <summary>双槽位热键回调（RW-6），默认兼容单槽测试替身。</summary>
+    Action<HotkeySlot>? OnSlotPress { get => null; set { } }
+    Action<HotkeySlot>? OnSlotRelease { get => null; set { } }
+    Action<HotkeySlot>? OnSlotForcedRelease { get => null; set { } }
+    Action<HotkeySlot>? OnSlotGestureCancelled { get => null; set { } }
     /// <summary>钩子健康状态变化：false = 钩子已失效且自愈失败中，true = （重新）安装成功。</summary>
     Action<bool>? OnHealthChanged { get; set; }
     /// <summary>无进行中的组合键时是否仍受理 Esc（见 <see cref="HotkeyStateMachine.AcceptsCancelWhenInactive"/>）。</summary>
@@ -26,6 +34,7 @@ internal interface IHotkeyListening : IDisposable
     /// 钩子在专用线程上，时间戳与回调在同一次 UI 线程投递里先赋值、后触发，回调执行时读到的就是触发它的那次按键。</summary>
     HotkeyTriggerStamp? LastTrigger { get; }
     void Start(HotkeyConfig hotkey);
+    void Start(HotkeyConfig primary, HotkeyConfig? secondary) => Start(primary);
     void Stop();
     /// <summary>
     /// 重装钩子并复位按键状态机。睡眠唤醒、解锁、远程会话重连之后调用：钩子可能已被系统摘掉，
@@ -71,6 +80,8 @@ internal interface ITextInserting
 {
     ForegroundTarget CaptureForegroundTarget();
     TextInsertionResult Insert(string text, ForegroundTarget expected);
+    /// <summary>改写模式原子替换选区写回（INV-4 / RW-D12）；默认转发 <see cref="Insert"/>。</summary>
+    TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected) => Insert(text, expected);
     /// <summary>把文本写入剪贴板作为兜底；返回是否真正写入成功。</summary>
     bool CopyToClipboard(string text);
     /// <summary>目标窗口是否以更高权限运行（UIPI 会阻止向它注入输入）。</summary>
@@ -80,6 +91,32 @@ internal interface ITextInserting
     void PrepareForInsert() { }
     /// <summary>这次听写不会再插入文本：丢弃 <see cref="PrepareForInsert"/> 备份下的内容，不再占着内存。</summary>
     void DiscardPreparedBackup() { }
+}
+
+/// <summary>前台选区安全捕获抽象（RW-5），供控制器脱离真实 UIA / 剪贴板单测。</summary>
+internal interface ISelectionCapturing
+{
+    SelectionCaptureResult CaptureSyncL1(int maxChars);
+    Task<SelectionCaptureResult> CaptureAsync(bool allowClipboardFallback, int maxChars, CancellationToken cancellationToken = default);
+}
+
+/// <summary>改写/生成执行器抽象（RW-3），供控制器脱离真实网络单测。</summary>
+internal interface IRewriteExecuting : IDisposable
+{
+    RewriteSourceTag SourceTag { get; }
+    Task<RewriteOutcome> RewriteAsync(
+        string selectedText,
+        string instruction,
+        IReadOnlyList<string>? glossary = null,
+        AppSceneCategory scene = AppSceneCategory.General,
+        Action<string>? onDelta = null,
+        CancellationToken cancellationToken = default);
+    Task<RewriteOutcome> GenerateAsync(
+        string instruction,
+        IReadOnlyList<string>? glossary = null,
+        AppSceneCategory scene = AppSceneCategory.General,
+        Action<string>? onDelta = null,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>单次录音会话的识别接缝（<see cref="Asr.LocalAsrSession"/> 的抽象）。</summary>

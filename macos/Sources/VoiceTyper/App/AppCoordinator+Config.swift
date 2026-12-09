@@ -14,8 +14,18 @@ extension AppCoordinator {
     }
 
     /// 纯函数：从 `old` 改到 `new` 是否会触及非 UI 运行时子域（听写进行中须拒绝保存）。
-    static func requiresControllerRebuild(from old: AppConfig, to new: AppConfig, llmAPIKeyChanged: Bool) -> Bool {
-        ConfigChangeScope.diff(from: old, to: new, llmAPIKeyChanged: llmAPIKeyChanged).blocksDuringDictation
+    static func requiresControllerRebuild(
+        from old: AppConfig,
+        to new: AppConfig,
+        llmAPIKeyChanged: Bool,
+        rewriteAPIKeyChanged: Bool = false
+    ) -> Bool {
+        ConfigChangeScope.diff(
+            from: old,
+            to: new,
+            llmAPIKeyChanged: llmAPIKeyChanged,
+            rewriteAPIKeyChanged: rewriteAPIKeyChanged
+        ).blocksDuringDictation
     }
 
     func reloadConfigurationFromDisk() throws {
@@ -39,9 +49,12 @@ extension AppCoordinator {
         setupWindowController?.loadEditableContent(config: config)
     }
 
-    func loadEffectiveLLMAPIKey(for llmConfig: LLMConfig) -> String {
-        guard llmConfig.enabled else { return "" }
-        switch KeychainStore.loadLLMAPIKeyResult() {
+    /// 按需读取日常校对密钥槽（`.llmCorrection`）：日常校对开启，或改写复用校对服务商时都需要读取（RW-D5）。
+    func loadEffectiveCorrectionAPIKey(for config: AppConfig) -> String {
+        let needsCorrectionKey = config.llm.enabled
+            || (config.rewrite.enabled && config.rewrite.llmSource != .custom)
+        guard needsCorrectionKey else { return "" }
+        switch KeychainStore.loadAPIKeyResult(slot: .llmCorrection) {
         case .success(let loaded):
             hasPresentedKeychainReadWarning = false
             return loaded
@@ -61,10 +74,50 @@ extension AppCoordinator {
         }
     }
 
+    /// 兼容既有调用方。
+    func loadEffectiveLLMAPIKey(for llmConfig: LLMConfig) -> String {
+        var wrapper = config
+        wrapper.llm = llmConfig
+        return loadEffectiveCorrectionAPIKey(for: wrapper)
+    }
+
+    /// 按需读取改写独立密钥槽（`.llmRewrite`）：仅在改写开启且选择 `custom` 独立模型时读取。
+    func loadEffectiveRewriteAPIKey(for rewriteConfig: RewriteConfig) -> String {
+        guard rewriteConfig.enabled, rewriteConfig.llmSource == .custom else { return "" }
+        switch KeychainStore.loadAPIKeyResult(slot: .llmRewrite) {
+        case .success(let loaded):
+            hasPresentedRewriteKeychainReadWarning = false
+            return loaded
+        case .failure(let error):
+            AppLog.app.error("读取 Keychain 中的改写 API Key 失败: \(String(describing: error), privacy: .public)")
+            if !hasPresentedRewriteKeychainReadWarning {
+                hasPresentedRewriteKeychainReadWarning = true
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.recordingHUDController?.showError(
+                            L("无法读取已保存的改写 API Key（可能因签名变化），请在设置中重新输入并保存")
+                        )
+                    }
+                }
+            }
+            return ""
+        }
+    }
+
     func applyConfig(_ updatedConfig: AppConfig) throws {
         let validated = updatedConfig.validated()
-        let keyChanged = validated.llm.enabled && llmAPIKeyChangedSinceControllerBuilt()
-        let scope = ConfigChangeScope.diff(from: config, to: validated, llmAPIKeyChanged: keyChanged)
+        let needsCorrectionKey = validated.llm.enabled
+            || (validated.rewrite.enabled && validated.rewrite.llmSource != .custom)
+        let keyChanged = needsCorrectionKey && llmAPIKeyChangedSinceControllerBuilt()
+        let rewriteKeyChanged = validated.rewrite.enabled
+            && validated.rewrite.llmSource == .custom
+            && rewriteAPIKeyChangedSinceControllerBuilt()
+        let scope = ConfigChangeScope.diff(
+            from: config,
+            to: validated,
+            llmAPIKeyChanged: keyChanged,
+            rewriteAPIKeyChanged: rewriteKeyChanged
+        )
 
         // 涉及听写运行时子域的变更在听写进行中拒绝保存；纯 UI（透明度/浮窗位置/语言）可随时保存。
         if scope.blocksDuringDictation, isDictating {
@@ -94,15 +147,28 @@ extension AppCoordinator {
 
         if scope.requiresControllerHotUpdate, let controller = voiceTyperController {
             let apiKey: String?
-            if scope.contains(.llm) {
-                let loaded = loadEffectiveLLMAPIKey(for: config.llm)
+            if scope.contains(.llm) || (scope.contains(.rewrite) && config.rewrite.llmSource != .custom) {
+                let loaded = loadEffectiveCorrectionAPIKey(for: config)
                 appliedLLMAPIKey = loaded
                 apiKey = loaded
             } else {
                 apiKey = appliedLLMAPIKey
             }
+            let rewriteKey: String?
+            if scope.contains(.rewrite) {
+                let loaded = loadEffectiveRewriteAPIKey(for: config.rewrite)
+                appliedRewriteAPIKey = loaded
+                rewriteKey = loaded
+            } else {
+                rewriteKey = appliedRewriteAPIKey
+            }
             do {
-                try controller.applyConfigInPlace(config, llmAPIKey: apiKey, scope: scope)
+                try controller.applyConfigInPlace(
+                    config,
+                    llmAPIKey: apiKey,
+                    rewriteAPIKey: rewriteKey,
+                    scope: scope
+                )
             } catch {
                 // 仅当热键变更重启 tap 失败时会抛出：交由就绪重评统一落到错误态/重试路径。
                 AppLog.hotkey.error("热更新热键监听失败: \(error.localizedDescription, privacy: .public)")
@@ -121,6 +187,11 @@ extension AppCoordinator {
     /// API Key 存在 Keychain 里、不在配置中：只改 Key 时配置看起来没变，但控制器里的校对器还拿着旧 Key。
     private func llmAPIKeyChangedSinceControllerBuilt() -> Bool {
         guard voiceTyperController != nil, let appliedLLMAPIKey else { return false }
-        return KeychainStore.loadLLMAPIKey() != appliedLLMAPIKey
+        return KeychainStore.loadAPIKey(slot: .llmCorrection) != appliedLLMAPIKey
+    }
+
+    private func rewriteAPIKeyChangedSinceControllerBuilt() -> Bool {
+        guard voiceTyperController != nil, let appliedRewriteAPIKey else { return false }
+        return KeychainStore.loadAPIKey(slot: .llmRewrite) != appliedRewriteAPIKey
     }
 }

@@ -11,7 +11,10 @@ struct QuickSettingsState: Equatable {
     var llmConfigured: Bool
     /// 是否正在本机记录校对诊断日志（TRACE-D8）。
     var llmTraceLog: Bool = false
-    /// 听写进行中：这些项禁用（`applyConfig` 本就会拒绝）。
+    /// 选中文本改写总开关与配置就绪态（RW-7 §9.3）。
+    var rewriteEnabled: Bool = false
+    var rewriteConfigured: Bool = false
+    /// 听写进行中或存在未保存草稿：快捷开关禁用。
     var isBusy: Bool
 }
 
@@ -32,6 +35,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     var onSelectLanguage: ((ASRLanguage) -> Void)?
     var onSelectInputDevice: ((String) -> Void)?
     var onToggleLLM: (() -> Void)?
+    var onToggleRewrite: (() -> Void)?
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: 24)
     private let menu = NSMenu()
@@ -52,6 +56,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let microphoneMenuItem = NSMenuItem(title: L("麦克风"), action: nil, keyEquivalent: "")
     private let microphoneSubmenu = NSMenu()
     private let llmMenuItem = NSMenuItem(title: L("智能校对"), action: #selector(handleToggleLLM), keyEquivalent: "")
+    private let rewriteMenuItem = NSMenuItem(title: L("语音改写"), action: #selector(handleToggleRewrite), keyEquivalent: "")
     private let setupMenuItem = NSMenuItem(title: L("权限与设置…"), action: #selector(handleOpenSetup), keyEquivalent: ",")
     private let onboardingMenuItem = NSMenuItem(title: L("使用引导…"), action: #selector(handleOpenOnboarding), keyEquivalent: "")
     private let checkUpdatesMenuItem = NSMenuItem(title: L("检查更新…"), action: #selector(handleCheckForUpdates), keyEquivalent: "")
@@ -124,13 +129,14 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         headerItem.view = headerView
 
         [pauseMenuItem, setupMenuItem, onboardingMenuItem, checkUpdatesMenuItem,
-         launchAtLoginMenuItem, aboutMenuItem, quitMenuItem, copyLastMenuItem, llmMenuItem].forEach { $0.target = self }
+         launchAtLoginMenuItem, aboutMenuItem, quitMenuItem, copyLastMenuItem, llmMenuItem, rewriteMenuItem].forEach { $0.target = self }
 
         languageMenuItem.submenu = languageSubmenu
         microphoneMenuItem.submenu = microphoneSubmenu
         languageMenuItem.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
         microphoneMenuItem.image = NSImage(systemSymbolName: "mic", accessibilityDescription: nil)
         llmMenuItem.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
+        rewriteMenuItem.image = NSImage(systemSymbolName: "wand.and.stars", accessibilityDescription: nil)
 
         copyLastMenuItem.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
         recentMenuItem.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
@@ -157,6 +163,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             languageMenuItem,
             microphoneMenuItem,
             llmMenuItem,
+            rewriteMenuItem,
             launchAtLoginMenuItem,
             .separator(),
             setupMenuItem,
@@ -410,6 +417,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             llmMenuItem.title = L("智能校对")
         }
         llmMenuItem.isEnabled = state.llmConfigured && !state.isBusy
+        rewriteMenuItem.state = state.rewriteEnabled ? .on : .off
+        rewriteMenuItem.title = state.rewriteConfigured
+            ? L("语音改写")
+            : L("语音改写（在设置中配置）")
+        rewriteMenuItem.isEnabled = !state.isBusy
         languageMenuItem.isEnabled = !state.isBusy
         microphoneMenuItem.isEnabled = !state.isBusy
     }
@@ -426,6 +438,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func handleToggleLLM() {
         onToggleLLM?()
+    }
+
+    @objc private func handleToggleRewrite() {
+        onToggleRewrite?()
     }
 
     @objc private func handleCopyLastResult() {

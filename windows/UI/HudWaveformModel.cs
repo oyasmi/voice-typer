@@ -2,6 +2,13 @@ using System;
 
 namespace VoiceTyper.UI;
 
+/// <summary>浮窗语义主题（RW-7 §9.2）：常规听写使用默认色板，选中改写 / 指令生成使用 Fluent 紫光色板。</summary>
+internal enum HudTheme
+{
+    Dictation,
+    Rewrite,
+}
+
 /// <summary>
 /// 9 柱中心对称滚动波浪的纯逻辑状态模型（WHUD-2，对应 macOS 的 <c>RollingWaveformModel</c>）。
 ///

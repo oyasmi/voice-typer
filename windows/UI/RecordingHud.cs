@@ -5,6 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Windows.Forms;
 using VoiceTyper.Core;
+using VoiceTyper.Llm;
 using VoiceTyper.Support;
 using static VoiceTyper.Support.NativeMethods;
 
@@ -57,6 +58,10 @@ internal sealed class RecordingHud : Form
     private static readonly Color RecognizingColor = Color.FromArgb(252, 185, 65);
     private static readonly Color CorrectingStartColor = Color.FromArgb(96, 205, 255);
     private static readonly Color CorrectingEndColor = Color.FromArgb(146, 138, 255);
+    /// <summary>改写/生成模式 Fluent 紫光色板（RW-7 §9.2）。</summary>
+    private static readonly Color RewriteStartColor = Color.FromArgb(177, 123, 255);
+    private static readonly Color RewriteEndColor = Color.FromArgb(143, 117, 255);
+    private static readonly Color RewritePeakColor = Color.FromArgb(243, 232, 255);
     private static readonly Color InsertingColor = Color.FromArgb(88, 212, 232);
     private static readonly Color SuccessColor = Color.FromArgb(84, 214, 128);
     private static readonly Color ErrorColor = Color.FromArgb(255, 99, 105);
@@ -93,6 +98,7 @@ internal sealed class RecordingHud : Form
 
     private Glyph _glyph = Glyph.None;
     private Color _accent = RecordingColor;
+    private HudTheme _theme = HudTheme.Dictation;
     private bool _statusWarning;
     private bool _isCorrecting;
     // 字段名由 HudCornerStrategyTests 通过反射检查，不得改名。
@@ -185,20 +191,23 @@ internal sealed class RecordingHud : Form
 
     // ─── 公共接口 ─────────────────────────────────────────────────
 
-    /// <summary>已按下热键、麦克风正在打开：冷灰低幅唤醒波、不计时，明确传达"正在唤醒麦克风"。</summary>
-    public void ShowPreparing()
+    /// <summary>已按下热键、麦克风正在打开：冷灰/紫光低幅唤醒波、不计时，明确传达"正在唤醒麦克风"。</summary>
+    public void ShowPreparing(HudTheme theme = HudTheme.Dictation, string? customStatus = null)
     {
         if (SuppressesProgress) return;
         ResetTimers();
 
         _phase = Phase.Preparing;
+        _theme = theme;
         _isCorrecting = false;
         _widthFloor = 0;
         _glyph = Glyph.None;
-        _accent = PreparingColor;
+        _accent = theme == HudTheme.Rewrite ? RewriteStartColor : PreparingColor;
         _activeInputDeviceName = null;
         _shortcutBadge = null;
-        _preparingStatusText = L10n.T("麦克风启动中…");
+        _preparingStatusText = !string.IsNullOrWhiteSpace(customStatus)
+            ? customStatus!
+            : (theme == HudTheme.Rewrite ? L10n.T("麦克风启动中… · 改写") : L10n.T("麦克风启动中…"));
         SetStatus(_preparingStatusText);
         _waveform.Reset(HudWaveformModel.Mode.Preparing, NowSeconds());
         SetPreviewSource("");
@@ -210,23 +219,31 @@ internal sealed class RecordingHud : Form
     /// <param name="inputDeviceName">本次录音实际使用的输入设备名。</param>
     /// <param name="switchedByAuto">是否由「自动」策略从蓝牙切换至内置麦克风（仅此时在开头短暂展示，WHUD-4）。</param>
     /// <param name="shortcutBadge">可选键帽提示（如 Toggle 模式下的 <c>[热键] 结束</c>）。</param>
-    public void ShowRecording(string? inputDeviceName, bool switchedByAuto = false, HudShortcutBadge? shortcutBadge = null)
+    public void ShowRecording(
+        string? inputDeviceName,
+        bool switchedByAuto = false,
+        HudShortcutBadge? shortcutBadge = null,
+        HudTheme theme = HudTheme.Dictation,
+        string? customStatus = null)
     {
         if (SuppressesProgress) return;
         ResetTimers();
         var keepAnchor = _phase == Phase.Preparing && Visible;
 
         _phase = Phase.Recording;
+        _theme = theme;
         _isCorrecting = false;
         if (!keepAnchor) _widthFloor = 0;
         _startedTimestamp = Stopwatch.GetTimestamp();
         _glyph = Glyph.None;
-        _accent = RecordingColor;
+        _accent = theme == HudTheme.Rewrite ? RewriteStartColor : RecordingColor;
         _activeInputDeviceName = string.IsNullOrWhiteSpace(inputDeviceName) ? null : inputDeviceName;
         _shortcutBadge = shortcutBadge;
-        _recordingStatusText = HudTextLayout.FormatRecordingStatus(_activeInputDeviceName, switchedByAuto);
+        _recordingStatusText = !string.IsNullOrWhiteSpace(customStatus)
+            ? customStatus!
+            : HudTextLayout.FormatRecordingStatus(_activeInputDeviceName, switchedByAuto);
         SetStatus(_recordingStatusText);
-        if (switchedByAuto && !string.IsNullOrWhiteSpace(_activeInputDeviceName))
+        if (string.IsNullOrWhiteSpace(customStatus) && switchedByAuto && !string.IsNullOrWhiteSpace(_activeInputDeviceName))
         {
             ScheduleDeviceHintRestore();
         }
@@ -237,7 +254,7 @@ internal sealed class RecordingHud : Form
         EnsureFrameLoopRunning();
     }
 
-    public void SetRecognizing()
+    public void SetRecognizing(string? customStatus = null)
     {
         if (SuppressesProgress) return;
         CancelTransientHide();
@@ -246,10 +263,10 @@ internal sealed class RecordingHud : Form
         _isCorrecting = false;
         _phase = Phase.Recognizing;
         _recognizingStartedAt = Stopwatch.GetTimestamp();
-        _recognizingStatusText = L10n.T("识别中");
+        _recognizingStatusText = !string.IsNullOrWhiteSpace(customStatus) ? customStatus! : L10n.T("识别中");
         SetStatus(_recognizingStatusText);
         _shortcutBadge = null;
-        _accent = RecognizingColor;
+        _accent = _theme == HudTheme.Rewrite ? RewriteStartColor : RecognizingColor;
         _glyph = Glyph.None;
         _frozenElapsedSeconds = ElapsedRecordingSeconds();
         _waveform.Reset(HudWaveformModel.Mode.Recognizing, NowSeconds());
@@ -265,7 +282,7 @@ internal sealed class RecordingHud : Form
         _isCorrecting = false;
         _phase = Phase.Inserting;
         _shortcutBadge = null;
-        _accent = InsertingColor;
+        _accent = _theme == HudTheme.Rewrite ? RewriteEndColor : InsertingColor;
         SetStatus(L10n.T("正在输入…"));
         _waveform.Reset(HudWaveformModel.Mode.Inserting, NowSeconds());
         EnsureFrameLoopRunning();
@@ -277,6 +294,7 @@ internal sealed class RecordingHud : Form
     {
         if (SuppressesProgress || _phase != Phase.Recognizing) return;
         CancelWarningRestore();
+        _theme = HudTheme.Dictation;
         _isCorrecting = true;
         _recognizingStatusText = L10n.T("纠错中…");
         SetStatus(_recognizingStatusText);
@@ -288,6 +306,31 @@ internal sealed class RecordingHud : Form
         EnsureFrameLoopRunning();
         RelayoutIfVisible();
     }
+
+    /// <summary>改写 / 生成口令已识别完成、正在等待 LLM 改写（RW-7 §9.2）：紫光流扫，键帽严格仅显示 <c>[Esc] 取消</c>。</summary>
+    public void SetRewriting(RewriteMode mode)
+    {
+        if (SuppressesProgress || _phase != Phase.Recognizing) return;
+        CancelWarningRestore();
+        _theme = HudTheme.Rewrite;
+        _isCorrecting = true;
+        _recognizingStatusText = mode == RewriteMode.Generate ? L10n.T("生成中…") : L10n.T("改写中…");
+        SetStatus(_recognizingStatusText);
+        _shortcutBadge = new HudShortcutBadge("Esc", L10n.T("取消"));
+        _accent = RewriteStartColor;
+        _waveform.Reset(HudWaveformModel.Mode.Correcting, NowSeconds());
+        EnsureFrameLoopRunning();
+        RelayoutIfVisible();
+    }
+
+    /// <summary>改写前置门禁拒止短时提示（1.8s，不受「不显示」隐藏，§9.1）。</summary>
+    public void ShowRewriteRejection(string message) =>
+        ShowTransient(
+            L10n.T("改写已跳过"),
+            message,
+            Glyph.Exclaim,
+            RewriteStartColor,
+            TimeSpan.FromSeconds(1.8));
 
     public void SetEngineWait(bool waiting)
     {
@@ -388,15 +431,18 @@ internal sealed class RecordingHud : Form
         _waveform.IngestLevel(level);
     }
 
-    public void ShowSuccess(string? note = null)
+    public void ShowSuccess(string? note = null, string? customStatus = null, HudTheme theme = HudTheme.Dictation)
     {
         if (SuppressesProgress) return;
         var hasNote = !string.IsNullOrEmpty(note);
+        var accent = hasNote
+            ? RecognizingColor
+            : (theme == HudTheme.Rewrite ? RewriteStartColor : SuccessColor);
         ShowTransient(
-            L10n.T("已输入"),
+            !string.IsNullOrWhiteSpace(customStatus) ? customStatus! : L10n.T("已输入"),
             note ?? "",
             Glyph.Check,
-            hasNote ? RecognizingColor : SuccessColor,
+            accent,
             TimeSpan.FromSeconds(hasNote ? 1.8 : 0.7));
     }
 
@@ -1196,8 +1242,12 @@ internal sealed class RecordingHud : Form
             // u ∈ [0.16, 0.84] 保证 5 个 ColorBlend 节点严格递增且不在文字上重复平铺。
             var textWidth = Math.Max(S(48f), Math.Min(statusRect.Width, g.MeasureString(statusText, _statusFont).Width + S(8f)));
             var u = 0.16f + (float)_shimmerPhase * 0.68f;
-            var baseCol = Color.FromArgb(148, 210, 228, 255);
-            var peakCol = Color.FromArgb(255, 245, 250, 255);
+            var baseCol = _theme == HudTheme.Rewrite
+                ? Color.FromArgb(165, 224, 198, 255)
+                : Color.FromArgb(148, 210, 228, 255);
+            var peakCol = _theme == HudTheme.Rewrite
+                ? Color.FromArgb(255, 250, 244, 255)
+                : Color.FromArgb(255, 245, 250, 255);
             using var shimmerBrush = new LinearGradientBrush(
                 new PointF(statusRect.X - textWidth, 0),
                 new PointF(statusRect.X + textWidth * 2f, 0),
@@ -1329,9 +1379,10 @@ internal sealed class RecordingHud : Form
             {
                 var pulse = 0.5 + 0.5 * Math.Sin(_caretBlinkPhase);
                 var alpha = (int)(60 + 170 * pulse);
+                var peak = _theme == HudTheme.Rewrite ? RewritePeakColor : RecordingPeakColor;
                 var caretColor = highContrast
                     ? SystemColors.Highlight
-                    : Color.FromArgb(alpha, RecordingPeakColor.R, RecordingPeakColor.G, RecordingPeakColor.B);
+                    : Color.FromArgb(alpha, peak.R, peak.G, peak.B);
                 var caretRect = new RectangleF(caretX, lastLineY + (lineHeight - caretH) / 2f - S(0.5f), caretW, caretH);
                 using var caretBrush = new SolidBrush(caretColor);
                 using var caretPath = BuildRoundedPath(caretRect, caretW / 2f);
@@ -1450,6 +1501,22 @@ internal sealed class RecordingHud : Form
     {
         var distance = Math.Abs(index - HudWaveformModel.CenterIndex);
         var edgeAlpha = (int)Math.Round(Math.Max(0.70, 1.0 - distance * 0.065) * 255);
+        if (_theme == HudTheme.Rewrite)
+        {
+            return _waveform.CurrentMode switch
+            {
+                HudWaveformModel.Mode.Preparing => Color.FromArgb((int)(edgeAlpha * 0.75), RewriteStartColor),
+                HudWaveformModel.Mode.Recording => BlendColor(RewriteStartColor, RewritePeakColor, energyRatio * 0.55f, edgeAlpha),
+                HudWaveformModel.Mode.Recognizing => Color.FromArgb(edgeAlpha, RewriteStartColor),
+                HudWaveformModel.Mode.Correcting => BlendColor(
+                    RewriteStartColor,
+                    RewriteEndColor,
+                    index / (float)(HudWaveformModel.BarCount - 1) * 0.90f,
+                    Math.Max(194, edgeAlpha)),
+                HudWaveformModel.Mode.Inserting => Color.FromArgb(edgeAlpha, RewriteEndColor),
+                _ => Color.FromArgb(140, 255, 255, 255),
+            };
+        }
         return _waveform.CurrentMode switch
         {
             HudWaveformModel.Mode.Preparing => Color.FromArgb((int)(edgeAlpha * 0.75), PreparingColor),

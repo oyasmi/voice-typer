@@ -174,10 +174,10 @@ final class AcousticHintExtractorTests: XCTestCase {
     func testDictationMetricsSummaryLineIncludesAsrHints() {
         var m = DictationMetrics(sessionID: 0x1a2b, mode: .hold, hotkey: .fn, pressedAt: 0)
         m.timings.llmResult = .off
-        XCTAssertTrue(m.summaryLine().hasSuffix(" asr_hints=-"))
+        XCTAssertTrue(m.summaryLine().contains(" asr_hints=- "))
 
         m.timings.llmResult = .corrected
         m.timings.asrHintCount = 3
-        XCTAssertTrue(m.summaryLine().hasSuffix(" asr_hints=3"))
+        XCTAssertTrue(m.summaryLine().contains(" asr_hints=3 "))
     }
 }
