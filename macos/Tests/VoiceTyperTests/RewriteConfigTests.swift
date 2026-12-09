@@ -53,6 +53,7 @@ final class RewriteConfigTests: XCTestCase {
         let scene: String
         let glossary: [String]
         let read_only: Bool?
+        let max_output_tokens: Int?
         let selected_text: String?
         let instruction: String
         let expected: String
@@ -63,6 +64,7 @@ final class RewriteConfigTests: XCTestCase {
         let raw_content: String
         let original_selected_text: String?
         let finish_reason: String?
+        let allow_partial_on_length: Bool?
         let expected_ok: Bool
         let expected_text: String?
         let expected_failure: String?
@@ -198,7 +200,8 @@ final class RewriteConfigTests: XCTestCase {
                 instruction: item.instruction,
                 glossary: item.glossary,
                 scene: scene,
-                isReadOnly: item.read_only ?? false
+                isReadOnly: item.read_only ?? false,
+                maxOutputTokens: item.max_output_tokens
             )
             XCTAssertEqual(actual, item.expected, "case \(item.id)")
         }
@@ -214,7 +217,8 @@ final class RewriteConfigTests: XCTestCase {
             let result = LLMRewriter.validateOutput(
                 item.raw_content,
                 originalSelectedText: item.original_selected_text,
-                finishReason: item.finish_reason
+                finishReason: item.finish_reason,
+                allowPartialOnLength: item.allow_partial_on_length ?? false
             )
             if item.expected_ok {
                 guard case .success(let cleaned) = result else {

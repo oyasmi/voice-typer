@@ -1823,7 +1823,10 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
     - 新增语言无关 `AXMenuBar` 编辑菜单探针（匹配纯 `⌘C` / `⌘X` / `⌘V`，30ms 硬预算）与多源只读裁决 `resolveReadOnly`（元素三态信号 + 网页祖先可编辑 + 菜单 `Cut` 启用状态），补齐微信 4.x 等无 AX 应用走 L2 后的只读态识别；L2 合成 `⌘C` 改用 `.cghidEventTap` 与粘贴路径对齐。
     - `shared_hotkey` 接入菜单栏门控条件异步 L2（严禁密码管理器与终端；`Copy == false` 零副作用跳过；`Copy == true` 或无 AX 聊天应用白名单且 `Copy == nil` 时走 ≤80ms 安全 `⌘C` 并复用 L1 快照）；`VoiceTyperController` 新增 `pendingCaptureSlot` 保护主热键异步捕获期松键/Esc/手势取消。
     - 新增严格零文本选区探测 OSLog 诊断行（仅记录 bundle/role/信号/菜单状态/字符数/只读标记，不落盘选区内容）。
-    - **Windows 同步评估**：本次改动均属 macOS 专属 AX 适配层，未改动 `RewriteTriggerRouter` 16 行真值表、`rewrite_cases.json` 共享夹具或 LLM 协议；Windows 侧针对 Edge/Chrome UIA 与微信 Windows 4.x 的只读选区实机表现留待 Windows 真机验收阶段统一评估。
+    - **二次实机跟进修复（同日）**：
+      - **输出长度预算告知模型与只读截断降级（双端同步）**：将 `effectiveMaxTokens` 通过 `<output_limit>约 N 字以内（上限 M tokens）</output_limit>`（`N = max(100, M * 3 / 5)`）注入末条 `user` 消息（不改动 `system` + Few-Shot 固定前缀以保 Prefix Cache），同步更新双端 `rewrite.md` / `generate.md`、防逃逸/泄漏校验与共享夹具 `rewrite_cases.json`；并仅对只读浮卡解读（`isReadOnly == true`，绝不覆写原文）开放 `allowPartialOnLength` 降级，避免模型触达 `length` 上限时丢弃已生成解读让用户一片空白；熔断日志追加 `finish`/`max_tokens`/`comp_tokens`/`out_chars`（零文本）。
+      - **Edge 无焦点网页只读修正与听写 95ms 延迟消除**：实测日志显示 Edge 158 拖选只读网页时 `focusedElement` 为 `nil` 且菜单栏 `Cut` 常亮（`menu_x=1`），补入 Chromium 无焦点捕获判只读规则；新增 `attemptedAXActivationPIDs` 避免重复 90ms 激活重试，并对已明确返回空串 `""` 的可编辑控件跳过菜单栏条件 L2，消除 IDE/Electron 常亮 `Copy` 导致的常规听写 95ms 延迟。
+    - **Windows 同步评估**：`<output_limit>` 协议、双端 `rewrite.md`/`generate.md`、`LlmRewriter.cs` 只读截断降级与 `rewrite_cases.json` / `RewriteConfigTests.cs` 已同步对齐（待 Windows CI 编译与单测验证）；AX 探测与菜单栏优化属 macOS 专属适配层。
 
 #### 二、验证状态（诚实口径）
 

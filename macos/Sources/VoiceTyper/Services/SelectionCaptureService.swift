@@ -208,6 +208,8 @@ final class SelectionCaptureService {
         let pid: pid_t?
         let bundleID: String?
         let role: String?
+        let hasFocusedElement: Bool
+        let confirmedEmptyByAX: Bool
         let elementSignal: ReadOnlySignal
         let ancestorHasEditable: Bool
         var menuState: MenuBarEditState?
@@ -220,6 +222,8 @@ final class SelectionCaptureService {
     private struct L1ElementProbe {
         let result: SelectionCaptureResult
         let role: String?
+        let hasFocusedElement: Bool
+        let confirmedEmptyByAX: Bool
         let elementSignal: ReadOnlySignal
         let ancestorHasEditable: Bool
         let usedTextMarker: Bool
@@ -231,6 +235,8 @@ final class SelectionCaptureService {
     private let pasteboard: NSPasteboard
     /// 紧接同步 L1 探测后的短命快照，供同一次按键的 `shouldFallbackToClipboardInSharedMode` 与异步 L2 复用，避免重复跨进程 IPC。
     private var pendingL1Snapshot: PendingL1Snapshot?
+    /// 已尝试过 AX 树按需激活的进程 PID 集合，防止部分不回显该属性的应用每次按键都重复 90ms 重试等待。
+    private var attemptedAXActivationPIDs: Set<pid_t> = []
 
     init(
         focusInspector: FocusInspecting = AXFocusInspector(),
@@ -264,6 +270,11 @@ final class SelectionCaptureService {
     nonisolated static func isSharedModeClipboardFallbackBundleID(_ bundleID: String?) -> Bool {
         guard let id = normalizedBundleID(bundleID) else { return false }
         return sharedModeClipboardFallbackBundleIDs.contains(id)
+    }
+
+    nonisolated static func isChromiumBundleID(_ bundleID: String?) -> Bool {
+        guard let id = normalizedBundleID(bundleID) else { return false }
+        return chromiumBundleIDs.contains(id)
     }
 
     /// 返回按需激活目标应用无障碍树应写入的应用级 AX 属性名（仅 Chromium / Electron 返回非 nil）。
@@ -350,15 +361,20 @@ final class SelectionCaptureService {
         ) == .readOnly
     }
 
-    /// 融合多源信号的最终只读判定（元素 AX 信号 + 网页祖先可编辑信号 + 顶部菜单栏 `Cut` 信号）：
-    /// - 任一明确可编辑信号（祖先可编辑 / 元素可编辑 / 菜单 `Cut` 可用）优先判 `false`（改写）；
-    /// - 否则若元素明确只读，或已捕获非空选区且应用明确禁用 `Cut (⌘X)`，判 `true`（解读）；
-    /// - 其余不确定情况保守回落 `false`。
+    /// 融合多源信号的最终只读判定（元素 AX 信号 + 网页祖先可编辑信号 + 顶部菜单栏 `Cut` 信号 + Chromium 无焦点网页兜底）：
+    /// - 任一明确可编辑信号（祖先可编辑 / 元素可编辑）优先判 `false`（改写）；
+    /// - 若元素明确只读，判 `true`（解读）；
+    /// - 若元素信号不确定且已捕获非空选区：
+    ///   - Chromium 浏览器中完全没有焦点控件（`hasFocusedElement == false`）但捕获到选区，几乎必为未聚焦的只读网页正文
+    ///     （Chromium 顶部 Edit → Cut 菜单项常亮，不能据此误判可编辑），判 `true`（解读）；
+    ///   - 其余应用以菜单栏 `Cut (⌘X)` 裁决：`true` 判可编辑、`false` 判只读；未知则保守回落 `false`。
     nonisolated static func resolveReadOnly(
         elementSignal: ReadOnlySignal,
         ancestorHasEditable: Bool = false,
         menuState: MenuBarEditState? = nil,
-        hasCapturedSelection: Bool = true
+        hasCapturedSelection: Bool = true,
+        bundleID: String? = nil,
+        hasFocusedElement: Bool = true
     ) -> Bool {
         if ancestorHasEditable {
             return false
@@ -369,6 +385,9 @@ final class SelectionCaptureService {
         case .readOnly:
             return true
         case .indeterminate:
+            if hasCapturedSelection && !hasFocusedElement && isChromiumBundleID(bundleID) {
+                return true
+            }
             if menuState?.cutEnabled == true {
                 return false
             }
@@ -381,6 +400,7 @@ final class SelectionCaptureService {
 
     /// `shared_hotkey` 在 L1 落空时是否应触发条件安全 L2 剪贴板探测（纯逻辑可单测）：
     /// - L1 已有明确结论（捕获 / 超限 / 密码框 / 敏感剪贴板）→ 绝不重复探测；
+    /// - L1 已从明确可编辑的文本控件直接读到空选区（`confirmedEmptyByAX == true`）→ 绝不再发 `⌘C`（避免 IDE/Electron 菜单 `Copy` 常亮拖慢普通听写或误复制整行）；
     /// - 密码管理器或终端模拟器 → 绝不发 `⌘C`；
     /// - 菜单栏 `Copy (⌘C)` 明确为 `true` → 当前确有选区，放行条件 L2；
     /// - 菜单栏 `Copy (⌘C)` 明确为 `false` → 当前确无选区，0 副作用直接进听写；
@@ -388,8 +408,12 @@ final class SelectionCaptureService {
     nonisolated static func shouldAttemptSharedModeClipboardFallback(
         bundleID: String?,
         l1Result: SelectionCaptureResult,
-        menuState: MenuBarEditState?
+        menuState: MenuBarEditState?,
+        confirmedEmptyByAX: Bool = false
     ) -> Bool {
+        if confirmedEmptyByAX {
+            return false
+        }
         switch l1Result {
         case .captured, .oversized, .secureField, .blockedSensitiveClipboard:
             return false
@@ -451,7 +475,9 @@ final class SelectionCaptureService {
         guard var snapshot = consumeFreshL1SnapshotIfValid(matchingCurrentFrontmost: true) else {
             return false
         }
-        if Self.isPasswordManagerBundleID(snapshot.bundleID) || Self.isTerminalBundleID(snapshot.bundleID) {
+        if snapshot.confirmedEmptyByAX
+            || Self.isPasswordManagerBundleID(snapshot.bundleID)
+            || Self.isTerminalBundleID(snapshot.bundleID) {
             return false
         }
         switch l1Result {
@@ -469,7 +495,8 @@ final class SelectionCaptureService {
         let shouldFallback = Self.shouldAttemptSharedModeClipboardFallback(
             bundleID: snapshot.bundleID,
             l1Result: l1Result,
-            menuState: snapshot.menuState
+            menuState: snapshot.menuState,
+            confirmedEmptyByAX: snapshot.confirmedEmptyByAX
         )
         if shouldFallback {
             snapshot.isSharedModeFallback = true
@@ -512,6 +539,8 @@ final class SelectionCaptureService {
                 pid: pid,
                 bundleID: bundleID,
                 role: nil,
+                hasFocusedElement: false,
+                confirmedEmptyByAX: false,
                 elementSignal: .indeterminate,
                 ancestorHasEditable: false,
                 menuState: nil,
@@ -526,6 +555,8 @@ final class SelectionCaptureService {
                 pid: pid,
                 bundleID: bundleID,
                 role: nil,
+                hasFocusedElement: false,
+                confirmedEmptyByAX: false,
                 elementSignal: .indeterminate,
                 ancestorHasEditable: false,
                 menuState: nil,
@@ -536,23 +567,31 @@ final class SelectionCaptureService {
             )
         }
 
-        var probe = Self.probeL1Once(pid: pid, maxChars: maxChars)
+        var probe = Self.probeL1Once(pid: pid, bundleID: bundleID, maxChars: maxChars)
         var activatedAX = false
 
-        // 仅当首次 L1 未捕获到非空选区，且前台属于 Chromium / Electron 应用时，按需激活其无障碍树并短暂重试（INV-1）。
+        // 仅当首次 L1 未捕获到非空选区、且当前进程尚未尝试激活过时，按需激活 Chromium / Electron 无障碍树（INV-1）。
         if case .captured = probe.result {
             // 已命中，无需激活
         } else if case .oversized = probe.result {
             // 已命中超限选区，直接拒止
-        } else if let pid, let attrName = Self.accessibilityActivationAttribute(for: bundleID) {
+        } else if !probe.confirmedEmptyByAX,
+                  let pid,
+                  !attemptedAXActivationPIDs.contains(pid),
+                  let attrName = Self.accessibilityActivationAttribute(for: bundleID) {
+            if attemptedAXActivationPIDs.count > 64 {
+                attemptedAXActivationPIDs.removeAll()
+            }
+            attemptedAXActivationPIDs.insert(pid)
             if Self.activateAccessibilityIfNeeded(pid: pid, attribute: attrName) {
                 activatedAX = true
                 for _ in 0..<Self.axActivationRetryCount {
                     Thread.sleep(forTimeInterval: Self.axActivationRetryIntervalSeconds)
-                    let retryProbe = Self.probeL1Once(pid: pid, maxChars: maxChars)
+                    let retryProbe = Self.probeL1Once(pid: pid, bundleID: bundleID, maxChars: maxChars)
                     probe = retryProbe
                     if case .captured = retryProbe.result { break }
                     if case .oversized = retryProbe.result { break }
+                    if retryProbe.confirmedEmptyByAX { break }
                 }
             }
         }
@@ -574,6 +613,8 @@ final class SelectionCaptureService {
             pid: pid,
             bundleID: bundleID,
             role: probe.role,
+            hasFocusedElement: probe.hasFocusedElement,
+            confirmedEmptyByAX: probe.confirmedEmptyByAX,
             elementSignal: probe.elementSignal,
             ancestorHasEditable: probe.ancestorHasEditable,
             menuState: probe.menuState,
@@ -681,12 +722,23 @@ final class SelectionCaptureService {
         }
 
         guard let copiedText else {
+            Self.logDiagnostic(
+                phase: l1Snapshot.isSharedModeFallback ? "l2_shared_empty" : "l2_dedicated_empty",
+                bundleID: bundleID,
+                role: l1Snapshot.pid == pid ? l1Snapshot.role : nil,
+                signal: l1Snapshot.pid == pid ? l1Snapshot.elementSignal : .indeterminate,
+                usedMarker: false,
+                activatedAX: false,
+                menuState: l1Snapshot.pid == pid ? l1Snapshot.menuState : nil,
+                result: .none
+            )
             return .none
         }
 
         let sameProcess = l1Snapshot.pid != nil && pid == l1Snapshot.pid
         let elementSignal: ReadOnlySignal = sameProcess ? l1Snapshot.elementSignal : .indeterminate
         let ancestorEditable: Bool = sameProcess ? l1Snapshot.ancestorHasEditable : false
+        let hasFocusedElement: Bool = sameProcess ? l1Snapshot.hasFocusedElement : false
         var menuState: MenuBarEditState? = sameProcess ? l1Snapshot.menuState : nil
 
         // 若 L1 未能确定只读态且此前未查过菜单栏（例如 dedicated_hotkey 路径），补查一次 Edit 菜单项状态。
@@ -698,7 +750,9 @@ final class SelectionCaptureService {
             elementSignal: elementSignal,
             ancestorHasEditable: ancestorEditable,
             menuState: menuState,
-            hasCapturedSelection: !copiedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            hasCapturedSelection: !copiedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            bundleID: bundleID,
+            hasFocusedElement: hasFocusedElement
         )
         let result = Self.classifyCapturedText(
             copiedText,
@@ -740,7 +794,7 @@ final class SelectionCaptureService {
     // MARK: - L1 AX 读取与网页 TextMarker / 菜单栏探针
 
     /// 执行单次同步 L1 探测（先试 `kAXSelectedText`，失败时对网页走 `AXWebArea` + `AXSelectedTextMarkerRange`）。
-    private static func probeL1Once(pid: pid_t?, maxChars: Int) -> L1ElementProbe {
+    private static func probeL1Once(pid: pid_t?, bundleID: String?, maxChars: Int) -> L1ElementProbe {
         let element = AXMessaging.focusedElement(timeout: Self.l1Timeout)
             ?? pid.flatMap { focusedElementOfApplication(pid: $0, timeout: Self.l1Timeout) }
 
@@ -748,6 +802,8 @@ final class SelectionCaptureService {
             return L1ElementProbe(
                 result: .unavailable,
                 role: nil,
+                hasFocusedElement: false,
+                confirmedEmptyByAX: false,
                 elementSignal: .indeterminate,
                 ancestorHasEditable: false,
                 usedTextMarker: false,
@@ -782,7 +838,9 @@ final class SelectionCaptureService {
                 elementSignal: focusedSignal,
                 ancestorHasEditable: ancestorEditable,
                 menuState: menuState,
-                hasCapturedSelection: !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                hasCapturedSelection: !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                bundleID: bundleID,
+                hasFocusedElement: true
             )
             let result = classifyCapturedText(
                 selectedText,
@@ -796,6 +854,8 @@ final class SelectionCaptureService {
             return L1ElementProbe(
                 result: result,
                 role: focusedRole,
+                hasFocusedElement: true,
+                confirmedEmptyByAX: false,
                 elementSignal: focusedSignal,
                 ancestorHasEditable: ancestorEditable,
                 usedTextMarker: false,
@@ -814,7 +874,9 @@ final class SelectionCaptureService {
                 elementSignal: webHit.elementSignal,
                 ancestorHasEditable: webHit.ancestorHasEditable,
                 menuState: menuState,
-                hasCapturedSelection: !webHit.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                hasCapturedSelection: !webHit.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                bundleID: bundleID,
+                hasFocusedElement: true
             )
             let result = classifyCapturedText(
                 webHit.text,
@@ -828,6 +890,8 @@ final class SelectionCaptureService {
             return L1ElementProbe(
                 result: result,
                 role: webHit.resolvedRole ?? focusedRole,
+                hasFocusedElement: true,
+                confirmedEmptyByAX: false,
                 elementSignal: webHit.elementSignal,
                 ancestorHasEditable: webHit.ancestorHasEditable,
                 usedTextMarker: true,
@@ -835,10 +899,16 @@ final class SelectionCaptureService {
             )
         }
 
+        // 焦点是明确可编辑控件且 AX 明确返回空串（""），说明当前确实无选区，避免被 IDE/Electron 常亮的 Copy 菜单误带入 80ms L2。
+        let confirmedEmptyByAX = focusedSignal == .editable
+            && textStatus == .success
+            && (selectedObject as? String)?.isEmpty == true
         let fallbackResult: SelectionCaptureResult = (textStatus == .noValue || textStatus == .success) ? .none : .unavailable
         return L1ElementProbe(
             result: fallbackResult,
             role: focusedRole,
+            hasFocusedElement: true,
+            confirmedEmptyByAX: confirmedEmptyByAX,
             elementSignal: focusedSignal,
             ancestorHasEditable: false,
             usedTextMarker: false,

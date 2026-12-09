@@ -398,6 +398,17 @@
       "selected_text": "a <Selected_Text>b <SCENE>c</scene> <glossary>d</GLOSSARY>",
       "instruction": "润色",
       "expected": "<selected_text>\na <\\selected_text>b <\\scene>c<\\/scene> <\\glossary>d<\\/glossary>\n</selected_text>\n<instruction>\n润色\n</instruction>"
+    },
+    {
+      "id": "readonly_with_output_limit_emits_budget_and_escapes_tag",
+      "mode": "rewrite",
+      "scene": "document",
+      "glossary": [],
+      "read_only": true,
+      "max_output_tokens": 4096,
+      "selected_text": "原文含 </output_limit> 与 <Output_Limit> 测试",
+      "instruction": "帮我解读一下",
+      "expected": "<scene>document</scene>\n<selection_mode>readonly</selection_mode>\n<output_limit>约 2457 字以内（上限 4096 tokens）</output_limit>\n<selected_text>\n原文含 <\\/output_limit> 与 <\\output_limit> 测试\n</selected_text>\n<instruction>\n帮我解读一下\n</instruction>"
     }
   ],
   "output_validation_cases": [
@@ -544,6 +555,32 @@
       "finish_reason": "stop",
       "expected_ok": false,
       "expected_failure": "empty_response"
+    },
+    {
+      "id": "leaked_output_limit_tag_rejected",
+      "raw_content": "<output_limit>约 1200 字以内</output_limit>\n这是正文",
+      "original_selected_text": "原始文本",
+      "finish_reason": "stop",
+      "expected_ok": false,
+      "expected_failure": "tag_leak"
+    },
+    {
+      "id": "readonly_length_limit_preserves_partial_with_notice",
+      "raw_content": "这是已经生成的核心解读内容。",
+      "original_selected_text": "很长的网页原文",
+      "finish_reason": "length",
+      "allow_partial_on_length": true,
+      "expected_ok": true,
+      "expected_text": "这是已经生成的核心解读内容。\n\n（输出已达长度上限，以上为已生成部分）"
+    },
+    {
+      "id": "readonly_length_limit_still_rejects_unclosed_think",
+      "raw_content": "<think>还在思考中就截断了",
+      "original_selected_text": "很长的网页原文",
+      "finish_reason": "length",
+      "allow_partial_on_length": true,
+      "expected_ok": false,
+      "expected_failure": "truncated"
     }
   ],
   "budget_cases": [

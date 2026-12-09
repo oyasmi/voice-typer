@@ -302,6 +302,7 @@ rewrite:
 <scene>code</scene>
 <glossary>VoiceTyper、SenseVoice、ONNX Runtime</glossary>
 <selection_mode>readonly</selection_mode>
+<output_limit>约 1228 字以内（上限 2048 tokens）</output_limit>
 <selected_text>
 ...用户选中的原文...
 </selected_text>
@@ -313,9 +314,10 @@ rewrite:
   - `<scene>` 仅当 `scene != .general` 时附带（复用 P2-3 的 `AppSceneCategory`：`code` / `chat` / `document`）。
   - `<glossary>` 仅当词汇表非空时附带，词条沿用 `sanitizeGlossaryTerm` 过滤 `<` / `>` / 换行。
   - `<selection_mode>readonly</selection_mode>` 仅当 `isReadOnly == true` 时附带。
+  - `<output_limit>` 依据本次实际 `effectiveMaxTokens` 折算建议字数预算（双端统一纯整数公式 `max(100, effectiveMaxTokens * 3 / 5)`，预留 ~40% 余量防撞上限），提示模型在预算内精炼完整收尾；实际请求时自动附带，仅当只读浮卡解读极端触发 `finish_reason == "length"` 且通过其余安全熔断（无未闭合 `<think>`、无协议标签泄漏、无死循环）时，保留已生成正文并附截断提示展示在浮卡（可编辑选区仍严守 INV-2 直接拒止不覆写原文）。
   - **边界防逃逸**：
     - `<instruction>` 内的 `<` / `>` 替换为全角 `＜` / `＞`（口述指令不会含合法 XML 标签，杜绝语音注入伪造 `</instruction>`）。
-    - `<selected_text>` **保留代码里的普通 `<` / `>`（如 `Vec<T>`、HTML 标签、`a < b`）绝不粗暴替换！** 仅对字面匹配协议保留标签 `<selected_text>` / `</selected_text>` / `<instruction>` / `</instruction>` / `<selection_mode>` / `</selection_mode>` / `<scene>` / `</scene>` / `<glossary>` / `</glossary>`（大小写不敏感）的极罕见子串进行反斜杠隔离转义（约定：`<tag>` → `<\tag>`、`</tag>` → `<\/tag>`，由共享夹具单测锁死；99.99% 输入逐字节原样送达）。
+    - `<selected_text>` **保留代码里的普通 `<` / `>`（如 `Vec<T>`、HTML 标签、`a < b`）绝不粗暴替换！** 仅对字面匹配协议保留标签 `<selected_text>` / `</selected_text>` / `<instruction>` / `</instruction>` / `<selection_mode>` / `</selection_mode>` / `<output_limit>` / `</output_limit>` / `<scene>` / `</scene>` / `<glossary>` / `</glossary>`（大小写不敏感）的极罕见子串进行反斜杠隔离转义（约定：`<tag>` → `<\tag>`、`</tag>` → `<\/tag>`，由共享夹具单测锁死；99.99% 输入逐字节原样送达）。
 
 - **指令生成模式（`.generate`）**，仅在 `dedicated_hotkey + allow_without_selection == true` 且无选区时使用：
 

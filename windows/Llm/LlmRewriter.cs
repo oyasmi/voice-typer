@@ -130,8 +130,8 @@ internal sealed class LlmRewriter : IRewriteExecuting
         string instruction,
         CancellationToken cancellationToken = default)
     {
-        var messages = BuildMessages(RewriteMode.Rewrite, _rewriteSystemPrompt, selectedText, instruction, null, AppSceneCategory.General);
         var maxTokens = EffectiveMaxTokens(_config.MaxTokens, selectedText.Length, RewriteMode.Rewrite);
+        var messages = BuildMessages(RewriteMode.Rewrite, _rewriteSystemPrompt, selectedText, instruction, null, AppSceneCategory.General, isReadOnly: false, maxOutputTokens: maxTokens);
         var timeout = EffectiveTimeout(_config.Timeout, selectedText.Length, RewriteMode.Rewrite, _config.AllowThinking);
         var request = new OpenAiChatRequest
         {
@@ -168,8 +168,8 @@ internal sealed class LlmRewriter : IRewriteExecuting
     {
         var charCount = selectedText?.Length ?? 0;
         var systemPrompt = mode == RewriteMode.Rewrite ? _rewriteSystemPrompt : _generateSystemPrompt;
-        var messages = BuildMessages(mode, systemPrompt, selectedText, instruction, glossary, scene, isReadOnly);
         var maxTokens = EffectiveMaxTokens(_config.MaxTokens, charCount, mode);
+        var messages = BuildMessages(mode, systemPrompt, selectedText, instruction, glossary, scene, isReadOnly, maxTokens);
         var timeout = EffectiveTimeout(_config.Timeout, charCount, mode, _config.AllowThinking);
 
         var request = new OpenAiChatRequest
@@ -194,11 +194,19 @@ internal sealed class LlmRewriter : IRewriteExecuting
                 onPreview: onDelta,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            var (ok, cleaned, failReason) = ValidateOutput(response.Content, selectedText, response.FinishReason);
+            var allowPartialOnLength = mode == RewriteMode.Rewrite && isReadOnly;
+            var (ok, cleaned, failReason) = ValidateOutput(response.Content, selectedText, response.FinishReason, allowPartialOnLength);
             if (!ok || cleaned is null)
             {
-                AppLog.Warn("llm", $"LLM 改写输出被安全熔断（mode={mode}, reason={failReason.ToCode()}）");
+                var finishTag = string.IsNullOrEmpty(response.FinishReason) ? "-" : response.FinishReason;
+                var compTokens = response.Usage?.CompletionTokens?.ToString() ?? "-";
+                AppLog.Warn("llm", $"LLM 改写输出被安全熔断（mode={mode}, readonly={(isReadOnly ? 1 : 0)}, reason={failReason.ToCode()}, finish={finishTag}, max_tokens={maxTokens}, comp_tokens={compTokens}, out_chars={response.Content.Length}）");
                 return RewriteOutcome.Fail(failReason);
+            }
+            if (allowPartialOnLength && response.FinishReason == "length")
+            {
+                var compTokens = response.Usage?.CompletionTokens?.ToString() ?? "-";
+                AppLog.Warn("llm", $"只读解读输出触达长度上限，已降级展示已生成部分（max_tokens={maxTokens}, comp_tokens={compTokens}, out_chars={cleaned.Length}）");
             }
             return RewriteOutcome.Ok(cleaned, response.Usage, response.RetriedWithoutThinking);
         }
@@ -279,6 +287,12 @@ internal sealed class LlmRewriter : IRewriteExecuting
         return baseTimeout;
     }
 
+    internal static int RecommendedMaxOutputChars(int maxOutputTokens) =>
+        Math.Max(100, maxOutputTokens * 3 / 5);
+
+    internal static string OutputLimitPromptText(int maxOutputTokens) =>
+        $"约 {RecommendedMaxOutputChars(maxOutputTokens)} 字以内（上限 {maxOutputTokens} tokens）";
+
     // ─── XML 组装与防逃逸（§6.1） ──────────────────────────────────
 
     private static readonly Regex EscapeCloseSelectedText = new(@"</selected_text>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -287,6 +301,8 @@ internal sealed class LlmRewriter : IRewriteExecuting
     private static readonly Regex EscapeOpenInstruction = new(@"<instruction>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex EscapeCloseSelectionMode = new(@"</selection_mode>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex EscapeOpenSelectionMode = new(@"<selection_mode>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex EscapeCloseOutputLimit = new(@"</output_limit>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex EscapeOpenOutputLimit = new(@"<output_limit>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex EscapeCloseScene = new(@"</scene>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex EscapeOpenScene = new(@"<scene>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex EscapeCloseGlossary = new(@"</glossary>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -300,6 +316,8 @@ internal sealed class LlmRewriter : IRewriteExecuting
         result = EscapeOpenInstruction.Replace(result, @"<\instruction>");
         result = EscapeCloseSelectionMode.Replace(result, @"<\/selection_mode>");
         result = EscapeOpenSelectionMode.Replace(result, @"<\selection_mode>");
+        result = EscapeCloseOutputLimit.Replace(result, @"<\/output_limit>");
+        result = EscapeOpenOutputLimit.Replace(result, @"<\output_limit>");
         result = EscapeCloseScene.Replace(result, @"<\/scene>");
         result = EscapeOpenScene.Replace(result, @"<\scene>");
         result = EscapeCloseGlossary.Replace(result, @"<\/glossary>");
@@ -317,9 +335,10 @@ internal sealed class LlmRewriter : IRewriteExecuting
         string instruction,
         IReadOnlyList<string>? glossary = null,
         AppSceneCategory scene = AppSceneCategory.General,
-        bool isReadOnly = false)
+        bool isReadOnly = false,
+        int? maxOutputTokens = null)
     {
-        var parts = new List<string>(5);
+        var parts = new List<string>(6);
         if (scene.ToPromptTag() is { } sceneTag)
         {
             parts.Add($"<scene>{sceneTag}</scene>");
@@ -343,7 +362,15 @@ internal sealed class LlmRewriter : IRewriteExecuting
             {
                 parts.Add("<selection_mode>readonly</selection_mode>");
             }
+            if (maxOutputTokens is > 0)
+            {
+                parts.Add($"<output_limit>{OutputLimitPromptText(maxOutputTokens.Value)}</output_limit>");
+            }
             parts.Add($"<selected_text>\n{EscapeSelectedText(selectedText)}\n</selected_text>");
+        }
+        else if (maxOutputTokens is > 0)
+        {
+            parts.Add($"<output_limit>{OutputLimitPromptText(maxOutputTokens.Value)}</output_limit>");
         }
         parts.Add($"<instruction>\n{SanitizeInstruction(instruction)}\n</instruction>");
         return string.Join("\n", parts);
@@ -356,7 +383,8 @@ internal sealed class LlmRewriter : IRewriteExecuting
         string instruction,
         IReadOnlyList<string>? glossary,
         AppSceneCategory scene,
-        bool isReadOnly = false)
+        bool isReadOnly = false,
+        int? maxOutputTokens = null)
     {
         var fewShot = mode == RewriteMode.Rewrite ? RewriteFewShotMessages : GenerateFewShotMessages;
         var messages = new List<(string Role, string Content)>(fewShot.Length + 2)
@@ -364,7 +392,7 @@ internal sealed class LlmRewriter : IRewriteExecuting
             ("system", systemPrompt),
         };
         messages.AddRange(fewShot);
-        messages.Add(("user", UserMessage(mode == RewriteMode.Rewrite ? selectedText : null, instruction, glossary, scene, mode == RewriteMode.Rewrite && isReadOnly)));
+        messages.Add(("user", UserMessage(mode == RewriteMode.Rewrite ? selectedText : null, instruction, glossary, scene, mode == RewriteMode.Rewrite && isReadOnly, maxOutputTokens)));
         return messages;
     }
 
@@ -374,12 +402,12 @@ internal sealed class LlmRewriter : IRewriteExecuting
     private static readonly Regex ThinkClosePattern = new(@"</think>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex ThinkBlockPattern = new(@"<think(?:\s[^>]*)?>[\s\S]*?</think>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex LeakedProtocolTagPattern = new(
-        @"</?(?:selected_text|instruction|glossary|scene|selection_mode|rewritten_text|think)(?:\s[^>]*)?>|<(?:selected_text|instruction|glossary|scene|selection_mode|rewritten_text|think)\b",
+        @"</?(?:selected_text|instruction|glossary|scene|selection_mode|output_limit|rewritten_text|think)(?:\s[^>]*)?>|<(?:selected_text|instruction|glossary|scene|selection_mode|output_limit|rewritten_text|think)\b",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly string[] StreamingHiddenOpenTags =
     {
-        "<think", "<selected_text", "<instruction", "<glossary", "<scene", "<selection_mode",
+        "<think", "<selected_text", "<instruction", "<glossary", "<scene", "<selection_mode", "<output_limit",
     };
 
     private static readonly string[] StreamingKnownTags =
@@ -392,6 +420,7 @@ internal sealed class LlmRewriter : IRewriteExecuting
         "<glossary>", "</glossary>",
         "<scene>", "</scene>",
         "<selection_mode>", "</selection_mode>",
+        "<output_limit>", "</output_limit>",
     };
 
     internal static string? SanitizedStreamingPreview(string raw)
@@ -449,12 +478,16 @@ internal sealed class LlmRewriter : IRewriteExecuting
         return cleaned.Length == 0 ? null : cleaned;
     }
 
+    internal const string TruncatedReadOnlySuffix = "\n\n（输出已达长度上限，以上为已生成部分）";
+
     internal static (bool Ok, string? Text, RewriteFailureReason FailureReason) ValidateOutput(
         string rawContent,
         string? originalSelectedText,
-        string? finishReason)
+        string? finishReason,
+        bool allowPartialOnLength = false)
     {
-        if (finishReason == "length")
+        var hitLengthLimit = finishReason == "length";
+        if (hitLengthLimit && !allowPartialOnLength)
         {
             return (false, null, RewriteFailureReason.Truncated);
         }
@@ -503,6 +536,10 @@ internal sealed class LlmRewriter : IRewriteExecuting
             return (false, null, RewriteFailureReason.DegenerateLoop);
         }
 
+        if (hitLengthLimit && allowPartialOnLength)
+        {
+            return (true, content + TruncatedReadOnlySuffix, RewriteFailureReason.None);
+        }
         return (true, content, RewriteFailureReason.None);
     }
 

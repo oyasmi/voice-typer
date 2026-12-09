@@ -179,6 +179,30 @@ final class SelectionCaptureTests: XCTestCase {
         XCTAssertFalse(SelectionCaptureService.resolveReadOnly(
             elementSignal: .editable, menuState: readOnlyMenu, hasCapturedSelection: true
         ))
+
+        // Edge / Chromium 无焦点控件（如网页只读正文拖选）：即使菜单栏 Cut 常亮（true），仍精准判只读
+        XCTAssertTrue(SelectionCaptureService.resolveReadOnly(
+            elementSignal: .indeterminate,
+            menuState: editableMenu,
+            hasCapturedSelection: true,
+            bundleID: "com.microsoft.edgemac",
+            hasFocusedElement: false
+        ))
+        // 非 Chromium 应用或有焦点控件时，仍尊重 Cut == true 判可编辑
+        XCTAssertFalse(SelectionCaptureService.resolveReadOnly(
+            elementSignal: .indeterminate,
+            menuState: editableMenu,
+            hasCapturedSelection: true,
+            bundleID: "com.microsoft.edgemac",
+            hasFocusedElement: true
+        ))
+        XCTAssertFalse(SelectionCaptureService.resolveReadOnly(
+            elementSignal: .indeterminate,
+            menuState: editableMenu,
+            hasCapturedSelection: true,
+            bundleID: "com.tencent.xinWeChat",
+            hasFocusedElement: false
+        ))
     }
 
     func testSharedModeClipboardFallbackRespectsSafetyGatesAndMenuBarCopy() {
@@ -211,6 +235,10 @@ final class SelectionCaptureTests: XCTestCase {
         // 浏览器/普通应用：Copy 可用放行，Copy 不可用 0 副作用跳过，Copy 未知默认跳过
         XCTAssertTrue(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
             bundleID: "com.microsoft.edgemac", l1Result: .none, menuState: copyOn
+        ))
+        // 若可编辑控件的 AX 已明确返回空选区（""），即使 IDE/Electron 菜单栏 Copy 常亮也绝不发 ⌘C
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.microsoft.VSCode", l1Result: .none, menuState: copyOn, confirmedEmptyByAX: true
         ))
         XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
             bundleID: "com.microsoft.edgemac", l1Result: .none, menuState: copyOff

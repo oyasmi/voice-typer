@@ -97,18 +97,19 @@ actor LLMRewriter {
         selectedText: String,
         instruction: String
     ) async throws -> String {
+        let maxTokens = Self.effectiveMaxTokens(
+            configured: config.maxTokens,
+            selectionCharCount: selectedText.count,
+            mode: .rewrite
+        )
         let messages = Self.buildMessages(
             mode: .rewrite,
             systemPrompt: rewriteSystemPrompt,
             selectedText: selectedText,
             instruction: instruction,
             glossary: [],
-            scene: .general
-        )
-        let maxTokens = Self.effectiveMaxTokens(
-            configured: config.maxTokens,
-            selectionCharCount: selectedText.count,
-            mode: .rewrite
+            scene: .general,
+            maxOutputTokens: maxTokens
         )
         let timeout = Self.effectiveTimeout(
             configured: config.timeout,
@@ -153,6 +154,11 @@ actor LLMRewriter {
     ) async -> RewriteOutcome {
         let charCount = selectedText?.count ?? 0
         let systemPrompt = mode == .rewrite ? rewriteSystemPrompt : generateSystemPrompt
+        let maxTokens = Self.effectiveMaxTokens(
+            configured: config.maxTokens,
+            selectionCharCount: charCount,
+            mode: mode
+        )
         let messages = Self.buildMessages(
             mode: mode,
             systemPrompt: systemPrompt,
@@ -160,12 +166,8 @@ actor LLMRewriter {
             instruction: instruction,
             glossary: glossary,
             scene: scene,
-            isReadOnly: isReadOnly
-        )
-        let maxTokens = Self.effectiveMaxTokens(
-            configured: config.maxTokens,
-            selectionCharCount: charCount,
-            mode: mode
+            isReadOnly: isReadOnly,
+            maxOutputTokens: maxTokens
         )
         let timeout = Self.effectiveTimeout(
             configured: config.timeout,
@@ -192,19 +194,27 @@ actor LLMRewriter {
                 previewSanitizer: { raw in Self.sanitizedStreamingPreview(for: raw) },
                 onPreview: onDelta
             )
+            let allowPartialOnLength = (mode == .rewrite && isReadOnly)
             switch Self.validateOutput(
                 response.content,
                 originalSelectedText: selectedText,
-                finishReason: response.finishReason
+                finishReason: response.finishReason,
+                allowPartialOnLength: allowPartialOnLength
             ) {
             case .success(let cleaned):
+                if allowPartialOnLength && response.finishReason == "length" {
+                    let compTokens = response.usage?.completionTokens.map(String.init) ?? "-"
+                    AppLog.llm.warning("只读解读输出触达长度上限，已降级展示已生成部分（max_tokens=\(maxTokens, privacy: .public), comp_tokens=\(compTokens, privacy: .public), out_chars=\(cleaned.count, privacy: .public)）")
+                }
                 return .succeeded(
                     text: cleaned,
                     usage: response.usage,
                     retriedWithoutThinking: response.retriedWithoutThinking
                 )
             case .failure(let reason):
-                AppLog.llm.warning("LLM 改写输出被安全熔断（mode=\(mode.rawValue, privacy: .public), reason=\(reason.rawValue, privacy: .public)）")
+                let finishTag = response.finishReason ?? "-"
+                let compTokens = response.usage?.completionTokens.map(String.init) ?? "-"
+                AppLog.llm.warning("LLM 改写输出被安全熔断（mode=\(mode.rawValue, privacy: .public), readonly=\(isReadOnly ? 1 : 0, privacy: .public), reason=\(reason.rawValue, privacy: .public), finish=\(finishTag, privacy: .public), max_tokens=\(maxTokens, privacy: .public), comp_tokens=\(compTokens, privacy: .public), out_chars=\(response.content.count, privacy: .public)）")
                 return .failed(reason: reason)
             }
         } catch {
@@ -255,6 +265,15 @@ actor LLMRewriter {
         return base
     }
 
+    /// 根据本次请求的 token 上限折算给 LLM 的保守字数预算（双端统一纯整数公式，留约 40% 余量防撞上限）。
+    static func recommendedMaxOutputChars(for maxOutputTokens: Int) -> Int {
+        max(100, maxOutputTokens * 3 / 5)
+    }
+
+    static func outputLimitPromptText(for maxOutputTokens: Int) -> String {
+        "约 \(recommendedMaxOutputChars(for: maxOutputTokens)) 字以内（上限 \(maxOutputTokens) tokens）"
+    }
+
     // MARK: - XML 组装与防逃逸（§6.1）
 
     private static let selectedTextEscapeRegexes: [(NSRegularExpression, String)] = [
@@ -264,6 +283,8 @@ actor LLMRewriter {
         (try! NSRegularExpression(pattern: "<instruction>", options: [.caseInsensitive]), "<\\instruction>"),
         (try! NSRegularExpression(pattern: "</selection_mode>", options: [.caseInsensitive]), "<\\/selection_mode>"),
         (try! NSRegularExpression(pattern: "<selection_mode>", options: [.caseInsensitive]), "<\\selection_mode>"),
+        (try! NSRegularExpression(pattern: "</output_limit>", options: [.caseInsensitive]), "<\\/output_limit>"),
+        (try! NSRegularExpression(pattern: "<output_limit>", options: [.caseInsensitive]), "<\\output_limit>"),
         (try! NSRegularExpression(pattern: "</scene>", options: [.caseInsensitive]), "<\\/scene>"),
         (try! NSRegularExpression(pattern: "<scene>", options: [.caseInsensitive]), "<\\scene>"),
         (try! NSRegularExpression(pattern: "</glossary>", options: [.caseInsensitive]), "<\\/glossary>"),
@@ -296,7 +317,8 @@ actor LLMRewriter {
         instruction: String,
         glossary: [String] = [],
         scene: AppSceneCategory = .general,
-        isReadOnly: Bool = false
+        isReadOnly: Bool = false,
+        maxOutputTokens: Int? = nil
     ) -> String {
         var parts: [String] = []
         if let sceneTag = scene.promptTag {
@@ -312,7 +334,12 @@ actor LLMRewriter {
             if isReadOnly {
                 parts.append("<selection_mode>readonly</selection_mode>")
             }
+            if let maxOutputTokens, maxOutputTokens > 0 {
+                parts.append("<output_limit>\(outputLimitPromptText(for: maxOutputTokens))</output_limit>")
+            }
             parts.append("<selected_text>\n\(escapeSelectedText(selectedText))\n</selected_text>")
+        } else if let maxOutputTokens, maxOutputTokens > 0 {
+            parts.append("<output_limit>\(outputLimitPromptText(for: maxOutputTokens))</output_limit>")
         }
         parts.append("<instruction>\n\(sanitizeInstruction(instruction))\n</instruction>")
         return parts.joined(separator: "\n")
@@ -325,7 +352,8 @@ actor LLMRewriter {
         instruction: String,
         glossary: [String],
         scene: AppSceneCategory,
-        isReadOnly: Bool = false
+        isReadOnly: Bool = false,
+        maxOutputTokens: Int? = nil
     ) -> [[String: String]] {
         var messages: [[String: String]] = [["role": "system", "content": systemPrompt]]
         messages.append(contentsOf: mode == .rewrite ? rewriteFewShotMessages : generateFewShotMessages)
@@ -336,7 +364,8 @@ actor LLMRewriter {
                 instruction: instruction,
                 glossary: glossary,
                 scene: scene,
-                isReadOnly: mode == .rewrite && isReadOnly
+                isReadOnly: mode == .rewrite && isReadOnly,
+                maxOutputTokens: maxOutputTokens
             ),
         ])
         return messages
@@ -357,11 +386,11 @@ actor LLMRewriter {
         options: [.caseInsensitive]
     )
     private static let leakedProtocolTagPattern = try! NSRegularExpression(
-        pattern: "</?(?:selected_text|instruction|glossary|scene|selection_mode|rewritten_text|think)(?:\\s[^>]*)?>|<(?:selected_text|instruction|glossary|scene|selection_mode|rewritten_text|think)\\b",
+        pattern: "</?(?:selected_text|instruction|glossary|scene|selection_mode|output_limit|rewritten_text|think)(?:\\s[^>]*)?>|<(?:selected_text|instruction|glossary|scene|selection_mode|output_limit|rewritten_text|think)\\b",
         options: [.caseInsensitive]
     )
     private static let streamingHiddenOpenTags = [
-        "<think", "<selected_text", "<instruction", "<glossary", "<scene", "<selection_mode",
+        "<think", "<selected_text", "<instruction", "<glossary", "<scene", "<selection_mode", "<output_limit",
     ]
     private static let streamingKnownTags = [
         "<think>", "</think>",
@@ -372,6 +401,7 @@ actor LLMRewriter {
         "<glossary>", "</glossary>",
         "<scene>", "</scene>",
         "<selection_mode>", "</selection_mode>",
+        "<output_limit>", "</output_limit>",
     ]
 
     static func failureReason(for error: Error) -> RewriteFailureReason {
@@ -444,13 +474,18 @@ actor LLMRewriter {
         return cleaned.isEmpty ? nil : cleaned
     }
 
+    static let truncatedReadOnlySuffix = "\n\n（输出已达长度上限，以上为已生成部分）"
+
     /// 终稿安全校验与清洗（严格遵循 SPEC §5.3 与 INV-2）。
+    /// - Parameter allowPartialOnLength: 仅限只读浮卡解读（绝不覆写原文）：`finish_reason == "length"` 时若正文通过其余安全校验则保留已生成内容并附截断提示。
     static func validateOutput(
         _ rawContent: String,
         originalSelectedText: String?,
-        finishReason: String?
+        finishReason: String?,
+        allowPartialOnLength: Bool = false
     ) -> Result<String, RewriteFailureReason> {
-        if finishReason == "length" {
+        let hitLengthLimit = (finishReason == "length")
+        if hitLengthLimit && !allowPartialOnLength {
             return .failure(.truncated)
         }
 
@@ -514,6 +549,9 @@ actor LLMRewriter {
             return .failure(.degenerateLoop)
         }
 
+        if hitLengthLimit && allowPartialOnLength {
+            return .success(content + truncatedReadOnlySuffix)
+        }
         return .success(content)
     }
 

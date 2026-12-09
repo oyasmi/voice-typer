@@ -151,12 +151,16 @@ public class RewriteConfigTests
             var instruction = item.GetProperty("instruction").GetString()!;
 
             var isReadOnly = item.TryGetProperty("read_only", out var roProp) && roProp.ValueKind == JsonValueKind.True;
+            int? maxOutputTokens = item.TryGetProperty("max_output_tokens", out var limitProp) && limitProp.ValueKind == JsonValueKind.Number
+                ? limitProp.GetInt32()
+                : null;
             var actual = LlmRewriter.UserMessage(
                 mode == "rewrite" ? selectedText : null,
                 instruction,
                 glossary,
                 scene,
-                isReadOnly);
+                isReadOnly,
+                maxOutputTokens);
             Assert.Equal(item.GetProperty("expected").GetString(), actual);
         }
     }
@@ -175,7 +179,9 @@ public class RewriteConfigTests
                 ? item.GetProperty("finish_reason").GetString()
                 : null;
 
-            var (ok, cleaned, failReason) = LlmRewriter.ValidateOutput(raw, original, finishReason);
+            var allowPartialOnLength = item.TryGetProperty("allow_partial_on_length", out var partialProp)
+                && partialProp.ValueKind == JsonValueKind.True;
+            var (ok, cleaned, failReason) = LlmRewriter.ValidateOutput(raw, original, finishReason, allowPartialOnLength);
             bool expectedOk = item.GetProperty("expected_ok").GetBoolean();
             Assert.Equal(expectedOk, ok);
             if (expectedOk)

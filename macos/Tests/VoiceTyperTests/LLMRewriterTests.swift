@@ -123,6 +123,7 @@ final class LLMRewriterTests: XCTestCase {
         XCTAssertEqual(messages.count, 26)
         XCTAssertTrue(messages.last?["content"]?.contains("<scene>document</scene>") == true)
         XCTAssertTrue(messages.last?["content"]?.contains("<glossary>VoiceTyper</glossary>") == true)
+        XCTAssertTrue(messages.last?["content"]?.contains("<output_limit>约 1228 字以内（上限 2048 tokens）</output_limit>") == true)
         XCTAssertFalse(messages.last?["content"]?.contains("<selection_mode>") == true)
         // 验证第 10、11 组只读起草回复 Few-Shot 已按语种成对注入
         XCTAssertTrue(LLMRewriter.rewriteFewShotMessages.contains { ($0["content"] ?? "").contains("委婉回复他我不能参加") })
@@ -307,10 +308,17 @@ final class LLMRewriterTests: XCTestCase {
         let timeoutOutcome = await makeRewriter().rewrite(selectedText: "a", instruction: "b")
         XCTAssertEqual(timeoutOutcome, .failed(reason: .timeout))
 
-        // finish_reason=length -> .truncated
+        // finish_reason=length -> 可编辑选区严守 INV-2 返回 .truncated
         StubURLProtocol.failure = nil
         StubURLProtocol.handler = { _ in (200, #"{"choices":[{"message":{"content":"半截"},"finish_reason":"length"}]}"#) }
         let truncatedOutcome = await makeRewriter().rewrite(selectedText: "a", instruction: "b")
         XCTAssertEqual(truncatedOutcome, .failed(reason: .truncated))
+
+        // finish_reason=length -> 只读解读浮卡保留已生成正文并附截断提示（不覆盖原文）
+        let readOnlyTruncated = await makeRewriter().rewrite(selectedText: "a", instruction: "解读", isReadOnly: true)
+        guard case .succeeded(let partialText, _, _) = readOnlyTruncated else {
+            return XCTFail("只读解读触达 length 上限时应保留已生成正文，实际：\(readOnlyTruncated)")
+        }
+        XCTAssertEqual(partialText, "半截" + LLMRewriter.truncatedReadOnlySuffix)
     }
 }
