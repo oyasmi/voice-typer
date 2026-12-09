@@ -102,4 +102,132 @@ final class SelectionCaptureTests: XCTestCase {
             role: nil, isValueSettable: nil, isSelectedTextSettable: nil, isEditableAttribute: nil
         ))
     }
+
+    func testAccessibilityActivationAttributeMatchesChromiumAndElectronCaseInsensitively() {
+        XCTAssertEqual(
+            SelectionCaptureService.accessibilityActivationAttribute(for: "com.microsoft.edgemac"),
+            "AXEnhancedUserInterface"
+        )
+        XCTAssertEqual(
+            SelectionCaptureService.accessibilityActivationAttribute(for: "COM.GOOGLE.CHROME"),
+            "AXEnhancedUserInterface"
+        )
+        XCTAssertEqual(
+            SelectionCaptureService.accessibilityActivationAttribute(for: "company.thebrowser.Browser"),
+            "AXEnhancedUserInterface"
+        )
+        XCTAssertEqual(
+            SelectionCaptureService.accessibilityActivationAttribute(for: "com.microsoft.VSCode"),
+            "AXManualAccessibility"
+        )
+        XCTAssertEqual(
+            SelectionCaptureService.accessibilityActivationAttribute(for: "com.tinyspeck.slackmacgap"),
+            "AXManualAccessibility"
+        )
+        XCTAssertNil(SelectionCaptureService.accessibilityActivationAttribute(for: "com.apple.Safari"))
+        XCTAssertNil(SelectionCaptureService.accessibilityActivationAttribute(for: "com.tencent.xinWeChat"))
+        XCTAssertNil(SelectionCaptureService.accessibilityActivationAttribute(for: "com.mitchellh.ghostty"))
+        XCTAssertNil(SelectionCaptureService.accessibilityActivationAttribute(for: nil))
+    }
+
+    func testMultiSourceReadOnlyResolutionHandlesWebContentEditableAndMenuBarSignals() {
+        // 网页 contenteditable 内的 AXStaticText 叶子节点：祖先可编辑必须压倒节点只读信号
+        let staticTextSignal = SelectionCaptureService.classifyElementReadOnlySignal(
+            role: "AXStaticText", isValueSettable: nil, isSelectedTextSettable: nil, isEditableAttribute: nil
+        )
+        XCTAssertEqual(staticTextSignal, .readOnly)
+        XCTAssertTrue(SelectionCaptureService.resolveReadOnly(
+            elementSignal: staticTextSignal, ancestorHasEditable: false
+        ))
+        XCTAssertFalse(SelectionCaptureService.resolveReadOnly(
+            elementSignal: staticTextSignal, ancestorHasEditable: true
+        ))
+
+        // 聊天列表/单元格角色在无任何可编辑信号时判只读
+        XCTAssertEqual(
+            SelectionCaptureService.classifyElementReadOnlySignal(
+                role: "AXCell", isValueSettable: nil, isSelectedTextSettable: nil, isEditableAttribute: nil
+            ),
+            .readOnly
+        )
+
+        // L1 不确定（如微信 4.x / 自绘应用走 L2 捕获选区）：以菜单栏 Cut (⌘X) 状态裁决
+        let readOnlyMenu = SelectionCaptureService.MenuBarEditState(
+            copyEnabled: true, cutEnabled: false, pasteEnabled: true
+        )
+        let editableMenu = SelectionCaptureService.MenuBarEditState(
+            copyEnabled: true, cutEnabled: true, pasteEnabled: false
+        )
+        let pasteOnlyDisabledMenu = SelectionCaptureService.MenuBarEditState(
+            copyEnabled: true, cutEnabled: nil, pasteEnabled: false
+        )
+
+        XCTAssertTrue(SelectionCaptureService.resolveReadOnly(
+            elementSignal: .indeterminate, menuState: readOnlyMenu, hasCapturedSelection: true
+        ))
+        XCTAssertFalse(SelectionCaptureService.resolveReadOnly(
+            elementSignal: .indeterminate, menuState: readOnlyMenu, hasCapturedSelection: false
+        ))
+        XCTAssertFalse(SelectionCaptureService.resolveReadOnly(
+            elementSignal: .indeterminate, menuState: editableMenu, hasCapturedSelection: true
+        ))
+        // 剪贴板为空时 Paste 也可能禁用，Cut 缺失时绝不能仅凭 Paste==false 误判只读
+        XCTAssertFalse(SelectionCaptureService.resolveReadOnly(
+            elementSignal: .indeterminate, menuState: pasteOnlyDisabledMenu, hasCapturedSelection: true
+        ))
+        // 明确可编辑的元素不被菜单栏覆盖
+        XCTAssertFalse(SelectionCaptureService.resolveReadOnly(
+            elementSignal: .editable, menuState: readOnlyMenu, hasCapturedSelection: true
+        ))
+    }
+
+    func testSharedModeClipboardFallbackRespectsSafetyGatesAndMenuBarCopy() {
+        let copyOn = SelectionCaptureService.MenuBarEditState(copyEnabled: true, cutEnabled: false, pasteEnabled: nil)
+        let copyOff = SelectionCaptureService.MenuBarEditState(copyEnabled: false, cutEnabled: false, pasteEnabled: nil)
+
+        // L1 已有明确结果：绝不二次走剪贴板
+        let captured = SelectionCaptureResult.captured(SelectionContext(text: "hello", source: .accessibility))
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.tencent.xinWeChat", l1Result: captured, menuState: copyOn
+        ))
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.tencent.xinWeChat", l1Result: .oversized(charCount: 9000), menuState: copyOn
+        ))
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.tencent.xinWeChat", l1Result: .secureField, menuState: copyOn
+        ))
+
+        // 密码管理器与终端模拟器：即使 Copy 亮着也绝不在 shared_hotkey 下发 ⌘C
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.1password.1password", l1Result: .none, menuState: copyOn
+        ))
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.mitchellh.ghostty", l1Result: .none, menuState: copyOn
+        ))
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.googlecode.iterm2", l1Result: .unavailable, menuState: copyOn
+        ))
+
+        // 浏览器/普通应用：Copy 可用放行，Copy 不可用 0 副作用跳过，Copy 未知默认跳过
+        XCTAssertTrue(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.microsoft.edgemac", l1Result: .none, menuState: copyOn
+        ))
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.microsoft.edgemac", l1Result: .none, menuState: copyOff
+        ))
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.apple.Notes", l1Result: .none, menuState: nil
+        ))
+
+        // 微信 4.x 等无 AX 自绘白名单：Copy 明确禁用时仍 0 副作用跳过；Copy 未知或可用时放行安全 L2
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.tencent.xinWeChat", l1Result: .unavailable, menuState: copyOff
+        ))
+        XCTAssertTrue(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.tencent.xinWeChat", l1Result: .unavailable, menuState: nil
+        ))
+        XCTAssertTrue(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.tencent.xinWeChat", l1Result: .unavailable, menuState: copyOn
+        ))
+    }
 }

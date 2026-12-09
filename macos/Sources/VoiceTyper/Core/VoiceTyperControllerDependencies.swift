@@ -107,11 +107,15 @@ extension TextInserting {
 @MainActor
 protocol SelectionCapturing: AnyObject {
     func captureSyncL1(maxChars: Int) -> SelectionCaptureResult
+    /// `shared_hotkey` 在 L1 未拿到选区时，是否允许按条件进一步执行异步安全剪贴板 L2 兜底
+    ///（例如目标应用菜单栏明确报告 `Copy` 可用，或属于已知无 AX 选区支持的自绘聊天应用）。
+    func shouldFallbackToClipboardInSharedMode(after l1Result: SelectionCaptureResult) -> Bool
     func capture(allowClipboardFallback: Bool, maxChars: Int) async -> SelectionCaptureResult
     func isSelectionStillPresent(for context: SelectionContext) -> Bool
 }
 
 extension SelectionCapturing {
+    func shouldFallbackToClipboardInSharedMode(after l1Result: SelectionCaptureResult) -> Bool { false }
     func isSelectionStillPresent(for context: SelectionContext) -> Bool { true }
 }
 

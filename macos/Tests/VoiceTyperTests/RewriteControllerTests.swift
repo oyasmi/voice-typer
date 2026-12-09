@@ -110,6 +110,7 @@ final class RewriteControllerTests: XCTestCase {
         private(set) var asyncCaptureCalls = 0
         var syncL1Result: SelectionCaptureResult = .none
         var asyncResult: SelectionCaptureResult = .none
+        var shouldFallbackInSharedMode = false
         var selectionStillPresent = true
         /// 为 true 时异步捕获暂停，待测试手动恢复（用于覆盖路径 #12）。
         var deferAsyncContinuation = false
@@ -118,6 +119,10 @@ final class RewriteControllerTests: XCTestCase {
         func captureSyncL1(maxChars: Int) -> SelectionCaptureResult {
             syncL1Calls += 1
             return syncL1Result
+        }
+
+        func shouldFallbackToClipboardInSharedMode(after l1Result: SelectionCaptureResult) -> Bool {
+            shouldFallbackInSharedMode
         }
 
         func capture(allowClipboardFallback: Bool, maxChars: Int) async -> SelectionCaptureResult {
@@ -751,5 +756,59 @@ final class RewriteControllerTests: XCTestCase {
         }
         XCTAssertTrue(h.insertion.copiedTexts.isEmpty)
         XCTAssertEqual(h.insertion.temporaryCopies.count, 1)
+    }
+
+    /// #14: shared_hotkey 条件 L2 兜底（微信 4.x / 网页菜单栏 Copy 门控）：
+    /// - 命中只读选区 → 顺利进入只读解读浮卡；
+    /// - 未抓到选区 → 平稳回落常规听写；
+    /// - 捕获期间松开主热键 → 通过 generation + pendingCaptureSlot 作废迟到回调，绝不启动孤儿录音。
+    func test14_SharedHotkeyConditionalL2FallbackSupportsReadOnlyDictateAndReleaseCancel() async throws {
+        let h = try await makeHarness { cfg in
+            cfg.rewrite.enabled = true
+            cfg.rewrite.trigger = .sharedHotkey
+            cfg.hotkey.mode = .hold
+        }
+        h.selection.syncL1Result = .unavailable
+        h.selection.shouldFallbackInSharedMode = true
+
+        // (a) 条件 L2 捕获到微信/网页只读选区 → 自动进入只读解读模式
+        let roCtx = SelectionContext(text: "周六下午去爬山吗？", source: .clipboard, frontmostPID: 77, isReadOnly: true)
+        h.selection.asyncResult = .captured(roCtx)
+        h.engine.setText("委婉拒绝他")
+        await h.rewriter.setOutcome(.succeeded(text: "谢谢邀请，周六有点事去不了啦。", usage: nil, retriedWithoutThinking: false))
+
+        h.hotkey.press(.dictation)
+        await waitForCondition { h.audio.startCallCount == 1 }
+        feedSpeech(h)
+        h.hotkey.release(.dictation)
+        await waitForCondition { h.recorder.completions.count == 1 }
+
+        XCTAssertEqual(h.recorder.completions.last, .readOnlyCard(text: "谢谢邀请，周六有点事去不了啦。"))
+        XCTAssertEqual(h.recorder.metrics.last?.selectionSource, .clipboard)
+        XCTAssertEqual(h.recorder.metrics.last?.selectionReadOnly, true)
+        XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
+
+        // (b) 条件 L2 未读到选区 → 平稳回落常规听写
+        h.selection.asyncResult = .none
+        h.engine.setText("正常听写内容")
+        h.hotkey.press(.dictation)
+        await waitForCondition { h.audio.startCallCount == 2 }
+        feedSpeech(h)
+        h.hotkey.release(.dictation)
+        await waitForCondition { h.recorder.completions.count == 2 }
+
+        XCTAssertEqual(h.insertion.insertedTexts, ["正常听写内容"])
+        XCTAssertEqual(h.recorder.metrics.last?.intent, .dictate)
+
+        // (c) 条件 L2 异步等待期松开主热键（hold）→ 作废迟到回调，不产生孤儿录音
+        h.selection.deferAsyncContinuation = true
+        h.hotkey.press(.dictation)
+        await waitForCondition { h.selection.asyncCaptureCalls == 3 }
+        h.hotkey.release(.dictation)
+        h.selection.completeDeferredCapture(with: .captured(roCtx))
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(h.audio.startCallCount, 2, "shared_hotkey 条件 L2 期间松键必须作废迟到回调")
+        XCTAssertFalse(h.controller.hasActiveSession)
     }
 }

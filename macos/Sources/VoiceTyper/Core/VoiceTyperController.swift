@@ -208,8 +208,9 @@ final class VoiceTyperController {
     private var isRunning = false
     /// 单独修饰键（hold）按下时确因焦点在密码框而跳过录音的标记，供干净单击松开时定向提示。
     private var pendingModifierSecureRefusal = false
-    /// `dedicated_hotkey` 异步 L2 选区捕获代号：捕获期间松键 / 按 Esc / 手势作废时递增以作废迟到回调（Plan §3.3 #12）。
+    /// 异步 L2 选区捕获代号与触发槽位：捕获期间松键 / 按 Esc / 手势作废时递增代号以作废迟到回调（Plan §3.3 #12）。
     private var pendingCaptureGeneration: UInt64 = 0
+    private var pendingCaptureSlot: HotkeySlot?
     private var pendingCaptureTask: Task<Void, Never>?
     private var isCapturingSelection: Bool { pendingCaptureTask != nil }
 
@@ -520,6 +521,7 @@ final class VoiceTyperController {
 
     private func cancelPendingSelectionCapture() {
         pendingCaptureGeneration &+= 1
+        pendingCaptureSlot = nil
         pendingCaptureTask?.cancel()
         pendingCaptureTask = nil
     }
@@ -603,7 +605,7 @@ final class VoiceTyperController {
         }
 
         // L2 异步选区捕获尚未完成时用户已松手（hold 模式）：作废本次捕获，不产生孤儿录音（Plan §3.3 #12）。
-        if isCapturingSelection, slot == .rewrite, slotHotkey.mode == .hold {
+        if isCapturingSelection, slot == pendingCaptureSlot, slotHotkey.mode == .hold {
             cancelPendingSelectionCapture()
             return
         }
@@ -649,7 +651,7 @@ final class VoiceTyperController {
     /// 单独修饰键（hold 模式）或 Fn 在按住期间被用作组合快捷键：静默丢弃本次录音，不弹任何提示。
     private func discardByGesture(slot: HotkeySlot) {
         pendingModifierSecureRefusal = false
-        if isCapturingSelection, slot == .rewrite {
+        if isCapturingSelection, slot == pendingCaptureSlot {
             cancelPendingSelectionCapture()
             return
         }
@@ -710,22 +712,32 @@ final class VoiceTyperController {
 
         let probeStartedAt = now()
         if slot == .dictation {
-            // shared_hotkey：纯同步只读 L1（≤80ms），零剪贴板/按键副作用（RW-D3）。
-            let captureResult = selectionCaptureService.captureSyncL1(maxChars: config.rewrite.maxSelectionChars)
+            // shared_hotkey：先执行同步 L1 探测（含 Chromium/Electron AX 激活与 Web TextMarker）；
+            // 若 L1 未命中但命中安全条件兜底（菜单栏 Copy 可用或已知无 AX 应用），再走异步安全 L2。
+            let l1Result = selectionCaptureService.captureSyncL1(maxChars: config.rewrite.maxSelectionChars)
+            if selectionCaptureService.shouldFallbackToClipboardInSharedMode(after: l1Result) {
+                startAsyncClipboardFallbackCapture(
+                    slot: slot,
+                    probeStartedAt: probeStartedAt,
+                    pressedAt: pressedAt,
+                    announcesRefusal: announcesRefusal
+                )
+                return
+            }
             let probeNanos = now() &- probeStartedAt
             let decision = RewriteTriggerRouter.route(
                 rewriteEnabled: config.rewrite.enabled,
                 trigger: config.rewrite.trigger,
                 slot: slot,
                 isSecureField: false,
-                probe: captureResult.probeOutcome,
+                probe: l1Result.probeOutcome,
                 allowWithoutSelection: config.rewrite.allowWithoutSelection,
                 llmConfigured: llmRewriter != nil
             )
             applyRouteDecision(
                 decision,
                 slot: slot,
-                captureResult: captureResult,
+                captureResult: l1Result,
                 probeNanos: probeNanos,
                 pressedAt: pressedAt,
                 announcesRefusal: announcesRefusal
@@ -756,37 +768,53 @@ final class VoiceTyperController {
                 announcesRefusal: announcesRefusal
             )
         case .none, .unavailable, .whitespaceOnly, .blockedSensitiveClipboard:
-            pendingCaptureGeneration &+= 1
-            let generation = pendingCaptureGeneration
-            let maxChars = config.rewrite.maxSelectionChars
-            pendingCaptureTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                let captureResult = await self.selectionCaptureService.capture(
-                    allowClipboardFallback: true,
-                    maxChars: maxChars
-                )
-                guard self.pendingCaptureGeneration == generation else { return }
-                self.pendingCaptureTask = nil
-                guard self.isRunning, self.active == nil else { return }
-                let probeNanos = self.now() &- probeStartedAt
-                let decision = RewriteTriggerRouter.route(
-                    rewriteEnabled: self.config.rewrite.enabled,
-                    trigger: self.config.rewrite.trigger,
-                    slot: slot,
-                    isSecureField: false,
-                    probe: captureResult.probeOutcome,
-                    allowWithoutSelection: self.config.rewrite.allowWithoutSelection,
-                    llmConfigured: self.llmRewriter != nil
-                )
-                self.applyRouteDecision(
-                    decision,
-                    slot: slot,
-                    captureResult: captureResult,
-                    probeNanos: probeNanos,
-                    pressedAt: pressedAt,
-                    announcesRefusal: announcesRefusal
-                )
-            }
+            startAsyncClipboardFallbackCapture(
+                slot: slot,
+                probeStartedAt: probeStartedAt,
+                pressedAt: pressedAt,
+                announcesRefusal: announcesRefusal
+            )
+        }
+    }
+
+    private func startAsyncClipboardFallbackCapture(
+        slot: HotkeySlot,
+        probeStartedAt: UInt64,
+        pressedAt: UInt64,
+        announcesRefusal: Bool
+    ) {
+        pendingCaptureGeneration &+= 1
+        let generation = pendingCaptureGeneration
+        pendingCaptureSlot = slot
+        let maxChars = config.rewrite.maxSelectionChars
+        pendingCaptureTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let captureResult = await self.selectionCaptureService.capture(
+                allowClipboardFallback: true,
+                maxChars: maxChars
+            )
+            guard self.pendingCaptureGeneration == generation else { return }
+            self.pendingCaptureSlot = nil
+            self.pendingCaptureTask = nil
+            guard self.isRunning, self.active == nil else { return }
+            let probeNanos = self.now() &- probeStartedAt
+            let decision = RewriteTriggerRouter.route(
+                rewriteEnabled: self.config.rewrite.enabled,
+                trigger: self.config.rewrite.trigger,
+                slot: slot,
+                isSecureField: false,
+                probe: captureResult.probeOutcome,
+                allowWithoutSelection: self.config.rewrite.allowWithoutSelection,
+                llmConfigured: self.llmRewriter != nil
+            )
+            self.applyRouteDecision(
+                decision,
+                slot: slot,
+                captureResult: captureResult,
+                probeNanos: probeNanos,
+                pressedAt: pressedAt,
+                announcesRefusal: announcesRefusal
+            )
         }
     }
 

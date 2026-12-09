@@ -1816,6 +1816,14 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
   - `VoiceTyperController` 与 `AppCoordinator` 在只读选区下显示「解读 · 已选 N 字」/「解读中…」，成功时绝不粘贴，自动 30s 暂存剪贴板、记入 `DictationHistory.Kind.readOnlyResult` 并发出 `.readOnlyCard(text:)` 展开轻卡。
   - `Resources/rewrite.md` 与 `LLMRewriter`（与 Windows 逐字节一致）新增 `<selection_mode>readonly</selection_mode>` 协议标签（含防逃逸、流式屏蔽与泄漏熔断）、第 9 条直接口述替换规则、第 10 条只读解读与按对方原文语种起草回复规则，以及第 9–12 组 Few-Shot（总计 12 组，含中文聊天委婉拒绝与英文邮件回复），同步扩展共享夹具 `rewrite_cases.json`。
   - **增补验证状态（Linux 实施主机）**：已完成全部双端源码与对等单测编写（`RewriteConfigTests`、`LLMRewriterTests`、`SelectionCaptureTests`、`MultiHotkeyEventFilterTests`、`RewriteControllerTests` #13、`DictationMetricsTests`），静态核验全部改动 Swift 文件括号配对、`Strings+en.swift` 0 缺失/0 冗余/0 占位符错配、`DictationMetrics` 0 `String` 存储属性、双端 `rewrite.md` 逐字节一致；**macOS 原生 `xcodebuild test` 与 Apple Silicon 真机验收待在 macOS 环境执行**（重点核验网页/PDF/邮件/聊天只读划词起草回复、30 秒自动暂存与恢复、`Enter`/`Esc` 关闭不清理剪贴板、以及直接口述替换体感）。
+- **macOS 浏览器与无 AX 自绘应用选区探测加固（2026-12-09，实机反馈修复）**：
+  - **背景**：真机实测 `shared_hotkey` 下，Ghostty 1.4.0 终端输出区与输入行均进入「解读」（因终端 `SurfaceView` 为单一只读 `AXTextArea` 且终端鼠标视觉选区无法由 `⌘V` 原地替换，确认为预期安全边界并保持现状）；但在 Microsoft Edge 158（Chromium）网页只读正文与微信 macOS 4.2.0（自绘无 AX）聊天消息区选中文字触发主热键时，L1 0–3ms 落空并误回落为常规听写。
+  - **修复落点**：
+    - `SelectionCaptureService` 升级 L1：对已知 Chromium 浏览器 / Electron 应用按需惰性写入 `AXEnhancedUserInterface` / `AXManualAccessibility`（仅首次未激活且 L1 落空时短窗重试 ≤90ms）；当 `kAXSelectedTextAttribute` 为空时上溯 `AXWebArea` 走 `AXSelectedTextMarkerRange` + `AXStringForTextMarkerRange`，并用 `AXUIElementForTextMarker` 定位真实 DOM 起点节点与向上祖先链区分普通网页只读正文与 `contenteditable` 富文本输入框。
+    - 新增语言无关 `AXMenuBar` 编辑菜单探针（匹配纯 `⌘C` / `⌘X` / `⌘V`，30ms 硬预算）与多源只读裁决 `resolveReadOnly`（元素三态信号 + 网页祖先可编辑 + 菜单 `Cut` 启用状态），补齐微信 4.x 等无 AX 应用走 L2 后的只读态识别；L2 合成 `⌘C` 改用 `.cghidEventTap` 与粘贴路径对齐。
+    - `shared_hotkey` 接入菜单栏门控条件异步 L2（严禁密码管理器与终端；`Copy == false` 零副作用跳过；`Copy == true` 或无 AX 聊天应用白名单且 `Copy == nil` 时走 ≤80ms 安全 `⌘C` 并复用 L1 快照）；`VoiceTyperController` 新增 `pendingCaptureSlot` 保护主热键异步捕获期松键/Esc/手势取消。
+    - 新增严格零文本选区探测 OSLog 诊断行（仅记录 bundle/role/信号/菜单状态/字符数/只读标记，不落盘选区内容）。
+    - **Windows 同步评估**：本次改动均属 macOS 专属 AX 适配层，未改动 `RewriteTriggerRouter` 16 行真值表、`rewrite_cases.json` 共享夹具或 LLM 协议；Windows 侧针对 Edge/Chrome UIA 与微信 Windows 4.x 的只读选区实机表现留待 Windows 真机验收阶段统一评估。
 
 #### 二、验证状态（诚实口径）
 
