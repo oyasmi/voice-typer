@@ -32,9 +32,26 @@ final class ConfigStoreTests: XCTestCase {
         config.llm.temperature = 0.3
         config.llm.maxTokens = 1200
         config.llm.timeout = 8
+        config.llm.stream = true
+        config.llm.traceLog = true
+        config.llm.traceLogPath = "/tmp/voice_typer/custom_trace.jsonl"
+        config.rewrite.enabled = true
+        config.rewrite.trigger = .dedicatedHotkey
+        config.rewrite.allowWithoutSelection = true
+        config.rewrite.maxSelectionChars = 12_000
+        config.rewrite.hotkey = HotkeyConfig(modifiers: ["cmd", "shift"], key: "r", mode: .toggle)
+        config.rewrite.llmSource = .custom
+        config.rewrite.llm.baseURL = "https://rewrite.example.com/v1"
+        config.rewrite.llm.model = "gpt-4.1"
+        config.rewrite.llm.temperature = 0.6
+        config.rewrite.llm.maxTokens = 4096
+        config.rewrite.llm.timeout = 35.5
+        config.rewrite.llm.stream = true
+        config.rewrite.llm.allowThinking = true
         config.hotkey = HotkeyConfig(modifiers: ["ctrl"], key: "f2", mode: .toggle)
         config.ui.opacity = 0.7
         config.ui.hudPosition = .nearCursor
+        config.ui.interfaceLanguage = .en
         config.audio.inputDevice = "system"
 
         try store.save(config: config)
@@ -51,12 +68,51 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertEqual(loaded.llm.temperature, 0.3, accuracy: 1e-9)
         XCTAssertEqual(loaded.llm.maxTokens, 1200)
         XCTAssertEqual(loaded.llm.timeout, 8, accuracy: 1e-9)
+        XCTAssertEqual(loaded.llm.stream, true)
+        XCTAssertEqual(loaded.llm.traceLog, true)
+        XCTAssertEqual(loaded.llm.traceLogPath, "/tmp/voice_typer/custom_trace.jsonl")
+        XCTAssertEqual(loaded.rewrite.enabled, true)
+        XCTAssertEqual(loaded.rewrite.trigger, .dedicatedHotkey)
+        XCTAssertEqual(loaded.rewrite.allowWithoutSelection, true)
+        XCTAssertEqual(loaded.rewrite.maxSelectionChars, 12_000)
+        XCTAssertEqual(loaded.rewrite.hotkey, HotkeyConfig(modifiers: ["cmd", "shift"], key: "r", mode: .toggle))
+        XCTAssertEqual(loaded.rewrite.llmSource, .custom)
+        XCTAssertEqual(loaded.rewrite.llm.baseURL, "https://rewrite.example.com/v1")
+        XCTAssertEqual(loaded.rewrite.llm.model, "gpt-4.1")
+        XCTAssertEqual(loaded.rewrite.llm.temperature, 0.6, accuracy: 1e-9)
+        XCTAssertEqual(loaded.rewrite.llm.maxTokens, 4096)
+        XCTAssertEqual(loaded.rewrite.llm.timeout, 35.5, accuracy: 1e-9)
+        XCTAssertEqual(loaded.rewrite.llm.stream, true)
+        XCTAssertEqual(loaded.rewrite.llm.allowThinking, true)
         XCTAssertEqual(loaded.hotkey.modifiers, ["ctrl"])
         XCTAssertEqual(loaded.hotkey.key, "f2")
         XCTAssertEqual(loaded.hotkey.mode, .toggle)
         XCTAssertEqual(loaded.ui.opacity, 0.7, accuracy: 1e-9)
         XCTAssertEqual(loaded.ui.hudPosition, .nearCursor)
+        XCTAssertEqual(loaded.ui.interfaceLanguage, .en)
         XCTAssertEqual(loaded.audio.inputDevice, "system")
+    }
+
+    /// 回归：改写段在无修饰键热键（如右 Option）与不同模型来源下都能正确落盘并在重启后原样恢复。
+    func testRewriteConfigPersistsAcrossRestartWithModifierOnlyHotkey() throws {
+        var config = AppConfig()
+        config.rewrite.enabled = true
+        config.rewrite.trigger = .dedicatedHotkey
+        config.rewrite.hotkey = HotkeyConfig(modifiers: [], key: ModifierHotkey.rightOption.rawValue, mode: .hold)
+        config.rewrite.llmSource = .sameProviderModel
+        config.rewrite.llm.model = "qwen-max"
+
+        try store.save(config: config)
+
+        // 模拟应用重启：新建 ConfigStore 实例从同一磁盘目录重新加载。
+        let reopenedStore = ConfigStore(
+            baseDirectoryOverride: tempDir,
+            legacyConfigURLOverride: tempDir.appendingPathComponent("legacy-not-present.yaml")
+        )
+        let reloaded = try reopenedStore.loadOrCreate()
+
+        XCTAssertFalse(reopenedStore.lastLoadFellBackToDefaults)
+        XCTAssertEqual(reloaded.rewrite, config.rewrite)
     }
 
     func testAudioInputDeviceDefaultsToAutoWhenSectionOrValueIsMissing() throws {

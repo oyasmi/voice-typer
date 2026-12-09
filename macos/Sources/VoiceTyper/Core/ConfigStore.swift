@@ -115,6 +115,16 @@ final class ConfigStore {
             hotkeyModifiersBlock = "  modifiers:\n\(modifiers)"
         }
 
+        let rewriteHotkeyModifiersBlock: String
+        if config.rewrite.hotkey.modifiers.isEmpty {
+            rewriteHotkeyModifiersBlock = "    modifiers: []"
+        } else {
+            let modifiers = config.rewrite.hotkey.modifiers
+                .map { "      - \(yamlString($0))" }
+                .joined(separator: "\n")
+            rewriteHotkeyModifiersBlock = "    modifiers:\n\(modifiers)"
+        }
+
         let vocabularyEntriesBlock: String
         if config.vocabulary.entries.isEmpty {
             vocabularyEntriesBlock = "  entries: []"
@@ -143,6 +153,24 @@ final class ConfigStore {
           stream: \(config.llm.stream ? "true" : "false")
           trace_log: \(config.llm.traceLog ? "true" : "false")
           trace_log_path: \(yamlString(config.llm.traceLogPath))
+        rewrite:
+          enabled: \(config.rewrite.enabled ? "true" : "false")
+          trigger: \(yamlString(config.rewrite.trigger.rawValue))
+          allow_without_selection: \(config.rewrite.allowWithoutSelection ? "true" : "false")
+          max_selection_chars: \(config.rewrite.maxSelectionChars)
+          hotkey:
+        \(rewriteHotkeyModifiersBlock)
+            key: \(yamlString(config.rewrite.hotkey.key))
+            mode: \(yamlString(config.rewrite.hotkey.mode.rawValue))
+          llm_source: \(yamlString(config.rewrite.llmSource.rawValue))
+          llm:
+            base_url: \(yamlString(config.rewrite.llm.baseURL))
+            model: \(yamlString(config.rewrite.llm.model))
+            temperature: \(yamlNumber(config.rewrite.llm.temperature))
+            max_tokens: \(config.rewrite.llm.maxTokens)
+            timeout: \(yamlNumber(config.rewrite.llm.timeout))
+            stream: \(config.rewrite.llm.stream ? "true" : "false")
+            allow_thinking: \(config.rewrite.llm.allowThinking ? "true" : "false")
         hotkey:
         \(hotkeyModifiersBlock)
           key: \(yamlString(config.hotkey.key))
