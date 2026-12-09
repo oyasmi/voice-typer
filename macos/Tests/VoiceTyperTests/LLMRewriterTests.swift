@@ -119,11 +119,14 @@ final class LLMRewriterTests: XCTestCase {
         let body = recorder.requests[0]
         XCTAssertNotNil(body["thinking"], "allowThinking == false 应发送 thinking: disabled")
         let messages = body["messages"] as? [[String: String]] ?? []
-        // system + 10*2 few-shot + 1 user = 22（含 P0-3 直接口述替换与 P0-1 只读解读）
-        XCTAssertEqual(messages.count, 22)
+        // system + 12*2 few-shot + 1 user = 26（含 P0-3 直接口述替换、P0-1 只读解读与中/英起草回复）
+        XCTAssertEqual(messages.count, 26)
         XCTAssertTrue(messages.last?["content"]?.contains("<scene>document</scene>") == true)
         XCTAssertTrue(messages.last?["content"]?.contains("<glossary>VoiceTyper</glossary>") == true)
         XCTAssertFalse(messages.last?["content"]?.contains("<selection_mode>") == true)
+        // 验证第 11、12 组只读起草回复 Few-Shot 已按语种成对注入
+        XCTAssertTrue(LLMRewriter.rewriteFewShotMessages.contains { ($0["content"] ?? "").contains("委婉回复他我不能参加") })
+        XCTAssertTrue(LLMRewriter.rewriteFewShotMessages.contains { ($0["content"] ?? "").contains("updated Q4 launch timeline") })
     }
 
     func testReadOnlyRewriteEmitsSelectionModeTag() async {

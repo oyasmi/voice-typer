@@ -11,8 +11,9 @@ namespace VoiceTyper.UI;
 /// <summary>
 /// 只读选区语音解读结果的轻量展示浮卡（P0-1 / RW-D15）：
 /// - 采用 Fluent Design 2 Dark 视觉语言与紫光语境色，不抢前台焦点（<c>WS_EX_NOACTIVATE</c>），
-///   但保留鼠标交互（不加 <c>WS_EX_TRANSPARENT</c>），支持长文滚动、划选文本、点击「复制」与「关闭」；
-/// - 配合 <see cref="Services.ResultCardKeyFilter"/> 支持 <c>[Enter] 复制</c>（外部开始打字即自动解除拦截）与 <c>[Esc] 关闭</c>；
+///   但保留鼠标交互（不加 <c>WS_EX_TRANSPARENT</c>），支持长文滚动、划选文本与点击「关闭」；
+/// - 出卡前结果已由控制器自动暂存剪贴板 30 秒，按 <c>Enter</c>、<c>Esc</c> 或点击 <c>×</c> 均只关闭卡片且不影响暂存；
+/// - 配合 <see cref="Services.ResultCardKeyFilter"/> 在外部开始打字时自动解除 <c>Enter</c> 拦截；
 /// - 独立于 <see cref="RecordingHud"/>，零触碰既有点击穿透与 <c>HudCornerStrategyTests</c> 不变量。
 /// 所有方法必须在 UI 线程调用。
 /// </summary>
@@ -35,19 +36,15 @@ internal sealed class ReadOnlyResultCardForm : Form
     private static readonly Color RewriteAccent = Color.FromArgb(177, 123, 255);
     private static readonly Color PrimaryText = Color.FromArgb(242, 244, 248);
     private static readonly Color SecondaryText = Color.FromArgb(172, 176, 186);
-    private static readonly Color ButtonBg = Color.FromArgb(52, 54, 64);
 
-    public Action<string>? OnCopyRequested;
     public Action? OnDismissRequested;
 
     private readonly Label _titleLabel;
-    private readonly Button _copyButton;
     private readonly Button _closeButton;
     private readonly TextBox _bodyTextBox;
     private readonly Label _hintLabel;
     private readonly Label _countLabel;
 
-    private string _currentText = "";
     private bool _enterArmed = true;
     private HudPlacement _placement = HudPlacement.BottomCenter;
 
@@ -70,22 +67,8 @@ internal sealed class ReadOnlyResultCardForm : Form
             Font = UiFonts.Get(9.5f, bold: true),
             ForeColor = SystemInformation.HighContrast ? SystemColors.Highlight : RewriteAccent,
             BackColor = Color.Transparent,
-            Text = L10n.T("解读结果"),
+            Text = L10n.T("解读结果 · 已复制（30s）"),
         };
-
-        _copyButton = new Button
-        {
-            FlatStyle = FlatStyle.Flat,
-            Font = UiFonts.Get(8.5f, bold: true),
-            ForeColor = SystemInformation.HighContrast ? SystemColors.ControlText : PrimaryText,
-            BackColor = SystemInformation.HighContrast ? SystemColors.Control : ButtonBg,
-            Text = L10n.T("复制"),
-            Cursor = Cursors.Hand,
-            TabStop = false,
-        };
-        _copyButton.FlatAppearance.BorderColor = SystemInformation.HighContrast ? SystemColors.WindowFrame : BorderColor;
-        _copyButton.FlatAppearance.BorderSize = 1;
-        _copyButton.Click += (_, _) => CopyAndDismiss();
 
         _closeButton = new Button
         {
@@ -132,7 +115,6 @@ internal sealed class ReadOnlyResultCardForm : Form
         };
 
         Controls.Add(_titleLabel);
-        Controls.Add(_copyButton);
         Controls.Add(_closeButton);
         Controls.Add(_bodyTextBox);
         Controls.Add(_hintLabel);
@@ -162,11 +144,9 @@ internal sealed class ReadOnlyResultCardForm : Form
 
     public void ShowResult(string text)
     {
-        _currentText = text;
         _enterArmed = true;
 
-        _titleLabel.Text = L10n.T("解读结果");
-        _copyButton.Text = L10n.T("复制");
+        _titleLabel.Text = L10n.T("解读结果 · 已复制（30s）");
         _closeButton.AccessibleName = L10n.T("关闭");
         _countLabel.Text = L10n.F("{0} 字", text.Length);
         UpdateHintText();
@@ -190,18 +170,9 @@ internal sealed class ReadOnlyResultCardForm : Form
         UpdateHintText();
     }
 
-    public void CopyAndDismiss()
-    {
-        if (!Visible) return;
-        var text = _currentText;
-        DismissCard(notifyDismiss: false);
-        OnCopyRequested?.Invoke(text);
-    }
-
     public void DismissCard(bool notifyDismiss = true)
     {
         if (!Visible) return;
-        _currentText = "";
         Hide();
         if (notifyDismiss)
         {
@@ -212,7 +183,7 @@ internal sealed class ReadOnlyResultCardForm : Form
     private void UpdateHintText()
     {
         _hintLabel.Text = _enterArmed
-            ? L10n.T("Enter 复制 · Esc 关闭")
+            ? L10n.T("Enter / Esc 关闭")
             : L10n.T("Esc 关闭");
     }
 
@@ -250,10 +221,8 @@ internal sealed class ReadOnlyResultCardForm : Form
         Size = new Size(width, totalHeight);
 
         int closeW = S(26);
-        int copyW = S(58);
         int btnH = S(24);
         _closeButton.Bounds = new Rectangle(width - pad - closeW, pad + (headerH - btnH) / 2, closeW, btnH);
-        _copyButton.Bounds = new Rectangle(_closeButton.Left - S(6) - copyW, pad + (headerH - btnH) / 2, copyW, btnH);
         _titleLabel.Location = new Point(pad, pad + (headerH - _titleLabel.Height) / 2);
 
         _bodyTextBox.Bounds = new Rectangle(pad, pad + headerH + gap, bodyWidth, measuredBodyH);

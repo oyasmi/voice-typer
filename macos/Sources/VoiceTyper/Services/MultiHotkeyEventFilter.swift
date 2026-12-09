@@ -120,12 +120,11 @@ struct MultiHotkeyEventFilter {
 }
 
 /// 只读选区轻量结果浮卡的安全全局键控过滤器（P0-1 / RW-D15）：
-/// - 卡片刚展示时武装 `Enter`（`Return` / 小键盘 `Enter`）与 `Esc`：无修饰键按 `Enter` 复制并关闭，按 `Esc` 仅关闭；
+/// - 卡片刚展示时武装 `Enter`（`Return` / 小键盘 `Enter`）与 `Esc`：无修饰键按 `Enter` 或 `Esc` 均只关闭卡片（不影响 30s 剪贴板暂存）；
 /// - 一旦用户按下任意其他非修饰键（开始在外部应用打字），立即自动解除 `Enter` 拦截并放行原键，绝不劫持外部回车；
 /// - 严格遵守配对不变量：消费了 `keyDown` 就必须配对消费对应 `keyUp`。
 struct ResultCardKeyFilter {
     enum Action: Equatable, Sendable {
-        case copyAndDismiss
         case dismiss
         case enterDisarmed
     }
@@ -185,7 +184,7 @@ struct ResultCardKeyFilter {
                 isVisible = false
                 isEnterArmed = false
                 consumedKeyCodes.insert(keyCode)
-                return Decision(action: .copyAndDismiss, consume: true)
+                return Decision(action: .dismiss, consume: true)
             }
 
             // 用户按下任意其他键（包括快捷键组合或开始打字）：立即解除 Enter 拦截并放行原键。

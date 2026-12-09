@@ -76,8 +76,10 @@ public class LlmRewriterTests
         Assert.Single(handler.RequestBodies);
         using var reqDoc = JsonDocument.Parse(handler.RequestBodies[0]);
         Assert.True(reqDoc.RootElement.TryGetProperty("thinking", out _));
-        // system + 10*2 few-shot + 1 user = 22（含 P0-3 直接口述替换与 P0-1 只读解读）
-        Assert.Equal(22, reqDoc.RootElement.GetProperty("messages").GetArrayLength());
+        // system + 12*2 few-shot + 1 user = 26（含 P0-3 直接口述替换、P0-1 只读解读与中/英起草回复）
+        Assert.Equal(26, reqDoc.RootElement.GetProperty("messages").GetArrayLength());
+        Assert.Contains(LlmRewriter.RewriteFewShotMessages, m => m.Content.Contains("委婉回复他我不能参加", StringComparison.Ordinal));
+        Assert.Contains(LlmRewriter.RewriteFewShotMessages, m => m.Content.Contains("updated Q4 launch timeline", StringComparison.Ordinal));
     }
 
     [Fact]

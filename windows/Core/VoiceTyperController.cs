@@ -169,9 +169,8 @@ internal sealed class VoiceTyperController : IDisposable
     public Action<string, RecognitionHistory.ResultKind>? PartialTextReady;
     /// <summary>每次听写收尾时恰好触发一次（<see cref="Stop"/> 除外），内容只含数字与枚举。</summary>
     public Action<DictationMetrics>? MetricsReported;
-    /// <summary>只读选区解读成功时触发：由轻量结果浮卡展示，不执行粘贴或静默覆写剪贴板（P0-1 / RW-D15）。</summary>
+    /// <summary>只读选区解读成功时触发：已暂存剪贴板 30 秒并由轻量结果浮卡展示（P0-1 / RW-D15）。</summary>
     public Action<string>? ReadOnlyResultReady;
-    public Action? ResultCardCopyRequested;
     public Action? ResultCardDismissRequested;
     public Action? ResultCardEnterDisarmed;
 
@@ -405,7 +404,6 @@ internal sealed class VoiceTyperController : IDisposable
         _hotkey.OnSlotForcedRelease = _ => FinishRecording(captureTail: false);
         _hotkey.OnSlotGestureCancelled = DiscardByGesture;
         _hotkey.OnHealthChanged = OnHotkeyHealthChanged;
-        _hotkey.OnResultCardCopy = () => ResultCardCopyRequested?.Invoke();
         _hotkey.OnResultCardDismiss = () => ResultCardDismissRequested?.Invoke();
         _hotkey.OnResultCardEnterDisarmed = () => ResultCardEnterDisarmed?.Invoke();
     }
@@ -1378,6 +1376,7 @@ internal sealed class VoiceTyperController : IDisposable
         if (isReadOnly)
         {
             _text.DiscardPreparedBackup();
+            _text.CopyTemporarilyToClipboard(rewrittenText, TextInsertionService.ReadOnlyClipboardRestoreDelay);
             StateChanged?.Invoke(AppStateInfo.Idle);
             ReadOnlyResultReady?.Invoke(rewrittenText);
             return DictationOutcome.ReadOnlyCard;

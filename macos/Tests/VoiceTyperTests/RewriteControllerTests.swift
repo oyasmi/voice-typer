@@ -80,6 +80,7 @@ final class RewriteControllerTests: XCTestCase {
         private(set) var insertedTexts: [String] = []
         private(set) var replacedTexts: [String] = []
         private(set) var copiedTexts: [String] = []
+        private(set) var temporaryCopies: [(text: String, restoreAfter: TimeInterval)] = []
         var insertResult: TextInsertionResult = .inserted(.accessibility)
         var replaceResult: TextInsertionResult = .inserted(.paste)
 
@@ -95,6 +96,12 @@ final class RewriteControllerTests: XCTestCase {
 
         func copyToClipboard(text: String) {
             copiedTexts.append(text)
+        }
+
+        @discardableResult
+        func copyTemporarilyToClipboard(text: String, restoreAfter: TimeInterval) -> Bool {
+            temporaryCopies.append((text, restoreAfter))
+            return true
         }
     }
 
@@ -699,7 +706,7 @@ final class RewriteControllerTests: XCTestCase {
         XCTAssertFalse(h.controller.hasActiveSession)
     }
 
-    /// #13: P0-1 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴或静默覆写剪贴板、发出 .readOnlyCard 与内存历史
+    /// #13: P0-1 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴、自动 30s 暂存剪贴板、发出 .readOnlyCard 与内存历史
     func test13_ReadOnlySelectionEmitsResultCardWithoutPastingOrTouchingClipboard() async throws {
         let h = try await makeHarness { cfg in
             cfg.rewrite.enabled = true
@@ -718,7 +725,10 @@ final class RewriteControllerTests: XCTestCase {
         XCTAssertEqual(h.recorder.completions.last, .readOnlyCard(text: "请求触发频率限制，请稍后重试。"))
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty, "只读选区绝不能执行粘贴覆盖")
         XCTAssertTrue(h.insertion.insertedTexts.isEmpty, "只读选区绝不能执行普通插入")
-        XCTAssertTrue(h.insertion.copiedTexts.isEmpty, "只读选区绝不能静默覆写剪贴板，须由用户显式复制")
+        XCTAssertTrue(h.insertion.copiedTexts.isEmpty, "只读选区应走 30s 临时暂存而非永久覆盖剪贴板")
+        XCTAssertEqual(h.insertion.temporaryCopies.count, 1)
+        XCTAssertEqual(h.insertion.temporaryCopies.first?.text, "请求触发频率限制，请稍后重试。")
+        XCTAssertEqual(h.insertion.temporaryCopies.first?.restoreAfter, TextInsertionService.readOnlyClipboardRestoreDelay)
         XCTAssertEqual(h.recorder.historyRecorded.last?.0, "请求触发频率限制，请稍后重试。")
         XCTAssertEqual(h.recorder.historyRecorded.last?.1, .readOnlyResult)
         let calls = await h.rewriter.rewriteCalls
@@ -740,5 +750,6 @@ final class RewriteControllerTests: XCTestCase {
             XCTFail("只读选区失败应返回 .error，实际：\(String(describing: h.recorder.completions.last))")
         }
         XCTAssertTrue(h.insertion.copiedTexts.isEmpty)
+        XCTAssertEqual(h.insertion.temporaryCopies.count, 1)
     }
 }

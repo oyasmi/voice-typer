@@ -39,6 +39,8 @@ internal sealed class TextInsertionService : ITextInserting
 {
     /// <summary>恢复原剪贴板内容前的等待时长；500ms 对部分慢应用偏短（对齐 macOS d572f86）。</summary>
     private static readonly TimeSpan RestoreDelay = TimeSpan.FromSeconds(1);
+    /// <summary>只读选区结果在剪贴板中的默认暂存时长（RW-D15）：方便用户切窗粘贴，到期自动无损恢复原剪贴板。</summary>
+    internal static readonly TimeSpan ReadOnlyClipboardRestoreDelay = TimeSpan.FromSeconds(30);
 
     private CancellationTokenSource? _pendingRestoreCts;
 
@@ -215,15 +217,22 @@ internal sealed class TextInsertionService : ITextInserting
             return TextInsertionResult.Failed;
         }
 
+        ScheduleRestore(backup, text, expectedSequence, RestoreDelay);
+        return TextInsertionResult.Inserted;
+    }
+
+    private void ScheduleRestore(ClipboardSnapshot backup, string text, uint expectedSequence, TimeSpan delay)
+    {
         var pending = new PendingRestore(backup, text, expectedSequence);
         _pendingRestore = pending;
         var cts = new CancellationTokenSource();
         _pendingRestoreCts = cts;
+        var effectiveDelay = delay < TimeSpan.FromMilliseconds(100) ? TimeSpan.FromMilliseconds(100) : delay;
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(RestoreDelay, cts.Token).ConfigureAwait(false);
+                await Task.Delay(effectiveDelay, cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { return; }
 
@@ -237,8 +246,46 @@ internal sealed class TextInsertionService : ITextInserting
                 _pendingRestoreCts = null;
             });
         });
+    }
 
-        return TextInsertionResult.Inserted;
+    /// <summary>
+    /// 将只读解读结果临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板（RW-D15）：
+    /// 复用既有原始快照继承与排除历史标记写入；到期前若用户手动复制了其他内容，绝不回滚覆盖。
+    /// </summary>
+    public bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter)
+    {
+        _prefetch = null;
+        _pendingRestoreCts?.Cancel();
+        _pendingRestoreCts = null;
+
+        ClipboardSnapshot backup;
+        if (_pendingRestore is { } existing)
+        {
+            string? current = null;
+            try { current = Clipboard.ContainsText() ? Clipboard.GetText() : null; }
+            catch { /* 读取失败按已变化处理，重新快照 */ }
+            backup = ShouldInheritPendingSnapshot(
+                GetClipboardSequenceNumber(), current,
+                existing.WrittenSequence, existing.WrittenText)
+                ? existing.Snapshot
+                : SnapshotClipboard();
+        }
+        else
+        {
+            backup = SnapshotClipboard();
+        }
+
+        if (!TryWriteConcealedText(text))
+        {
+            AppLog.Error("input", "只读解读结果暂存剪贴板失败");
+            RestoreClipboardSnapshotUnconditionally(backup);
+            _pendingRestore = null;
+            return false;
+        }
+
+        var expectedSequence = GetClipboardSequenceNumber();
+        ScheduleRestore(backup, text, expectedSequence, restoreAfter);
+        return true;
     }
 
     /// <summary>插入失败/焦点已变化时的兜底：把识别结果写入剪贴板，避免长听写内容彻底丢失。

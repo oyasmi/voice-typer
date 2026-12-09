@@ -74,8 +74,9 @@ VoiceTyper 既有的「语音听写 + 智能校对」链路解决的是**高保�
 | **RW-D12** | 写回方式与撤销保障 | 改写替换统一使用安全剪贴板粘贴（`replaceSelection`），不走 macOS AX `kAXSelectedText` 直接设值，确保跨原生/浏览器/Electron/IDE 应用均能一步 `⌘Z` / `Ctrl+Z` 撤销回原选区。 |
 | **RW-D13** | 共享规则夹具 | 新增必需共享夹具 `macos/Tests/VoiceTyperTests/Fixtures/rewrite_cases.json`（Windows 测试工程强链接），双端同步验证路由真值表、三档配置解析、XML 组装与转义、标签剥离/注入/截断/循环熔断规则。 |
 | **RW-D14** | 诊断日志隐私隔离 | 既有 `llm.trace_log`（`CorrectionTraceLogger`，Schema v1）**不自动记录改写模式的 `<selected_text>` 或改写结果**，防止用户选中的敏感文档全文意外落盘到临时目录；改写可观测性通过 `DictationMetrics`（零文本枚举/数值字段）与设置页「测试改写」沙盒提供。 |
-| **RW-D15** | 只读选区轻量结果浮卡（P0-1） | 复用同一热键，在选区探测阶段以保守策略识别目标控件是否为只读（macOS AX 角色/`IsAttributeSettable`/`AXEditable`；Windows 原生 COM UIA `IsReadOnly` 文本属性/`ValueIsReadOnly`/`TextControlType`，不确定一律回落可编辑）。命中只读选区时：录音态提示「解读 · 已选 N 字」，LLM 附带 `<selection_mode>readonly</selection_mode>`，生成成功后**绝不执行 `⌘V`/`Ctrl+V` 覆盖或静默覆写剪贴板**，改为就地展开轻量结果浮卡（支持滚动/划选、`[Enter] 复制` 写入剪贴板并关闭、`[Esc] 关闭`、`复制`/`关闭` 按钮点击）；一旦用户在外部开始打字即自动解除 `Enter` 拦截，避免劫持其他应用回车。 |
-| **RW-D16** | 直接口述替换兼容（P0-3） | 优化 `rewrite.md` 与 Few-Shot（扩至 10 组）：在可编辑选区下，若 `<instruction>` 未说显式动作词而直接口述替代新内容（如选中旧日期/旧句直接说新日期/新句），直接按原上下文风格输出替换文本，不拼接新旧内容、不附解释。 |
+| **RW-D15** | 只读选区轻量结果浮卡与 30s 剪贴板暂存（P0-1） | 复用同一热键，在选区探测阶段以保守策略识别目标控件是否为只读（macOS AX 角色/`IsAttributeSettable`/`AXEditable`；Windows 原生 COM UIA `IsReadOnly` 文本属性/`ValueIsReadOnly`/`TextControlType`，不确定一律回落可编辑）。命中只读选区时：录音态提示「解读 · 已选 N 字」，LLM 附带 `<selection_mode>readonly</selection_mode>`，生成成功后**绝不执行 `⌘V`/`Ctrl+V` 覆盖**，而是**自动暂存到剪贴板 30 秒**（复用 `PendingRestore` + 临时排除历史标记，30 秒后剪贴板未变化则自动无损恢复原剪贴板）并就地展开极简结果浮卡（支持滚动/划选、无「复制」按钮）；`Enter`、`Esc` 或点击 `×` 均**只关闭卡片**且不影响 30 秒剪贴板暂存，用户在外部开始打字即自动解除 `Enter` 拦截。 |
+| **RW-D16** | 直接口述替换兼容（P0-3） | 优化 `rewrite.md` 与 Few-Shot：在可编辑选区下，若 `<instruction>` 未说显式动作词而直接口述替代新内容（如选中旧日期/旧句直接说新日期/新句），直接按原上下文风格输出替换文本，不拼接新旧内容、不附解释。 |
+| **RW-D17** | 只读选区起草回复与语种自适应 | 在同热键只读选区链路内直接承接「选中对方聊天/邮件 → 口述回复意图 → 浮卡预览 + 30 秒剪贴板暂存 → 切输入框粘贴发送」工作流，无需引入独立剪贴板热键；`rewrite.md` 第 10 条与第 11、12 组 Few-Shot（总计 12 组）明确要求完成对话立场与人称反转，并**默认沿用对方原文语种**（中文来信回中文、英文来信回英文，除非指令明确要求切换语种）。 |
 
 ---
 
@@ -655,15 +656,26 @@ internal enum HotkeySlot { Dictation, Rewrite }
 3. **XML 协议与 Prompt 适配**：
    - 仅当 `isReadOnly == true` 时，在 `<selected_text>` 之前追加 `<selection_mode>readonly</selection_mode>`（可编辑选区不输出该标签，保持既有请求字节兼容）。
    - `<selection_mode>` / `</selection_mode>` 同步纳入 `escapeSelectedText` 防逃逸、流式隐藏标签与 `tagLeak` 校验。
-4. **过程与结果浮卡交互**：
+4. **过程、30 秒剪贴板自动暂存与极简结果浮卡交互（`RW-D15` 精简优化）**：
    - 录音态紫光提示 `解读 · 已选 N 字`（Windows 准备态 `麦克风启动中… · 解读`）；LLM 等待期提示 `解读中…`，键帽仍为 `[Esc] 取消`。
-   - 成功产出后：**绝不调用 `replaceSelection` / 模拟粘贴，也不静默覆写用户剪贴板**；写入内存历史（macOS `DictationHistory.Kind.readOnlyResult` / Windows `RecognitionHistory`），隐藏过程 HUD 并在其同屏位置平滑展开轻量只读结果浮卡（非抢焦点，可滚动、可选中文本，带 `复制` / `关闭` 按钮与 `[Enter] 复制` · `[Esc] 关闭` 键帽提示）。
-   - **安全全局键控（`ResultCardKeyFilter`）**：卡片刚展示时 `Enter` 武装（按 `Enter` 复制到剪贴板并关闭，且不触发自动恢复覆写，随后闪现「已复制到剪贴板」），`Esc` 直接关闭不碰剪贴板；**用户一旦按下任意其他非修饰键（开始在其他应用打字），立即自动解除 `Enter` 拦截**（卡片保留供对照阅读，隐藏 `[Enter] 复制` 提示，不再劫持外部应用的回车），点击按钮、按 `Esc` 或再次按下听写/改写热键时立即关闭。
+   - **自动暂存剪贴板 30 秒（区别于常规听写粘贴的 1 秒瞬时窗口）**：
+     - 成功产出后**绝不调用 `replaceSelection` / 模拟粘贴**，写入内存历史（macOS `DictationHistory.Kind.readOnlyResult` / Windows `RecognitionHistory`，超过 30 秒后仍可从菜单栏/托盘找回）；
+     - 同步调用 `TextInsertionService.copyTemporarilyToClipboard(text:restoreAfter: 30.0)` / `CopyTemporarilyToClipboard(text, TimeSpan.FromSeconds(30))`：复用既有 `PendingRestore` 原始快照继承逻辑与临时/排除历史标记写入（不刷脏剪贴板历史工具），30 秒到期时校验 `changeCount` / `ClipboardSequenceNumber` 与正文均未变化后自动无损恢复用户原剪贴板；若期间用户手动复制新内容则绝不回滚覆盖；若 30 秒内再次听写/改写或应用退出，由既有继承与 `flushPendingRestore` 机制干净收口；
+     - 与常规粘贴保持一致，不做敏感剪贴板跳过分支，也不设「永久写入剪贴板」语义。
+   - **极简结果浮卡与统一关闭键控（`ResultCardKeyFilter`）**：
+     - 隐藏过程 HUD 并在同屏位置展开轻量浮卡（非抢焦点，可滚动、可划选文本），标题显示 `解读结果 · 已复制（30s）`，右侧仅保留 `×` 关闭按钮（**不设「复制」按钮**）；
+     - 卡片刚展示时 `Enter` 与 `Esc` 均**只执行关闭卡片**（底部提示 `Enter / Esc 关闭`），**绝不影响剪贴板里的 30 秒暂存内容**，方便用户关掉遮挡浮卡后直接切换窗口 `⌘V` / `Ctrl+V` 粘贴；
+     - **外部打字防劫持**：用户一旦按下任意其他非修饰键（开始在其他应用打字），立即自动解除 `Enter` 拦截并放行原键（底部收缩为 `Esc 关闭`），严格配对消费已吞按键的 `keyUp`；再次按下听写/改写热键时同步关闭卡片。
    - **零文本度量扩展**：`DictationMetrics.Outcome` 新增 `read_only_card`；摘要末尾追加 `sel_ro=`（`1` / `0` / `-`，严格 `Bool?` 零 `String`）。
 
-### 12.2 P0-3：兼容直接口述替换与只读解读 Prompt / Few-Shot（`RW-D16`）
+### 12.2 P0-3 与只读起草回复 Prompt / Few-Shot（`RW-D16` / `RW-D17`）
 
 - 双端逐字节一致更新 `macos/Resources/rewrite.md` 与 `windows/Resources/rewrite.md`：
   - 禁用 XML 标签清单补充 `<selection_mode>`；
-  - 新增第 9 条（可编辑选区直接口述替代新内容时按上下文风格直接替换，不拼接新旧文本、不解释）与第 10 条（含 `<selection_mode>readonly</selection_mode>` 时面向只读轻卡直接解答、翻译、摘要或起草回复，不强行保留原排版缩进）。
-- 双端 `LLMRewriter.swift` / `LlmRewriter.cs` 在既有 8 组 Few-Shot 后追加第 9 组（直接口述替换）与第 10 组（只读选区报错解释），共 10 组逐字一致。
+  - 新增第 9 条（可编辑选区直接口述替代新内容时按上下文风格直接替换，不拼接新旧文本、不解释）；
+  - 第 10 条明确 `<selection_mode>readonly</selection_mode>` 下的只读解读与**起草回复语义**：当指令要求回复/答复对方（如“委婉回复他…”“帮我回一句…”）时，将 `<selected_text>` 视为对方来消息/来信，完成对话立场与人称反转，直接输出可直接发送的回复正文，并**默认沿用对方原文使用的语言**（对方发中文回中文、对方发英文回英文，除非指令明确要求切换语种），严禁改写对方原话或添加“你可以这样回复：”等前缀。
+- 双端 `LLMRewriter.swift` / `LlmRewriter.cs` 在既有 8 组 Few-Shot 后追加 4 组，共 **12 组**逐字一致：
+  - **#9**：可编辑选区直接口述替换（P0-3 / `RW-D16`）；
+  - **#10**：只读选区报错日志解释（P0-1 / `RW-D15`）；
+  - **#11**：`<scene>chat</scene>` + `<selection_mode>readonly</selection_mode>` 中文聊天来信 → 委婉中文拒绝回复（`RW-D17`）；
+  - **#12**：`<scene>document</scene>` + `<selection_mode>readonly</selection_mode>` 英文邮件来信 + 中文口述指令 → 礼貌英文邮件回复（验证按对方原文语种自动匹配，`RW-D17`）。

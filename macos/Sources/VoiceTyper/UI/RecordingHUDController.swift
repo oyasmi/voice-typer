@@ -1506,10 +1506,11 @@ final class RecordingHUDController: NSWindowController {
 
 // MARK: - 只读选区轻量结果浮卡（P0-1 / RW-D15）
 
-/// 只读选区语音解读结果的轻量展示浮卡：
+/// 只读选区语音解读结果的轻量展示浮卡（P0-1 / RW-D15）：
 /// - 沿用 `HUDPanel` + `HUDSurfaceFactory` 磨砂/液态玻璃材质与紫光氛围微光，绝不对 `NSVisualEffectView` 做 transform；
-/// - 保持 `.nonactivatingPanel` 不抢前台焦点，但开启鼠标交互支持长文滚动、自由划选、点击「复制」与「关闭」；
-/// - 配合 `ResultCardKeyFilter` 支持 `[Enter] 复制`（外部开始打字自动解除拦截）与 `[Esc] 关闭`。
+/// - 保持 `.nonactivatingPanel` 不抢前台焦点，但开启鼠标交互支持长文滚动、自由划选与点击「关闭」；
+/// - 出卡前结果已由控制器自动暂存剪贴板 30 秒，按 `Enter`、`Esc` 或点击 `×` 均只关闭卡片且不影响剪贴板暂存；
+/// - 配合 `ResultCardKeyFilter` 在外部开始打字时自动解除 `Enter` 拦截，绝不劫持外部回车。
 @MainActor
 final class ReadOnlyResultCardController: NSWindowController {
     private static let minWidth: CGFloat = 420
@@ -1524,7 +1525,6 @@ final class ReadOnlyResultCardController: NSWindowController {
     private static let cornerRadius: CGFloat = RecordingHUDController.expandedCornerRadius
     private static let bodyFont = NSFont.systemFont(ofSize: 13.5, weight: .regular)
 
-    var onCopy: ((String) -> Void)?
     var onDismiss: (() -> Void)?
 
     private(set) var currentText: String = ""
@@ -1540,16 +1540,14 @@ final class ReadOnlyResultCardController: NSWindowController {
     private let foregroundClipView = NSView()
 
     private let glyphView = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: L("解读结果"))
-    private let copyButton = NSButton(title: L("复制"), target: nil, action: nil)
+    private let titleLabel = NSTextField(labelWithString: L("解读结果 · 已复制（30s）"))
     private let closeButton = NSButton(title: "", target: nil, action: nil)
 
     private let scrollView = NSScrollView()
     private let textView = NSTextView()
     private var bodyHeightConstraint: NSLayoutConstraint?
 
-    private let enterHintBadge = HUDKeycapBadgeView()
-    private let escHintBadge = HUDKeycapBadgeView()
+    private let dismissHintBadge = HUDKeycapBadgeView()
     private let charCountLabel = NSTextField(labelWithString: "")
 
     private let anchorResolver = HUDAnchorResolver()
@@ -1594,14 +1592,12 @@ final class ReadOnlyResultCardController: NSWindowController {
         currentText = text
         isCardVisible = true
 
-        titleLabel.stringValue = L("解读结果")
-        copyButton.title = L("复制")
+        titleLabel.stringValue = L("解读结果 · 已复制（30s）")
         closeButton.toolTip = L("关闭")
         closeButton.setAccessibilityLabel(L("关闭"))
         charCountLabel.stringValue = LF("%d 字", text.count)
 
-        enterHintBadge.setBadge(HUDShortcutBadge(key: "Enter", action: L("复制")))
-        escHintBadge.setBadge(HUDShortcutBadge(key: "Esc", action: L("关闭")))
+        dismissHintBadge.setBadge(HUDShortcutBadge(key: "Enter / Esc", action: L("关闭")))
 
         let effectivePosition: HUDPosition = hudPosition == .hidden ? .bottomCenter : hudPosition
         anchorResolver.refresh(for: effectivePosition)
@@ -1671,7 +1667,7 @@ final class ReadOnlyResultCardController: NSWindowController {
                 element: app,
                 notification: .announcementRequested,
                 userInfo: [
-                    .announcement: L("只读解读已完成，按回车复制结果或按 Esc 关闭"),
+                    .announcement: L("只读解读已完成并已暂存剪贴板，按回车或 Esc 关闭"),
                     .priority: NSAccessibilityPriorityLevel.high.rawValue,
                 ]
             )
@@ -1680,18 +1676,10 @@ final class ReadOnlyResultCardController: NSWindowController {
 
     func setEnterArmed(_ armed: Bool) {
         guard isCardVisible else { return }
-        if armed {
-            enterHintBadge.setBadge(HUDShortcutBadge(key: "Enter", action: L("复制")))
-        } else {
-            enterHintBadge.setBadge(nil)
-        }
-    }
-
-    func copyAndDismiss() {
-        guard isCardVisible else { return }
-        let text = currentText
-        dismissCard(notifyDismiss: false)
-        onCopy?(text)
+        dismissHintBadge.setBadge(HUDShortcutBadge(
+            key: armed ? "Enter / Esc" : "Esc",
+            action: L("关闭")
+        ))
     }
 
     func dismissCard(notifyDismiss: Bool = true) {
@@ -1808,13 +1796,6 @@ final class ReadOnlyResultCardController: NSWindowController {
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        copyButton.bezelStyle = .rounded
-        copyButton.controlSize = .small
-        copyButton.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
-        copyButton.target = self
-        copyButton.action = #selector(handleCopyClicked)
-        copyButton.translatesAutoresizingMaskIntoConstraints = false
-
         let closeConfig = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
         closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: L("关闭"))?
             .withSymbolConfiguration(closeConfig)
@@ -1828,7 +1809,7 @@ final class ReadOnlyResultCardController: NSWindowController {
         headerSpacer.translatesAutoresizingMaskIntoConstraints = false
         headerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let headerRow = NSStackView(views: [glyphView, titleLabel, headerSpacer, copyButton, closeButton])
+        let headerRow = NSStackView(views: [glyphView, titleLabel, headerSpacer, closeButton])
         headerRow.orientation = .horizontal
         headerRow.alignment = .centerY
         headerRow.spacing = 8
@@ -1862,7 +1843,7 @@ final class ReadOnlyResultCardController: NSWindowController {
         footerSpacer.translatesAutoresizingMaskIntoConstraints = false
         footerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let footerRow = NSStackView(views: [enterHintBadge, escHintBadge, footerSpacer, charCountLabel])
+        let footerRow = NSStackView(views: [dismissHintBadge, footerSpacer, charCountLabel])
         footerRow.orientation = .horizontal
         footerRow.alignment = .centerY
         footerRow.spacing = 10
@@ -1946,18 +1927,13 @@ final class ReadOnlyResultCardController: NSWindowController {
             increaseContrast: highContrast
         )
         opticalBorderView.setHighContrast(highContrast)
-        enterHintBadge.setHighContrast(highContrast)
-        escHintBadge.setHighContrast(highContrast)
+        dismissHintBadge.setHighContrast(highContrast)
         titleLabel.textColor = highContrast
             ? RecordingHUDController.highContrastStatusTextColor
             : RecordingHUDController.statusTextColor
         charCountLabel.textColor = highContrast
             ? RecordingHUDController.highContrastTimeTextColor
             : RecordingHUDController.timeTextColor
-    }
-
-    @objc private func handleCopyClicked() {
-        copyAndDismiss()
     }
 
     @objc private func handleCloseClicked() {

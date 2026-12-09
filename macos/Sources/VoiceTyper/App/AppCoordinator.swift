@@ -859,9 +859,6 @@ final class AppCoordinator {
         voiceTyperController?.onEvent = { [weak self] event in
             self?.handleControllerEvent(event)
         }
-        voiceTyperController?.onResultCardCopyRequested = { [weak self] in
-            self?.readOnlyResultCardController?.copyAndDismiss()
-        }
         voiceTyperController?.onResultCardDismissRequested = { [weak self] in
             self?.readOnlyResultCardController?.dismissCard()
         }
@@ -875,12 +872,6 @@ final class AppCoordinator {
             return existing
         }
         let card = ReadOnlyResultCardController(config: config.ui)
-        card.onCopy = { [weak self] text in
-            guard let self else { return }
-            self.voiceTyperController?.setResultCardKeyState(visible: false, enterArmed: false)
-            self.textInsertionService.copyToClipboard(text: text)
-            self.recordingHUDController?.showCopiedToClipboard()
-        }
         card.onDismiss = { [weak self] in
             self?.voiceTyperController?.setResultCardKeyState(visible: false, enterArmed: false)
         }

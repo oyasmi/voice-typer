@@ -35,7 +35,7 @@ final class VoiceTyperController {
     enum Completion: Equatable {
         /// 已上屏。`note` 是校对回落 / 被跳过的说明（R8-C1/C2），`nil` 表示一切正常。
         case inserted(text: String, note: InsertionNote?)
-        /// 只读选区解读成功：由轻量结果浮卡展示，不执行粘贴也不静默覆写剪贴板（P0-1 / RW-D15）。
+        /// 只读选区解读成功：已暂存剪贴板（30 秒后自动恢复）并由轻量结果浮卡展示（P0-1 / RW-D15）。
         case readOnlyCard(text: String)
         /// 识别链路跑通但一个字都没有：几乎总是没说话、麦克风静音或选错输入设备（B4）。
         case empty
@@ -255,7 +255,6 @@ final class VoiceTyperController {
     /// 全部事件的唯一出口（见 `Event`），保证在主线程触发。
     var onEvent: ((Event) -> Void)?
     /// 只读选区结果浮卡全局键控回调（P0-1 / RW-D15）。
-    var onResultCardCopyRequested: (() -> Void)?
     var onResultCardDismissRequested: (() -> Void)?
     var onResultCardEnterDisarmed: (() -> Void)?
 
@@ -486,9 +485,6 @@ final class VoiceTyperController {
         }
         hotkeyService.onTapInvalidated = { [weak self] in
             MainActor.assumeIsolated { self?.emit(.hotkeyTapInvalidated) }
-        }
-        hotkeyService.onResultCardCopy = { [weak self] in
-            MainActor.assumeIsolated { self?.onResultCardCopyRequested?() }
         }
         hotkeyService.onResultCardDismiss = { [weak self] in
             MainActor.assumeIsolated { self?.onResultCardDismissRequested?() }
@@ -1493,6 +1489,10 @@ final class VoiceTyperController {
         guard isRunning else { return .discarded }
 
         if case .rewrite(let ctx) = utterance.intent, ctx.isReadOnly {
+            _ = textInsertionService.copyTemporarilyToClipboard(
+                text: finalText,
+                restoreAfter: TextInsertionService.readOnlyClipboardRestoreDelay
+            )
             emit(.resultAvailable(finalText, .readOnlyResult))
             emit(.finished(.readOnlyCard(text: finalText)))
             return .readOnlyCard

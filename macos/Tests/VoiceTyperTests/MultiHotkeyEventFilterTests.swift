@@ -125,9 +125,9 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
         var filter = ResultCardKeyFilter()
         filter.setState(visible: true, enterArmed: true)
 
-        // 1. 刚打开时按 Return：触发复制并关闭，配对吞掉 keyDown + keyUp
+        // 1. 刚打开时按 Return：仅关闭卡片（不影响 30s 剪贴板暂存），配对吞掉 keyDown + keyUp
         let enterDown = filter.handle(.keyDown(keyCode: Int64(kVK_Return), flags: 0, isRepeat: false))
-        XCTAssertEqual(enterDown.action, .copyAndDismiss)
+        XCTAssertEqual(enterDown.action, .dismiss)
         XCTAssertTrue(enterDown.consume)
         XCTAssertFalse(filter.isVisible)
         let enterUp = filter.handle(.keyUp(keyCode: Int64(kVK_Return)))

@@ -20,7 +20,6 @@ protocol HotkeyListening: AnyObject {
     /// 系统禁用 tap 且重新启用失败时在主线程触发，供上层重新评估权限与恢复监听。
     var onTapInvalidated: (() -> Void)? { get set }
     /// 只读选区结果浮卡键控回调（P0-1 / RW-D15）。
-    var onResultCardCopy: (() -> Void)? { get set }
     var onResultCardDismiss: (() -> Void)? { get set }
     var onResultCardEnterDisarmed: (() -> Void)? { get set }
     func setResultCardKeyState(visible: Bool, enterArmed: Bool)
@@ -46,10 +45,6 @@ extension HotkeyListening {
         set {}
     }
     var onSlotGestureCancelled: ((HotkeySlot) -> Void)? {
-        get { nil }
-        set {}
-    }
-    var onResultCardCopy: (() -> Void)? {
         get { nil }
         set {}
     }
@@ -86,6 +81,8 @@ protocol TextInserting: AnyObject {
     /// 改写模式原子替换选区（跳过 AX 直走安全剪贴板粘贴以保障一步 `⌘Z` 撤销，INV-4 / RW-D12）。
     func replaceSelection(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult
     func copyToClipboard(text: String)
+    /// 将只读解读结果临时暂存到剪贴板并在 `restoreAfter` 秒后自动恢复原剪贴板（RW-D15）。
+    @discardableResult func copyTemporarilyToClipboard(text: String, restoreAfter: TimeInterval) -> Bool
     /// 最近一次插入的 AX 回读判定（R8-A3a），稍后在主线程回调；未走 AX 时回调 nil。
     func verifyLastInsertion(_ completion: @escaping (InsertionVerification?) -> Void)
     /// 进入识别阶段时按需提前备份剪贴板，返回耗时（纳秒）；没有备份返回 nil（R8-A5）。
@@ -97,6 +94,10 @@ protocol TextInserting: AnyObject {
 extension TextInserting {
     func replaceSelection(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult {
         insert(text: text, expectedFrontmostPID: expectedFrontmostPID)
+    }
+    @discardableResult func copyTemporarilyToClipboard(text: String, restoreAfter: TimeInterval) -> Bool {
+        copyToClipboard(text: text)
+        return true
     }
     func verifyLastInsertion(_ completion: @escaping (InsertionVerification?) -> Void) { completion(nil) }
     func prepareForInsert() -> UInt64? { nil }

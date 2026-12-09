@@ -548,7 +548,7 @@ actor LLMRewriter {
 
     // MARK: - 固定 Few-Shot（§6.3 / §6.4，与 Windows LlmRewriter.cs 逐字一致）
 
-    /// 改写模式 10 组固定 Few-Shot（含 P0-3 直接口述替换与 P0-1 只读选区解读）。
+    /// 改写模式 12 组固定 Few-Shot（含 P0-3 直接口述替换、P0-1 只读解读与中/英文起草回复）。
     static let rewriteFewShotMessages: [[String: String]] = [
         // 1. 中译英 + 去指令填充词 + 商务风格
         [
@@ -639,6 +639,24 @@ actor LLMRewriter {
         [
             "role": "assistant",
             "content": "请求触发了接口频率限制（HTTP 429），当前模型为 gpt-4.1。服务端建议等待 30 秒后再重试，或降低并发请求频率。",
+        ],
+        // 11. 只读选区 · 中文聊天来信起草委婉回复（RW-D17）
+        [
+            "role": "user",
+            "content": "<scene>chat</scene>\n<selection_mode>readonly</selection_mode>\n<selected_text>\n周六下午我们组里约了一起去爬山聚餐，你有空一起吗？\n</selected_text>\n<instruction>\n委婉回复他我不能参加\n</instruction>",
+        ],
+        [
+            "role": "assistant",
+            "content": "谢谢邀请！不过这周六下午我这边临时有点事抽不开身，这次就先不参加了，祝大家玩得开心，下次有机会再聚！",
+        ],
+        // 12. 只读选区 · 英文邮件来信 + 中文口述指令按对方语种输出英文回复（RW-D17）
+        [
+            "role": "user",
+            "content": "<scene>document</scene>\n<selection_mode>readonly</selection_mode>\n<selected_text>\nHi, could you share the updated Q4 launch timeline by tomorrow afternoon? We'd like to align with the design team before Friday.\n</selected_text>\n<instruction>\n礼貌回复他明天中午前发过去，顺便说一下设计稿评审已经完成了\n</instruction>",
+        ],
+        [
+            "role": "assistant",
+            "content": "Hi, sure thing—I'll share the updated Q4 launch timeline before noon tomorrow. Also, just a quick update that the design review has already been completed. Thanks!",
         ],
     ]
 

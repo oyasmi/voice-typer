@@ -29,7 +29,6 @@ internal interface IHotkeyListening : IDisposable
     /// <summary>钩子健康状态变化：false = 钩子已失效且自愈失败中，true = （重新）安装成功。</summary>
     Action<bool>? OnHealthChanged { get; set; }
     /// <summary>只读选区结果浮卡全局键控回调（P0-1 / RW-D15）。默认空实现兼容测试替身。</summary>
-    Action? OnResultCardCopy { get => null; set { } }
     Action? OnResultCardDismiss { get => null; set { } }
     Action? OnResultCardEnterDisarmed { get => null; set { } }
     void SetResultCardKeyState(bool visible, bool enterArmed) { }
@@ -89,6 +88,8 @@ internal interface ITextInserting
     TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected) => Insert(text, expected);
     /// <summary>把文本写入剪贴板作为兜底；返回是否真正写入成功。</summary>
     bool CopyToClipboard(string text);
+    /// <summary>将只读解读结果临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板（RW-D15）。</summary>
+    bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter) => CopyToClipboard(text);
     /// <summary>目标窗口是否以更高权限运行（UIPI 会阻止向它注入输入）。</summary>
     ForegroundElevation CheckForegroundElevation();
     /// <summary>录音结束、进入识别时调用：提前在后台备份用户的剪贴板，让随后的 <see cref="Insert"/> 不必在 UI 线程上做。

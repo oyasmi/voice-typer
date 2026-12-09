@@ -688,12 +688,11 @@ extension L10n {
         "（只读解读）": "(Read-Only)",
         "解读 · 已选 %d 字": "Explain · %d chars selected",
         "解读中…": "Analyzing…",
-        "解读结果": "Result",
-        "复制": "Copy",
+        "解读结果 · 已复制（30s）": "Result · Copied (30s)",
         "关闭": "Close",
         "%d 字": "%d chars",
-        "只读解读已完成，按回车复制结果或按 Esc 关闭":
-            "Read-only result ready. Press Return to copy or Esc to close.",
+        "只读解读已完成并已暂存剪贴板，按回车或 Esc 关闭":
+            "Read-only result ready and staged to clipboard for 30s. Press Return or Esc to close.",
         "解读失败（请检查改写 API Key）": "Interpretation failed (check Rewrite API key)",
         "解读超时，请稍后重试": "Interpretation timed out. Please try again.",
         "解读输出过长被截断": "Interpretation output was truncated",

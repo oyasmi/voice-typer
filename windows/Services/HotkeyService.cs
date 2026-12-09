@@ -45,7 +45,6 @@ internal sealed class HotkeyService : IHotkeyListening
     /// true = （重新）安装成功。在 UI 线程触发。</summary>
     public Action<bool>? OnHealthChanged { get; set; }
     /// <summary>只读选区结果浮卡全局键控回调（P0-1 / RW-D15）。在 UI 线程触发。</summary>
-    public Action? OnResultCardCopy { get; set; }
     public Action? OnResultCardDismiss { get; set; }
     public Action? OnResultCardEnterDisarmed { get; set; }
 
@@ -549,9 +548,6 @@ internal sealed class HotkeyService : IHotkeyListening
             var (cardAction, cardConsume) = _resultCardFilter.OnKey(vk, isKeyDown, hasModifiers);
             switch (cardAction)
             {
-                case ResultCardKeyAction.CopyAndDismiss:
-                    UiDispatcher.PostAsync(() => OnResultCardCopy?.Invoke());
-                    break;
                 case ResultCardKeyAction.Dismiss:
                     UiDispatcher.PostAsync(() => OnResultCardDismiss?.Invoke());
                     break;

@@ -2456,11 +2456,11 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
    - `HudWaveformModel` / `RecordingHud` 新增 `HudTheme.Rewrite` Fluent 紫光色板（`Color.FromArgb(177, 123, 255)` → `Color.FromArgb(143, 117, 255)`，高对比度回落系统高亮色）、`SetRewriting`（键帽仅显示 `[Esc] 取消`）、`ShowRewriteRejection`，未改动 `_useDwmRoundCorners`。
    - `SetupTab` 扩展至 7 页（新增 `SetupTab.Rewrite`「语音改写」），新建 `UI/SetupForm.Rewrite.cs`（三段式卡片 + 专属热键录制与预设 + 三档模型与独立密钥槽 + 测试改写沙盒）；`TrayController` 新增「语音改写」快捷开关；`AppCoordinator` 完成统一事务双密钥保存/回滚与 HUD 联动。
 
-### 42.2 P0-1 & P0-3 增补（同热键只读选区轻卡 + 直接口述替换，RW-D15 / RW-D16）
+### 42.2 P0-1 & P0-3 增补（同热键只读选区 30s 暂存轻卡 + 直接口述替换 + 起草回复，RW-D15 / RW-D16 / RW-D17）
 
 - **只读选区探测与分流**：`SelectionCaptureService` 扩展原生 COM `IUIAutomationElement.GetCurrentPropertyValue`（Slot 7）与 `IUIAutomationTextRange.GetAttributeValue`（Slot 6），在既有 80ms MTA 工作线程内读取 `UIA_IsReadOnlyAttributeId (40015)`、`UIA_ValueIsReadOnlyPropertyId (30046)` 与 `UIA_ControlTypePropertyId (30003)`，经保守纯函数 `ClassifyReadOnly` 标注 `SelectionContext.IsReadOnly`（COM 哨兵即时 `FinalReleaseComObject` 释放；不确定一律回落可编辑，绝不恢复 `§35` 输入框门禁，零 WPF）。
-- **轻量 Fluent 结果浮卡与安全键控**：新增 `UI/ReadOnlyResultCardForm.cs`（`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`，独立于 `RecordingHud` 零触碰 `WS_EX_TRANSPARENT` 与 `_useDwmRoundCorners` 不变量；支持 DPI 缩放、长文滚动划选、点击「复制」/「关闭」、Win11 `DWMWCP_ROUND` / Win10 Region 圆角）；`MultiHotkeyCoordinator.cs` 新增对等 `ResultCardKeyFilter` 并接入 `HotkeyService`（`Enter` 复制关闭、`Esc` 关闭、外部打字立即解除 `Enter` 拦截并配对消费 `keyUp`）。
-- **Prompt / Few-Shot 与控制器闭环**：`Resources/rewrite.md` 与 `LlmRewriter.cs` 与 macOS 逐字节同步（10 组 Few-Shot、`<selection_mode>readonly</selection_mode>` 协议与泄漏熔断、直接口述替换规则）；`VoiceTyperController` 在只读选区成功时不粘贴/不静默覆写剪贴板，走 `ReadOnlyResultReady` 并落 `DictationOutcome.ReadOnlyCard` + `sel_ro=1`；顺手修复前次提交遗留的 `SecretReadStatus.Loaded` → `SecretReadStatus.Ok` 与 `VocabularyTests.DecodeFieldsAppendedAtEnd` 断言。
+- **30 秒剪贴板自动暂存与极简 Fluent 浮卡**：`TextInsertionService` 新增 `CopyTemporarilyToClipboard(text, restoreAfter)`（默认 30s，复用既有 `PendingRestore` 原始快照继承、排除历史标记与序列号变更守卫）；新增独立 `UI/ReadOnlyResultCardForm.cs`（`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`，零触碰 `RecordingHud` 的 `WS_EX_TRANSPARENT` 与 `_useDwmRoundCorners` 不变量；无「复制」按钮，标题显示「解读结果 · 已复制（30s）」）；`MultiHotkeyCoordinator.cs` 新增对等 `ResultCardKeyFilter` 并接入 `HotkeyService`（`Enter` 与 `Esc` 均只关闭卡片、不影响 30s 暂存，外部打字立即解除 `Enter` 拦截并配对消费 `keyUp`）。
+- **Prompt / Few-Shot 与控制器闭环**：`Resources/rewrite.md` 与 `LlmRewriter.cs` 与 macOS 逐字节同步（12 组 Few-Shot，含直接口述替换、只读报错解释、中文聊天委婉回复与英文邮件按对方语种回复；`<selection_mode>readonly</selection_mode>` 协议与泄漏熔断）；`VoiceTyperController` 在只读选区成功时不粘贴，自动 30s 暂存剪贴板、走 `ReadOnlyResultReady` 并落 `DictationOutcome.ReadOnlyCard` + `sel_ro=1`；顺手修复前次提交遗留的 `SecretReadStatus.Loaded` → `SecretReadStatus.Ok` 与 `VocabularyTests.DecodeFieldsAppendedAtEnd` 断言。
 
 ### 42.3 验证状态（诚实口径）
 

@@ -255,18 +255,6 @@ internal sealed class AppCoordinator : IDisposable
             // 浮窗真正画到屏幕上的时刻并入本次听写的耗时摘要（控制器可能被重建，按当前实例转发）。
             _hud.ProgressPainted = (ready, timestamp) => _controller?.NoteHudPainted(ready, timestamp);
             _resultCard = new ReadOnlyResultCardForm(_config.UI);
-            _resultCard.OnCopyRequested = text =>
-            {
-                _controller?.SetResultCardKeyState(false, false);
-                if (_textInsertion.CopyToClipboard(text))
-                {
-                    _hud?.ShowCopied();
-                }
-                else
-                {
-                    _hud?.ShowError(L10n.T("复制到剪贴板失败，请重试。"));
-                }
-            };
             _resultCard.OnDismissRequested = () => _controller?.SetResultCardKeyState(false, false);
         }
         else
@@ -798,7 +786,6 @@ internal sealed class AppCoordinator : IDisposable
             _resultCard?.ShowResult(text);
             controller.SetResultCardKeyState(true, true);
         };
-        controller.ResultCardCopyRequested = () => _resultCard?.CopyAndDismiss();
         controller.ResultCardDismissRequested = () => _resultCard?.DismissCard();
         controller.ResultCardEnterDisarmed = () => _resultCard?.SetEnterArmed(false);
         controller.EngineWait = waiting => _hud?.SetEngineWait(waiting);

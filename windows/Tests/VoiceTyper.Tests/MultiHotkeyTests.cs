@@ -98,9 +98,9 @@ public class MultiHotkeyTests
         var filter = new ResultCardKeyFilter();
         filter.SetState(visible: true, enterArmed: true);
 
-        // 1. 刚打开按 Enter：复制并关闭，配对消费 keyUp
+        // 1. 刚打开按 Enter：仅关闭卡片（不影响 30s 剪贴板暂存），配对消费 keyUp
         var enterDown = filter.OnKey(0x0D, isDown: true, hasModifiers: false);
-        Assert.Equal((ResultCardKeyAction.CopyAndDismiss, true), enterDown);
+        Assert.Equal((ResultCardKeyAction.Dismiss, true), enterDown);
         Assert.False(filter.IsVisible);
         Assert.Equal((ResultCardKeyAction.None, true), filter.OnKey(0x0D, isDown: false, hasModifiers: false));
 

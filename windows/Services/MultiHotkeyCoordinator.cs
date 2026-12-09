@@ -140,14 +140,13 @@ internal sealed class MultiHotkeyCoordinator
 internal enum ResultCardKeyAction
 {
     None,
-    CopyAndDismiss,
     Dismiss,
     EnterDisarmed,
 }
 
 /// <summary>
 /// 只读选区轻量结果浮卡的安全全局键控过滤器（P0-1 / RW-D15），与 macOS <c>ResultCardKeyFilter</c> 对等：
-/// - 卡片展示时武装 Enter（复制并关闭）与 Esc（关闭）；
+/// - 卡片展示时武装 Enter 与 Esc，两者均只关闭卡片（不影响 30s 剪贴板暂存）；
 /// - 任意其他非修饰键按下立即解除 Enter 拦截并放行原键，绝不劫持外部应用的回车；
 /// - 严格配对消费已吞按键的 keyUp。
 /// </summary>
@@ -213,7 +212,7 @@ internal sealed class ResultCardKeyFilter
             _isVisible = false;
             _isEnterArmed = false;
             _consumedVks.Add(vk);
-            return (ResultCardKeyAction.CopyAndDismiss, true);
+            return (ResultCardKeyAction.Dismiss, true);
         }
 
         if (_isEnterArmed)

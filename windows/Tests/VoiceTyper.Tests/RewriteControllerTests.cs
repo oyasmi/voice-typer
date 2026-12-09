@@ -81,6 +81,7 @@ public class RewriteControllerTests
         public readonly List<string> Inserted = new();
         public readonly List<string> Replaced = new();
         public readonly List<string> Copied = new();
+        public readonly List<(string Text, TimeSpan RestoreAfter)> TemporaryCopies = new();
 
         public ForegroundTarget CaptureForegroundTarget() => CurrentTarget;
 
@@ -101,6 +102,12 @@ public class RewriteControllerTests
         public bool CopyToClipboard(string text)
         {
             Copied.Add(text);
+            return true;
+        }
+
+        public bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter)
+        {
+            TemporaryCopies.Add((text, restoreAfter));
             return true;
         }
 
@@ -646,7 +653,7 @@ public class RewriteControllerTests
         Assert.False(h.Controller.HasActiveDictation);
     }
 
-    /// <summary>#13: P0-1 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴或静默覆写剪贴板、走 ReadOnlyResultReady 轻卡与内存历史。</summary>
+    /// <summary>#13: P0-1 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴、自动 30s 暂存剪贴板、走 ReadOnlyResultReady 轻卡与内存历史。</summary>
     [Fact]
     public async Task Path13_ReadOnlySelectionEmitsResultCardWithoutPastingOrTouchingClipboard()
     {
@@ -670,6 +677,9 @@ public class RewriteControllerTests
         Assert.Empty(h.Text.Replaced);
         Assert.Empty(h.Text.Inserted);
         Assert.Empty(h.Text.Copied);
+        Assert.Single(h.Text.TemporaryCopies);
+        Assert.Equal("请求触发频率限制，请稍后重试。", h.Text.TemporaryCopies[0].Text);
+        Assert.Equal(TextInsertionService.ReadOnlyClipboardRestoreDelay, h.Text.TemporaryCopies[0].RestoreAfter);
         Assert.True(h.Rewriter.LastIsReadOnly);
         Assert.Equal(DictationOutcome.ReadOnlyCard, h.Metrics[^1].Outcome);
         Assert.True(h.Metrics[^1].SelectionReadOnly);
@@ -684,6 +694,7 @@ public class RewriteControllerTests
 
         Assert.Single(h.ReadOnlyResults);
         Assert.Empty(h.Text.Copied);
+        Assert.Single(h.Text.TemporaryCopies);
         Assert.Equal(DictationOutcome.RewriteFailed, h.Metrics[^1].Outcome);
         Assert.Contains("解读超时", h.States[^1].Message ?? "");
     }

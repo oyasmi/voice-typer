@@ -161,7 +161,6 @@ final class HotkeyService: @unchecked Sendable {
     /// 事件 tap 被系统禁用且重新启用失败时回调（主线程），供协调器重新评估权限。
     var onTapInvalidated: (() -> Void)?
     /// 只读结果浮卡全局键控回调（P0-1 / RW-D15）。保证在主线程触发。
-    var onResultCardCopy: (() -> Void)?
     var onResultCardDismiss: (() -> Void)?
     var onResultCardEnterDisarmed: (() -> Void)?
 
@@ -490,8 +489,6 @@ final class HotkeyService: @unchecked Sendable {
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     switch action {
-                    case .copyAndDismiss:
-                        self.onResultCardCopy?()
                     case .dismiss:
                         self.onResultCardDismiss?()
                     case .enterDisarmed:
