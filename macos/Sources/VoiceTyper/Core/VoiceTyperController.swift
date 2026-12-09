@@ -1318,7 +1318,9 @@ final class VoiceTyperController {
         emit(.rewritingStarted(mode))
 
         let id = utterance.id
-        let glossary = vocabularyReplacer.terms
+        // 口令识别阶段已走完本地 ASR 热词偏置与 `VocabularyReplacer` 别名替换；
+        // 不再向改写/解读/生成 LLM 附带个人听写词库 `<glossary>`，避免干扰解读输出或外发无关个人词条。
+        let glossary: [String] = []
         let scene = utterance.scene
 
         utterance.rewriteTask = Task { @MainActor [weak self] in

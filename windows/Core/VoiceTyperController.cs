@@ -1140,7 +1140,9 @@ internal sealed class VoiceTyperController : IDisposable
 
         var selectedText = utterance.Intent is SessionIntent.Rewrite rw ? rw.Context.Text : null;
         var isReadOnly = utterance.Intent.IsReadOnlySelection;
-        var glossary = _vocabulary.Terms;
+        // 口令识别阶段已走完本地 ASR 热词偏置与 VocabularyReplacer 别名替换；
+        // 不再向改写/解读/生成 LLM 附带个人听写词库 <glossary>，避免干扰解读输出或外发无关个人词条。
+        IReadOnlyList<string> glossary = Array.Empty<string>();
         var scene = utterance.Scene;
         Action<string>? onDelta = _config.Rewrite.Llm.Stream
             ? delta => _post(() =>

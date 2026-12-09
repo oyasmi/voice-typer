@@ -1829,6 +1829,7 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
       - **三次实机跟进修复（同日）**：
         - 修复 `hasEditableAncestor` 在起点本身就是 `AXWebArea` 时越界爬入 Edge 浏览器外壳容器、将已判为 `sig=readOnly` 的网页选区错误翻转为 `ro=0`（误入改写模式）的缺陷（新增纯逻辑门禁 `shouldTraverseAncestorsForEditable` 锁死起点边界）。
         - 修复 `validateOutput`（双端同步）正文残余 `<think` 子串误杀：改为精确匹配 `<think(?:\s[^>]*)?>`（不再误伤 `<thinking>`），并在非首部残余协议标签检查中剔除反引号行内代码引用且豁免原选区已自带的标签，根除 `finish=stop` 正常输出因讨论 `<think>` / `<thinking>` 被误报 `reason=truncated` 的假阳性。
+        - **改写 / 解读 / 生成停止外发个人词汇表（双端同步）**：`VoiceTyperController`（macOS / Windows）不再向 `LLMRewriter` 传递 `vocabularyReplacer.terms`（口令已由本地 ASR 热词偏置与别名替换处理；日常听写 `LLMCorrector` 保持不变），彻底消除轻量模型在解读结尾附加“配置词汇未出现不必处理”的干扰并收窄隐私外发面（协议层与 `rewrite_cases.json` 仍保留可选 `<glossary>` 支持，双端新增控制器回归单测）。
     - **Windows 同步评估**：`<output_limit>` 协议、双端 `rewrite.md`/`generate.md`、`LlmRewriter.cs` 只读截断降级与 `rewrite_cases.json` / `RewriteConfigTests.cs` 已同步对齐（待 Windows CI 编译与单测验证）；AX 探测与菜单栏优化属 macOS 专属适配层。
 
 #### 二、验证状态（诚实口径）

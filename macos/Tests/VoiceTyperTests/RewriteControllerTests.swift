@@ -811,4 +811,63 @@ final class RewriteControllerTests: XCTestCase {
         XCTAssertEqual(h.audio.startCallCount, 2, "shared_hotkey 条件 L2 期间松键必须作废迟到回调")
         XCTAssertFalse(h.controller.hasActiveSession)
     }
+
+    /// #15: 即使配置了自定义词汇表，改写 / 只读解读 / 生成模式均不再向 LLM 外发 `<glossary>`，
+    /// 口令中涉及的别名仍已在本地 ASR 后的 `VocabularyReplacer` 阶段完成替换。
+    func test15_RewriteReadOnlyAndGenerateDoNotForwardPersonalGlossaryToLLM() async throws {
+        let h = try await makeHarness { cfg in
+            cfg.rewrite.enabled = true
+            cfg.rewrite.trigger = .dedicatedHotkey
+            cfg.rewrite.allowWithoutSelection = true
+            cfg.vocabulary = VocabularyConfig(
+                bias: .standard,
+                entries: [
+                    VocabularyEntry(term: "贺娜英", aliases: ["河南音"]),
+                    VocabularyEntry(term: "Amy", aliases: ["艾米"]),
+                ]
+            )
+        }
+
+        // (a) 只读解读模式
+        let roCtx = SelectionContext(text: "这是一段网页说明", source: .accessibility, frontmostPID: 42, isReadOnly: true)
+        h.selection.syncL1Result = .captured(roCtx)
+        h.engine.setText("发给河南音看，帮我总结一下")
+        await h.rewriter.setOutcome(.succeeded(text: "核心摘要", usage: nil, retriedWithoutThinking: false))
+        h.hotkey.press(.rewrite)
+        feedSpeech(h)
+        h.hotkey.release(.rewrite)
+        await waitForCondition { h.recorder.completions.count == 1 }
+
+        // (b) 可编辑改写模式
+        let rwCtx = SelectionContext(text: "旧文案", source: .accessibility, frontmostPID: 42, isReadOnly: false)
+        h.selection.syncL1Result = .captured(rwCtx)
+        h.engine.setText("改成发给艾米的语气")
+        await h.rewriter.setOutcome(.succeeded(text: "新文案", usage: nil, retriedWithoutThinking: false))
+        h.hotkey.press(.rewrite)
+        feedSpeech(h)
+        h.hotkey.release(.rewrite)
+        await waitForCondition { h.recorder.completions.count == 2 }
+
+        // (c) 无选区生成模式
+        h.selection.syncL1Result = .none
+        h.selection.asyncResult = .none
+        h.engine.setText("帮我给河南音写个回复")
+        await h.rewriter.setOutcome(.succeeded(text: "你好贺娜英", usage: nil, retriedWithoutThinking: false))
+        h.hotkey.press(.rewrite)
+        await waitForCondition { h.audio.startCallCount == 3 }
+        feedSpeech(h)
+        h.hotkey.release(.rewrite)
+        await waitForCondition { h.recorder.completions.count == 3 }
+
+        let rewriteCalls = await h.rewriter.rewriteCalls
+        let generateCalls = await h.rewriter.generateCalls
+        XCTAssertEqual(rewriteCalls.count, 2)
+        XCTAssertTrue(rewriteCalls[0].glossary.isEmpty, "只读解读绝不向 LLM 传递个人词汇表")
+        XCTAssertTrue(rewriteCalls[0].instruction.contains("贺娜英"), "本地 VocabularyReplacer 应已完成口令别名替换")
+        XCTAssertTrue(rewriteCalls[1].glossary.isEmpty, "可编辑改写绝不向 LLM 传递个人词汇表")
+        XCTAssertTrue(rewriteCalls[1].instruction.contains("Amy"), "本地 VocabularyReplacer 应已完成口令别名替换")
+        XCTAssertEqual(generateCalls.count, 1)
+        XCTAssertTrue(generateCalls[0].glossary.isEmpty, "指令生成绝不向 LLM 传递个人词汇表")
+        XCTAssertTrue(generateCalls[0].instruction.contains("贺娜英"))
+    }
 }

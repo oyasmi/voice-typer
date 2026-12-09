@@ -191,6 +191,8 @@ public class RewriteControllerTests
         public int RewriteCalls { get; private set; }
         public int GenerateCalls { get; private set; }
         public bool? LastIsReadOnly { get; private set; }
+        public IReadOnlyList<string>? LastGlossary { get; private set; }
+        public string? LastInstruction { get; private set; }
         public TaskCompletionSource<bool> StartedSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task<RewriteOutcome> RewriteAsync(
@@ -213,6 +215,8 @@ public class RewriteControllerTests
         {
             RewriteCalls++;
             LastIsReadOnly = isReadOnly;
+            LastGlossary = glossary;
+            LastInstruction = instruction;
             StartedSignal.TrySetResult(true);
             if (SuspendUntilCancelled)
             {
@@ -230,6 +234,8 @@ public class RewriteControllerTests
             CancellationToken cancellationToken = default)
         {
             GenerateCalls++;
+            LastGlossary = glossary;
+            LastInstruction = instruction;
             StartedSignal.TrySetResult(true);
             if (SuspendUntilCancelled)
             {
@@ -697,5 +703,48 @@ public class RewriteControllerTests
         Assert.Single(h.Text.TemporaryCopies);
         Assert.Equal(DictationOutcome.RewriteFailed, h.Metrics[^1].Outcome);
         Assert.Contains("解读超时", h.States[^1].Message ?? "");
+    }
+
+    /// 路径 14：配置个人词汇表后，改写 / 只读解读 / 生成均不再向 LLM 外发 &lt;glossary&gt;，仅保留本地口令别名替换。
+    [Fact]
+    public async Task Path14_RewriteReadOnlyAndGenerateDoNotForwardPersonalGlossaryToLlm()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.Trigger = RewriteTriggerMode.DedicatedHotkey;
+            cfg.Rewrite.AllowWithoutSelection = true;
+            cfg.Vocabulary = new VocabularyConfig
+            {
+                Bias = VocabularyBiasStrength.Standard,
+                Entries = new List<VocabularyEntry>
+                {
+                    new() { Term = "贺娜英", Aliases = new List<string> { "河南音" } },
+                },
+            };
+        });
+
+        var roCtx = new SelectionContext("这是一段网页说明", 8, SelectionSource.UiAutomation, new ForegroundTarget(1, 1), IsReadOnly: true);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(roCtx);
+        h.Engine.Text = "发给河南音看，帮我总结一下";
+        h.Rewriter.NextOutcome = RewriteOutcome.Ok("核心摘要", null, false);
+        h.Hotkey.Press(HotkeySlot.Rewrite);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Rewrite);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+        Assert.Empty(h.Rewriter.LastGlossary ?? Array.Empty<string>());
+        Assert.Contains("贺娜英", h.Rewriter.LastInstruction ?? "");
+
+        h.Selection.SyncL1Result = SelectionCaptureResult.None;
+        h.Selection.AsyncResult = SelectionCaptureResult.None;
+        h.Engine.Text = "帮我给河南音写个回复";
+        h.Rewriter.NextOutcome = RewriteOutcome.Ok("你好贺娜英", null, false);
+        h.Hotkey.Press(HotkeySlot.Rewrite);
+        await WaitUntilAsync(() => h.Audio.StartCalls == 2);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Rewrite);
+        await WaitUntilAsync(() => h.Metrics.Count == 2);
+        Assert.Empty(h.Rewriter.LastGlossary ?? Array.Empty<string>());
+        Assert.Contains("贺娜英", h.Rewriter.LastInstruction ?? "");
     }
 }

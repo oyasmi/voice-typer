@@ -312,7 +312,7 @@ rewrite:
 ```
 
   - `<scene>` 仅当 `scene != .general` 时附带（复用 P2-3 的 `AppSceneCategory`：`code` / `chat` / `document`）。
-  - `<glossary>` 仅当词汇表非空时附带，词条沿用 `sanitizeGlossaryTerm` 过滤 `<` / `>` / 换行。
+  - `<glossary>` 为协议层可选字段（仅当调用方显式传入非空词汇表时附带，词条沿用 `sanitizeGlossaryTerm` 过滤 `<` / `>` / 换行）；**运行时控制器在改写 / 只读解读 / 生成模式下不再向 LLM 传入用户的个人听写词汇表**（口令已由本地 ASR 热词偏置与 `VocabularyReplacer` 别名替换处理，避免轻量模型输出“词汇未出现不必处理”等噪音或外发个人词库；日常听写 `LLMCorrector` 保持不变）。
   - `<selection_mode>readonly</selection_mode>` 仅当 `isReadOnly == true` 时附带。
   - `<output_limit>` 依据本次实际 `effectiveMaxTokens` 折算建议字数预算（双端统一纯整数公式 `max(100, effectiveMaxTokens * 3 / 5)`，预留 ~40% 余量防撞上限），提示模型在预算内精炼完整收尾；实际请求时自动附带，仅当只读浮卡解读极端触发 `finish_reason == "length"` 且通过其余安全熔断（无未闭合 `<think>`、无协议标签泄漏、无死循环）时，保留已生成正文并附截断提示展示在浮卡（可编辑选区仍严守 INV-2 直接拒止不覆写原文）。
   - **边界防逃逸**：
