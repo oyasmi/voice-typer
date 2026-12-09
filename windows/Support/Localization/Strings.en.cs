@@ -640,5 +640,20 @@ internal static partial class L10n
         ["请先在「智能纠错」页填写 API Key，或切换为「完全独立配置」。"] =
             "Enter the API key in AI Proofreading, or switch to Independent configuration.",
         ["改写模型配置不完整。"] = "Rewrite model configuration is incomplete.",
+
+        // ── 只读选区结果浮卡（P0-1 / RW-D15） ───────────────────
+        ["麦克风启动中… · 解读"] = "Starting microphone… · Explain",
+        ["解读 · 已选 {0} 字"] = "Explain · {0} chars selected",
+        ["解读中…"] = "Analyzing…",
+        ["解读结果"] = "Result",
+        ["复制"] = "Copy",
+        ["{0} 字"] = "{0} chars",
+        ["Enter 复制 · Esc 关闭"] = "Enter Copy · Esc Close",
+        ["Esc 关闭"] = "Esc Close",
+        ["解读失败（请检查改写 API Key）"] = "Interpretation failed (check Rewrite API key)",
+        ["解读超时，请稍后重试"] = "Interpretation timed out. Please try again.",
+        ["解读输出过长被截断"] = "Interpretation output was truncated",
+        ["解读请求过于频繁，请稍后重试"] = "Too many interpretation requests. Please try again.",
+        ["解读失败，未修改剪贴板"] = "Interpretation failed; clipboard unchanged",
     };
 }

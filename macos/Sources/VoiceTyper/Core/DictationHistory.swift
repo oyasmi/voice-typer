@@ -7,6 +7,7 @@ import Foundation
 final class DictationHistory {
     enum Kind: Equatable {
         case inserted
+        case readOnlyResult
         case copiedFocusChanged
         case copiedInsertFailed
         case cancelled
@@ -56,6 +57,7 @@ final class DictationHistory {
     static func suffix(for kind: Kind) -> String? {
         switch kind {
         case .inserted: return nil
+        case .readOnlyResult: return L("（只读解读）")
         case .copiedFocusChanged, .copiedInsertFailed: return L("（未输入）")
         case .cancelled: return L("（已取消）")
         case .partialAfterTimeout, .partialAfterFailure: return L("（部分）")

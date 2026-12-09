@@ -38,6 +38,7 @@ internal sealed class AppCoordinator : IDisposable
     /// <summary>设置页 / 引导页的「测试麦克风」。懒创建；听写开始、锁屏 / 睡眠、退出时都会停掉。</summary>
     private MicLevelTest? _micTest;
     private RecordingHud? _hud;
+    private ReadOnlyResultCardForm? _resultCard;
     private SetupForm? _setupForm;
     private OnboardingForm? _onboardingForm;
     private RecognitionHistoryForm? _recognitionHistoryForm;
@@ -221,6 +222,7 @@ internal sealed class AppCoordinator : IDisposable
         _controller?.Dispose();
         _textInsertion.FlushPendingRestore();
         _hud?.Dispose();
+        _resultCard?.Dispose();
         _setupForm?.Dispose();
         _onboardingForm?.Dispose();
         _recognitionHistoryForm?.Dispose();
@@ -252,10 +254,25 @@ internal sealed class AppCoordinator : IDisposable
             _hud = new RecordingHud(_config.UI);
             // 浮窗真正画到屏幕上的时刻并入本次听写的耗时摘要（控制器可能被重建，按当前实例转发）。
             _hud.ProgressPainted = (ready, timestamp) => _controller?.NoteHudPainted(ready, timestamp);
+            _resultCard = new ReadOnlyResultCardForm(_config.UI);
+            _resultCard.OnCopyRequested = text =>
+            {
+                _controller?.SetResultCardKeyState(false, false);
+                if (_textInsertion.CopyToClipboard(text))
+                {
+                    _hud?.ShowCopied();
+                }
+                else
+                {
+                    _hud?.ShowError(L10n.T("复制到剪贴板失败，请重试。"));
+                }
+            };
+            _resultCard.OnDismissRequested = () => _controller?.SetResultCardKeyState(false, false);
         }
         else
         {
             _hud.ApplyConfig(_config.UI);
+            _resultCard?.ApplyConfig(_config.UI);
         }
     }
 
@@ -271,9 +288,9 @@ internal sealed class AppCoordinator : IDisposable
         var (rwStatus, rwKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmRewrite);
         var resolved = RewriteLlmResolver.Resolve(
             _config.Llm,
-            corrStatus == SecretReadStatus.Loaded ? corrKey : "",
+            corrStatus == SecretReadStatus.Ok ? corrKey : "",
             _config.Rewrite,
-            rwStatus == SecretReadStatus.Loaded ? rwKey : "");
+            rwStatus == SecretReadStatus.Ok ? rwKey : "");
         return resolved.IsOk;
     }
 
@@ -303,8 +320,8 @@ internal sealed class AppCoordinator : IDisposable
             }
             var (corrStatus, existingCorrKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection);
             var (rwStatus, existingRwKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmRewrite);
-            var effectiveCorrKey = newApiKey ?? (corrStatus == SecretReadStatus.Loaded ? existingCorrKey : "");
-            var effectiveRwKey = newRewriteApiKey ?? (rwStatus == SecretReadStatus.Loaded ? existingRwKey : "");
+            var effectiveCorrKey = newApiKey ?? (corrStatus == SecretReadStatus.Ok ? existingCorrKey : "");
+            var effectiveRwKey = newRewriteApiKey ?? (rwStatus == SecretReadStatus.Ok ? existingRwKey : "");
             var resolvedRewrite = RewriteLlmResolver.Resolve(draft.Llm, effectiveCorrKey, draft.Rewrite, effectiveRwKey);
             if (!resolvedRewrite.IsOk)
             {
@@ -704,6 +721,7 @@ internal sealed class AppCoordinator : IDisposable
             switch (state.State)
             {
                 case AppState.Recording:
+                    DismissReadOnlyResultCardIfVisible();
                     StopMicTest(L10n.T("已开始听写，测试已停止。")); // 两路采集同时开没有意义，测试让位给真正的听写
                     CancelDictationErrorRecovery();
                     _activeIntent = controller.ActiveSessionIntent;
@@ -766,8 +784,23 @@ internal sealed class AppCoordinator : IDisposable
         controller.PreviewUpdate = preview => _hud?.ShowPreview(preview);
         controller.PreviewWarning = message => _hud?.FlashWarning(message);
         controller.CorrectionStarted = () => _hud?.SetCorrecting(_config.Hotkey.DisplayString);
-        controller.RewritingStarted = mode => _hud?.SetRewriting(mode);
-        controller.RewriteRejected = (_, detail) => _hud?.ShowRewriteRejection(detail);
+        controller.RewritingStarted = mode => _hud?.SetRewriting(mode, _activeIntent.IsReadOnlySelection);
+        controller.RewriteRejected = (_, detail) =>
+        {
+            DismissReadOnlyResultCardIfVisible();
+            _hud?.ShowRewriteRejection(detail);
+        };
+        controller.ReadOnlyResultReady = text =>
+        {
+            AppLog.Info("coordinator", $"只读解读完成 chars={text.Length}");
+            _hud?.HideHud();
+            _resultCard?.ApplyConfig(_config.UI);
+            _resultCard?.ShowResult(text);
+            controller.SetResultCardKeyState(true, true);
+        };
+        controller.ResultCardCopyRequested = () => _resultCard?.CopyAndDismiss();
+        controller.ResultCardDismissRequested = () => _resultCard?.DismissCard();
+        controller.ResultCardEnterDisarmed = () => _resultCard?.SetEnterArmed(false);
         controller.EngineWait = waiting => _hud?.SetEngineWait(waiting);
         controller.AudioLevel = level =>
         {
@@ -819,6 +852,12 @@ internal sealed class AppCoordinator : IDisposable
         };
     }
 
+    private void DismissReadOnlyResultCardIfVisible()
+    {
+        _resultCard?.DismissCard(notifyDismiss: false);
+        _controller?.SetResultCardKeyState(false, false);
+    }
+
     /// <summary>
     /// 按下热键即显示浮窗："麦克风启动中"，等 <see cref="VoiceTyperController.MicrophoneReady"/> 再切到"录音中"。
     /// 单独修饰键（右 Ctrl / 右 Alt）作为组合快捷键使用时也会短暂进入录音，浮窗若立即出现会闪烁，
@@ -829,9 +868,10 @@ internal sealed class AppCoordinator : IDisposable
         CancelPendingHudShow();
         var activeHotkey = controller.ActiveHotkeyConfig;
         var theme = _activeIntent.IsRewriteFamily ? HudTheme.Rewrite : HudTheme.Dictation;
+        string? preparingStatus = _activeIntent.IsReadOnlySelection ? L10n.T("麦克风启动中… · 解读") : null;
         if (!activeHotkey.IsModifierOnly)
         {
-            _hud?.ShowPreparing(theme);
+            _hud?.ShowPreparing(theme, preparingStatus);
             return;
         }
         var timer = new System.Windows.Forms.Timer { Interval = 150 };
@@ -840,7 +880,7 @@ internal sealed class AppCoordinator : IDisposable
             CancelPendingHudShow();
             if (_currentState.State != AppState.Recording) return;
             if (_microphoneReady) ShowHudRecording(controller);
-            else _hud?.ShowPreparing(theme);
+            else _hud?.ShowPreparing(theme, preparingStatus);
         };
         _hudShowTimer = timer;
         timer.Start();
@@ -856,7 +896,9 @@ internal sealed class AppCoordinator : IDisposable
         var theme = _activeIntent.IsRewriteFamily ? HudTheme.Rewrite : HudTheme.Dictation;
         string? customStatus = _activeIntent switch
         {
-            VoiceTyperController.SessionIntent.Rewrite rw => L10n.F("改写 · 已选 {0} 字", rw.Context.CharCount),
+            VoiceTyperController.SessionIntent.Rewrite rw => rw.Context.IsReadOnly
+                ? L10n.F("解读 · 已选 {0} 字", rw.Context.CharCount)
+                : L10n.F("改写 · 已选 {0} 字", rw.Context.CharCount),
             VoiceTyperController.SessionIntent.Generate => L10n.T("指令生成"),
             _ => null,
         };

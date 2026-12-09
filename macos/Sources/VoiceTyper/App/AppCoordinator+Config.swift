@@ -43,6 +43,7 @@ extension AppCoordinator {
         } else {
             recordingHUDController = RecordingHUDController(config: config.ui)
         }
+        readOnlyResultCardController?.updateConfig(config.ui)
     }
 
     func refreshSetupWindowEditorContent() {
@@ -130,6 +131,7 @@ extension AppCoordinator {
         if scope.contains(.ui) {
             L10n.apply(config.ui.interfaceLanguage)
             recordingHUDController?.updateConfig(config.ui)
+            readOnlyResultCardController?.updateConfig(config.ui)
         }
         if scope.contains(.llm) {
             let tracePath = config.llm.traceLogPath

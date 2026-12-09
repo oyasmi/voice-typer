@@ -91,4 +91,31 @@ public class MultiHotkeyTests
         Assert.Equal(new System.IntPtr(0x56544350), NativeMethods.SyntheticCopyMagic);
         Assert.NotEqual(NativeMethods.SyntheticPasteMagic, NativeMethods.SyntheticCopyMagic);
     }
+
+    [Fact]
+    public void ResultCardKeyFilter_HandlesEnterEscDisarmAndPairedKeyUp()
+    {
+        var filter = new ResultCardKeyFilter();
+        filter.SetState(visible: true, enterArmed: true);
+
+        // 1. 刚打开按 Enter：复制并关闭，配对消费 keyUp
+        var enterDown = filter.OnKey(0x0D, isDown: true, hasModifiers: false);
+        Assert.Equal((ResultCardKeyAction.CopyAndDismiss, true), enterDown);
+        Assert.False(filter.IsVisible);
+        Assert.Equal((ResultCardKeyAction.None, true), filter.OnKey(0x0D, isDown: false, hasModifiers: false));
+
+        // 2. 再次打开后敲其他键：自动解除 Enter 拦截并放行原键
+        filter.SetState(visible: true, enterArmed: true);
+        var typing = filter.OnKey('A', isDown: true, hasModifiers: false);
+        Assert.Equal((ResultCardKeyAction.EnterDisarmed, false), typing);
+        Assert.True(filter.IsVisible);
+        Assert.False(filter.IsEnterArmed);
+
+        // 解除后按 Enter：放行给外部应用
+        Assert.Equal((ResultCardKeyAction.None, false), filter.OnKey(0x0D, isDown: true, hasModifiers: false));
+
+        // 此时 Esc 仍可关闭浮卡并配对吞掉 keyUp
+        Assert.Equal((ResultCardKeyAction.Dismiss, true), filter.OnKey(NativeMethods.VK_ESCAPE, isDown: true, hasModifiers: false));
+        Assert.Equal((ResultCardKeyAction.None, true), filter.OnKey(NativeMethods.VK_ESCAPE, isDown: false, hasModifiers: false));
+    }
 }

@@ -19,6 +19,11 @@ protocol HotkeyListening: AnyObject {
     var isActiveTap: Bool { get }
     /// 系统禁用 tap 且重新启用失败时在主线程触发，供上层重新评估权限与恢复监听。
     var onTapInvalidated: (() -> Void)? { get set }
+    /// 只读选区结果浮卡键控回调（P0-1 / RW-D15）。
+    var onResultCardCopy: (() -> Void)? { get set }
+    var onResultCardDismiss: (() -> Void)? { get set }
+    var onResultCardEnterDisarmed: (() -> Void)? { get set }
+    func setResultCardKeyState(visible: Bool, enterArmed: Bool)
     func start(with hotkey: HotkeyConfig) throws
     func start(primary: HotkeyConfig, secondary: HotkeyConfig?) throws
     func stop()
@@ -44,6 +49,19 @@ extension HotkeyListening {
         get { nil }
         set {}
     }
+    var onResultCardCopy: (() -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onResultCardDismiss: (() -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onResultCardEnterDisarmed: (() -> Void)? {
+        get { nil }
+        set {}
+    }
+    func setResultCardKeyState(visible: Bool, enterArmed: Bool) {}
     func start(primary: HotkeyConfig, secondary: HotkeyConfig?) throws {
         try start(with: primary)
     }
@@ -104,6 +122,7 @@ protocol RewriteExecuting: Sendable {
         instruction: String,
         glossary: [String],
         scene: AppSceneCategory,
+        isReadOnly: Bool,
         onDelta: (@Sendable (String) -> Void)?
     ) async -> RewriteOutcome
     func generate(
@@ -112,6 +131,25 @@ protocol RewriteExecuting: Sendable {
         scene: AppSceneCategory,
         onDelta: (@Sendable (String) -> Void)?
     ) async -> RewriteOutcome
+}
+
+extension RewriteExecuting {
+    func rewrite(
+        selectedText: String,
+        instruction: String,
+        glossary: [String],
+        scene: AppSceneCategory,
+        onDelta: (@Sendable (String) -> Void)?
+    ) async -> RewriteOutcome {
+        await rewrite(
+            selectedText: selectedText,
+            instruction: instruction,
+            glossary: glossary,
+            scene: scene,
+            isReadOnly: false,
+            onDelta: onDelta
+        )
+    }
 }
 
 extension LLMRewriter: RewriteExecuting {

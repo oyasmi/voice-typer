@@ -234,6 +234,9 @@ final class VoiceTyperControllerTests: XCTestCase {
                     recognizedTexts.append(text)
                     notes.append(note)
                     states.append(.idle)
+                case .readOnlyCard(let text):
+                    recognizedTexts.append(text)
+                    states.append(.idle)
                 case .empty:
                     emptyRecognitionCount += 1
                     states.append(.idle)

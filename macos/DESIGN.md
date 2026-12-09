@@ -1808,7 +1808,13 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
   - `VoiceTyperController` 接入 `SessionIntent`（`.dictate` / `.rewrite(ctx)` / `.generate`）、同步 L1 与 `generation` 保护的异步 L2 捕获、跳过日常 `LLMCorrector` / `<asr_hints>` / `CorrectionTraceLogger` / `OutputFormatter`、贯彻 INV-2（任意失败/空口令/超时/截断/取消 0 次触碰选区，绝不写入口令原文）与 RW-D10（改写等待期按 Esc 或再按热键一律取消）。
   - `HUDMotion` / `HUDIndicatorViews` / `RecordingHUDController` 新增 `.rewrite` 紫光主题色板（`#A855F7` → `#C084FC` / 波峰 `#F3E8FF`）、`setRewriting(mode:)`（键帽严格仅显示 `[Esc] 取消`）、`showRewriteRejection` 与 `已改写`/`已生成` 状态文案；`StatusBarController` 新增「语音改写」快捷开关。
   - `SetupTab` 扩展为 5 页（`权限` · `识别` · **`改写`** · `词汇` · `通用`），新增 `UI/Settings/RewriteSettingsView.swift` 三段式页面与 `SettingsViewModel` 改写草稿/独立 Keychain 回滚/测试改写沙盒。
-  - `DictationMetrics` 严格遵守反射零 `String` 红线，末尾追加 `intent` / `sel_src` / `sel_chars` / `sel_ms` / `rw_source` / `rw_fail` 及 4 个新 `Outcome`。
+  - `DictationMetrics` 严格遵守反射零 `String` 红线，末尾追加 `intent` / `sel_src` / `sel_chars` / `sel_ms` / `rw_source` / `rw_fail` / `sel_ro` 及 5 个新 `Outcome`（含 `read_only_card`）。
+- **P0-1 & P0-3 增补（同热键只读选区轻量结果浮卡 + 兼容直接口述替换，`RW-D15` / `RW-D16`）**：
+  - `SelectionCaptureService` 新增纯函数 `classifyReadOnly`（保守策略：明确 `AXEditable == false`、`AXStaticText`/`AXHeading`/`AXLink` 或 `kAXValue`/`kAXSelectedText` 均显式不可写时标为 `isReadOnly = true`，不确定一律回落可编辑），并支持 L1 → L2 同进程只读提示透传。
+  - `RecordingHUDController.swift` 新增 `ReadOnlyResultCardController`（复用 `HUDPanel`、`HUDSurfaceFactory`、`HUDAmbientGlowView`、`HUDOpticalBorderView`、`HUDShadowView` 与 `HUDAnchorResolver`，未新增 `.swift` 文件故无需重生成 `project.pbxproj`；装饰层补 `hitTest -> nil` 确保鼠标滚动与点击畅通；支持长文滚动、自由划选、点击「复制」/「关闭」），配套 `MultiHotkeyEventFilter.swift` 中的 `ResultCardKeyFilter` 实现安全全局键控（刚展示时 `[Enter] 复制`、`[Esc] 关闭`，外部任意非修饰键按下立即自动解除 `Enter` 拦截防劫持外部回车，严格配对消费 `keyUp`）。
+  - `VoiceTyperController` 与 `AppCoordinator` 在只读选区下显示「解读 · 已选 N 字」/「解读中…」，成功时绝不粘贴或静默覆写剪贴板，改发 `.readOnlyCard(text:)` 展开轻卡并记入 `DictationHistory.Kind.readOnlyResult`。
+  - `Resources/rewrite.md` 与 `LLMRewriter`（与 Windows 逐字节一致）新增 `<selection_mode>readonly</selection_mode>` 协议标签（含防逃逸、流式屏蔽与泄漏熔断）、第 9 条直接口述替换规则、第 10 条只读解读问答规则，以及第 9/10 组 Few-Shot（总计 10 组），同步扩展共享夹具 `rewrite_cases.json`。
+  - **增补验证状态（Linux 实施主机）**：已完成全部双端源码与对等单测编写（`RewriteConfigTests`、`LLMRewriterTests`、`SelectionCaptureTests`、`MultiHotkeyEventFilterTests`、`RewriteControllerTests` #13、`DictationMetricsTests`），静态核验 20 个改动 Swift 文件括号配对、`Strings+en.swift` 544/544 键 0 缺失/0 占位符错配、`DictationMetrics` 0 `String` 存储属性、双端 `rewrite.md` 逐字节一致；**macOS 原生 `xcodebuild test` 与 Apple Silicon 真机验收待在 macOS 环境执行**（重点核验网页/PDF/邮件只读划词浮卡、`Enter` 复制与外部打字自动解绑、以及直接口述替换体感）。
 
 #### 二、验证状态（诚实口径）
 

@@ -76,7 +76,34 @@ public class LlmRewriterTests
         Assert.Single(handler.RequestBodies);
         using var reqDoc = JsonDocument.Parse(handler.RequestBodies[0]);
         Assert.True(reqDoc.RootElement.TryGetProperty("thinking", out _));
-        Assert.Equal(18, reqDoc.RootElement.GetProperty("messages").GetArrayLength());
+        // system + 10*2 few-shot + 1 user = 22（含 P0-3 直接口述替换与 P0-1 只读解读）
+        Assert.Equal(22, reqDoc.RootElement.GetProperty("messages").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task ReadOnlyRewrite_EmitsSelectionModeTag()
+    {
+        var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"choices\":[{\"message\":{\"content\":\"频率超限，请稍后重试。\"},\"finish_reason\":\"stop\"}]}",
+                Encoding.UTF8, "application/json"),
+        });
+
+        using var rewriter = MakeRewriter(handler, allowThinking: false);
+        var outcome = await rewriter.RewriteAsync(
+            "HTTP 429 Too Many Requests",
+            "解释一下",
+            glossary: null,
+            scene: AppSceneCategory.General,
+            isReadOnly: true);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal("频率超限，请稍后重试。", outcome.Text);
+        using var reqDoc = JsonDocument.Parse(handler.RequestBodies[0]);
+        var messages = reqDoc.RootElement.GetProperty("messages");
+        var userContent = messages[messages.GetArrayLength() - 1].GetProperty("content").GetString();
+        Assert.Contains("<selection_mode>readonly</selection_mode>", userContent);
     }
 
     [Fact]

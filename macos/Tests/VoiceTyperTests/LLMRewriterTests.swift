@@ -119,10 +119,33 @@ final class LLMRewriterTests: XCTestCase {
         let body = recorder.requests[0]
         XCTAssertNotNil(body["thinking"], "allowThinking == false 应发送 thinking: disabled")
         let messages = body["messages"] as? [[String: String]] ?? []
-        // system + 8*2 few-shot + 1 user = 18
-        XCTAssertEqual(messages.count, 18)
+        // system + 10*2 few-shot + 1 user = 22（含 P0-3 直接口述替换与 P0-1 只读解读）
+        XCTAssertEqual(messages.count, 22)
         XCTAssertTrue(messages.last?["content"]?.contains("<scene>document</scene>") == true)
         XCTAssertTrue(messages.last?["content"]?.contains("<glossary>VoiceTyper</glossary>") == true)
+        XCTAssertFalse(messages.last?["content"]?.contains("<selection_mode>") == true)
+    }
+
+    func testReadOnlyRewriteEmitsSelectionModeTag() async {
+        let recorder = RequestRecorder()
+        StubURLProtocol.handler = { req in
+            recorder.record(req)
+            return (200, #"{"choices":[{"message":{"content":"频率超限，请稍后重试。"},"finish_reason":"stop"}]}"#)
+        }
+
+        let rewriter = makeRewriter(allowThinking: false)
+        let outcome = await rewriter.rewrite(
+            selectedText: "HTTP 429 Too Many Requests",
+            instruction: "解释一下",
+            isReadOnly: true
+        )
+
+        guard case .succeeded(let text, _, _) = outcome else {
+            return XCTFail("期望成功，实际：\(outcome)")
+        }
+        XCTAssertEqual(text, "频率超限，请稍后重试。")
+        let messages = recorder.requests.first?["messages"] as? [[String: String]] ?? []
+        XCTAssertTrue(messages.last?["content"]?.contains("<selection_mode>readonly</selection_mode>") == true)
     }
 
     func testAllowThinkingOmitsThinkingFieldAndStripsLeadingThinkBlock() async {

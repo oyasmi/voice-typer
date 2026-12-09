@@ -94,4 +94,22 @@ public class SelectionCaptureTests
             ((ushort)NativeMethods.VK_CONTROL, true),
         }, cleanSeq);
     }
+
+    [Fact]
+    public void ClassifyReadOnly_IsConservativeAndDetectsExplicitReadOnly()
+    {
+        // 明确可编辑优先
+        Assert.False(SelectionCaptureService.ClassifyReadOnly(rangeIsReadOnly: false, valueIsReadOnly: true, controlTypeId: SelectionCaptureService.UIA_TextControlTypeId));
+        Assert.False(SelectionCaptureService.ClassifyReadOnly(rangeIsReadOnly: null, valueIsReadOnly: false, controlTypeId: SelectionCaptureService.UIA_TextControlTypeId));
+
+        // 明确只读
+        Assert.True(SelectionCaptureService.ClassifyReadOnly(rangeIsReadOnly: true, valueIsReadOnly: null, controlTypeId: null));
+        Assert.True(SelectionCaptureService.ClassifyReadOnly(rangeIsReadOnly: null, valueIsReadOnly: true, controlTypeId: null));
+        Assert.True(SelectionCaptureService.ClassifyReadOnly(rangeIsReadOnly: null, valueIsReadOnly: null, controlTypeId: SelectionCaptureService.UIA_TextControlTypeId));
+
+        // 属性缺失或普通文档/编辑框默认保守判可编辑
+        Assert.False(SelectionCaptureService.ClassifyReadOnly(rangeIsReadOnly: null, valueIsReadOnly: null, controlTypeId: 50004)); // Edit
+        Assert.False(SelectionCaptureService.ClassifyReadOnly(rangeIsReadOnly: null, valueIsReadOnly: null, controlTypeId: 50030)); // Document
+        Assert.False(SelectionCaptureService.ClassifyReadOnly(rangeIsReadOnly: null, valueIsReadOnly: null, controlTypeId: null));
+    }
 }

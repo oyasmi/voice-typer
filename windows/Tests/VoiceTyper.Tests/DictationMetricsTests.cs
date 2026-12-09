@@ -71,7 +71,7 @@ public class DictationMetricsTests
             "hud_shown=16", "hud_ready=190",
             "release_to_finalize=10", "engine_wait=0", "asr=400", "llm=150", "llm_result=corrected", "llm_retry=1",
             "insert=45", "release_to_done=600", "previews=4", "previews_skipped=2", "preview_max=310", "cold=1",
-            "intent=dictate", "sel_src=-", "sel_chars=-", "sel_ms=-", "rw_source=-", "rw_fail=-",
+            "intent=dictate", "sel_src=-", "sel_chars=-", "sel_ms=-", "rw_source=-", "rw_fail=-", "sel_ro=-",
         })
         {
             Assert.Contains(expected, line);
@@ -91,10 +91,18 @@ public class DictationMetricsTests
             SelectionProbeTicks = Ms(3),
             RewriteSource = RewriteSourceTag.Model,
             RewriteFailure = RewriteFailureReason.Timeout,
+            SelectionReadOnly = false,
         };
         var line = metrics.SummaryLine();
         Assert.Contains("outcome=rewrite_failed", line);
-        Assert.EndsWith("intent=rewrite sel_src=uia sel_chars=128 sel_ms=3 rw_source=model rw_fail=timeout", line, StringComparison.Ordinal);
+        Assert.EndsWith("intent=rewrite sel_src=uia sel_chars=128 sel_ms=3 rw_source=model rw_fail=timeout sel_ro=0", line, StringComparison.Ordinal);
+
+        metrics.Outcome = DictationOutcome.ReadOnlyCard;
+        metrics.RewriteFailure = null;
+        metrics.SelectionReadOnly = true;
+        var roLine = metrics.SummaryLine();
+        Assert.Contains("outcome=read_only_card", roLine);
+        Assert.EndsWith("intent=rewrite sel_src=uia sel_chars=128 sel_ms=3 rw_source=model rw_fail=- sel_ro=1", roLine, StringComparison.Ordinal);
     }
 
 }

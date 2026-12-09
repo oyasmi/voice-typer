@@ -1,4 +1,5 @@
 import Carbon.HIToolbox
+import CoreGraphics
 import Foundation
 
 /// 带槽位归属的热键动作（RW-6 / RW-D11）。
@@ -110,6 +111,91 @@ struct MultiHotkeyEventFilter {
                     activeSlot = nil
                 }
             }
+        }
+    }
+
+    var isAnySlotActive: Bool {
+        activeSlot != nil
+    }
+}
+
+/// 只读选区轻量结果浮卡的安全全局键控过滤器（P0-1 / RW-D15）：
+/// - 卡片刚展示时武装 `Enter`（`Return` / 小键盘 `Enter`）与 `Esc`：无修饰键按 `Enter` 复制并关闭，按 `Esc` 仅关闭；
+/// - 一旦用户按下任意其他非修饰键（开始在外部应用打字），立即自动解除 `Enter` 拦截并放行原键，绝不劫持外部回车；
+/// - 严格遵守配对不变量：消费了 `keyDown` 就必须配对消费对应 `keyUp`。
+struct ResultCardKeyFilter {
+    enum Action: Equatable, Sendable {
+        case copyAndDismiss
+        case dismiss
+        case enterDisarmed
+    }
+
+    struct Decision: Equatable, Sendable {
+        var action: Action?
+        var consume = false
+    }
+
+    private(set) var isVisible = false
+    private(set) var isEnterArmed = false
+    private var consumedKeyCodes: Set<Int64> = []
+
+    private static let modifierMask: UInt64 =
+        CGEventFlags.maskCommand.rawValue
+        | CGEventFlags.maskControl.rawValue
+        | CGEventFlags.maskAlternate.rawValue
+        | CGEventFlags.maskShift.rawValue
+
+    mutating func setState(visible: Bool, enterArmed: Bool) {
+        isVisible = visible
+        isEnterArmed = visible && enterArmed
+    }
+
+    mutating func reset() {
+        isVisible = false
+        isEnterArmed = false
+        consumedKeyCodes.removeAll()
+    }
+
+    mutating func handle(_ input: HotkeyEventFilter.Input) -> Decision {
+        switch input {
+        case .keyUp(let keyCode):
+            if consumedKeyCodes.remove(keyCode) != nil {
+                return Decision(action: nil, consume: true)
+            }
+            return Decision()
+        case .keyDown(let keyCode, let flags, let isRepeat):
+            if consumedKeyCodes.contains(keyCode) {
+                if isRepeat {
+                    return Decision(action: nil, consume: true)
+                }
+                consumedKeyCodes.remove(keyCode)
+            }
+            guard isVisible else { return Decision() }
+
+            let hasModifier = (flags & Self.modifierMask) != 0
+            if !hasModifier, keyCode == Int64(kVK_Escape) {
+                isVisible = false
+                isEnterArmed = false
+                consumedKeyCodes.insert(keyCode)
+                return Decision(action: .dismiss, consume: true)
+            }
+
+            let isEnterKey = keyCode == Int64(kVK_Return) || keyCode == Int64(kVK_ANSI_KeypadEnter)
+            if !hasModifier, isEnterArmed, isEnterKey {
+                isVisible = false
+                isEnterArmed = false
+                consumedKeyCodes.insert(keyCode)
+                return Decision(action: .copyAndDismiss, consume: true)
+            }
+
+            // 用户按下任意其他键（包括快捷键组合或开始打字）：立即解除 Enter 拦截并放行原键。
+            if isEnterArmed {
+                isEnterArmed = false
+                return Decision(action: .enterDisarmed, consume: false)
+            }
+            return Decision()
+        case .flagsChanged, .mouseDown:
+            return Decision()
         }
     }
 }

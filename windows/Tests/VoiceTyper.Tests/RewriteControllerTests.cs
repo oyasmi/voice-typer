@@ -183,17 +183,29 @@ public class RewriteControllerTests
         public bool SuspendUntilCancelled;
         public int RewriteCalls { get; private set; }
         public int GenerateCalls { get; private set; }
+        public bool? LastIsReadOnly { get; private set; }
         public TaskCompletionSource<bool> StartedSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async Task<RewriteOutcome> RewriteAsync(
+        public Task<RewriteOutcome> RewriteAsync(
             string selectedText,
             string instruction,
             IReadOnlyList<string>? glossary = null,
             AppSceneCategory scene = AppSceneCategory.General,
             Action<string>? onDelta = null,
+            CancellationToken cancellationToken = default) =>
+            RewriteAsync(selectedText, instruction, glossary, scene, isReadOnly: false, onDelta, cancellationToken);
+
+        public async Task<RewriteOutcome> RewriteAsync(
+            string selectedText,
+            string instruction,
+            IReadOnlyList<string>? glossary,
+            AppSceneCategory scene,
+            bool isReadOnly,
+            Action<string>? onDelta = null,
             CancellationToken cancellationToken = default)
         {
             RewriteCalls++;
+            LastIsReadOnly = isReadOnly;
             StartedSignal.TrySetResult(true);
             if (SuspendUntilCancelled)
             {
@@ -248,6 +260,7 @@ public class RewriteControllerTests
         public readonly List<DictationMetrics> Metrics = new();
         public readonly List<(RewriteRejectReason Reason, string Message)> Rejections = new();
         public readonly List<string> FinalTexts = new();
+        public readonly List<string> ReadOnlyResults = new();
         public readonly List<RewriteMode> RewritingModes = new();
         public readonly List<AppStateInfo> States = new();
         public int CancelledCount;
@@ -293,6 +306,7 @@ public class RewriteControllerTests
         h.Controller.MetricsReported = m => h.Metrics.Add(m);
         h.Controller.RewriteRejected = (r, msg) => h.Rejections.Add((r, msg));
         h.Controller.FinalTextReady = s => h.FinalTexts.Add(s);
+        h.Controller.ReadOnlyResultReady = s => h.ReadOnlyResults.Add(s);
         h.Controller.RewritingStarted = mode => h.RewritingModes.Add(mode);
         h.Controller.StateChanged = st => h.States.Add(st);
         h.Controller.Cancelled = () => h.CancelledCount++;
@@ -630,5 +644,47 @@ public class RewriteControllerTests
 
         Assert.Equal(0, h.Audio.StartCount);
         Assert.False(h.Controller.HasActiveDictation);
+    }
+
+    /// <summary>#13: P0-1 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴或静默覆写剪贴板、走 ReadOnlyResultReady 轻卡与内存历史。</summary>
+    [Fact]
+    public async Task Path13_ReadOnlySelectionEmitsResultCardWithoutPastingOrTouchingClipboard()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+        });
+        var ctx = new SelectionContext("HTTP 429 Too Many Requests", 26, SelectionSource.UiAutomation, h.Text.CurrentTarget, IsReadOnly: true);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
+        h.Sessions.NextFinalText = "解释一下这段报错";
+        h.Rewriter.NextOutcome = RewriteOutcome.Ok("请求触发频率限制，请稍后重试。", null, false);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+
+        Assert.Equal(new[] { "请求触发频率限制，请稍后重试。" }, h.ReadOnlyResults);
+        Assert.Equal(new[] { "请求触发频率限制，请稍后重试。" }, h.FinalTexts);
+        Assert.Empty(h.Text.Replaced);
+        Assert.Empty(h.Text.Inserted);
+        Assert.Empty(h.Text.Copied);
+        Assert.True(h.Rewriter.LastIsReadOnly);
+        Assert.Equal(DictationOutcome.ReadOnlyCard, h.Metrics[^1].Outcome);
+        Assert.True(h.Metrics[^1].SelectionReadOnly);
+        Assert.Contains("sel_ro=1", h.Metrics[^1].SummaryLine());
+
+        // 只读选区失败时（INV-2）：绝不弹结果浮卡、不写剪贴板
+        h.Rewriter.NextOutcome = RewriteOutcome.Fail(RewriteFailureReason.Timeout);
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 2);
+
+        Assert.Single(h.ReadOnlyResults);
+        Assert.Empty(h.Text.Copied);
+        Assert.Equal(DictationOutcome.RewriteFailed, h.Metrics[^1].Outcome);
+        Assert.Contains("解读超时", h.States[^1].Message ?? "");
     }
 }

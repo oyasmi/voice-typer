@@ -120,4 +120,38 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
             SelectionCaptureService.syntheticCopyEventUserData
         )
     }
+
+    func testResultCardKeyFilterHandlesEnterEscDisarmAndPairedKeyUp() {
+        var filter = ResultCardKeyFilter()
+        filter.setState(visible: true, enterArmed: true)
+
+        // 1. 刚打开时按 Return：触发复制并关闭，配对吞掉 keyDown + keyUp
+        let enterDown = filter.handle(.keyDown(keyCode: Int64(kVK_Return), flags: 0, isRepeat: false))
+        XCTAssertEqual(enterDown.action, .copyAndDismiss)
+        XCTAssertTrue(enterDown.consume)
+        XCTAssertFalse(filter.isVisible)
+        let enterUp = filter.handle(.keyUp(keyCode: Int64(kVK_Return)))
+        XCTAssertNil(enterUp.action)
+        XCTAssertTrue(enterUp.consume, "已吞掉的 Return keyDown 必须配对吞掉 keyUp")
+
+        // 2. 再次打开后用户敲普通字母（外部开始打字）：自动解除 Enter 拦截并放行原键
+        filter.setState(visible: true, enterArmed: true)
+        let typing = filter.handle(.keyDown(keyCode: Int64(kVK_ANSI_A), flags: 0, isRepeat: false))
+        XCTAssertEqual(typing.action, .enterDisarmed)
+        XCTAssertFalse(typing.consume)
+        XCTAssertTrue(filter.isVisible)
+        XCTAssertFalse(filter.isEnterArmed)
+
+        // 解除后按 Return：不再拦截，完整放行给外部应用
+        let passthroughEnter = filter.handle(.keyDown(keyCode: Int64(kVK_Return), flags: 0, isRepeat: false))
+        XCTAssertNil(passthroughEnter.action)
+        XCTAssertFalse(passthroughEnter.consume)
+
+        // 此时按 Esc 仍能关闭浮卡并配对吞掉 keyUp
+        let escDown = filter.handle(.keyDown(keyCode: Int64(kVK_Escape), flags: 0, isRepeat: false))
+        XCTAssertEqual(escDown.action, .dismiss)
+        XCTAssertTrue(escDown.consume)
+        let escUp = filter.handle(.keyUp(keyCode: Int64(kVK_Escape)))
+        XCTAssertTrue(escUp.consume)
+    }
 }

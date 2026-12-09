@@ -136,3 +136,98 @@ internal sealed class MultiHotkeyCoordinator
         }
     }
 }
+
+internal enum ResultCardKeyAction
+{
+    None,
+    CopyAndDismiss,
+    Dismiss,
+    EnterDisarmed,
+}
+
+/// <summary>
+/// 只读选区轻量结果浮卡的安全全局键控过滤器（P0-1 / RW-D15），与 macOS <c>ResultCardKeyFilter</c> 对等：
+/// - 卡片展示时武装 Enter（复制并关闭）与 Esc（关闭）；
+/// - 任意其他非修饰键按下立即解除 Enter 拦截并放行原键，绝不劫持外部应用的回车；
+/// - 严格配对消费已吞按键的 keyUp。
+/// </summary>
+internal sealed class ResultCardKeyFilter
+{
+    private const int VkEscape = 0x1B;
+    private const int VkReturn = 0x0D;
+
+    private volatile bool _isVisible;
+    private volatile bool _isEnterArmed;
+    private readonly HashSet<int> _consumedVks = new();
+
+    public bool IsVisible => _isVisible;
+    public bool IsEnterArmed => _isEnterArmed;
+
+    public void SetState(bool visible, bool enterArmed)
+    {
+        _isVisible = visible;
+        _isEnterArmed = visible && enterArmed;
+    }
+
+    public void Reset()
+    {
+        _isVisible = false;
+        _isEnterArmed = false;
+        _consumedVks.Clear();
+    }
+
+    public (ResultCardKeyAction Action, bool Consume) OnKey(int vk, bool isDown, bool hasModifiers)
+    {
+        if (!isDown)
+        {
+            return _consumedVks.Remove(vk)
+                ? (ResultCardKeyAction.None, true)
+                : (ResultCardKeyAction.None, false);
+        }
+
+        if (_consumedVks.Contains(vk))
+        {
+            return (ResultCardKeyAction.None, true);
+        }
+
+        if (!_isVisible)
+        {
+            return (ResultCardKeyAction.None, false);
+        }
+
+        if (IsModifierVk(vk))
+        {
+            return (ResultCardKeyAction.None, false);
+        }
+
+        if (!hasModifiers && vk == VkEscape)
+        {
+            _isVisible = false;
+            _isEnterArmed = false;
+            _consumedVks.Add(vk);
+            return (ResultCardKeyAction.Dismiss, true);
+        }
+
+        if (!hasModifiers && _isEnterArmed && vk == VkReturn)
+        {
+            _isVisible = false;
+            _isEnterArmed = false;
+            _consumedVks.Add(vk);
+            return (ResultCardKeyAction.CopyAndDismiss, true);
+        }
+
+        if (_isEnterArmed)
+        {
+            _isEnterArmed = false;
+            return (ResultCardKeyAction.EnterDisarmed, false);
+        }
+
+        return (ResultCardKeyAction.None, false);
+    }
+
+    private static bool IsModifierVk(int vk) => vk is
+        0x10 or 0xA0 or 0xA1 // Shift / LShift / RShift
+        or 0x11 or 0xA2 or 0xA3 // Ctrl / LCtrl / RCtrl
+        or 0x12 or 0xA4 or 0xA5 // Alt / LAlt / RAlt
+        or 0x5B or 0x5C; // LWin / RWin
+}

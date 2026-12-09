@@ -314,15 +314,21 @@ final class RecordingHUDController: NSWindowController {
         }
     }
 
-    /// 本地识别口令已出结果，正在等 `LLMRewriter` 改写或生成（RW-7 / RW-D10）。
+    /// 本地识别口令已出结果，正在等 `LLMRewriter` 改写、只读解读或生成（RW-7 / RW-D10 / RW-D15）。
     /// 键帽严格仅显示 `[Esc] 取消`，绝不显示「跳过」。
-    func setRewriting(mode: RewriteMode) {
+    func setRewriting(mode: RewriteMode, isReadOnly: Bool = false) {
         guard !suppressesProgressHUD else { return }
         guard phase == .recognizing else { return }
         cancelWarningRestore()
         currentTheme = .rewrite
         waveformView.theme = .rewrite
-        recognizingStatusText = mode == .generate ? L("生成中…") : L("改写中…")
+        if mode == .generate {
+            recognizingStatusText = L("生成中…")
+        } else if isReadOnly {
+            recognizingStatusText = L("解读中…")
+        } else {
+            recognizingStatusText = L("改写中…")
+        }
         setStatus(recognizingStatusText)
         setShortcutBadge(HUDShortcutBadge(key: "Esc", action: L("取消")))
         widenForHeaderIfNeeded()
@@ -1495,5 +1501,466 @@ final class RecordingHUDController: NSWindowController {
         RunLoop.main.add(newTimer, forMode: .common)
         timer = newTimer
         newTimer.fire()
+    }
+}
+
+// MARK: - 只读选区轻量结果浮卡（P0-1 / RW-D15）
+
+/// 只读选区语音解读结果的轻量展示浮卡：
+/// - 沿用 `HUDPanel` + `HUDSurfaceFactory` 磨砂/液态玻璃材质与紫光氛围微光，绝不对 `NSVisualEffectView` 做 transform；
+/// - 保持 `.nonactivatingPanel` 不抢前台焦点，但开启鼠标交互支持长文滚动、自由划选、点击「复制」与「关闭」；
+/// - 配合 `ResultCardKeyFilter` 支持 `[Enter] 复制`（外部开始打字自动解除拦截）与 `[Esc] 关闭`。
+@MainActor
+final class ReadOnlyResultCardController: NSWindowController {
+    private static let minWidth: CGFloat = 420
+    private static let maxWidth: CGFloat = 540
+    private static let minBodyHeight: CGFloat = 42
+    private static let maxBodyHeight: CGFloat = 228
+    private static let headerHeight: CGFloat = 28
+    private static let footerHeight: CGFloat = 22
+    private static let verticalInset: CGFloat = 12
+    private static let horizontalInset: CGFloat = 14
+    private static let sectionSpacing: CGFloat = 8
+    private static let cornerRadius: CGFloat = RecordingHUDController.expandedCornerRadius
+    private static let bodyFont = NSFont.systemFont(ofSize: 13.5, weight: .regular)
+
+    var onCopy: ((String) -> Void)?
+    var onDismiss: (() -> Void)?
+
+    private(set) var currentText: String = ""
+    private(set) var isCardVisible = false
+
+    private let shadowView = HUDShadowView()
+    private let cardContainer = NSView()
+    private let surface: any HUDSurfaceHosting = HUDSurfaceFactory.makeDefault(
+        initialCornerRadius: ReadOnlyResultCardController.cornerRadius
+    )
+    private let ambientGlowView = HUDAmbientGlowView()
+    private let opticalBorderView = HUDOpticalBorderView()
+    private let foregroundClipView = NSView()
+
+    private let glyphView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: L("解读结果"))
+    private let copyButton = NSButton(title: L("复制"), target: nil, action: nil)
+    private let closeButton = NSButton(title: "", target: nil, action: nil)
+
+    private let scrollView = NSScrollView()
+    private let textView = NSTextView()
+    private var bodyHeightConstraint: NSLayoutConstraint?
+
+    private let enterHintBadge = HUDKeycapBadgeView()
+    private let escHintBadge = HUDKeycapBadgeView()
+    private let charCountLabel = NSTextField(labelWithString: "")
+
+    private let anchorResolver = HUDAnchorResolver()
+    private var hudOpacity: Double = 0.85
+    private var hudPosition: HUDPosition = .bottomCenter
+    private var hasBuiltUI = false
+
+    convenience init(config: UIConfig) {
+        let initialCard = NSRect(x: 0, y: 0, width: Self.minWidth, height: 140)
+        let panel = HUDPanel(
+            contentRect: RecordingHUDController.windowFrame(forCardFrame: initialCard),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        self.init(window: panel)
+        self.hudOpacity = config.opacity
+        self.hudPosition = config.hudPosition
+
+        panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.hidesOnDeactivate = false
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.level = .statusBar
+        panel.backgroundColor = .clear
+        panel.isMovableByWindowBackground = true
+        panel.ignoresMouseEvents = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.appearance = NSAppearance(named: .vibrantDark)
+        ensureUIBuilt()
+    }
+
+    func updateConfig(_ config: UIConfig) {
+        hudOpacity = config.opacity
+        hudPosition = config.hudPosition
+        applyAppearance()
+    }
+
+    func show(text: String) {
+        ensureUIBuilt()
+        currentText = text
+        isCardVisible = true
+
+        titleLabel.stringValue = L("解读结果")
+        copyButton.title = L("复制")
+        closeButton.toolTip = L("关闭")
+        closeButton.setAccessibilityLabel(L("关闭"))
+        charCountLabel.stringValue = LF("%d 字", text.count)
+
+        enterHintBadge.setBadge(HUDShortcutBadge(key: "Enter", action: L("复制")))
+        escHintBadge.setBadge(HUDShortcutBadge(key: "Esc", action: L("关闭")))
+
+        let effectivePosition: HUDPosition = hudPosition == .hidden ? .bottomCenter : hudPosition
+        anchorResolver.refresh(for: effectivePosition)
+
+        let cardWidth = anchorResolver.clampedCardWidth(
+            for: Self.preferredWidth(for: text, position: effectivePosition),
+            position: effectivePosition
+        )
+        let bodyWidth = max(120, cardWidth - Self.horizontalInset * 2 - 8)
+        let bodyHeight = Self.measuredBodyHeight(for: text, width: bodyWidth)
+        bodyHeightConstraint?.constant = bodyHeight
+
+        let textAreaWidth = max(120, cardWidth - Self.horizontalInset * 2)
+        textView.frame = NSRect(x: 0, y: 0, width: textAreaWidth, height: bodyHeight)
+        textView.textContainer?.containerSize = NSSize(width: textAreaWidth, height: CGFloat.greatestFiniteMagnitude)
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+        paragraph.lineBreakMode = .byWordWrapping
+        let attributed = NSAttributedString(
+            string: text,
+            attributes: [
+                .font: Self.bodyFont,
+                .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: paragraph,
+            ]
+        )
+        textView.textStorage?.setAttributedString(attributed)
+        textView.scrollToBeginningOfDocument(nil)
+
+        let cardHeight = Self.verticalInset * 2 + Self.headerHeight + Self.sectionSpacing + bodyHeight + Self.sectionSpacing + Self.footerHeight
+        let metrics = anchorResolver.layoutMetrics(for: cardWidth, height: cardHeight, position: effectivePosition)
+        let cardFrame = NSRect(origin: metrics.origin, size: NSSize(width: metrics.width, height: cardHeight))
+        let endWindowFrame = RecordingHUDController.windowFrame(forCardFrame: cardFrame)
+
+        applyAppearance()
+        ambientGlowView.setTint(HUDMotion.rewriteColor, animated: false)
+
+        guard let window else { return }
+        let reduceMotion = HUDMotion.reduceMotion
+        let startWindowFrame = reduceMotion
+            ? endWindowFrame
+            : NSRect(
+                x: endWindowFrame.minX,
+                y: endWindowFrame.minY - HUDMotion.presentOffsetY,
+                width: endWindowFrame.width,
+                height: endWindowFrame.height
+            )
+
+        window.setFrame(startWindowFrame, display: false)
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = reduceMotion ? HUDMotion.reducedMotionDuration : HUDMotion.presentDuration
+            ctx.timingFunction = reduceMotion
+                ? CAMediaTimingFunction(name: .easeOut)
+                : HUDMotion.fluidTimingFunction
+            if !reduceMotion {
+                window.animator().setFrame(endWindowFrame, display: true)
+            }
+            window.animator().alphaValue = 1
+        }
+
+        if let app = NSApp {
+            NSAccessibility.post(
+                element: app,
+                notification: .announcementRequested,
+                userInfo: [
+                    .announcement: L("只读解读已完成，按回车复制结果或按 Esc 关闭"),
+                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                ]
+            )
+        }
+    }
+
+    func setEnterArmed(_ armed: Bool) {
+        guard isCardVisible else { return }
+        if armed {
+            enterHintBadge.setBadge(HUDShortcutBadge(key: "Enter", action: L("复制")))
+        } else {
+            enterHintBadge.setBadge(nil)
+        }
+    }
+
+    func copyAndDismiss() {
+        guard isCardVisible else { return }
+        let text = currentText
+        dismissCard(notifyDismiss: false)
+        onCopy?(text)
+    }
+
+    func dismissCard(notifyDismiss: Bool = true) {
+        guard isCardVisible else {
+            window?.orderOut(nil)
+            return
+        }
+        isCardVisible = false
+        currentText = ""
+        anchorResolver.clear()
+        if notifyDismiss {
+            onDismiss?()
+        }
+
+        guard let window, window.isVisible else {
+            window?.orderOut(nil)
+            return
+        }
+        let reduceMotion = HUDMotion.reduceMotion
+        let currentFrame = window.frame
+        let endFrame = reduceMotion
+            ? currentFrame
+            : NSRect(
+                x: currentFrame.minX,
+                y: currentFrame.minY - HUDMotion.dismissOffsetY,
+                width: currentFrame.width,
+                height: currentFrame.height
+            )
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = reduceMotion ? HUDMotion.reducedMotionDuration : HUDMotion.dismissDuration
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            window.animator().alphaValue = 0
+            if !reduceMotion {
+                window.animator().setFrame(endFrame, display: true)
+            }
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let window = self.window else { return }
+                if !self.isCardVisible {
+                    window.orderOut(nil)
+                    window.alphaValue = 1
+                }
+            }
+        }
+    }
+
+    // MARK: - 排版辅助
+
+    static func preferredWidth(for text: String, position: HUDPosition) -> CGFloat {
+        let cap = min(maxWidth, RecordingHUDController.maximumWidth(for: position))
+        let hasLongLines = text.count > 60 || text.contains("\n")
+        return hasLongLines ? cap : min(max(minWidth, 440), cap)
+    }
+
+    static func measuredBodyHeight(for text: String, width: CGFloat) -> CGFloat {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+        paragraph.lineBreakMode = .byWordWrapping
+        let rect = (text as NSString).boundingRect(
+            with: CGSize(width: max(80, width), height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: bodyFont, .paragraphStyle: paragraph]
+        )
+        let needed = ceil(rect.height) + 12
+        return min(max(needed, minBodyHeight), maxBodyHeight)
+    }
+
+    // MARK: - UI 构建与按钮回调
+
+    private func ensureUIBuilt() {
+        guard !hasBuiltUI else { return }
+        buildUI()
+        hasBuiltUI = true
+    }
+
+    private func buildUI() {
+        guard let contentView = window?.contentView else { return }
+        contentView.wantsLayer = true
+        contentView.layer?.backgroundColor = NSColor.clear.cgColor
+
+        shadowView.translatesAutoresizingMaskIntoConstraints = false
+        shadowView.cardInsets = RecordingHUDController.shadowOutset
+        shadowView.cardCornerRadius = Self.cornerRadius
+
+        cardContainer.wantsLayer = true
+        cardContainer.layer?.backgroundColor = NSColor.clear.cgColor
+        cardContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        let surfaceView = surface.hostView
+        surface.cornerRadius = Self.cornerRadius
+
+        ambientGlowView.translatesAutoresizingMaskIntoConstraints = false
+        ambientGlowView.cardCornerRadius = Self.cornerRadius
+
+        opticalBorderView.translatesAutoresizingMaskIntoConstraints = false
+        opticalBorderView.cardCornerRadius = Self.cornerRadius
+
+        foregroundClipView.wantsLayer = true
+        foregroundClipView.layer?.backgroundColor = NSColor.clear.cgColor
+        foregroundClipView.layer?.masksToBounds = true
+        foregroundClipView.layer?.cornerCurve = .continuous
+        foregroundClipView.layer?.cornerRadius = Self.cornerRadius
+        foregroundClipView.translatesAutoresizingMaskIntoConstraints = false
+
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)
+        glyphView.image = NSImage(systemSymbolName: "wand.and.stars", accessibilityDescription: nil)?
+            .withSymbolConfiguration(symbolConfig)
+        glyphView.contentTintColor = HUDMotion.rewriteAccentColor
+        glyphView.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.font = RecordingHUDController.statusFont
+        titleLabel.textColor = RecordingHUDController.statusTextColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        copyButton.bezelStyle = .rounded
+        copyButton.controlSize = .small
+        copyButton.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+        copyButton.target = self
+        copyButton.action = #selector(handleCopyClicked)
+        copyButton.translatesAutoresizingMaskIntoConstraints = false
+
+        let closeConfig = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: L("关闭"))?
+            .withSymbolConfiguration(closeConfig)
+        closeButton.isBordered = false
+        closeButton.contentTintColor = NSColor(white: 1.0, alpha: 0.65)
+        closeButton.target = self
+        closeButton.action = #selector(handleCloseClicked)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+
+        let headerSpacer = NSView()
+        headerSpacer.translatesAutoresizingMaskIntoConstraints = false
+        headerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let headerRow = NSStackView(views: [glyphView, titleLabel, headerSpacer, copyButton, closeButton])
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .centerY
+        headerRow.spacing = 8
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.drawsBackground = false
+        textView.textContainerInset = NSSize(width: 2, height: 4)
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.lineFragmentPadding = 2
+        scrollView.documentView = textView
+
+        charCountLabel.font = RecordingHUDController.timeFont
+        charCountLabel.textColor = RecordingHUDController.timeTextColor
+        charCountLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let footerSpacer = NSView()
+        footerSpacer.translatesAutoresizingMaskIntoConstraints = false
+        footerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let footerRow = NSStackView(views: [enterHintBadge, escHintBadge, footerSpacer, charCountLabel])
+        footerRow.orientation = .horizontal
+        footerRow.alignment = .centerY
+        footerRow.spacing = 10
+        footerRow.detachesHiddenViews = true
+        footerRow.translatesAutoresizingMaskIntoConstraints = false
+
+        contentView.addSubview(shadowView)
+        contentView.addSubview(cardContainer)
+        cardContainer.addSubview(surfaceView)
+        cardContainer.addSubview(ambientGlowView)
+        cardContainer.addSubview(foregroundClipView)
+        cardContainer.addSubview(opticalBorderView)
+
+        foregroundClipView.addSubview(headerRow)
+        foregroundClipView.addSubview(scrollView)
+        foregroundClipView.addSubview(footerRow)
+
+        let bodyHeight = scrollView.heightAnchor.constraint(equalToConstant: Self.minBodyHeight)
+        bodyHeightConstraint = bodyHeight
+
+        NSLayoutConstraint.activate([
+            shadowView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            shadowView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            shadowView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            shadowView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            cardContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: RecordingHUDController.shadowOutset.left),
+            cardContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -RecordingHUDController.shadowOutset.right),
+            cardContainer.topAnchor.constraint(equalTo: contentView.topAnchor, constant: RecordingHUDController.shadowOutset.top),
+            cardContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -RecordingHUDController.shadowOutset.bottom),
+
+            surfaceView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor),
+            surfaceView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor),
+            surfaceView.topAnchor.constraint(equalTo: cardContainer.topAnchor),
+            surfaceView.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor),
+
+            ambientGlowView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor),
+            ambientGlowView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor),
+            ambientGlowView.topAnchor.constraint(equalTo: cardContainer.topAnchor),
+            ambientGlowView.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor),
+
+            foregroundClipView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor),
+            foregroundClipView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor),
+            foregroundClipView.topAnchor.constraint(equalTo: cardContainer.topAnchor),
+            foregroundClipView.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor),
+
+            opticalBorderView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor),
+            opticalBorderView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor),
+            opticalBorderView.topAnchor.constraint(equalTo: cardContainer.topAnchor),
+            opticalBorderView.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor),
+
+            glyphView.widthAnchor.constraint(equalToConstant: 16),
+            glyphView.heightAnchor.constraint(equalToConstant: 16),
+            closeButton.widthAnchor.constraint(equalToConstant: 20),
+            closeButton.heightAnchor.constraint(equalToConstant: 20),
+
+            headerRow.leadingAnchor.constraint(equalTo: foregroundClipView.leadingAnchor, constant: Self.horizontalInset),
+            headerRow.trailingAnchor.constraint(equalTo: foregroundClipView.trailingAnchor, constant: -Self.horizontalInset),
+            headerRow.topAnchor.constraint(equalTo: foregroundClipView.topAnchor, constant: Self.verticalInset),
+            headerRow.heightAnchor.constraint(equalToConstant: Self.headerHeight),
+
+            scrollView.leadingAnchor.constraint(equalTo: foregroundClipView.leadingAnchor, constant: Self.horizontalInset),
+            scrollView.trailingAnchor.constraint(equalTo: foregroundClipView.trailingAnchor, constant: -Self.horizontalInset),
+            scrollView.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: Self.sectionSpacing),
+            bodyHeight,
+
+            footerRow.leadingAnchor.constraint(equalTo: foregroundClipView.leadingAnchor, constant: Self.horizontalInset),
+            footerRow.trailingAnchor.constraint(equalTo: foregroundClipView.trailingAnchor, constant: -Self.horizontalInset),
+            footerRow.topAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: Self.sectionSpacing),
+            footerRow.heightAnchor.constraint(equalToConstant: Self.footerHeight),
+        ])
+
+        applyAppearance()
+    }
+
+    private func applyAppearance() {
+        let highContrast = HUDMotion.increaseContrast
+        surface.updateAppearance(
+            opacity: max(hudOpacity, 0.85),
+            reduceTransparency: HUDMotion.reduceTransparency,
+            increaseContrast: highContrast
+        )
+        opticalBorderView.setHighContrast(highContrast)
+        enterHintBadge.setHighContrast(highContrast)
+        escHintBadge.setHighContrast(highContrast)
+        titleLabel.textColor = highContrast
+            ? RecordingHUDController.highContrastStatusTextColor
+            : RecordingHUDController.statusTextColor
+        charCountLabel.textColor = highContrast
+            ? RecordingHUDController.highContrastTimeTextColor
+            : RecordingHUDController.timeTextColor
+    }
+
+    @objc private func handleCopyClicked() {
+        copyAndDismiss()
+    }
+
+    @objc private func handleCloseClicked() {
+        dismissCard()
     }
 }

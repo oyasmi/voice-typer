@@ -31,12 +31,13 @@ internal static class SelectionSourceExtensions
     };
 }
 
-/// <summary>捕获到的前台选区上下文（RW-1 §3.1）。</summary>
+/// <summary>捕获到的前台选区上下文（RW-1 §3.1 / RW-D15）。</summary>
 internal sealed record SelectionContext(
     string Text,
     int CharCount,
     SelectionSource Source,
-    ForegroundTarget Target);
+    ForegroundTarget Target,
+    bool IsReadOnly = false);
 
 /// <summary>选区捕获结果（含 L1/L2 安全拦截与超限判定）。</summary>
 internal sealed record SelectionCaptureResult(
@@ -68,6 +69,10 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     private const int L2PollIntervalMs = 10;
     private const int L2MaxPollIterations = 12;
     private const int UIA_TextPatternId = 10014;
+    private const int UIA_ControlTypePropertyId = 30003;
+    private const int UIA_ValueIsReadOnlyPropertyId = 30046;
+    private const int UIA_IsReadOnlyAttributeId = 40015;
+    internal const int UIA_TextControlTypeId = 50020;
 
     /// <summary>终端进程黑名单（小写无 .exe）：向其发送 Ctrl+C 会触发 SIGINT 中断运行中进程，严格禁止（INV-3 / §7.3）。</summary>
     internal static readonly HashSet<string> TerminalProcessNames = new(StringComparer.OrdinalIgnoreCase)
@@ -127,17 +132,29 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         || canIncludeInHistoryDword == 0
         || canUploadToCloudDword == 0;
 
+    /// <summary>
+    /// 纯逻辑只读选区判定（P0-1 / RW-D15）：保守策略——仅在 UIA 明确报告只读时返回 true，
+    /// 任一可编辑信号为 false 或属性缺失/不支持时一律返回 false（避免误拦可编辑输入框）。
+    /// </summary>
+    internal static bool ClassifyReadOnly(bool? rangeIsReadOnly, bool? valueIsReadOnly, int? controlTypeId)
+    {
+        if (rangeIsReadOnly == false || valueIsReadOnly == false) return false;
+        if (rangeIsReadOnly == true || valueIsReadOnly == true) return true;
+        return controlTypeId == UIA_TextControlTypeId;
+    }
+
     internal static SelectionCaptureResult ClassifyCapturedText(
         string? rawText,
         int maxChars,
         SelectionSource source,
-        ForegroundTarget target)
+        ForegroundTarget target,
+        bool isReadOnly = false)
     {
         if (string.IsNullOrEmpty(rawText)) return SelectionCaptureResult.None;
         if (string.IsNullOrWhiteSpace(rawText)) return SelectionCaptureResult.WhitespaceOnly;
         // INV-5：超限选区绝不截断，直接拒止。
         if (rawText.Length > maxChars) return SelectionCaptureResult.Oversized(rawText.Length);
-        return SelectionCaptureResult.Captured(new SelectionContext(rawText, rawText.Length, source, target));
+        return SelectionCaptureResult.Captured(new SelectionContext(rawText, rawText.Length, source, target, isReadOnly));
     }
 
     /// <summary>
@@ -166,21 +183,24 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 
     // ─── L1 同步只读探测 ──────────────────────────────────────────
 
-    public SelectionCaptureResult CaptureSyncL1(int maxChars)
+    public SelectionCaptureResult CaptureSyncL1(int maxChars) =>
+        CaptureSyncL1WithReadOnlyHint(maxChars).Result;
+
+    private (SelectionCaptureResult Result, ForegroundTarget Target, bool ReadOnlyHint) CaptureSyncL1WithReadOnlyHint(int maxChars)
     {
         var target = _textInsertion.CaptureForegroundTarget();
         var procName = ResolveProcessName(target.ProcessId);
         if (IsPasswordManagerProcess(procName))
         {
-            return SelectionCaptureResult.BlockedSensitiveClipboard;
+            return (SelectionCaptureResult.BlockedSensitiveClipboard, target, false);
         }
 
-        var (ok, text) = _uiaWorker.TryReadFocusedSelection(maxChars + 1, L1TimeoutMs);
+        var (ok, text, isReadOnly) = _uiaWorker.TryReadFocusedSelection(maxChars + 1, L1TimeoutMs);
         if (!ok)
         {
-            return SelectionCaptureResult.Unavailable;
+            return (SelectionCaptureResult.Unavailable, target, isReadOnly);
         }
-        return ClassifyCapturedText(text, maxChars, SelectionSource.UiAutomation, target);
+        return (ClassifyCapturedText(text, maxChars, SelectionSource.UiAutomation, target, isReadOnly), target, isReadOnly);
     }
 
     // ─── L1 → L2 分级捕获（须在 UI/STA 线程调用） ──────────────────
@@ -190,7 +210,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         int maxChars,
         CancellationToken cancellationToken = default)
     {
-        var l1 = CaptureSyncL1(maxChars);
+        var (l1, l1Target, l1ReadOnlyHint) = CaptureSyncL1WithReadOnlyHint(maxChars);
         if (!allowClipboardFallback) return l1;
 
         if (l1.ProbeOutcome.Kind is SelectionProbeKind.Valid
@@ -200,11 +220,13 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             return l1;
         }
 
-        return await CaptureUsingClipboardFallbackAsync(maxChars, cancellationToken).ConfigureAwait(true);
+        return await CaptureUsingClipboardFallbackAsync(maxChars, l1Target, l1ReadOnlyHint, cancellationToken).ConfigureAwait(true);
     }
 
     private async Task<SelectionCaptureResult> CaptureUsingClipboardFallbackAsync(
         int maxChars,
+        ForegroundTarget l1Target,
+        bool l1ReadOnlyHint,
         CancellationToken cancellationToken)
     {
         var target = _textInsertion.CaptureForegroundTarget();
@@ -273,7 +295,11 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             TextInsertionService.RestoreClipboardSnapshotUnconditionally(snapshot, applyExclusionFormats: true);
         }
 
-        return ClassifyCapturedText(copiedText, maxChars, SelectionSource.Clipboard, target);
+        bool isReadOnly = l1ReadOnlyHint
+            && l1Target.ProcessId != 0
+            && l1Target.ProcessId == target.ProcessId
+            && l1Target.Window == target.Window;
+        return ClassifyCapturedText(copiedText, maxChars, SelectionSource.Clipboard, target, isReadOnly);
     }
 
     private static string? TryReadClipboardText()
@@ -391,6 +417,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         {
             public bool Succeeded { get; set; }
             public string? Text { get; set; }
+            public bool IsReadOnly { get; set; }
         }
 
         private readonly BlockingCollection<WorkItem> _queue = new(boundedCapacity: 2);
@@ -398,22 +425,22 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         private readonly object _initLock = new();
         private bool _disposed;
 
-        public (bool Ok, string? Text) TryReadFocusedSelection(int maxChars, int timeoutMs)
+        public (bool Ok, string? Text, bool IsReadOnly) TryReadFocusedSelection(int maxChars, int timeoutMs)
         {
-            if (_disposed) return (false, null);
+            if (_disposed) return (false, null, false);
             EnsureThreadStarted();
             using var done = new ManualResetEventSlim(false);
             var item = new WorkItem(maxChars, done);
             if (!_queue.TryAdd(item))
             {
                 // 上一次超时调用仍在后台收尾，直接回落不阻塞热键。
-                return (false, null);
+                return (false, null, false);
             }
             if (!done.Wait(timeoutMs))
             {
-                return (false, null);
+                return (false, null, false);
             }
-            return (item.Succeeded, item.Text);
+            return (item.Succeeded, item.Text, item.IsReadOnly);
         }
 
         private void EnsureThreadStarted()
@@ -456,13 +483,14 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                         }
                         else
                         {
-                            (item.Succeeded, item.Text) = ReadSelectionOnce(uia, item.MaxChars);
+                            (item.Succeeded, item.Text, item.IsReadOnly) = ReadSelectionOnce(uia, item.MaxChars);
                         }
                     }
                     catch
                     {
                         item.Succeeded = false;
                         item.Text = null;
+                        item.IsReadOnly = false;
                     }
                     finally
                     {
@@ -479,7 +507,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             }
         }
 
-        private static (bool Ok, string? Text) ReadSelectionOnce(IUIAutomation uia, int maxChars)
+        private static (bool Ok, string? Text, bool IsReadOnly) ReadSelectionOnce(IUIAutomation uia, int maxChars)
         {
             IUIAutomationElement? element = null;
             object? rawPattern = null;
@@ -487,22 +515,27 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             try
             {
                 element = uia.GetFocusedElement();
-                if (element is null) return (false, null);
+                if (element is null) return (false, null, false);
+
+                bool? valueIsReadOnly = TryReadBoolProperty(element, UIA_ValueIsReadOnlyPropertyId);
+                int? controlTypeId = TryReadIntProperty(element, UIA_ControlTypePropertyId);
+                bool elementReadOnly = ClassifyReadOnly(null, valueIsReadOnly, controlTypeId);
 
                 rawPattern = element.GetCurrentPattern(UIA_TextPatternId);
                 if (rawPattern is not IUIAutomationTextPattern textPattern)
                 {
-                    return (false, null);
+                    return (false, null, elementReadOnly);
                 }
 
                 ranges = textPattern.GetSelection();
-                if (ranges is null) return (true, "");
+                if (ranges is null) return (true, "", elementReadOnly);
 
                 int count = ranges.Length;
-                if (count <= 0) return (true, "");
+                if (count <= 0) return (true, "", elementReadOnly);
 
                 var sb = new StringBuilder();
                 int remaining = maxChars;
+                bool? rangeIsReadOnly = null;
                 for (int i = 0; i < count && remaining > 0; i++)
                 {
                     IUIAutomationTextRange? range = null;
@@ -510,6 +543,10 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     {
                         range = ranges.GetElement(i);
                         if (range is null) continue;
+                        if (rangeIsReadOnly is null)
+                        {
+                            rangeIsReadOnly = TryReadBoolTextAttribute(range, UIA_IsReadOnlyAttributeId);
+                        }
                         var part = range.GetText(remaining);
                         if (!string.IsNullOrEmpty(part))
                         {
@@ -522,17 +559,81 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                         if (range is not null) Marshal.FinalReleaseComObject(range);
                     }
                 }
-                return (true, sb.ToString());
+                bool isReadOnly = ClassifyReadOnly(rangeIsReadOnly, valueIsReadOnly, controlTypeId);
+                return (true, sb.ToString(), isReadOnly);
             }
             catch (COMException)
             {
-                return (false, null);
+                return (false, null, false);
             }
             finally
             {
                 if (ranges is not null) Marshal.FinalReleaseComObject(ranges);
                 if (rawPattern is not null && Marshal.IsComObject(rawPattern)) Marshal.FinalReleaseComObject(rawPattern);
                 if (element is not null) Marshal.FinalReleaseComObject(element);
+            }
+        }
+
+        private static bool? TryReadBoolProperty(IUIAutomationElement element, int propertyId)
+        {
+            object? value = null;
+            try
+            {
+                value = element.GetCurrentPropertyValue(propertyId);
+                return value is bool b ? b : null;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (value is not null && Marshal.IsComObject(value))
+                {
+                    try { Marshal.FinalReleaseComObject(value); } catch { }
+                }
+            }
+        }
+
+        private static int? TryReadIntProperty(IUIAutomationElement element, int propertyId)
+        {
+            object? value = null;
+            try
+            {
+                value = element.GetCurrentPropertyValue(propertyId);
+                return value is int i ? i : null;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (value is not null && Marshal.IsComObject(value))
+                {
+                    try { Marshal.FinalReleaseComObject(value); } catch { }
+                }
+            }
+        }
+
+        private static bool? TryReadBoolTextAttribute(IUIAutomationTextRange range, int attributeId)
+        {
+            object? value = null;
+            try
+            {
+                value = range.GetAttributeValue(attributeId);
+                return value is bool b ? b : null;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (value is not null && Marshal.IsComObject(value))
+                {
+                    try { Marshal.FinalReleaseComObject(value); } catch { }
+                }
             }
         }
 
@@ -572,7 +673,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         void _Slot4_FindFirstBuildCache();
         void _Slot5_FindAllBuildCache();
         void _Slot6_BuildUpdatedCache();
-        void _Slot7_GetCurrentPropertyValue();
+        [return: MarshalAs(UnmanagedType.Struct)]
+        object? GetCurrentPropertyValue(int propertyId);
         void _Slot8_GetCurrentPropertyValueEx();
         void _Slot9_GetCachedPropertyValue();
         void _Slot10_GetCachedPropertyValueEx();
@@ -609,7 +711,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         void _Slot3_ExpandToEnclosingUnit();
         void _Slot4_FindAttribute();
         void _Slot5_FindText();
-        void _Slot6_GetAttributeValue();
+        [return: MarshalAs(UnmanagedType.Struct)]
+        object? GetAttributeValue(int attributeId);
         void _Slot7_GetBoundingRectangles();
         void _Slot8_GetEnclosingElement();
         [return: MarshalAs(UnmanagedType.BStr)]

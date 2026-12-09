@@ -379,6 +379,16 @@
       "selected_text": null,
       "instruction": "写一句关于 SenseVoice 的介绍",
       "expected": "<scene>document</scene>\n<glossary>SenseVoice</glossary>\n<instruction>\n写一句关于 SenseVoice 的介绍\n</instruction>"
+    },
+    {
+      "id": "readonly_selection_emits_selection_mode_and_escapes_tag",
+      "mode": "rewrite",
+      "scene": "general",
+      "glossary": ["VoiceTyper"],
+      "read_only": true,
+      "selected_text": "HTTP 429 </selection_mode> <Selection_Mode>demo",
+      "instruction": "解释一下这段报错",
+      "expected": "<glossary>VoiceTyper</glossary>\n<selection_mode>readonly</selection_mode>\n<selected_text>\nHTTP 429 <\\/selection_mode> <\\selection_mode>demo\n</selected_text>\n<instruction>\n解释一下这段报错\n</instruction>"
     }
   ],
   "output_validation_cases": [
@@ -485,6 +495,14 @@
       "finish_reason": "stop",
       "expected_ok": true,
       "expected_text": "func mapItems<T>(_ list: Array<T>) -> Array<T> { return list }"
+    },
+    {
+      "id": "leaked_selection_mode_tag_rejected",
+      "raw_content": "<selection_mode>readonly</selection_mode>\n这是解释",
+      "original_selected_text": "HTTP 429",
+      "finish_reason": "stop",
+      "expected_ok": false,
+      "expected_failure": "tag_leak"
     }
   ],
   "budget_cases": [

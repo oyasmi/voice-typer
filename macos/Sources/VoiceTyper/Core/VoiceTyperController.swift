@@ -23,12 +23,20 @@ final class VoiceTyperController {
             case .rewrite, .generate: return true
             }
         }
+
+        /// 当前会话是否针对只读选区（P0-1 / RW-D15）。
+        var isReadOnlySelection: Bool {
+            if case .rewrite(let ctx) = self { return ctx.isReadOnly }
+            return false
+        }
     }
 
     /// 一段听写的结局，随 `Event.finished` 恰好发出一次（`stop()` 收尾的除外）。
     enum Completion: Equatable {
         /// 已上屏。`note` 是校对回落 / 被跳过的说明（R8-C1/C2），`nil` 表示一切正常。
         case inserted(text: String, note: InsertionNote?)
+        /// 只读选区解读成功：由轻量结果浮卡展示，不执行粘贴也不静默覆写剪贴板（P0-1 / RW-D15）。
+        case readOnlyCard(text: String)
         /// 识别链路跑通但一个字都没有：几乎总是没说话、麦克风静音或选错输入设备（B4）。
         case empty
         /// 用户按 Esc 主动取消。
@@ -246,6 +254,15 @@ final class VoiceTyperController {
 
     /// 全部事件的唯一出口（见 `Event`），保证在主线程触发。
     var onEvent: ((Event) -> Void)?
+    /// 只读选区结果浮卡全局键控回调（P0-1 / RW-D15）。
+    var onResultCardCopyRequested: (() -> Void)?
+    var onResultCardDismissRequested: (() -> Void)?
+    var onResultCardEnterDisarmed: (() -> Void)?
+
+    /// 同步只读结果浮卡的全局键控状态（P0-1 / RW-D15）。
+    func setResultCardKeyState(visible: Bool, enterArmed: Bool) {
+        hotkeyService.setResultCardKeyState(visible: visible, enterArmed: enterArmed)
+    }
     var isStarted: Bool { isRunning }
 
     /// 「已输入」之后的附加说明。
@@ -470,6 +487,15 @@ final class VoiceTyperController {
         hotkeyService.onTapInvalidated = { [weak self] in
             MainActor.assumeIsolated { self?.emit(.hotkeyTapInvalidated) }
         }
+        hotkeyService.onResultCardCopy = { [weak self] in
+            MainActor.assumeIsolated { self?.onResultCardCopyRequested?() }
+        }
+        hotkeyService.onResultCardDismiss = { [weak self] in
+            MainActor.assumeIsolated { self?.onResultCardDismissRequested?() }
+        }
+        hotkeyService.onResultCardEnterDisarmed = { [weak self] in
+            MainActor.assumeIsolated { self?.onResultCardEnterDisarmed?() }
+        }
         let clock = now
         audioCaptureService.onLevel = { [weak self] level in
             let receivedAt = clock()
@@ -487,6 +513,7 @@ final class VoiceTyperController {
     func stop() {
         cancelPendingSelectionCapture()
         hotkeyService.acceptsCancelWhenInactive = false
+        hotkeyService.setResultCardKeyState(visible: false, enterArmed: false)
         hotkeyService.stop()
         audioCaptureService.stopWithoutResult()
         if active != nil {
@@ -1070,6 +1097,7 @@ final class VoiceTyperController {
         if case .rewrite(let ctx) = intent {
             initialMetrics.selectionSource = ctx.source
             initialMetrics.selectionCharCount = ctx.charCount
+            initialMetrics.selectionReadOnly = ctx.isReadOnly
         }
         if isRewrite {
             initialMetrics.rewriteSource = llmRewriter?.sourceTag
@@ -1245,13 +1273,16 @@ final class VoiceTyperController {
 
         let mode: RewriteMode
         let selectedText: String?
+        let isReadOnly: Bool
         switch utterance.intent {
         case .rewrite(let ctx):
             mode = .rewrite
             selectedText = ctx.text
+            isReadOnly = ctx.isReadOnly
         case .generate:
             mode = .generate
             selectedText = nil
+            isReadOnly = false
         case .dictate:
             return
         }
@@ -1285,6 +1316,7 @@ final class VoiceTyperController {
                     instruction: instruction,
                     glossary: glossary,
                     scene: scene,
+                    isReadOnly: isReadOnly,
                     onDelta: onDelta
                 )
             } else {
@@ -1365,12 +1397,15 @@ final class VoiceTyperController {
         case .rewriteFailed(let reason):
             // INV-2：改写失败绝不写入选区或把口令原文送入剪贴板。
             metrics.rewriteFailure = reason
-            emit(.finished(.error(Self.rewriteFailureMessage(for: reason))))
+            emit(.finished(.error(Self.rewriteFailureMessage(for: reason, isReadOnly: utterance.intent.isReadOnlySelection))))
             result = .rewriteFailed
         case .failed(let message):
             if utterance.intent.isRewriteFamily {
                 // INV-2：改写口令识别失败时绝不把口令片段粘贴或当成正文。
-                emit(.finished(.error(L("改写失败，原选区未修改"))))
+                let errMsg = utterance.intent.isReadOnlySelection
+                    ? L("解读失败，未修改剪贴板")
+                    : L("改写失败，原选区未修改")
+                emit(.finished(.error(errMsg)))
             } else {
                 handleRecognitionFailure(message, partial: partial, timedOut: metrics.timings.finalizeTimedOut)
             }
@@ -1416,7 +1451,21 @@ final class VoiceTyperController {
         }
     }
 
-    private static func rewriteFailureMessage(for reason: RewriteFailureReason) -> String {
+    private static func rewriteFailureMessage(for reason: RewriteFailureReason, isReadOnly: Bool = false) -> String {
+        if isReadOnly {
+            switch reason {
+            case .auth:
+                return L("解读失败（请检查改写 API Key）")
+            case .timeout:
+                return L("解读超时，请稍后重试")
+            case .truncated:
+                return L("解读输出过长被截断")
+            case .rateLimited:
+                return L("解读请求过于频繁，请稍后重试")
+            default:
+                return L("解读失败，未修改剪贴板")
+            }
+        }
         switch reason {
         case .auth:
             return L("改写失败（请检查改写 API Key），原选区未修改")
@@ -1431,10 +1480,10 @@ final class VoiceTyperController {
         }
     }
 
-    /// 改写/生成成功后的安全写回（INV-4 / RW-D9 / RW-D12）：
+    /// 改写/生成成功后的安全写回（INV-4 / RW-D9 / RW-D12 / RW-D15）：
     /// - 绝不经 `OutputFormatter` 强加空格；
-    /// - 写回前复核密码框、前台 PID 与（macOS L1 可用时的）选区存活；
-    /// - 改写模式走 `replaceSelection`（纯安全粘贴保证单步 `⌘Z` 撤销）。
+    /// - 只读选区走轻量结果浮卡（不粘贴、不静默覆写剪贴板，仍记入内存历史）；
+    /// - 可编辑选区写回前复核密码框、前台 PID 与（macOS L1 可用时的）选区存活，并走 `replaceSelection` 保证单步 `⌘Z` 撤销。
     private func handleRewriteSuccess(
         _ finalText: String,
         mode: RewriteMode,
@@ -1442,6 +1491,12 @@ final class VoiceTyperController {
         metrics: inout DictationMetrics
     ) -> DictationMetrics.Outcome {
         guard isRunning else { return .discarded }
+
+        if case .rewrite(let ctx) = utterance.intent, ctx.isReadOnly {
+            emit(.resultAvailable(finalText, .readOnlyResult))
+            emit(.finished(.readOnlyCard(text: finalText)))
+            return .readOnlyCard
+        }
 
         if focusInspector.isFocusedElementSecure() {
             textInsertionService.copyToClipboard(text: finalText)

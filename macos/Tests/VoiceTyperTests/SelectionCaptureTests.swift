@@ -64,4 +64,42 @@ final class SelectionCaptureTests: XCTestCase {
         ) { code in code == 23 ? "c" : nil }
         XCTAssertEqual(qwertyCmdCode, 8)
     }
+
+    func testClassifyReadOnlyIsConservativeAndDetectsExplicitReadOnlyElements() {
+        // 明确可编辑信号优先判可编辑
+        XCTAssertFalse(SelectionCaptureService.classifyReadOnly(
+            role: "AXWebArea", isValueSettable: false, isSelectedTextSettable: false, isEditableAttribute: true
+        ))
+        XCTAssertFalse(SelectionCaptureService.classifyReadOnly(
+            role: "AXTextArea", isValueSettable: true, isSelectedTextSettable: false, isEditableAttribute: nil
+        ))
+        XCTAssertFalse(SelectionCaptureService.classifyReadOnly(
+            role: "AXTextField", isValueSettable: false, isSelectedTextSettable: true, isEditableAttribute: nil
+        ))
+
+        // 明确只读信号：AXEditable == false / AXStaticText / 不可写 AXWebArea / 不可写 AXTextArea
+        XCTAssertTrue(SelectionCaptureService.classifyReadOnly(
+            role: "AXWebArea", isValueSettable: nil, isSelectedTextSettable: nil, isEditableAttribute: false
+        ))
+        XCTAssertTrue(SelectionCaptureService.classifyReadOnly(
+            role: "AXStaticText", isValueSettable: nil, isSelectedTextSettable: nil, isEditableAttribute: nil
+        ))
+        XCTAssertTrue(SelectionCaptureService.classifyReadOnly(
+            role: "AXWebArea", isValueSettable: false, isSelectedTextSettable: false, isEditableAttribute: nil
+        ))
+        XCTAssertTrue(SelectionCaptureService.classifyReadOnly(
+            role: "AXTextArea", isValueSettable: false, isSelectedTextSettable: false, isEditableAttribute: nil
+        ))
+
+        // 属性缺失或未知角色时保守回落可编辑，绝不误拦输入框
+        XCTAssertFalse(SelectionCaptureService.classifyReadOnly(
+            role: "AXTextArea", isValueSettable: nil, isSelectedTextSettable: false, isEditableAttribute: nil
+        ))
+        XCTAssertFalse(SelectionCaptureService.classifyReadOnly(
+            role: "AXUnknown", isValueSettable: false, isSelectedTextSettable: false, isEditableAttribute: nil
+        ))
+        XCTAssertFalse(SelectionCaptureService.classifyReadOnly(
+            role: nil, isValueSettable: nil, isSelectedTextSettable: nil, isEditableAttribute: nil
+        ))
+    }
 }

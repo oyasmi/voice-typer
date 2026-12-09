@@ -20,13 +20,16 @@ struct SelectionContext: Equatable, Sendable {
     /// macOS L1 可用时记录的选区位置/长度，供写回前复核选区是否仍存在（INV-4）。
     let expectedRangeLocation: Int?
     let expectedRangeLength: Int?
+    /// 目标选区是否来自只读控件（P0-1 / RW-D15）：为 true 时绝不粘贴覆盖，改由轻量结果浮卡展示。
+    let isReadOnly: Bool
 
     init(
         text: String,
         source: SelectionSource,
         frontmostPID: pid_t? = nil,
         expectedRangeLocation: Int? = nil,
-        expectedRangeLength: Int? = nil
+        expectedRangeLength: Int? = nil,
+        isReadOnly: Bool = false
     ) {
         self.text = text
         self.charCount = text.count
@@ -34,6 +37,7 @@ struct SelectionContext: Equatable, Sendable {
         self.frontmostPID = frontmostPID
         self.expectedRangeLocation = expectedRangeLocation
         self.expectedRangeLength = expectedRangeLength
+        self.isReadOnly = isReadOnly
     }
 }
 
@@ -125,13 +129,61 @@ final class SelectionCaptureService {
         rawTypes.contains { sensitivePasteboardTypes.contains($0) }
     }
 
+    /// 明确只读的 AX 角色集合（P0-1 / RW-D15）。
+    nonisolated private static let staticReadOnlyRoles: Set<String> = [
+        kAXStaticTextRole as String,
+        "AXHeading",
+        "AXLink",
+    ]
+
+    /// 需结合 `IsAttributeSettable` 双重确认才判只读的容器/文本角色集合。
+    nonisolated private static let conditionalReadOnlyRoles: Set<String> = [
+        kAXTextFieldRole as String,
+        kAXTextAreaRole as String,
+        kAXComboBoxRole as String,
+        "AXWebArea",
+        kAXGroupRole as String,
+        "AXDocument",
+        kAXScrollAreaRole as String,
+    ]
+
+    /// 纯逻辑只读选区分类（P0-1 / RW-D15）：保守策略——仅在存在明确 AX 只读证据时返回 true，
+    /// 任一可编辑信号为 true 或状态不确定时一律返回 false（避免误拦可编辑输入框）。
+    nonisolated static func classifyReadOnly(
+        role: String?,
+        isValueSettable: Bool?,
+        isSelectedTextSettable: Bool?,
+        isEditableAttribute: Bool?
+    ) -> Bool {
+        if isEditableAttribute == true {
+            return false
+        }
+        if isValueSettable == true || isSelectedTextSettable == true {
+            return false
+        }
+        if isEditableAttribute == false {
+            return true
+        }
+        guard let role, !role.isEmpty else {
+            return false
+        }
+        if staticReadOnlyRoles.contains(role) {
+            return true
+        }
+        if conditionalReadOnlyRoles.contains(role) {
+            return isValueSettable == false && isSelectedTextSettable == false
+        }
+        return false
+    }
+
     nonisolated static func classifyCapturedText(
         _ rawText: String?,
         maxChars: Int,
         source: SelectionSource,
         frontmostPID: pid_t? = nil,
         rangeLocation: Int? = nil,
-        rangeLength: Int? = nil
+        rangeLength: Int? = nil,
+        isReadOnly: Bool = false
     ) -> SelectionCaptureResult {
         guard let rawText, !rawText.isEmpty else {
             return .none
@@ -148,21 +200,29 @@ final class SelectionCaptureService {
             source: source,
             frontmostPID: frontmostPID,
             expectedRangeLocation: rangeLocation,
-            expectedRangeLength: rangeLength
+            expectedRangeLength: rangeLength,
+            isReadOnly: isReadOnly
         ))
     }
 
     // MARK: - L1 同步只读探测
 
     func captureSyncL1(maxChars: Int) -> SelectionCaptureResult {
+        captureSyncL1WithReadOnlyHint(maxChars: maxChars).result
+    }
+
+    private func captureSyncL1WithReadOnlyHint(maxChars: Int) -> (result: SelectionCaptureResult, frontmostPID: pid_t?, readOnlyHint: Bool) {
         let frontApp = NSWorkspace.shared.frontmostApplication
+        let pid = frontApp?.processIdentifier
         if focusInspector.isFocusedElementSecure() || Self.isPasswordManagerBundleID(frontApp?.bundleIdentifier) {
-            return .secureField
+            return (.secureField, pid, false)
         }
         guard AXIsProcessTrusted(),
               let element = AXMessaging.focusedElement(timeout: Self.l1Timeout) else {
-            return .unavailable
+            return (.unavailable, pid, false)
         }
+
+        let isReadOnly = Self.inspectReadOnly(of: element)
 
         var selectedObject: CFTypeRef?
         let textStatus = AXUIElementCopyAttributeValue(
@@ -171,27 +231,29 @@ final class SelectionCaptureService {
             &selectedObject
         )
         guard textStatus == .success else {
-            return textStatus == .noValue ? .none : .unavailable
+            return (textStatus == .noValue ? .none : .unavailable, pid, isReadOnly)
         }
         guard let selectedText = selectedObject as? String else {
-            return .none
+            return (.none, pid, isReadOnly)
         }
 
         let range = Self.selectedRange(of: element)
-        return Self.classifyCapturedText(
+        let result = Self.classifyCapturedText(
             selectedText,
             maxChars: maxChars,
             source: .accessibility,
-            frontmostPID: frontApp?.processIdentifier,
+            frontmostPID: pid,
             rangeLocation: range?.location,
-            rangeLength: range?.length
+            rangeLength: range?.length,
+            isReadOnly: isReadOnly
         )
+        return (result, pid, isReadOnly)
     }
 
     // MARK: - L1 → L2 分级捕获
 
     func capture(allowClipboardFallback: Bool, maxChars: Int) async -> SelectionCaptureResult {
-        let l1 = captureSyncL1(maxChars: maxChars)
+        let (l1, l1PID, l1ReadOnlyHint) = captureSyncL1WithReadOnlyHint(maxChars: maxChars)
         guard allowClipboardFallback else { return l1 }
 
         switch l1 {
@@ -201,7 +263,11 @@ final class SelectionCaptureService {
             break
         }
 
-        return await captureUsingClipboardFallback(maxChars: maxChars)
+        return await captureUsingClipboardFallback(
+            maxChars: maxChars,
+            l1PID: l1PID,
+            l1ReadOnlyHint: l1ReadOnlyHint
+        )
     }
 
     /// 写回前复核选区存活（INV-4 / §7.4）：
@@ -221,7 +287,11 @@ final class SelectionCaptureService {
 
     // MARK: - L2 安全 ⌘C 兜底
 
-    private func captureUsingClipboardFallback(maxChars: Int) async -> SelectionCaptureResult {
+    private func captureUsingClipboardFallback(
+        maxChars: Int,
+        l1PID: pid_t?,
+        l1ReadOnlyHint: Bool
+    ) async -> SelectionCaptureResult {
         let frontApp = NSWorkspace.shared.frontmostApplication
         if focusInspector.isFocusedElementSecure() || Self.isPasswordManagerBundleID(frontApp?.bundleIdentifier) {
             return .secureField
@@ -269,11 +339,14 @@ final class SelectionCaptureService {
         guard let copiedText else {
             return .none
         }
+        let pid = frontApp?.processIdentifier
+        let isReadOnly = l1ReadOnlyHint && l1PID != nil && pid == l1PID
         return Self.classifyCapturedText(
             copiedText,
             maxChars: maxChars,
             source: .clipboard,
-            frontmostPID: frontApp?.processIdentifier
+            frontmostPID: pid,
+            isReadOnly: isReadOnly
         )
     }
 
@@ -303,5 +376,44 @@ final class SelectionCaptureService {
         guard AXValueGetType(value) == .cfRange else { return nil }
         var range = CFRange()
         return AXValueGetValue(value, .cfRange, &range) ? range : nil
+    }
+
+    private static func inspectReadOnly(of element: AXUIElement) -> Bool {
+        var roleObject: CFTypeRef?
+        let role: String?
+        if AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleObject) == .success {
+            role = roleObject as? String
+        } else {
+            role = nil
+        }
+
+        var valueSettableFlag = DarwinBoolean(false)
+        let valueSettable: Bool? = AXUIElementIsAttributeSettable(
+            element,
+            kAXValueAttribute as CFString,
+            &valueSettableFlag
+        ) == .success ? valueSettableFlag.boolValue : nil
+
+        var selSettableFlag = DarwinBoolean(false)
+        let selSettable: Bool? = AXUIElementIsAttributeSettable(
+            element,
+            kAXSelectedTextAttribute as CFString,
+            &selSettableFlag
+        ) == .success ? selSettableFlag.boolValue : nil
+
+        var editableObject: CFTypeRef?
+        let editableAttr: Bool?
+        if AXUIElementCopyAttributeValue(element, "AXEditable" as CFString, &editableObject) == .success {
+            editableAttr = (editableObject as? NSNumber)?.boolValue
+        } else {
+            editableAttr = nil
+        }
+
+        return classifyReadOnly(
+            role: role,
+            isValueSettable: valueSettable,
+            isSelectedTextSettable: selSettable,
+            isEditableAttribute: editableAttr
+        )
     }
 }

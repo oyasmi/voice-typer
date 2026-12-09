@@ -77,6 +77,8 @@ struct DictationMetrics {
         case rewriteNotConfigured = "rewrite_not_configured"
         /// 改写/生成 LLM 调用失败或未通过安全校验，原选区保持未动（INV-2）。
         case rewriteFailed = "rewrite_failed"
+        /// 只读选区解读成功，已通过轻量结果浮卡呈现（P0-1 / RW-D15）。
+        case readOnlyCard = "read_only_card"
     }
 
     enum IntentKind: String {
@@ -141,6 +143,8 @@ struct DictationMetrics {
     var selectionProbeNanos: UInt64?
     var rewriteSource: RewriteSourceTag?
     var rewriteFailure: RewriteFailureReason?
+    /// 捕获到的选区是否为只读控件（P0-1 / RW-D15）。
+    var selectionReadOnly: Bool?
 
     init(sessionID: UInt16, mode: HotkeyMode, hotkey: HotkeyKind, pressedAt: UInt64) {
         self.sessionID = sessionID
@@ -203,6 +207,7 @@ struct DictationMetrics {
             ("sel_ms", Self.ms(selectionProbeNanos)),
             ("rw_source", rewriteSource?.rawValue ?? "-"),
             ("rw_fail", rewriteFailure?.rawValue ?? "-"),
+            ("sel_ro", selectionReadOnly.map { $0 ? "1" : "0" } ?? "-"),
         ]
         return "dictation " + fields.map { "\($0.0)=\($0.1)" }.joined(separator: " ")
     }

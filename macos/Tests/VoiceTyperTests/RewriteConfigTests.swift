@@ -52,6 +52,7 @@ final class RewriteConfigTests: XCTestCase {
         let mode: String
         let scene: String
         let glossary: [String]
+        let read_only: Bool?
         let selected_text: String?
         let instruction: String
         let expected: String
@@ -196,7 +197,8 @@ final class RewriteConfigTests: XCTestCase {
                 selectedText: item.mode == "rewrite" ? item.selected_text : nil,
                 instruction: item.instruction,
                 glossary: item.glossary,
-                scene: scene
+                scene: scene,
+                isReadOnly: item.read_only ?? false
             )
             XCTAssertEqual(actual, item.expected, "case \(item.id)")
         }

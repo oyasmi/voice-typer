@@ -71,6 +71,8 @@ internal enum DictationOutcome
     RewriteNotConfigured,
     /// <summary>改写/生成 LLM 调用失败或未通过安全校验，原选区保持未动（INV-2）。</summary>
     RewriteFailed,
+    /// <summary>只读选区解读成功，已通过轻量结果浮卡展示（P0-1 / RW-D15）。</summary>
+    ReadOnlyCard,
 }
 
 internal enum DictationIntentKind
@@ -167,6 +169,8 @@ internal sealed class DictationMetrics
     public long? SelectionProbeTicks;
     public RewriteSourceTag? RewriteSource;
     public RewriteFailureReason? RewriteFailure;
+    /// <summary>捕获到的选区是否为只读控件（P0-1 / RW-D15）。</summary>
+    public bool? SelectionReadOnly;
 
     private static long? Interval(long? from, long? to) => from is { } f && to is { } t && t >= f ? t - f : null;
 
@@ -189,6 +193,7 @@ internal sealed class DictationMetrics
         DictationOutcome.SelectionTooLong => "selection_too_long",
         DictationOutcome.RewriteNotConfigured => "rewrite_not_configured",
         DictationOutcome.RewriteFailed => "rewrite_failed",
+        DictationOutcome.ReadOnlyCard => "read_only_card",
         _ => "failed",
     };
 
@@ -288,6 +293,7 @@ internal sealed class DictationMetrics
             ("rw_source", RewriteSource is { } rwSrc ? rwSrc.ToLogValue() : "-"),
             ("rw_fail", RewriteFailure is { } rwFail && rwFail != RewriteFailureReason.None
                 ? rwFail.ToCode() : "-"),
+            ("sel_ro", SelectionReadOnly is { } selRo ? (selRo ? "1" : "0") : "-"),
         };
         return "dictation " + string.Join(" ", fields.ConvertAll(f => f.Key + "=" + f.Value));
     }

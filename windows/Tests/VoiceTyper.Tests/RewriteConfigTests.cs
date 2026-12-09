@@ -150,11 +150,13 @@ public class RewriteConfigTests
                 : null;
             var instruction = item.GetProperty("instruction").GetString()!;
 
+            var isReadOnly = item.TryGetProperty("read_only", out var roProp) && roProp.ValueKind == JsonValueKind.True;
             var actual = LlmRewriter.UserMessage(
                 mode == "rewrite" ? selectedText : null,
                 instruction,
                 glossary,
-                scene);
+                scene,
+                isReadOnly);
             Assert.Equal(item.GetProperty("expected").GetString(), actual);
         }
     }

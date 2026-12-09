@@ -18,6 +18,7 @@ final class AppCoordinator {
     var setupWindowController: SetupWindowController?
     private var onboardingWindowController: OnboardingWindowController?
     var recordingHUDController: RecordingHUDController?
+    var readOnlyResultCardController: ReadOnlyResultCardController?
     var voiceTyperController: VoiceTyperController?
 
     var config = AppConfig()
@@ -858,6 +859,38 @@ final class AppCoordinator {
         voiceTyperController?.onEvent = { [weak self] event in
             self?.handleControllerEvent(event)
         }
+        voiceTyperController?.onResultCardCopyRequested = { [weak self] in
+            self?.readOnlyResultCardController?.copyAndDismiss()
+        }
+        voiceTyperController?.onResultCardDismissRequested = { [weak self] in
+            self?.readOnlyResultCardController?.dismissCard()
+        }
+        voiceTyperController?.onResultCardEnterDisarmed = { [weak self] in
+            self?.readOnlyResultCardController?.setEnterArmed(false)
+        }
+    }
+
+    private func ensureReadOnlyResultCard() -> ReadOnlyResultCardController {
+        if let existing = readOnlyResultCardController {
+            return existing
+        }
+        let card = ReadOnlyResultCardController(config: config.ui)
+        card.onCopy = { [weak self] text in
+            guard let self else { return }
+            self.voiceTyperController?.setResultCardKeyState(visible: false, enterArmed: false)
+            self.textInsertionService.copyToClipboard(text: text)
+            self.recordingHUDController?.showCopiedToClipboard()
+        }
+        card.onDismiss = { [weak self] in
+            self?.voiceTyperController?.setResultCardKeyState(visible: false, enterArmed: false)
+        }
+        readOnlyResultCardController = card
+        return card
+    }
+
+    private func dismissReadOnlyResultCardIfVisible() {
+        readOnlyResultCardController?.dismissCard(notifyDismiss: false)
+        voiceTyperController?.setResultCardKeyState(visible: false, enterArmed: false)
     }
 
     /// 总是注入同一个文本插入服务（R8-A2）；单独成函数以便测试断言。
@@ -1060,7 +1093,9 @@ final class AppCoordinator {
         case .dictate:
             customStatus = nil
         case .rewrite(let ctx):
-            customStatus = LF("改写 · 已选 %d 字", ctx.charCount)
+            customStatus = ctx.isReadOnly
+                ? LF("解读 · 已选 %d 字", ctx.charCount)
+                : LF("改写 · 已选 %d 字", ctx.charCount)
         case .generate:
             customStatus = L("指令生成")
         }
@@ -1110,6 +1145,7 @@ final class AppCoordinator {
             pendingRecordingHUDItem = nil
             switch phase {
             case .recording:
+                dismissReadOnlyResultCardIfVisible()
                 activeDictationIntent = voiceTyperController?.activeSessionIntent ?? .dictate
                 clearDictationError()
                 showRecordingHUD()
@@ -1133,8 +1169,9 @@ final class AppCoordinator {
             // 菜单栏保持「识别中」：细分到底在等本地推理还是网络是 HUD 的职责。
             recordingHUDController?.setCorrecting(hotkeyDisplay: config.hotkey.displayString)
         case .rewritingStarted(let mode):
-            recordingHUDController?.setRewriting(mode: mode)
+            recordingHUDController?.setRewriting(mode: mode, isReadOnly: activeDictationIntent.isReadOnlySelection)
         case .rewriteRejected(_, let detail):
+            dismissReadOnlyResultCardIfVisible()
             recordingHUDController?.showRewriteRejection(detail)
         case .engineWait(let stage):
             recordingHUDController?.setEngineWait(stage)
@@ -1177,6 +1214,14 @@ final class AppCoordinator {
                 recordingHUDController?.showSuccess(note: note, customStatus: L("已生成"), theme: .rewrite)
             }
             forwardToOnboarding(.inserted(text))
+        case .readOnlyCard(let text):
+            clearDictationError()
+            AppLog.app.info("只读解读完成 chars=\(text.count, privacy: .public)")
+            recordingHUDController?.hideHUD()
+            let card = ensureReadOnlyResultCard()
+            card.updateConfig(config.ui)
+            card.show(text: text)
+            voiceTyperController?.setResultCardKeyState(visible: true, enterArmed: true)
         case .empty:
             // 识别跑通但一个字都没有：给一个明确的、指向输入设备的提示（B4）。
             clearDictationError()

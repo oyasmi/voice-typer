@@ -35,6 +35,7 @@ private final class WorkerSession: @unchecked Sendable {
     let primaryHotkey: HotkeyConfig
     let secondaryHotkey: HotkeyConfig?
     var filter: MultiHotkeyEventFilter
+    var resultCardFilter = ResultCardKeyFilter()
     var eventTap: CFMachPort?
     var tapIsActive = false
 
@@ -159,6 +160,10 @@ final class HotkeyService: @unchecked Sendable {
     var onSlotGestureCancelled: ((HotkeySlot) -> Void)?
     /// 事件 tap 被系统禁用且重新启用失败时回调（主线程），供协调器重新评估权限。
     var onTapInvalidated: (() -> Void)?
+    /// 只读结果浮卡全局键控回调（P0-1 / RW-D15）。保证在主线程触发。
+    var onResultCardCopy: (() -> Void)?
+    var onResultCardDismiss: (() -> Void)?
+    var onResultCardEnterDisarmed: (() -> Void)?
 
     /// 当前监听是否处于主动拦截（`.defaultTap`）模式；权限从只监听补齐辅助功能后据此判断是否需要升级。
     var isActiveTap: Bool {
@@ -265,6 +270,14 @@ final class HotkeyService: @unchecked Sendable {
         guard let lifecycle = workerLifecycle, let session = activeSession else { return }
         lifecycle.performOnWorker {
             session.filter.reset()
+        }
+    }
+
+    /// 同步只读结果浮卡的按键拦截状态到 worker 线程（P0-1 / RW-D15）。
+    func setResultCardKeyState(visible: Bool, enterArmed: Bool) {
+        guard let lifecycle = workerLifecycle, let session = activeSession else { return }
+        lifecycle.performOnWorker {
+            session.resultCardFilter.setState(visible: visible, enterArmed: enterArmed)
         }
     }
 
@@ -437,35 +450,59 @@ final class HotkeyService: @unchecked Sendable {
         }
 
         let decision = session.filter.handle(input, acceptsCancelWhenInactive: acceptsCancelWhenInactive)
-        guard !decision.actions.isEmpty else { return decision.consume && session.tapIsActive }
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            for slotted in decision.actions {
-                switch slotted.action {
-                case .press:
-                    if let onSlotPress = self.onSlotPress {
-                        onSlotPress(slotted.slot)
-                    } else if slotted.slot == .dictation {
-                        self.onPress?()
-                    }
-                case .release:
-                    if let onSlotRelease = self.onSlotRelease {
-                        onSlotRelease(slotted.slot)
-                    } else if slotted.slot == .dictation {
-                        self.onRelease?()
-                    }
-                case .cancel:
-                    self.onCancel?()
-                case .gestureCancelled:
-                    if let onSlotGestureCancelled = self.onSlotGestureCancelled {
-                        onSlotGestureCancelled(slotted.slot)
-                    } else if slotted.slot == .dictation {
-                        self.onGestureCancelled?()
+        if !decision.actions.isEmpty || decision.consume {
+            if !decision.actions.isEmpty {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    for slotted in decision.actions {
+                        switch slotted.action {
+                        case .press:
+                            if let onSlotPress = self.onSlotPress {
+                                onSlotPress(slotted.slot)
+                            } else if slotted.slot == .dictation {
+                                self.onPress?()
+                            }
+                        case .release:
+                            if let onSlotRelease = self.onSlotRelease {
+                                onSlotRelease(slotted.slot)
+                            } else if slotted.slot == .dictation {
+                                self.onRelease?()
+                            }
+                        case .cancel:
+                            self.onCancel?()
+                        case .gestureCancelled:
+                            if let onSlotGestureCancelled = self.onSlotGestureCancelled {
+                                onSlotGestureCancelled(slotted.slot)
+                            } else if slotted.slot == .dictation {
+                                self.onGestureCancelled?()
+                            }
+                        }
                     }
                 }
             }
+            return decision.consume && session.tapIsActive
         }
-        return decision.consume && session.tapIsActive
+
+        // 无热键动作且未处于活跃热键按住态时，把事件交给只读结果浮卡键控过滤器（P0-1 / RW-D15）。
+        if !session.filter.isAnySlotActive {
+            let cardDecision = session.resultCardFilter.handle(input)
+            if let action = cardDecision.action {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    switch action {
+                    case .copyAndDismiss:
+                        self.onResultCardCopy?()
+                    case .dismiss:
+                        self.onResultCardDismiss?()
+                    case .enterDisarmed:
+                        self.onResultCardEnterDisarmed?()
+                    }
+                }
+            }
+            return cardDecision.consume && session.tapIsActive
+        }
+
+        return false
     }
 
     /// 支持作为热键主键的键名 → 虚拟键码。"fn" 不在此表中，走独立的

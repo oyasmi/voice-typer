@@ -2456,13 +2456,20 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
    - `HudWaveformModel` / `RecordingHud` 新增 `HudTheme.Rewrite` Fluent 紫光色板（`Color.FromArgb(177, 123, 255)` → `Color.FromArgb(143, 117, 255)`，高对比度回落系统高亮色）、`SetRewriting`（键帽仅显示 `[Esc] 取消`）、`ShowRewriteRejection`，未改动 `_useDwmRoundCorners`。
    - `SetupTab` 扩展至 7 页（新增 `SetupTab.Rewrite`「语音改写」），新建 `UI/SetupForm.Rewrite.cs`（三段式卡片 + 专属热键录制与预设 + 三档模型与独立密钥槽 + 测试改写沙盒）；`TrayController` 新增「语音改写」快捷开关；`AppCoordinator` 完成统一事务双密钥保存/回滚与 HUD 联动。
 
-### 42.2 验证状态（诚实口径）
+### 42.2 P0-1 & P0-3 增补（同热键只读选区轻卡 + 直接口述替换，RW-D15 / RW-D16）
+
+- **只读选区探测与分流**：`SelectionCaptureService` 扩展原生 COM `IUIAutomationElement.GetCurrentPropertyValue`（Slot 7）与 `IUIAutomationTextRange.GetAttributeValue`（Slot 6），在既有 80ms MTA 工作线程内读取 `UIA_IsReadOnlyAttributeId (40015)`、`UIA_ValueIsReadOnlyPropertyId (30046)` 与 `UIA_ControlTypePropertyId (30003)`，经保守纯函数 `ClassifyReadOnly` 标注 `SelectionContext.IsReadOnly`（COM 哨兵即时 `FinalReleaseComObject` 释放；不确定一律回落可编辑，绝不恢复 `§35` 输入框门禁，零 WPF）。
+- **轻量 Fluent 结果浮卡与安全键控**：新增 `UI/ReadOnlyResultCardForm.cs`（`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`，独立于 `RecordingHud` 零触碰 `WS_EX_TRANSPARENT` 与 `_useDwmRoundCorners` 不变量；支持 DPI 缩放、长文滚动划选、点击「复制」/「关闭」、Win11 `DWMWCP_ROUND` / Win10 Region 圆角）；`MultiHotkeyCoordinator.cs` 新增对等 `ResultCardKeyFilter` 并接入 `HotkeyService`（`Enter` 复制关闭、`Esc` 关闭、外部打字立即解除 `Enter` 拦截并配对消费 `keyUp`）。
+- **Prompt / Few-Shot 与控制器闭环**：`Resources/rewrite.md` 与 `LlmRewriter.cs` 与 macOS 逐字节同步（10 组 Few-Shot、`<selection_mode>readonly</selection_mode>` 协议与泄漏熔断、直接口述替换规则）；`VoiceTyperController` 在只读选区成功时不粘贴/不静默覆写剪贴板，走 `ReadOnlyResultReady` 并落 `DictationOutcome.ReadOnlyCard` + `sel_ro=1`；顺手修复前次提交遗留的 `SecretReadStatus.Loaded` → `SecretReadStatus.Ok` 与 `VocabularyTests.DecodeFieldsAppendedAtEnd` 断言。
+
+### 42.3 验证状态（诚实口径）
 
 | 维度 | 状态 | 说明 |
 | --- | --- | --- |
-| 代码、对等单测与静态校验 | **已完成** | 新增 `RewriteConfigTests`、`LlmRewriterTests`、`MultiHotkeyTests`、`SelectionCaptureTests`、`RewriteControllerTests`（12 条核心路径）并扩展 `DictationMetricsTests`、`AcousticHintExtractorTests`、`HudWaveformModelTests`、`SetupFormTests`；通过 Python 静态校验确认 34 个 C# 文件括号平衡、`Strings.en.cs` 491 键 0 缺失/0 冗余/占位符 100% 一致、`DictationMetrics` 零 `string` 字段、`_useDwmRoundCorners` 完好、无 `<UseWPF>`、双端 Prompt 逐字节一致 |
-| Windows `.NET 10` 编译与 `dotnet test` | **待验证** | 当前实施主机为 macOS（无 `.NET 10` SDK），须在 Windows CI（`windows-build.yml`）或带 `.NET 10` SDK 的环境跑通 `dotnet build` 与 `dotnet test`（含 `SetupFormTests` 自动遍历 `SetupTab.Rewrite` 与 `HudCornerStrategyTests`） |
-| Windows x64 / arm64 真机（Phase 4 14 类应用矩阵） | **未验证** | 重点核验终端黑名单不发 `Ctrl+C`、多 DPI/高对比度紫光 HUD 与一步 `Ctrl+Z` 撤销 |
+| Windows `.NET 10` 交叉编译（Debug / Release / Tests，Linux 主机） | **已通过** | `dotnet build -p:EnableWindowsTargeting=true`（Release、Debug 主工程与 `VoiceTyper.Tests` 测试工程）全部 **0 警告 / 0 错误** |
+| Windows 非 WinForms 自动化测试（Linux 主机） | **已通过** | 按 `DEVELOPMENT.md` 去除运行时 `WindowsDesktop` 依赖运行全量 565 项用例：**544 项通过 / 8 项跳过（Model/OptIn）/ 13 项为预期 WinForms STA Linux 基线**（`SetupFormTests` ×9、`HudCornerStrategyTests` ×2、`RecognitionHistoryFormTests` ×2），**0 项非 STA 失败**；含 `LocalizationTests` 全绿及全部 59 项改写/选区/多热键/度量用例（新增 `Path13`、`ClassifyReadOnly`、`ResultCardKeyFilter`、`ReadOnlyRewrite_EmitsSelectionModeTag` 及共享夹具 `rewrite_cases.json`）；双端 `rewrite.md` 逐字节一致 |
+| Windows 原生 CI（`windows-build.yml` 含 `SetupFormTests` / `HudCornerStrategyTests`） | **待 CI 运行** | 推送后由 GitHub Actions Windows runner 验证全量 Fast 套件 |
+| Windows x64 / arm64 真机（Phase 4 14 类应用矩阵 + 只读轻卡） | **未验证** | 重点核验终端黑名单不发 `Ctrl+C`、多 DPI/高对比度紫光 HUD、浏览器/PDF 只读浮卡与一步 `Ctrl+Z` 撤销 |
 
 
 

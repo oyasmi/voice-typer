@@ -44,6 +44,10 @@ internal sealed class HotkeyService : IHotkeyListening
     /// <summary>钩子健康状态变化（R3-5）：false = 钩子已失效且自愈失败中（应向用户显示不可用），
     /// true = （重新）安装成功。在 UI 线程触发。</summary>
     public Action<bool>? OnHealthChanged { get; set; }
+    /// <summary>只读选区结果浮卡全局键控回调（P0-1 / RW-D15）。在 UI 线程触发。</summary>
+    public Action? OnResultCardCopy { get; set; }
+    public Action? OnResultCardDismiss { get; set; }
+    public Action? OnResultCardEnterDisarmed { get; set; }
 
     /// <inheritdoc/>
     public HotkeyTriggerStamp? LastTrigger { get; private set; }
@@ -92,6 +96,12 @@ internal sealed class HotkeyService : IHotkeyListening
     private bool _secondaryNeedsMenuBarMask;
     /// <summary>双槽位按键协调器（RW-6），单槽时退化为单个 <see cref="HotkeyStateMachine"/>。</summary>
     private volatile MultiHotkeyCoordinator? _coordinator;
+    private readonly ResultCardKeyFilter _resultCardFilter = new();
+
+    public void SetResultCardKeyState(bool visible, bool enterArmed)
+    {
+        _resultCardFilter.SetState(visible, enterArmed);
+    }
     private UIntPtr _healthTimerId;
     private UIntPtr _watchdogTimerId;
     /// <summary>最近一次钩子回调被系统调用的时间戳（<see cref="Environment.TickCount"/>）。</summary>
@@ -251,6 +261,7 @@ internal sealed class HotkeyService : IHotkeyListening
         _hotkey = null;
         _secondaryHotkey = null;
         _coordinator = null;
+        _resultCardFilter.Reset();
         _lastReportedHealthy = true;
     }
 
@@ -524,7 +535,35 @@ internal sealed class HotkeyService : IHotkeyListening
         }
 
         int vk = (int)data.vkCode;
-        var (slot, action, consume) = _coordinator?.OnKey(vk, isKeyDown) ?? (HotkeySlot.Dictation, HotkeyAction.None, false);
+        var coordinator = _coordinator;
+        var (slot, action, consume) = coordinator?.OnKey(vk, isKeyDown) ?? (HotkeySlot.Dictation, HotkeyAction.None, false);
+
+        if (action == HotkeyAction.None && !consume && !(coordinator?.IsAnyEngaged ?? false))
+        {
+            bool hasModifiers =
+                ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0)
+                || ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0)
+                || ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0)
+                || ((GetAsyncKeyState(VK_LWIN) & 0x8000) != 0)
+                || ((GetAsyncKeyState(VK_RWIN) & 0x8000) != 0);
+            var (cardAction, cardConsume) = _resultCardFilter.OnKey(vk, isKeyDown, hasModifiers);
+            switch (cardAction)
+            {
+                case ResultCardKeyAction.CopyAndDismiss:
+                    UiDispatcher.PostAsync(() => OnResultCardCopy?.Invoke());
+                    break;
+                case ResultCardKeyAction.Dismiss:
+                    UiDispatcher.PostAsync(() => OnResultCardDismiss?.Invoke());
+                    break;
+                case ResultCardKeyAction.EnterDisarmed:
+                    UiDispatcher.PostAsync(() => OnResultCardEnterDisarmed?.Invoke());
+                    break;
+            }
+            if (cardConsume)
+            {
+                return (IntPtr)1;
+            }
+        }
 
         switch (action)
         {

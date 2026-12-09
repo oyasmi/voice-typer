@@ -74,6 +74,8 @@ VoiceTyper 既有的「语音听写 + 智能校对」链路解决的是**高保�
 | **RW-D12** | 写回方式与撤销保障 | 改写替换统一使用安全剪贴板粘贴（`replaceSelection`），不走 macOS AX `kAXSelectedText` 直接设值，确保跨原生/浏览器/Electron/IDE 应用均能一步 `⌘Z` / `Ctrl+Z` 撤销回原选区。 |
 | **RW-D13** | 共享规则夹具 | 新增必需共享夹具 `macos/Tests/VoiceTyperTests/Fixtures/rewrite_cases.json`（Windows 测试工程强链接），双端同步验证路由真值表、三档配置解析、XML 组装与转义、标签剥离/注入/截断/循环熔断规则。 |
 | **RW-D14** | 诊断日志隐私隔离 | 既有 `llm.trace_log`（`CorrectionTraceLogger`，Schema v1）**不自动记录改写模式的 `<selected_text>` 或改写结果**，防止用户选中的敏感文档全文意外落盘到临时目录；改写可观测性通过 `DictationMetrics`（零文本枚举/数值字段）与设置页「测试改写」沙盒提供。 |
+| **RW-D15** | 只读选区轻量结果浮卡（P0-1） | 复用同一热键，在选区探测阶段以保守策略识别目标控件是否为只读（macOS AX 角色/`IsAttributeSettable`/`AXEditable`；Windows 原生 COM UIA `IsReadOnly` 文本属性/`ValueIsReadOnly`/`TextControlType`，不确定一律回落可编辑）。命中只读选区时：录音态提示「解读 · 已选 N 字」，LLM 附带 `<selection_mode>readonly</selection_mode>`，生成成功后**绝不执行 `⌘V`/`Ctrl+V` 覆盖或静默覆写剪贴板**，改为就地展开轻量结果浮卡（支持滚动/划选、`[Enter] 复制` 写入剪贴板并关闭、`[Esc] 关闭`、`复制`/`关闭` 按钮点击）；一旦用户在外部开始打字即自动解除 `Enter` 拦截，避免劫持其他应用回车。 |
+| **RW-D16** | 直接口述替换兼容（P0-3） | 优化 `rewrite.md` 与 Few-Shot（扩至 10 组）：在可编辑选区下，若 `<instruction>` 未说显式动作词而直接口述替代新内容（如选中旧日期/旧句直接说新日期/新句），直接按原上下文风格输出替换文本，不拼接新旧内容、不附解释。 |
 
 ---
 
@@ -627,5 +629,41 @@ internal enum HotkeySlot { Dictation, Rewrite }
 - **自动化门禁（Phase 1–3 每阶段必过）**：
   - macOS：`xcodebuild test` 全量通过（含新增改写相关测试与 `LocalizationTests`、`DictationMetricsTests`），Release (`-O`) 0 Swift warnings。
   - Windows：本地/CI `dotnet test` Fast 套件全量通过（含链接 `rewrite_cases.json` 的 C# 对等测试、`LocalizationTests`、`HudCornerStrategyTests`、`SetupFormTests`、`DictationMetricsTests`）；若实施主机无 `.NET 10` SDK，须按 `AGENTS.md` 如实标注「仅代码审查/静态校验，待 Windows CI 验证」。
-- **真机验收门禁（Phase 4，合并发布前必测）**：
+- **验收门禁（Phase 4，合并发布前必测）**：
   - 按 [REWRITE_MODE_PLAN.md](REWRITE_MODE_PLAN.md) §Phase 4 的 14 应用跨生态矩阵，在真实 Apple Silicon macOS 与真实 Windows 10/11（x64 + arm64）上逐项验收并记录实测证据后，方可标记「真机验证通过」。
+
+---
+
+## 12. 增补能力：只读选区轻量结果浮卡（P0-1）与直接口述替换（P0-3）
+
+> 本节为在 Phase 1–3 基线上追加的两项零新增热键体验增强（对应 `RW-D15` / `RW-D16`），双端同步落地并由 `rewrite_cases.json` 共享夹具与双端单测约束。
+
+### 12.1 P0-1：只读选区自动切换轻量结果浮卡（`RW-D15`）
+
+1. **同热键无感分流**：不增加新热键、不改动 `RewriteTriggerRouter` 16 行路由真值表。`SelectionContext` 新增 `isReadOnly: Bool`（默认 `false`）。
+2. **双端保守只读判定（不确定一律按可编辑处理，防止误拦输入框）**：
+   - **macOS（`SelectionCaptureService.classifyReadOnly`）**：在既有 L1 80ms 超时内的同一 `AXUIElement` 上只读查询 `kAXRoleAttribute`、`AXUIElementIsAttributeSettable(..., kAXValueAttribute)`、`AXUIElementIsAttributeSettable(..., kAXSelectedTextAttribute)` 与可选 `AXEditable` 属性：
+     - `AXEditable == true` 或任一属性明确 settable (`true`) → 可编辑（`false`）；
+     - `AXEditable == false` → 只读（`true`）；
+     - `AXStaticText` / `AXHeading` / `AXLink` → 只读（`true`）；
+     - `AXTextField` / `AXTextArea` / `AXComboBox` / `AXWebArea` / `AXGroup` / `AXDocument` / `AXScrollArea` 仅当 `isValueSettable == false && isSelectedTextSettable == false`（均为显式 `.some(false)`，AX 错误返回 `nil` 不算）时判为只读（`true`）；其余一律保守回落 `false`。
+     - `dedicated_hotkey` 走 L2 安全复制兜底时，若 L1 对同一前台进程已明确判定 `isReadOnly == true`，则透传给 L2 结果。
+   - **Windows（`SelectionCaptureService.ClassifyReadOnly`）**：在既有 `UiaMtaWorker.ReadSelectionOnce`（原生 COM `UIAutomationCore.dll`，零 WPF，不恢复 `DESIGN.md §35` 输入框门禁）中顺带查询首个选区范围的 `UIA_IsReadOnlyAttributeId (40015)`、元素属性 `UIA_ValueIsReadOnlyPropertyId (30046)` 与 `UIA_ControlTypePropertyId (30003)`：
+     - `rangeIsReadOnly == false` 或 `valueIsReadOnly == false` → 可编辑（`false`）；
+     - `rangeIsReadOnly == true` 或 `valueIsReadOnly == true` 或 `controlTypeId == 50020`（`UIA_TextControlTypeId`）→ 只读（`true`）；
+     - COM 哨兵对象立即 `Marshal.FinalReleaseComObject` 释放并按 `null` 处理，其余一律保守回落 `false`。
+3. **XML 协议与 Prompt 适配**：
+   - 仅当 `isReadOnly == true` 时，在 `<selected_text>` 之前追加 `<selection_mode>readonly</selection_mode>`（可编辑选区不输出该标签，保持既有请求字节兼容）。
+   - `<selection_mode>` / `</selection_mode>` 同步纳入 `escapeSelectedText` 防逃逸、流式隐藏标签与 `tagLeak` 校验。
+4. **过程与结果浮卡交互**：
+   - 录音态紫光提示 `解读 · 已选 N 字`（Windows 准备态 `麦克风启动中… · 解读`）；LLM 等待期提示 `解读中…`，键帽仍为 `[Esc] 取消`。
+   - 成功产出后：**绝不调用 `replaceSelection` / 模拟粘贴，也不静默覆写用户剪贴板**；写入内存历史（macOS `DictationHistory.Kind.readOnlyResult` / Windows `RecognitionHistory`），隐藏过程 HUD 并在其同屏位置平滑展开轻量只读结果浮卡（非抢焦点，可滚动、可选中文本，带 `复制` / `关闭` 按钮与 `[Enter] 复制` · `[Esc] 关闭` 键帽提示）。
+   - **安全全局键控（`ResultCardKeyFilter`）**：卡片刚展示时 `Enter` 武装（按 `Enter` 复制到剪贴板并关闭，且不触发自动恢复覆写，随后闪现「已复制到剪贴板」），`Esc` 直接关闭不碰剪贴板；**用户一旦按下任意其他非修饰键（开始在其他应用打字），立即自动解除 `Enter` 拦截**（卡片保留供对照阅读，隐藏 `[Enter] 复制` 提示，不再劫持外部应用的回车），点击按钮、按 `Esc` 或再次按下听写/改写热键时立即关闭。
+   - **零文本度量扩展**：`DictationMetrics.Outcome` 新增 `read_only_card`；摘要末尾追加 `sel_ro=`（`1` / `0` / `-`，严格 `Bool?` 零 `String`）。
+
+### 12.2 P0-3：兼容直接口述替换与只读解读 Prompt / Few-Shot（`RW-D16`）
+
+- 双端逐字节一致更新 `macos/Resources/rewrite.md` 与 `windows/Resources/rewrite.md`：
+  - 禁用 XML 标签清单补充 `<selection_mode>`；
+  - 新增第 9 条（可编辑选区直接口述替代新内容时按上下文风格直接替换，不拼接新旧文本、不解释）与第 10 条（含 `<selection_mode>readonly</selection_mode>` 时面向只读轻卡直接解答、翻译、摘要或起草回复，不强行保留原排版缩进）。
+- 双端 `LLMRewriter.swift` / `LlmRewriter.cs` 在既有 8 组 Few-Shot 后追加第 9 组（直接口述替换）与第 10 组（只读选区报错解释），共 10 组逐字一致。

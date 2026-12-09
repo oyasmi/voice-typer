@@ -41,6 +41,7 @@ internal sealed class VoiceTyperController : IDisposable
         };
 
         public bool IsRewriteFamily => this is Rewrite or Generate;
+        public bool IsReadOnlySelection => this is Rewrite { Context.IsReadOnly: true };
     }
 
     /// <summary>Starting：已按下热键、麦克风还在打开；Recording：采集已开始。</summary>
@@ -168,6 +169,14 @@ internal sealed class VoiceTyperController : IDisposable
     public Action<string, RecognitionHistory.ResultKind>? PartialTextReady;
     /// <summary>每次听写收尾时恰好触发一次（<see cref="Stop"/> 除外），内容只含数字与枚举。</summary>
     public Action<DictationMetrics>? MetricsReported;
+    /// <summary>只读选区解读成功时触发：由轻量结果浮卡展示，不执行粘贴或静默覆写剪贴板（P0-1 / RW-D15）。</summary>
+    public Action<string>? ReadOnlyResultReady;
+    public Action? ResultCardCopyRequested;
+    public Action? ResultCardDismissRequested;
+    public Action? ResultCardEnterDisarmed;
+
+    public void SetResultCardKeyState(bool visible, bool enterArmed) =>
+        _hotkey.SetResultCardKeyState(visible, enterArmed);
 
     private readonly AppConfig _config;
     private readonly IDictationSessionFactory _sessions;
@@ -338,8 +347,8 @@ internal sealed class VoiceTyperController : IDisposable
         if (!config.Rewrite.Enabled) return null;
         var (corrStatus, corrKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection);
         var (rwStatus, rwKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmRewrite);
-        var effectiveCorrKey = corrStatus == SecretReadStatus.Loaded ? corrKey : "";
-        var effectiveRwKey = rwStatus == SecretReadStatus.Loaded ? rwKey : "";
+        var effectiveCorrKey = corrStatus == SecretReadStatus.Ok ? corrKey : "";
+        var effectiveRwKey = rwStatus == SecretReadStatus.Ok ? rwKey : "";
         var resolved = RewriteLlmResolver.Resolve(config.Llm, effectiveCorrKey, config.Rewrite, effectiveRwKey);
         if (!resolved.IsOk || resolved.Config is null) return null;
         return new LlmRewriter(resolved.Config, capabilityStore: FileLlmCapabilityStore.Shared);
@@ -396,6 +405,9 @@ internal sealed class VoiceTyperController : IDisposable
         _hotkey.OnSlotForcedRelease = _ => FinishRecording(captureTail: false);
         _hotkey.OnSlotGestureCancelled = DiscardByGesture;
         _hotkey.OnHealthChanged = OnHotkeyHealthChanged;
+        _hotkey.OnResultCardCopy = () => ResultCardCopyRequested?.Invoke();
+        _hotkey.OnResultCardDismiss = () => ResultCardDismissRequested?.Invoke();
+        _hotkey.OnResultCardEnterDisarmed = () => ResultCardEnterDisarmed?.Invoke();
     }
 
     /// <summary>热键监听健康状态变化（R3-5）：失效时向用户显示不可用，恢复后回到就绪。</summary>
@@ -421,6 +433,7 @@ internal sealed class VoiceTyperController : IDisposable
         if (!_isRunning) return;
         CancelPendingSelectionCapture();
         _hotkey.AcceptsCancelWhenInactive = false;
+        _hotkey.SetResultCardKeyState(false, false);
         CancelSilenceProbes();
         _hotkey.Stop();
         _audio.StopWithoutResult();
@@ -904,6 +917,7 @@ internal sealed class VoiceTyperController : IDisposable
             Intent = intent.MetricsIntent,
             SelectionSource = selectionSource,
             SelectionCharCount = intent is SessionIntent.Rewrite rewriteIntent ? rewriteIntent.Context.CharCount : null,
+            SelectionReadOnly = intent is SessionIntent.Rewrite rwRo ? rwRo.Context.IsReadOnly : null,
             SelectionProbeTicks = selectionProbeTicks,
             RewriteSource = isRewriteFamily ? _rewriter?.SourceTag : null,
         };
@@ -1127,6 +1141,7 @@ internal sealed class VoiceTyperController : IDisposable
         RewritingStarted?.Invoke(mode);
 
         var selectedText = utterance.Intent is SessionIntent.Rewrite rw ? rw.Context.Text : null;
+        var isReadOnly = utterance.Intent.IsReadOnlySelection;
         var glossary = _vocabulary.Terms;
         var scene = utterance.Scene;
         Action<string>? onDelta = _config.Rewrite.Llm.Stream
@@ -1145,7 +1160,7 @@ internal sealed class VoiceTyperController : IDisposable
             try
             {
                 outcome = mode == RewriteMode.Rewrite
-                    ? await rewriter.RewriteAsync(selectedText!, instruction, glossary, scene, onDelta, cts.Token).ConfigureAwait(false)
+                    ? await rewriter.RewriteAsync(selectedText!, instruction, glossary, scene, isReadOnly, onDelta, cts.Token).ConfigureAwait(false)
                     : await rewriter.GenerateAsync(instruction, glossary, scene, onDelta, cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -1180,14 +1195,28 @@ internal sealed class VoiceTyperController : IDisposable
         });
     }
 
-    private static string RewriteFailureMessage(RewriteFailureReason reason) => reason switch
+    private static string RewriteFailureMessage(RewriteFailureReason reason, bool isReadOnly = false)
     {
-        RewriteFailureReason.Auth => L10n.T("改写失败（请检查改写 API Key），原选区未修改"),
-        RewriteFailureReason.Timeout => L10n.T("改写超时，原选区未修改"),
-        RewriteFailureReason.Truncated => L10n.T("改写输出过长被截断，原选区未修改"),
-        RewriteFailureReason.RateLimited => L10n.T("改写请求过于频繁，原选区未修改"),
-        _ => L10n.T("改写失败，原选区未修改"),
-    };
+        if (isReadOnly)
+        {
+            return reason switch
+            {
+                RewriteFailureReason.Auth => L10n.T("解读失败（请检查改写 API Key）"),
+                RewriteFailureReason.Timeout => L10n.T("解读超时，请稍后重试"),
+                RewriteFailureReason.Truncated => L10n.T("解读输出过长被截断"),
+                RewriteFailureReason.RateLimited => L10n.T("解读请求过于频繁，请稍后重试"),
+                _ => L10n.T("解读失败，未修改剪贴板"),
+            };
+        }
+        return reason switch
+        {
+            RewriteFailureReason.Auth => L10n.T("改写失败（请检查改写 API Key），原选区未修改"),
+            RewriteFailureReason.Timeout => L10n.T("改写超时，原选区未修改"),
+            RewriteFailureReason.Truncated => L10n.T("改写输出过长被截断，原选区未修改"),
+            RewriteFailureReason.RateLimited => L10n.T("改写请求过于频繁，原选区未修改"),
+            _ => L10n.T("改写失败，原选区未修改"),
+        };
+    }
 
     // ─── 唯一收尾入口 ─────────────────────────────────────────────
 
@@ -1228,14 +1257,14 @@ internal sealed class VoiceTyperController : IDisposable
                 result = inserted;
                 break;
             case Outcome.RewriteSucceeded rewritten:
-                // 改写 / 生成结果跳过 OutputFormatter（保留代码缩进与格式），改写走 ReplaceSelection 一步撤销。
-                if (HandleRewriteFinalText(rewritten.Value, rewritten.Mode, utterance.Target, metrics) is not { } rwInserted) return;
+                // 改写 / 生成结果跳过 OutputFormatter（保留代码缩进与格式）；只读选区走轻量浮卡不粘贴。
+                if (HandleRewriteFinalText(rewritten.Value, rewritten.Mode, utterance.Intent.IsReadOnlySelection, utterance.Target, metrics) is not { } rwInserted) return;
                 result = rwInserted;
                 break;
             case Outcome.RewriteFailed rwFailed:
                 // INV-2：改写失败绝不写入口令原文，绝不修改选区。
                 metrics.RewriteFailure = rwFailed.Reason;
-                StateChanged?.Invoke(AppStateInfo.ErrorWith(RewriteFailureMessage(rwFailed.Reason)));
+                StateChanged?.Invoke(AppStateInfo.ErrorWith(RewriteFailureMessage(rwFailed.Reason, utterance.Intent.IsReadOnlySelection)));
                 result = DictationOutcome.RewriteFailed;
                 break;
             case Outcome.Failed failed:
@@ -1337,10 +1366,22 @@ internal sealed class VoiceTyperController : IDisposable
         return TryInsertFinalText(new PendingInsert(output, target, metrics, _now(), Attempt: 0, IsRewriteReplace: false));
     }
 
-    private DictationOutcome? HandleRewriteFinalText(string rewrittenText, RewriteMode mode, ForegroundTarget target, DictationMetrics metrics)
+    private DictationOutcome? HandleRewriteFinalText(
+        string rewrittenText,
+        RewriteMode mode,
+        bool isReadOnly,
+        ForegroundTarget target,
+        DictationMetrics metrics)
     {
         if (!_isRunning) return DictationOutcome.Discarded;
         FinalTextReady?.Invoke(rewrittenText);
+        if (isReadOnly)
+        {
+            _text.DiscardPreparedBackup();
+            StateChanged?.Invoke(AppStateInfo.Idle);
+            ReadOnlyResultReady?.Invoke(rewrittenText);
+            return DictationOutcome.ReadOnlyCard;
+        }
         StateChanged?.Invoke(AppStateInfo.Inserting);
         return TryInsertFinalText(new PendingInsert(
             rewrittenText,

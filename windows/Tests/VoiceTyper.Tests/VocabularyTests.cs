@@ -214,10 +214,10 @@ public class VocabularyTests
     public void DecodeFieldsAppendedAtEnd()
     {
         var metrics = new DictationMetrics();
-        Assert.EndsWith("decode_mode=- vocab_hits=- decode_ms=- asr_hints=-", metrics.SummaryLine());
+        Assert.EndsWith("decode_mode=- vocab_hits=- decode_ms=- asr_hints=- intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=-", metrics.SummaryLine());
         metrics.Timings.DecodeMode = DecodeStats.DecodeMode.Beam;
         metrics.Timings.HotwordHits = 2;
         metrics.Timings.DecodeTicks = System.Diagnostics.Stopwatch.Frequency * 13 / 10_000; // 1.3ms
-        Assert.EndsWith("decode_mode=beam vocab_hits=2 decode_ms=1.3 asr_hints=-", metrics.SummaryLine());
+        Assert.EndsWith("decode_mode=beam vocab_hits=2 decode_ms=1.3 asr_hints=- intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=-", metrics.SummaryLine());
     }
 }

@@ -157,7 +157,7 @@ final class RewriteControllerTests: XCTestCase {
     }
 
     private actor FakeRewriter: RewriteExecuting {
-        private(set) var rewriteCalls: [(selected: String, instruction: String, glossary: [String], scene: AppSceneCategory)] = []
+        private(set) var rewriteCalls: [(selected: String, instruction: String, glossary: [String], scene: AppSceneCategory, isReadOnly: Bool)] = []
         private(set) var generateCalls: [(instruction: String, glossary: [String], scene: AppSceneCategory)] = []
         var outcome: RewriteOutcome = .succeeded(text: "rewritten", usage: nil, retriedWithoutThinking: false)
         var suspendUntilCancelled = false
@@ -185,9 +185,10 @@ final class RewriteControllerTests: XCTestCase {
             instruction: String,
             glossary: [String],
             scene: AppSceneCategory,
+            isReadOnly: Bool,
             onDelta: (@Sendable (String) -> Void)?
         ) async -> RewriteOutcome {
-            rewriteCalls.append((selectedText, instruction, glossary, scene))
+            rewriteCalls.append((selectedText, instruction, glossary, scene, isReadOnly))
             let waiter = startedContinuation
             startedContinuation = nil
             waiter?.resume()
@@ -696,5 +697,48 @@ final class RewriteControllerTests: XCTestCase {
 
         XCTAssertEqual(h.audio.startCallCount, 0, "迟到 L2 回调必须被 generation 作废，不得启动孤儿录音")
         XCTAssertFalse(h.controller.hasActiveSession)
+    }
+
+    /// #13: P0-1 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴或静默覆写剪贴板、发出 .readOnlyCard 与内存历史
+    func test13_ReadOnlySelectionEmitsResultCardWithoutPastingOrTouchingClipboard() async throws {
+        let h = try await makeHarness { cfg in
+            cfg.rewrite.enabled = true
+            cfg.rewrite.trigger = .sharedHotkey
+        }
+        let ctx = SelectionContext(text: "HTTP 429 Too Many Requests", source: .accessibility, frontmostPID: 42, isReadOnly: true)
+        h.selection.syncL1Result = .captured(ctx)
+        h.engine.setText("这是什么意思")
+        await h.rewriter.setOutcome(.succeeded(text: "请求触发频率限制，请稍后重试。", usage: nil, retriedWithoutThinking: false))
+
+        h.hotkey.press(.dictation)
+        feedSpeech(h)
+        h.hotkey.release(.dictation)
+        await waitForCondition { h.recorder.completions.count == 1 }
+
+        XCTAssertEqual(h.recorder.completions.last, .readOnlyCard(text: "请求触发频率限制，请稍后重试。"))
+        XCTAssertTrue(h.insertion.replacedTexts.isEmpty, "只读选区绝不能执行粘贴覆盖")
+        XCTAssertTrue(h.insertion.insertedTexts.isEmpty, "只读选区绝不能执行普通插入")
+        XCTAssertTrue(h.insertion.copiedTexts.isEmpty, "只读选区绝不能静默覆写剪贴板，须由用户显式复制")
+        XCTAssertEqual(h.recorder.historyRecorded.last?.0, "请求触发频率限制，请稍后重试。")
+        XCTAssertEqual(h.recorder.historyRecorded.last?.1, .readOnlyResult)
+        let calls = await h.rewriter.rewriteCalls
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(calls.first?.isReadOnly, true)
+        XCTAssertEqual(h.recorder.metrics.last?.outcome, .readOnlyCard)
+        XCTAssertEqual(h.recorder.metrics.last?.selectionReadOnly, true)
+        XCTAssertTrue(h.recorder.metrics.last?.summaryLine().contains("sel_ro=1") == true)
+
+        // 只读选区失败时（INV-2）：绝不弹结果浮卡、不写剪贴板
+        await h.rewriter.setOutcome(.failed(reason: .timeout))
+        h.hotkey.press(.dictation)
+        feedSpeech(h)
+        h.hotkey.release(.dictation)
+        await waitForCondition { h.recorder.completions.count == 2 }
+        if case .error(let msg) = h.recorder.completions.last {
+            XCTAssertTrue(msg.contains("解读超时"))
+        } else {
+            XCTFail("只读选区失败应返回 .error，实际：\(String(describing: h.recorder.completions.last))")
+        }
+        XCTAssertTrue(h.insertion.copiedTexts.isEmpty)
     }
 }

@@ -307,14 +307,16 @@ internal sealed class RecordingHud : Form
         RelayoutIfVisible();
     }
 
-    /// <summary>改写 / 生成口令已识别完成、正在等待 LLM 改写（RW-7 §9.2）：紫光流扫，键帽严格仅显示 <c>[Esc] 取消</c>。</summary>
-    public void SetRewriting(RewriteMode mode)
+    /// <summary>改写 / 只读解读 / 生成口令已识别完成、正在等待 LLM 响应（RW-7 §9.2 / RW-D15）：紫光流扫，键帽严格仅显示 <c>[Esc] 取消</c>。</summary>
+    public void SetRewriting(RewriteMode mode, bool isReadOnly = false)
     {
         if (SuppressesProgress || _phase != Phase.Recognizing) return;
         CancelWarningRestore();
         _theme = HudTheme.Rewrite;
         _isCorrecting = true;
-        _recognizingStatusText = mode == RewriteMode.Generate ? L10n.T("生成中…") : L10n.T("改写中…");
+        _recognizingStatusText = mode == RewriteMode.Generate
+            ? L10n.T("生成中…")
+            : (isReadOnly ? L10n.T("解读中…") : L10n.T("改写中…"));
         SetStatus(_recognizingStatusText);
         _shortcutBadge = new HudShortcutBadge("Esc", L10n.T("取消"));
         _accent = RewriteStartColor;

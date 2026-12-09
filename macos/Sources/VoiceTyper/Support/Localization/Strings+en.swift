@@ -683,5 +683,21 @@ extension L10n {
             "Enter the independent Rewrite API key (may be blank for localhost).",
         "请先在「识别」页填写智能校对 API Key，或切换为「完全独立配置」。":
             "Enter the AI Proofreading API key in Recognition, or switch to Independent configuration.",
+
+        // MARK: - 只读选区结果浮卡（P0-1 / RW-D15）
+        "（只读解读）": "(Read-Only)",
+        "解读 · 已选 %d 字": "Explain · %d chars selected",
+        "解读中…": "Analyzing…",
+        "解读结果": "Result",
+        "复制": "Copy",
+        "关闭": "Close",
+        "%d 字": "%d chars",
+        "只读解读已完成，按回车复制结果或按 Esc 关闭":
+            "Read-only result ready. Press Return to copy or Esc to close.",
+        "解读失败（请检查改写 API Key）": "Interpretation failed (check Rewrite API key)",
+        "解读超时，请稍后重试": "Interpretation timed out. Please try again.",
+        "解读输出过长被截断": "Interpretation output was truncated",
+        "解读请求过于频繁，请稍后重试": "Too many interpretation requests. Please try again.",
+        "解读失败，未修改剪贴板": "Interpretation failed; clipboard unchanged",
     ]
 }

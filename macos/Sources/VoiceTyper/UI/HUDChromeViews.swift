@@ -68,6 +68,8 @@ final class HUDShadowView: NSView {
         updateShadowGeometry()
     }
 
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
     override func layout() {
         super.layout()
         updateShadowGeometry()
@@ -194,6 +196,8 @@ final class HUDOpticalBorderView: NSView {
         CATransaction.commit()
     }
 
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
     override func layout() {
         super.layout()
         updateBorderPaths()
@@ -263,6 +267,8 @@ final class HUDAmbientGlowView: NSView {
         layer?.addSublayer(glowLayer)
         layoutGlow()
     }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func layout() {
         super.layout()
