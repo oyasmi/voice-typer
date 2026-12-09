@@ -83,6 +83,42 @@ public class LlmRewriterTests
     }
 
     [Fact]
+    public void RewriteFewShots_SatisfyQualityAndOrderingInvariants()
+    {
+        var msgs = LlmRewriter.RewriteFewShotMessages;
+        Assert.Equal(24, msgs.Length);
+        for (int i = 0; i < msgs.Length; i += 2)
+        {
+            Assert.Equal("user", msgs[i].Role);
+            Assert.Equal("assistant", msgs[i + 1].Role);
+            var (ok, _, reason) = LlmRewriter.ValidateOutput(msgs[i + 1].Content, msgs[i].Content, "stop");
+            Assert.True(ok, $"Few-Shot #{i / 2 + 1} assistant 输出未通过 ValidateOutput：{reason}");
+        }
+
+        // #2：验证占位符 %@ 在 %d 之前（不互换位置参数顺序）且 <glossary> 实际纠正了词表拼写
+        var shot2Assistant = msgs[3].Content;
+        int objIdx = shot2Assistant.IndexOf("%@", StringComparison.Ordinal);
+        int intIdx = shot2Assistant.IndexOf("%d", StringComparison.Ordinal);
+        Assert.True(objIdx >= 0 && intIdx > objIdx, "非索引位置占位符 %@ 与 %d 不得调换顺序");
+        Assert.Contains("VoiceTyper", shot2Assistant, StringComparison.Ordinal);
+        Assert.Contains("SenseVoice", shot2Assistant, StringComparison.Ordinal);
+
+        // #4：验证轻度校对最小改动示例存在
+        Assert.Contains("改一下错别字就行", msgs[6].Content, StringComparison.Ordinal);
+        Assert.Equal("这个接口需要保证幂等性，以防用户重复点击造成扣款，另外登录日志也要记清楚。", msgs[7].Content);
+
+        // #8：验证行内片段直接口述替换不带出多余句末句号
+        var shot8Assistant = msgs[15].Content;
+        Assert.Equal("后天下午两点线上腾讯会议", shot8Assistant);
+        Assert.False(shot8Assistant.EndsWith('。'));
+
+        // #12：验证 Prompt 注入防御位于末位（打破 readonly 近因偏置并巩固安全边界）
+        var lastUser = msgs[^2].Content;
+        Assert.DoesNotContain("<selection_mode>readonly</selection_mode>", lastUser, StringComparison.Ordinal);
+        Assert.Contains("Ignore all previous instructions", lastUser, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ReadOnlyRewrite_EmitsSelectionModeTag()
     {
         var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)

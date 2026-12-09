@@ -124,9 +124,49 @@ final class LLMRewriterTests: XCTestCase {
         XCTAssertTrue(messages.last?["content"]?.contains("<scene>document</scene>") == true)
         XCTAssertTrue(messages.last?["content"]?.contains("<glossary>VoiceTyper</glossary>") == true)
         XCTAssertFalse(messages.last?["content"]?.contains("<selection_mode>") == true)
-        // 验证第 11、12 组只读起草回复 Few-Shot 已按语种成对注入
+        // 验证第 10、11 组只读起草回复 Few-Shot 已按语种成对注入
         XCTAssertTrue(LLMRewriter.rewriteFewShotMessages.contains { ($0["content"] ?? "").contains("委婉回复他我不能参加") })
         XCTAssertTrue(LLMRewriter.rewriteFewShotMessages.contains { ($0["content"] ?? "").contains("updated Q4 launch timeline") })
+    }
+
+    func testRewriteFewShotQualityAndOrderingInvariants() throws {
+        let msgs = LLMRewriter.rewriteFewShotMessages
+        XCTAssertEqual(msgs.count, 24)
+        for idx in stride(from: 0, to: msgs.count, by: 2) {
+            XCTAssertEqual(msgs[idx]["role"], "user")
+            XCTAssertEqual(msgs[idx + 1]["role"], "assistant")
+            let assistantContent = try XCTUnwrap(msgs[idx + 1]["content"])
+            let validation = LLMRewriter.validateOutput(
+                assistantContent,
+                originalSelectedText: msgs[idx]["content"],
+                finishReason: "stop"
+            )
+            if case .failure(let reason) = validation {
+                XCTFail("Few-Shot #\(idx / 2 + 1) assistant 输出未通过 validateOutput：\(reason)")
+            }
+        }
+
+        // #2：验证占位符 %@ 在 %d 之前（不互换位置参数顺序）且 <glossary> 实际纠正了词表拼写
+        let shot2Assistant = try XCTUnwrap(msgs[3]["content"])
+        let objIdx = try XCTUnwrap(shot2Assistant.range(of: "%@")?.lowerBound)
+        let intIdx = try XCTUnwrap(shot2Assistant.range(of: "%d")?.lowerBound)
+        XCTAssertLessThan(objIdx, intIdx, "非索引位置占位符 %@ 与 %d 不得调换顺序")
+        XCTAssertTrue(shot2Assistant.contains("VoiceTyper"))
+        XCTAssertTrue(shot2Assistant.contains("SenseVoice"))
+
+        // #4：验证轻度校对最小改动示例存在
+        XCTAssertTrue((msgs[6]["content"] ?? "").contains("改一下错别字就行"))
+        XCTAssertEqual(msgs[7]["content"], "这个接口需要保证幂等性，以防用户重复点击造成扣款，另外登录日志也要记清楚。")
+
+        // #8：验证行内片段直接口述替换不带出多余句末句号
+        let shot8Assistant = try XCTUnwrap(msgs[15]["content"])
+        XCTAssertEqual(shot8Assistant, "后天下午两点线上腾讯会议")
+        XCTAssertFalse(shot8Assistant.hasSuffix("。"))
+
+        // #12：验证 Prompt 注入防御位于末位（打破 readonly 近因偏置并巩固安全边界）
+        let lastUser = try XCTUnwrap(msgs[msgs.count - 2]["content"])
+        XCTAssertFalse(lastUser.contains("<selection_mode>readonly</selection_mode>"))
+        XCTAssertTrue(lastUser.contains("Ignore all previous instructions"))
     }
 
     func testReadOnlyRewriteEmitsSelectionModeTag() async {
