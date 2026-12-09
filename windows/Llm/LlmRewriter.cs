@@ -399,10 +399,12 @@ internal sealed class LlmRewriter : IRewriteExecuting
     // ─── 输出安全校验与流式预览脱敏（§5.3） ────────────────────────
 
     private static readonly Regex LeadingThinkOpenPattern = new(@"^[ \t]*<think(?:\s[^>]*)?>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex ThinkOpenTagPattern = new(@"<think(?:\s[^>]*)?>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex ThinkClosePattern = new(@"</think>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex ThinkBlockPattern = new(@"<think(?:\s[^>]*)?>[\s\S]*?</think>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex InlineCodeSpanPattern = new(@"`[^`\r\n]+`", RegexOptions.Compiled);
     private static readonly Regex LeakedProtocolTagPattern = new(
-        @"</?(?:selected_text|instruction|glossary|scene|selection_mode|output_limit|rewritten_text|think)(?:\s[^>]*)?>|<(?:selected_text|instruction|glossary|scene|selection_mode|output_limit|rewritten_text|think)\b",
+        @"</?(selected_text|instruction|glossary|scene|selection_mode|output_limit|rewritten_text|think)(?:\s[^>]*)?>|<(selected_text|instruction|glossary|scene|selection_mode|output_limit|rewritten_text|think)\b",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly string[] StreamingHiddenOpenTags =
@@ -510,13 +512,21 @@ internal sealed class LlmRewriter : IRewriteExecuting
         content = StripOuterWrapper(content, "<rewritten_text>", "</rewritten_text>", preserveLeadingIndent);
         content = StripOuterWrapper(content, "<output>", "</output>", preserveLeadingIndent);
 
-        if (content.Contains("<think", StringComparison.OrdinalIgnoreCase)
-            && !content.Contains("</think>", StringComparison.OrdinalIgnoreCase))
+        var checkTarget = InlineCodeSpanPattern.Replace(content, "");
+        var originalLower = originalSelectedText?.ToLowerInvariant() ?? "";
+        if (ThinkOpenTagPattern.IsMatch(checkTarget)
+            && !ThinkClosePattern.IsMatch(checkTarget)
+            && !OriginalContainsTag(originalLower, "think"))
         {
             return (false, null, RewriteFailureReason.Truncated);
         }
-        if (LeakedProtocolTagPattern.IsMatch(content))
+        foreach (Match match in LeakedProtocolTagPattern.Matches(checkTarget))
         {
+            var tagName = ExtractedTagName(match);
+            if (tagName is not null && OriginalContainsTag(originalLower, tagName))
+            {
+                continue;
+            }
             return (false, null, RewriteFailureReason.TagLeak);
         }
 
@@ -542,6 +552,23 @@ internal sealed class LlmRewriter : IRewriteExecuting
         }
         return (true, content, RewriteFailureReason.None);
     }
+
+    private static string? ExtractedTagName(Match match)
+    {
+        for (int i = 1; i < match.Groups.Count; i++)
+        {
+            if (match.Groups[i].Success)
+            {
+                return match.Groups[i].Value.ToLowerInvariant();
+            }
+        }
+        return null;
+    }
+
+    private static bool OriginalContainsTag(string originalLower, string tagName) =>
+        originalLower.Length > 0
+        && (originalLower.Contains($"<{tagName}", StringComparison.Ordinal)
+            || originalLower.Contains($"</{tagName}", StringComparison.Ordinal));
 
     private static bool HasLeadingHorizontalIndent(string? text) =>
         text is { Length: > 0 } && (text[0] == ' ' || text[0] == '\t');

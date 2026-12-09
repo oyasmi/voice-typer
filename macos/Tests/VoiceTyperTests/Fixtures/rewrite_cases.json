@@ -581,6 +581,30 @@
       "allow_partial_on_length": true,
       "expected_ok": false,
       "expected_failure": "truncated"
+    },
+    {
+      "id": "body_mentioning_thinking_tag_not_false_positive_truncated",
+      "raw_content": "这段文章介绍了 <thinking> 标签用于展示模型推理过程。",
+      "original_selected_text": "关于推理模型输出格式的说明",
+      "finish_reason": "stop",
+      "expected_ok": true,
+      "expected_text": "这段文章介绍了 <thinking> 标签用于展示模型推理过程。"
+    },
+    {
+      "id": "inline_code_think_tag_reference_allowed",
+      "raw_content": "模型通过 `<think>` 标签包裹内部推理内容。",
+      "original_selected_text": "关于推理模型输出格式的说明",
+      "finish_reason": "stop",
+      "expected_ok": true,
+      "expected_text": "模型通过 `<think>` 标签包裹内部推理内容。"
+    },
+    {
+      "id": "original_containing_think_tag_allows_quoting_in_explanation",
+      "raw_content": "原文使用 <think> 来标记思考段。",
+      "original_selected_text": "模型输出首部可能包含 <think> 标记",
+      "finish_reason": "stop",
+      "expected_ok": true,
+      "expected_text": "原文使用 <think> 来标记思考段。"
     }
   ],
   "budget_cases": [

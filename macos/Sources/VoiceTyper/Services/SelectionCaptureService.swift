@@ -827,6 +827,7 @@ final class SelectionCaptureService {
                 ? false
                 : hasEditableAncestor(
                     startingAt: element,
+                    startingRole: focusedRole,
                     stopAtWebArea: true,
                     deadline: DispatchTime.now().uptimeNanoseconds &+ Self.webProbeBudgetNanos
                 )
@@ -1018,11 +1019,14 @@ final class SelectionCaptureService {
                     AXUIElementSetMessagingTimeout(node, Self.l1Timeout)
                     let nodeRole = axRole(of: node)
                     let nodeSignal = inspectReadOnlySignal(of: node)
-                    let ancestorEditable = hasEditableAncestor(
-                        startingAt: node,
-                        stopAtWebArea: true,
-                        deadline: deadline
-                    )
+                    let ancestorEditable = nodeSignal == .editable
+                        ? false
+                        : hasEditableAncestor(
+                            startingAt: node,
+                            startingRole: nodeRole,
+                            stopAtWebArea: true,
+                            deadline: deadline
+                        )
                     return (nodeRole, nodeSignal, ancestorEditable)
                 }
             }
@@ -1030,11 +1034,14 @@ final class SelectionCaptureService {
 
         let fallbackRole = axRole(of: fallbackElement)
         let fallbackSignal = inspectReadOnlySignal(of: fallbackElement)
-        let ancestorEditable = hasEditableAncestor(
-            startingAt: fallbackElement,
-            stopAtWebArea: true,
-            deadline: deadline
-        )
+        let ancestorEditable = fallbackSignal == .editable
+            ? false
+            : hasEditableAncestor(
+                startingAt: fallbackElement,
+                startingRole: fallbackRole,
+                stopAtWebArea: true,
+                deadline: deadline
+            )
         return (fallbackRole, fallbackSignal, ancestorEditable)
     }
 
@@ -1062,11 +1069,30 @@ final class SelectionCaptureService {
     }
 
     /// 向上检查祖先链是否存在明确可编辑容器（例如 `contenteditable` 富文本编辑器中的 `AXStaticText` 叶子节点）。
+    /// 当起点本身已是 `AXWebArea` / `AXWindow` / `AXApplication` 时，严禁向上越界爬入浏览器外壳容器（否则会误将只读网页翻转为可编辑）。
+    nonisolated static func shouldTraverseAncestorsForEditable(
+        startingRole: String?,
+        stopAtWebArea: Bool
+    ) -> Bool {
+        guard let role = startingRole else { return true }
+        if stopAtWebArea && role == "AXWebArea" {
+            return false
+        }
+        if role == (kAXApplicationRole as String) || role == (kAXWindowRole as String) {
+            return false
+        }
+        return true
+    }
+
     private static func hasEditableAncestor(
         startingAt element: AXUIElement,
+        startingRole: String?,
         stopAtWebArea: Bool,
         deadline: UInt64
     ) -> Bool {
+        guard shouldTraverseAncestorsForEditable(startingRole: startingRole, stopAtWebArea: stopAtWebArea) else {
+            return false
+        }
         var current = element
         for _ in 0..<12 {
             guard DispatchTime.now().uptimeNanoseconds < deadline else { return false }
@@ -1081,11 +1107,11 @@ final class SelectionCaptureService {
             if role == (kAXApplicationRole as String) || role == (kAXWindowRole as String) {
                 return false
             }
-            if inspectReadOnlySignal(of: parent) == .editable {
-                return true
-            }
             if stopAtWebArea && role == "AXWebArea" {
                 return false
+            }
+            if inspectReadOnlySignal(of: parent) == .editable {
+                return true
             }
             current = parent
         }

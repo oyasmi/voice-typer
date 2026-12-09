@@ -377,6 +377,10 @@ actor LLMRewriter {
         pattern: "^[ \\t]*<think(?:\\s[^>]*)?>",
         options: [.caseInsensitive]
     )
+    private static let thinkOpenTagPattern = try! NSRegularExpression(
+        pattern: "<think(?:\\s[^>]*)?>",
+        options: [.caseInsensitive]
+    )
     private static let thinkClosePattern = try! NSRegularExpression(
         pattern: "</think>",
         options: [.caseInsensitive]
@@ -385,8 +389,12 @@ actor LLMRewriter {
         pattern: "<think(?:\\s[^>]*)?>[\\s\\S]*?</think>",
         options: [.caseInsensitive]
     )
+    private static let inlineCodeSpanPattern = try! NSRegularExpression(
+        pattern: "`[^`\\r\\n]+`",
+        options: []
+    )
     private static let leakedProtocolTagPattern = try! NSRegularExpression(
-        pattern: "</?(?:selected_text|instruction|glossary|scene|selection_mode|output_limit|rewritten_text|think)(?:\\s[^>]*)?>|<(?:selected_text|instruction|glossary|scene|selection_mode|output_limit|rewritten_text|think)\\b",
+        pattern: "</?(selected_text|instruction|glossary|scene|selection_mode|output_limit|rewritten_text|think)(?:\\s[^>]*)?>|<(selected_text|instruction|glossary|scene|selection_mode|output_limit|rewritten_text|think)\\b",
         options: [.caseInsensitive]
     )
     private static let streamingHiddenOpenTags = [
@@ -524,13 +532,23 @@ actor LLMRewriter {
             preserveLeadingIndent: preserveLeadingIndent
         )
 
-        // 3. 协议标签 / 残余 `<think>` 泄漏检查。
-        let lowered = content.lowercased()
-        if lowered.contains("<think"), !lowered.contains("</think>") {
+        // 3. 协议标签 / 残余 `<think>` 泄漏检查：
+        // 剔除行内反引号代码引用（如 `` `<think>` ``）并豁免原选区中本身已存在的标签，
+        // 避免解读技术文章或提及 `<thinking>` 时被误判为思考块截断或协议泄漏。
+        let checkTarget = stripInlineCodeSpans(content)
+        let checkRange = NSRange(checkTarget.startIndex..<checkTarget.endIndex, in: checkTarget)
+        let originalLower = originalSelectedText?.lowercased() ?? ""
+        if thinkOpenTagPattern.firstMatch(in: checkTarget, range: checkRange) != nil,
+           thinkClosePattern.firstMatch(in: checkTarget, range: checkRange) == nil,
+           !originalContainsTag(originalLower, tagName: "think") {
             return .failure(.truncated)
         }
-        let checkRange = NSRange(content.startIndex..<content.endIndex, in: content)
-        if leakedProtocolTagPattern.firstMatch(in: content, range: checkRange) != nil {
+        let leakedMatches = leakedProtocolTagPattern.matches(in: checkTarget, range: checkRange)
+        for match in leakedMatches {
+            if let tagName = extractedTagName(from: match, in: checkTarget),
+               originalContainsTag(originalLower, tagName: tagName) {
+                continue
+            }
             return .failure(.tagLeak)
         }
 
@@ -553,6 +571,26 @@ actor LLMRewriter {
             return .success(content + truncatedReadOnlySuffix)
         }
         return .success(content)
+    }
+
+    private static func stripInlineCodeSpans(_ text: String) -> String {
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return inlineCodeSpanPattern.stringByReplacingMatches(in: text, range: range, withTemplate: "")
+    }
+
+    private static func extractedTagName(from match: NSTextCheckingResult, in text: String) -> String? {
+        for group in 1..<match.numberOfRanges {
+            let nsRange = match.range(at: group)
+            if nsRange.location != NSNotFound, let range = Range(nsRange, in: text) {
+                return text[range].lowercased()
+            }
+        }
+        return nil
+    }
+
+    private static func originalContainsTag(_ originalLower: String, tagName: String) -> Bool {
+        guard !originalLower.isEmpty else { return false }
+        return originalLower.contains("<\(tagName)") || originalLower.contains("</\(tagName)")
     }
 
     private static func hasLeadingHorizontalIndent(_ text: String?) -> Bool {

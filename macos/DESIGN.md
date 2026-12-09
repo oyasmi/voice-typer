@@ -1826,6 +1826,9 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
     - **二次实机跟进修复（同日）**：
       - **输出长度预算告知模型与只读截断降级（双端同步）**：将 `effectiveMaxTokens` 通过 `<output_limit>约 N 字以内（上限 M tokens）</output_limit>`（`N = max(100, M * 3 / 5)`）注入末条 `user` 消息（不改动 `system` + Few-Shot 固定前缀以保 Prefix Cache），同步更新双端 `rewrite.md` / `generate.md`、防逃逸/泄漏校验与共享夹具 `rewrite_cases.json`；并仅对只读浮卡解读（`isReadOnly == true`，绝不覆写原文）开放 `allowPartialOnLength` 降级，避免模型触达 `length` 上限时丢弃已生成解读让用户一片空白；熔断日志追加 `finish`/`max_tokens`/`comp_tokens`/`out_chars`（零文本）。
       - **Edge 无焦点网页只读修正与听写 95ms 延迟消除**：实测日志显示 Edge 158 拖选只读网页时 `focusedElement` 为 `nil` 且菜单栏 `Cut` 常亮（`menu_x=1`），补入 Chromium 无焦点捕获判只读规则；新增 `attemptedAXActivationPIDs` 避免重复 90ms 激活重试，并对已明确返回空串 `""` 的可编辑控件跳过菜单栏条件 L2，消除 IDE/Electron 常亮 `Copy` 导致的常规听写 95ms 延迟。
+      - **三次实机跟进修复（同日）**：
+        - 修复 `hasEditableAncestor` 在起点本身就是 `AXWebArea` 时越界爬入 Edge 浏览器外壳容器、将已判为 `sig=readOnly` 的网页选区错误翻转为 `ro=0`（误入改写模式）的缺陷（新增纯逻辑门禁 `shouldTraverseAncestorsForEditable` 锁死起点边界）。
+        - 修复 `validateOutput`（双端同步）正文残余 `<think` 子串误杀：改为精确匹配 `<think(?:\s[^>]*)?>`（不再误伤 `<thinking>`），并在非首部残余协议标签检查中剔除反引号行内代码引用且豁免原选区已自带的标签，根除 `finish=stop` 正常输出因讨论 `<think>` / `<thinking>` 被误报 `reason=truncated` 的假阳性。
     - **Windows 同步评估**：`<output_limit>` 协议、双端 `rewrite.md`/`generate.md`、`LlmRewriter.cs` 只读截断降级与 `rewrite_cases.json` / `RewriteConfigTests.cs` 已同步对齐（待 Windows CI 编译与单测验证）；AX 探测与菜单栏优化属 macOS 专属适配层。
 
 #### 二、验证状态（诚实口径）

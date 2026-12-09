@@ -203,6 +203,24 @@ final class SelectionCaptureTests: XCTestCase {
             bundleID: "com.tencent.xinWeChat",
             hasFocusedElement: false
         ))
+
+        // 起点本身已是 AXWebArea / AXWindow / AXApplication 时，严禁向上越界爬入浏览器外壳容器
+        XCTAssertFalse(SelectionCaptureService.shouldTraverseAncestorsForEditable(
+            startingRole: "AXWebArea", stopAtWebArea: true
+        ))
+        XCTAssertFalse(SelectionCaptureService.shouldTraverseAncestorsForEditable(
+            startingRole: "AXWindow", stopAtWebArea: true
+        ))
+        XCTAssertFalse(SelectionCaptureService.shouldTraverseAncestorsForEditable(
+            startingRole: "AXApplication", stopAtWebArea: true
+        ))
+        // 网页内部叶子节点仍需向上检查（直到 AXWebArea 为止）以识别 contenteditable
+        XCTAssertTrue(SelectionCaptureService.shouldTraverseAncestorsForEditable(
+            startingRole: "AXStaticText", stopAtWebArea: true
+        ))
+        XCTAssertTrue(SelectionCaptureService.shouldTraverseAncestorsForEditable(
+            startingRole: "AXGroup", stopAtWebArea: true
+        ))
     }
 
     func testSharedModeClipboardFallbackRespectsSafetyGatesAndMenuBarCopy() {
