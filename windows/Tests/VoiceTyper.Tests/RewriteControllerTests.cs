@@ -116,11 +116,16 @@ public class RewriteControllerTests
 
     private sealed class FakeSelectionCapture : ISelectionCapturing
     {
+        public int WarmupCalls { get; private set; }
         public int SyncL1Calls { get; private set; }
         public int AsyncCalls { get; private set; }
+        public int? LastAsyncCallerThreadId { get; private set; }
+        public bool SharedModeShouldFallback { get; set; }
         public SelectionCaptureResult SyncL1Result = SelectionCaptureResult.None;
         public SelectionCaptureResult AsyncResult = SelectionCaptureResult.None;
         public TaskCompletionSource<SelectionCaptureResult>? DeferredAsyncTcs;
+
+        public void Warmup() => WarmupCalls++;
 
         public SelectionCaptureResult CaptureSyncL1(int maxChars)
         {
@@ -128,9 +133,13 @@ public class RewriteControllerTests
             return SyncL1Result;
         }
 
+        public bool ShouldFallbackToClipboardInSharedMode(SelectionCaptureResult l1Result) =>
+            SharedModeShouldFallback;
+
         public Task<SelectionCaptureResult> CaptureAsync(bool allowClipboardFallback, int maxChars, CancellationToken cancellationToken = default)
         {
             AsyncCalls++;
+            LastAsyncCallerThreadId = Environment.CurrentManagedThreadId;
             if (DeferredAsyncTcs is { } tcs)
             {
                 cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
@@ -712,11 +721,11 @@ public class RewriteControllerTests
         using var h = CreateHarness(cfg =>
         {
             cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.Trigger = RewriteTriggerMode.DedicatedHotkey;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.DedicatedHotkey;
             cfg.Rewrite.AllowWithoutSelection = true;
             cfg.Vocabulary = new VocabularyConfig
             {
-                Bias = VocabularyBiasStrength.Standard,
+                BiasValue = VocabularyBias.Standard,
                 Entries = new List<VocabularyEntry>
                 {
                     new() { Term = "贺娜英", Aliases = new List<string> { "河南音" } },
@@ -724,9 +733,9 @@ public class RewriteControllerTests
             };
         });
 
-        var roCtx = new SelectionContext("这是一段网页说明", 8, SelectionSource.UiAutomation, new ForegroundTarget(1, 1), IsReadOnly: true);
+        var roCtx = new SelectionContext("这是一段网页说明", 8, SelectionSource.UiAutomation, h.Text.CurrentTarget, IsReadOnly: true);
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(roCtx);
-        h.Engine.Text = "发给河南音看，帮我总结一下";
+        h.Sessions.NextFinalText = "发给河南音看，帮我总结一下";
         h.Rewriter.NextOutcome = RewriteOutcome.Ok("核心摘要", null, false);
         h.Hotkey.Press(HotkeySlot.Rewrite);
         h.Clock.AdvanceMs(500);
@@ -737,14 +746,78 @@ public class RewriteControllerTests
 
         h.Selection.SyncL1Result = SelectionCaptureResult.None;
         h.Selection.AsyncResult = SelectionCaptureResult.None;
-        h.Engine.Text = "帮我给河南音写个回复";
+        h.Sessions.NextFinalText = "帮我给河南音写个回复";
         h.Rewriter.NextOutcome = RewriteOutcome.Ok("你好贺娜英", null, false);
         h.Hotkey.Press(HotkeySlot.Rewrite);
-        await WaitUntilAsync(() => h.Audio.StartCalls == 2);
+        await WaitUntilAsync(() => h.Audio.StartCount == 2);
         h.Clock.AdvanceMs(500);
         h.Hotkey.Release(HotkeySlot.Rewrite);
         await WaitUntilAsync(() => h.Metrics.Count == 2);
         Assert.Empty(h.Rewriter.LastGlossary ?? Array.Empty<string>());
         Assert.Contains("贺娜英", h.Rewriter.LastInstruction ?? "");
+    }
+
+    /// 路径 15：shared_hotkey 下 L1 落空但命中条件安全 L2（如微信/Edge）时，在调用线程（STA）直接启动 CaptureAsync，
+    /// 命中只读选区后进入解读浮卡，且 Start() 启用改写时预热 UIA。
+    [Fact]
+    public async Task Path15_SharedHotkeyConditionalL2RunsOnCallerThreadAndEntersReadOnlyExplain()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+        });
+        Assert.Equal(1, h.Selection.WarmupCalls);
+
+        var callerThreadId = Environment.CurrentManagedThreadId;
+        h.Selection.SyncL1Result = SelectionCaptureResult.Unavailable;
+        h.Selection.SharedModeShouldFallback = true;
+        var ctx = new SelectionContext("微信聊天记录选区", 8, SelectionSource.Clipboard, h.Text.CurrentTarget, IsReadOnly: true);
+        h.Selection.AsyncResult = SelectionCaptureResult.Captured(ctx);
+        h.Sessions.NextFinalText = "总结一下重点";
+        h.Rewriter.NextOutcome = RewriteOutcome.Ok("要点总结", null, false);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Controller.ActiveSessionIntent is VoiceTyperController.SessionIntent.Rewrite);
+
+        Assert.Equal(1, h.Selection.SyncL1Calls);
+        Assert.Equal(1, h.Selection.AsyncCalls);
+        Assert.Equal(callerThreadId, h.Selection.LastAsyncCallerThreadId);
+        Assert.True(h.Controller.ActiveSessionIntent.IsReadOnlySelection);
+
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+
+        Assert.Equal(new[] { "要点总结" }, h.ReadOnlyResults);
+        Assert.Empty(h.Text.Replaced);
+        Assert.Empty(h.Text.Inserted);
+        Assert.True(h.Rewriter.LastIsReadOnly);
+    }
+
+    /// 路径 16：shared_hotkey 条件 L2 等待期间松开主热键 → 作废迟到回调，不产生孤儿录音。
+    [Fact]
+    public async Task Path16_SharedHotkeyConditionalL2ReleaseCancelsStaleCallback()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            cfg.Hotkey.ModeValue = HotkeyMode.Hold;
+        });
+        var tcs = new TaskCompletionSource<SelectionCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Unavailable;
+        h.Selection.SharedModeShouldFallback = true;
+        h.Selection.DeferredAsyncTcs = tcs;
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        Assert.Equal(1, h.Selection.AsyncCalls);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+
+        tcs.TrySetResult(SelectionCaptureResult.Captured(new SelectionContext("迟到选区", 4, SelectionSource.Clipboard, h.Text.CurrentTarget)));
+        await Task.Delay(50);
+
+        Assert.Equal(0, h.Audio.StartCount);
+        Assert.False(h.Controller.HasActiveDictation);
     }
 }

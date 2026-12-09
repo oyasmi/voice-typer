@@ -53,6 +53,20 @@ internal sealed class TextInsertionService : ITextInserting
     /// </summary>
     private sealed record PendingRestore(ClipboardSnapshot Snapshot, string WrittenText, uint WrittenSequence);
     private PendingRestore? _pendingRestore;
+    /// <summary>
+    /// 最近一次由本进程写入带排除标记的剪贴板序列号（含临时粘贴、30s 只读暂存、兜底复制与 L2 恢复）。
+    /// 供 <see cref="SelectionCaptureService"/> 区分「本进程自己打上的排除标记」与「第三方密码管理器敏感剪贴板」，
+    /// 避免 L2 恢复剪贴板后把后续 L2 全部误拦截（自锁）。仅在 UI/STA 线程读写。
+    /// </summary>
+    private uint _lastSelfExcludedSequence;
+
+    internal void MarkSelfExcludedClipboardSequence(uint sequence)
+    {
+        if (sequence != 0) _lastSelfExcludedSequence = sequence;
+    }
+
+    internal bool IsSelfExcludedClipboardSequence(uint currentSequence) =>
+        _lastSelfExcludedSequence != 0 && currentSequence == _lastSelfExcludedSequence;
 
     /// <summary>
     /// 纯函数：连续粘贴兜底时，判断本次是否应继承上一次 pending 的原始快照。
@@ -208,6 +222,7 @@ internal sealed class TextInsertionService : ITextInserting
         }
 
         var expectedSequence = GetClipboardSequenceNumber();
+        MarkSelfExcludedClipboardSequence(expectedSequence);
 
         if (!SendCtrlV())
         {
@@ -284,6 +299,7 @@ internal sealed class TextInsertionService : ITextInserting
         }
 
         var expectedSequence = GetClipboardSequenceNumber();
+        MarkSelfExcludedClipboardSequence(expectedSequence);
         ScheduleRestore(backup, text, expectedSequence, restoreAfter);
         return true;
     }
@@ -297,7 +313,11 @@ internal sealed class TextInsertionService : ITextInserting
         _pendingRestoreCts?.Cancel();
         _pendingRestoreCts = null;
         _pendingRestore = null;
-        if (TryWriteConcealedText(text)) return true;
+        if (TryWriteConcealedText(text))
+        {
+            MarkSelfExcludedClipboardSequence(GetClipboardSequenceNumber());
+            return true;
+        }
         AppLog.Error("input", "兜底写入剪贴板失败");
         return false;
     }

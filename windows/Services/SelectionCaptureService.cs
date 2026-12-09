@@ -31,6 +31,14 @@ internal static class SelectionSourceExtensions
     };
 }
 
+/// <summary>单个 UIA 元素的三态只读信号（纯逻辑可单测，对齐 macOS <c>ReadOnlySignal</c>）。</summary>
+internal enum ReadOnlySignal
+{
+    Editable,
+    ReadOnly,
+    Indeterminate,
+}
+
 /// <summary>捕获到的前台选区上下文（RW-1 §3.1 / RW-D15）。</summary>
 internal sealed record SelectionContext(
     string Text,
@@ -58,21 +66,51 @@ internal sealed record SelectionCaptureResult(
 /// <summary>
 /// Windows L1/L2 分级选区安全捕获服务（RW-5 / INV-1 / INV-3 / INV-5）：
 /// <list type="bullet">
-/// <item>L1：在专用长寿命 MTA 后台线程上以 80ms 硬超时通过轻量原生 COM 调用 <c>UIAutomationCore.dll</c>（不引入 WPF）；</item>
-/// <item>L2：仅 <c>dedicated_hotkey</c> 且 L1 落空时触发安全 <c>Ctrl+C</c> 兜底（终端/密码管理器黑名单、剪贴板排除标记检查、修饰键清场 + <c>VTCP</c> 魔数、≤120ms 轮询与立即恢复）。</item>
+/// <item>L1：在预热后的单一长寿命 MTA 后台线程上，通过轻量原生 COM（优先 <c>CUIAutomation8</c> + 短事务超时，零 WPF）
+///   依次探测焦点元素 <c>TextPattern</c>、<c>TextChildPattern.TextContainer</c>、<c>ControlViewWalker</c> 祖先上溯与浏览器
+///   <c>Document</c> 子树，并对 Chromium/Electron 进程做每 PID 一次的惰性激活短重试；</item>
+/// <item>L2：在 UI/STA 线程异步执行安全 <c>Ctrl+C</c> 兜底（终端/密码管理器/提权窗口拦截、自身序列号豁免的敏感剪贴板检查、
+///   左右修饰键精确清场 + <c>VTCP</c> 魔数、空窗容错轮询与立即恢复）。<c>dedicated_hotkey</c> 在 L1 落空时触发（≤120ms），
+///   <c>shared_hotkey</c> 仅在 UIA 未确证空选区且命中安全门控（非终端/非密码管理器/非整行复制 IDE、命中自绘应用或浏览器）时条件触发（≤80ms）。</item>
 /// </list>
-/// 严格遵守 <c>windows/DESIGN.md §35</c>：不恢复输入框/密码框类型检测。
+/// 严格遵守 <c>windows/DESIGN.md §35</c>：不恢复输入框/密码框拦截门禁、不引入 WPF。
 /// </summary>
 internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 {
-    private const int L1TimeoutMs = 80;
+    private const int L1NormalTimeoutMs = 90;
+    private const int L1ActivationTimeoutMs = 220;
+    private const int L1ActivationRetries = 2;
+    private const int L1ActivationRetryDelayMs = 40;
+    private const int L1UiaTransactionTimeoutMs = 150;
+    private const int L1MaxAncestorHops = 16;
+    private const int L1MaxEnclosingAncestorHops = 12;
     private const int L2PollIntervalMs = 10;
-    private const int L2MaxPollIterations = 12;
+    private const int L2MaxPollIterationsDedicated = 12;
+    private const int L2MaxPollIterationsShared = 8;
+    private const long L1SnapshotTtlMs = 300;
+
+    // UIA Pattern / Property / Attribute / ControlType IDs
     private const int UIA_TextPatternId = 10014;
+    private const int UIA_TextChildPatternId = 10029;
     private const int UIA_ControlTypePropertyId = 30003;
     private const int UIA_ValueIsReadOnlyPropertyId = 30046;
+    private const int UIA_AriaRolePropertyId = 30101;
     private const int UIA_IsReadOnlyAttributeId = 40015;
+
+    internal const int UIA_ComboBoxControlTypeId = 50003;
+    internal const int UIA_EditControlTypeId = 50004;
+    internal const int UIA_HyperlinkControlTypeId = 50005;
+    internal const int UIA_ImageControlTypeId = 50006;
+    internal const int UIA_ListItemControlTypeId = 50007;
+    internal const int UIA_StatusBarControlTypeId = 50017;
     internal const int UIA_TextControlTypeId = 50020;
+    internal const int UIA_TreeItemControlTypeId = 50024;
+    internal const int UIA_DataItemControlTypeId = 50029;
+    internal const int UIA_DocumentControlTypeId = 50030;
+    internal const int UIA_WindowControlTypeId = 50032;
+    internal const int UIA_HeaderItemControlTypeId = 50035;
+
+    private const int TreeScope_Descendants = 0x4;
 
     /// <summary>终端进程黑名单（小写无 .exe）：向其发送 Ctrl+C 会触发 SIGINT 中断运行中进程，严格禁止（INV-3 / §7.3）。</summary>
     internal static readonly HashSet<string> TerminalProcessNames = new(StringComparer.OrdinalIgnoreCase)
@@ -88,18 +126,111 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         "1password", "bitwarden", "keepass", "keepassxc", "enpass", "dashlane", "lastpass", "roboform",
     };
 
+    /// <summary>
+    /// 已知无选区按 <c>Ctrl+C</c> 会复制整行的 IDE / 代码编辑器（小写无 .exe）：
+    /// 在 <c>shared_hotkey</c> 下严禁自动走 L2 兜底，避免无选区听写时误复制当前行并错进改写模式。
+    /// </summary>
+    internal static readonly HashSet<string> CopyWholeLineEditorProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "code", "code - insiders", "cursor", "windsurf", "devenv", "sublime_text",
+        "idea64", "pycharm64", "goland64", "webstorm64", "clion64", "rider64",
+        "phpstorm64", "rubymine64", "datagrip64", "studio64", "fleet", "zed",
+        "notepad++", "obsidian",
+    };
+
+    /// <summary>主流桌面浏览器进程名（小写无 .exe）：网页选区通常位于 <c>Document</c> 节点，且无选区 <c>Ctrl+C</c> 无副作用。</summary>
+    internal static readonly HashSet<string> BrowserProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "msedge", "msedge_beta", "msedge_dev", "msedge_canary",
+        "chrome", "chromium", "brave", "vivaldi", "opera", "arc", "comet", "helium",
+        "firefox", "zen", "floorp", "waterfox", "librewolf",
+    };
+
+    /// <summary>UIA 树默认惰性激活的 Chromium / Electron 进程（小写无 .exe）：每 PID 首次落空允许一次短延迟重试。</summary>
+    internal static readonly HashSet<string> ChromiumLazyActivationProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "msedge", "msedge_beta", "msedge_dev", "msedge_canary",
+        "chrome", "chromium", "brave", "vivaldi", "opera", "arc", "comet", "helium",
+        "code", "code - insiders", "cursor", "windsurf",
+        "slack", "notion", "obsidian", "feishu", "lark", "discord", "linear", "figma", "claude", "teams", "ms-teams",
+    };
+
+    /// <summary>
+    /// 已知不完整暴露 UIA <c>TextPattern</c> 且无选区 <c>Ctrl+C</c> 不复制整行的自绘桌面应用（小写无 .exe）：
+    /// 在 <c>shared_hotkey</c> 下若 L1 落空，允许触发短预算安全 L2 探测（含微信 3.x <c>wechat</c> 与 4.x <c>weixin</c>）。
+    /// </summary>
+    internal static readonly HashSet<string> SharedModeClipboardFallbackProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "weixin", "wechat", "wxwork", "qq", "tim", "dingtalk", "feishu", "lark", "telegram",
+        "wps", "et", "wpp", "wpspdf",
+        "acrobat", "acrord32", "foxitpdfreader", "foxitreader", "sumatrapdf",
+        "notion", "slack", "discord", "teams", "ms-teams",
+    };
+
+    private static readonly HashSet<string> EditableAriaRoles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "textbox", "searchbox", "combobox", "spinbutton",
+    };
+
+    private static readonly HashSet<string> StaticReadOnlyAriaRoles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "article", "heading", "link", "img", "listitem", "note", "blockquote", "paragraph", "code",
+    };
+
+    private static readonly HashSet<int> StaticReadOnlyControlTypes = new()
+    {
+        UIA_TextControlTypeId,
+        UIA_HyperlinkControlTypeId,
+        UIA_ImageControlTypeId,
+        UIA_ListItemControlTypeId,
+        UIA_DataItemControlTypeId,
+        UIA_TreeItemControlTypeId,
+        UIA_HeaderItemControlTypeId,
+        UIA_StatusBarControlTypeId,
+    };
+
     private static readonly Lazy<uint> FormatExcludeMonitor =
         new(() => RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing"));
 
+    private sealed record PendingL1Snapshot(
+        ForegroundTarget Target,
+        string ProcessName,
+        SelectionCaptureResult Result,
+        bool ConfirmedEmptyByUia,
+        ReadOnlySignal FocusedSignal,
+        bool FocusedAncestorEditable,
+        int? FocusedControlTypeId,
+        string? FocusedAriaRole,
+        bool FromDocumentContainer,
+        long CapturedAtTicks,
+        bool IsSharedModeFallback = false);
+
+    private sealed record UiaProbeResult(
+        bool Ok,
+        string? Text,
+        bool IsReadOnly,
+        bool ConfirmedEmpty,
+        ReadOnlySignal FocusedSignal,
+        bool FocusedAncestorEditable,
+        int? FocusedControlTypeId,
+        string? FocusedAriaRole,
+        bool FromDocumentContainer,
+        string PathTag,
+        string? FailureTag = null);
+
     private readonly TextInsertionService _textInsertion;
     private readonly UiaMtaWorker _uiaWorker = new();
+    private readonly HashSet<uint> _attemptedActivationPids = new();
+    private PendingL1Snapshot? _pendingL1Snapshot;
 
     public SelectionCaptureService(TextInsertionService textInsertion)
     {
         _textInsertion = textInsertion;
     }
 
-    // ─── 纯逻辑安全边界（脱离真机可单测） ────────────────────────
+    public void Warmup() => _uiaWorker.Warmup();
+
+    // ─── 纯逻辑安全边界与分类（脱离真机可单测） ──────────────────
 
     internal static string NormalizeProcessName(string? processName)
     {
@@ -124,6 +255,30 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         return normalized.Length > 0 && PasswordManagerProcessNames.Contains(normalized);
     }
 
+    internal static bool IsBrowserProcess(string? processName)
+    {
+        var normalized = NormalizeProcessName(processName);
+        return normalized.Length > 0 && BrowserProcessNames.Contains(normalized);
+    }
+
+    internal static bool IsChromiumLazyActivationProcess(string? processName)
+    {
+        var normalized = NormalizeProcessName(processName);
+        return normalized.Length > 0 && ChromiumLazyActivationProcessNames.Contains(normalized);
+    }
+
+    internal static bool IsCopyWholeLineEditorProcess(string? processName)
+    {
+        var normalized = NormalizeProcessName(processName);
+        return normalized.Length > 0 && CopyWholeLineEditorProcessNames.Contains(normalized);
+    }
+
+    internal static bool IsSharedModeClipboardFallbackProcess(string? processName)
+    {
+        var normalized = NormalizeProcessName(processName);
+        return normalized.Length > 0 && SharedModeClipboardFallbackProcessNames.Contains(normalized);
+    }
+
     internal static bool IsSensitiveClipboard(
         bool hasMonitorExcludeFormat,
         int? canIncludeInHistoryDword,
@@ -133,14 +288,121 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         || canUploadToCloudDword == 0;
 
     /// <summary>
-    /// 纯逻辑只读选区判定（P0-1 / RW-D15）：保守策略——仅在 UIA 明确报告只读时返回 true，
-    /// 任一可编辑信号为 false 或属性缺失/不支持时一律返回 false（避免误拦可编辑输入框）。
+    /// 结合自身序列号豁免判断剪贴板是否含第三方敏感内容（防止本进程写回/暂存的排除标记自锁 L2）。
+    /// </summary>
+    internal static bool IsThirdPartySensitiveClipboard(
+        bool isSelfWrittenSequence,
+        bool hasMonitorExcludeFormat,
+        int? canIncludeInHistoryDword,
+        int? canUploadToCloudDword) =>
+        !isSelfWrittenSequence
+        && IsSensitiveClipboard(hasMonitorExcludeFormat, canIncludeInHistoryDword, canUploadToCloudDword);
+
+    /// <summary>
+    /// 单个 UIA 元素的三态只读分类（纯逻辑可单测）：
+    /// <paramref name="valueIsReadOnlyExplicit"/> 必须来自 <c>GetCurrentPropertyValueEx(..., ignoreDefaultValue: 1)</c>，
+    /// 避免不支持 <c>ValuePattern</c> 的控件被 UIA 默认值 <c>true</c> 误判成只读。
+    /// </summary>
+    internal static ReadOnlySignal ClassifyElementReadOnlySignal(
+        bool? valueIsReadOnlyExplicit,
+        int? controlTypeId,
+        string? ariaRole = null,
+        bool? win32EditReadOnly = null)
+    {
+        if (win32EditReadOnly == false) return ReadOnlySignal.Editable;
+        if (win32EditReadOnly == true) return ReadOnlySignal.ReadOnly;
+        if (valueIsReadOnlyExplicit == false) return ReadOnlySignal.Editable;
+        if (valueIsReadOnlyExplicit == true) return ReadOnlySignal.ReadOnly;
+
+        if (!string.IsNullOrWhiteSpace(ariaRole))
+        {
+            var normalizedRole = ariaRole.Trim();
+            if (EditableAriaRoles.Contains(normalizedRole)) return ReadOnlySignal.Editable;
+            if (StaticReadOnlyAriaRoles.Contains(normalizedRole)) return ReadOnlySignal.ReadOnly;
+        }
+
+        if (controlTypeId is UIA_EditControlTypeId or UIA_ComboBoxControlTypeId)
+        {
+            return ReadOnlySignal.Editable;
+        }
+        if (controlTypeId is int ct && StaticReadOnlyControlTypes.Contains(ct))
+        {
+            return ReadOnlySignal.ReadOnly;
+        }
+        return ReadOnlySignal.Indeterminate;
+    }
+
+    /// <summary>
+    /// 融合多源信号的最终只读判定（范围属性 + 包裹节点及受界祖先链 + 焦点信号 + 网页 Document 兜底）：
+    /// 显式可编辑优先，显式只读次之，完全不确定时保守回落可编辑（RW-D15）。
+    /// </summary>
+    internal static bool ResolveReadOnly(
+        bool? rangeIsReadOnly,
+        ReadOnlySignal enclosingSignal,
+        bool enclosingAncestorEditable,
+        ReadOnlySignal focusedSignal,
+        bool focusedAncestorEditable,
+        bool fromDocumentContainer,
+        int? focusedControlTypeId = null)
+    {
+        if (rangeIsReadOnly == false) return false;
+        if (rangeIsReadOnly == true) return true;
+
+        if (enclosingSignal == ReadOnlySignal.Editable || enclosingAncestorEditable) return false;
+        if (enclosingSignal == ReadOnlySignal.ReadOnly) return true;
+
+        if (focusedSignal == ReadOnlySignal.Editable || focusedAncestorEditable) return false;
+        if (focusedSignal == ReadOnlySignal.ReadOnly) return true;
+
+        // 网页 Document 选区（L1 从 Document 命中或 L2 时焦点就是 Document）且无任何可编辑信号 → 只读正文（解读模式）。
+        if (fromDocumentContainer || focusedControlTypeId == UIA_DocumentControlTypeId)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 兼容保留的简化纯逻辑只读判定（供既有单测与极简调用点使用）。
     /// </summary>
     internal static bool ClassifyReadOnly(bool? rangeIsReadOnly, bool? valueIsReadOnly, int? controlTypeId)
     {
         if (rangeIsReadOnly == false || valueIsReadOnly == false) return false;
         if (rangeIsReadOnly == true || valueIsReadOnly == true) return true;
-        return controlTypeId == UIA_TextControlTypeId;
+        return controlTypeId is int ct && StaticReadOnlyControlTypes.Contains(ct);
+    }
+
+    /// <summary>
+    /// <c>shared_hotkey</c> 在 L1 落空时是否允许触发安全条件 L2 剪贴板探测（纯逻辑可单测）：
+    /// <list type="bullet">
+    /// <item>L1 已命中有效选区 / 超限 / 安全拦截，或已由明确可编辑控件确证空选区 → 不发 Ctrl+C；</item>
+    /// <item>终端 / 密码管理器 / 提权窗口 / 整行复制型 IDE → 严禁自动发 Ctrl+C；</item>
+    /// <item>已知无完整 UIA 的自绘桌面应用（微信/QQ/钉钉/WPS/PDF 等）或浏览器进程 → 放行短预算安全 L2。</item>
+    /// </list>
+    /// </summary>
+    internal static bool ShouldAttemptSharedModeClipboardFallback(
+        string? processName,
+        SelectionCaptureResult l1Result,
+        bool confirmedEmptyByUia,
+        ForegroundElevation foregroundElevation = ForegroundElevation.NotElevated)
+    {
+        if (confirmedEmptyByUia) return false;
+
+        if (l1Result.ProbeOutcome.Kind is SelectionProbeKind.Valid
+            or SelectionProbeKind.Oversized
+            or SelectionProbeKind.SecureField
+            or SelectionProbeKind.BlockedSensitiveClipboard
+            or SelectionProbeKind.BlockedTerminal)
+        {
+            return false;
+        }
+
+        if (foregroundElevation == ForegroundElevation.Elevated) return false;
+        if (IsTerminalProcess(processName) || IsPasswordManagerProcess(processName)) return false;
+        if (IsCopyWholeLineEditorProcess(processName)) return false;
+
+        return IsSharedModeClipboardFallbackProcess(processName) || IsBrowserProcess(processName);
     }
 
     internal static SelectionCaptureResult ClassifyCapturedText(
@@ -158,9 +420,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     }
 
     /// <summary>
-    /// 构造 L2 安全 <c>Ctrl+C</c> 的按键序列（§7.3 / Plan §2.3）：
-    /// 当专属热键为 <c>Ctrl+Alt+Space</c> 等按住态组合键时，用户左手仍按着 Alt/Shift/Win，
-    /// 必须先发带 <c>VTCP</c> 魔数的 KEYUP 临时清场，再发 <c>Ctrl+C</c>，避免目标窗口收到 <c>Ctrl+Alt+C</c>。
+    /// 构造 L2 安全 <c>Ctrl+C</c> 的基础按键序列（兼容保留供既有单测调用）。
     /// </summary>
     internal static (ushort Vk, bool KeyUp)[] BuildSafeCopySequence(
         bool ctrlDown,
@@ -181,63 +441,230 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         return list.ToArray();
     }
 
-    // ─── L1 同步只读探测 ──────────────────────────────────────────
-
-    public SelectionCaptureResult CaptureSyncL1(int maxChars) =>
-        CaptureSyncL1WithReadOnlyHint(maxChars).Result;
-
-    private (SelectionCaptureResult Result, ForegroundTarget Target, bool ReadOnlyHint) CaptureSyncL1WithReadOnlyHint(int maxChars)
+    /// <summary>
+    /// 构造精确区分左右修饰键与扩展键标志的 L2 安全 <c>Ctrl+C</c> 序列：
+    /// 清场 Alt 前先注入 <see cref="VK_NOOP_MASK"/> 防止目标窗口激活菜单栏；
+    /// 物理左/右 Ctrl 任一已按住时不重复按放 Ctrl（兼容默认右 Ctrl 按住热键）。
+    /// </summary>
+    internal static (ushort Vk, bool KeyUp, bool Extended)[] BuildSafeCopyKeySteps(
+        bool lCtrlDown,
+        bool rCtrlDown,
+        bool lAltDown,
+        bool rAltDown,
+        bool lShiftDown,
+        bool rShiftDown,
+        bool lWinDown,
+        bool rWinDown)
     {
-        var target = _textInsertion.CaptureForegroundTarget();
-        var procName = ResolveProcessName(target.ProcessId);
-        if (IsPasswordManagerProcess(procName))
+        var list = new List<(ushort Vk, bool KeyUp, bool Extended)>(12);
+        if (lAltDown || rAltDown)
         {
-            return (SelectionCaptureResult.BlockedSensitiveClipboard, target, false);
+            // 先打一对哑键掩码，阻止随后 Alt KEYUP 触发目标窗口的菜单栏焦点跳转。
+            list.Add((VK_NOOP_MASK, false, false));
+            list.Add((VK_NOOP_MASK, true, false));
         }
+        if (lAltDown) list.Add(((ushort)VK_LMENU, true, false));
+        if (rAltDown) list.Add(((ushort)VK_RMENU, true, true));
+        if (lShiftDown) list.Add(((ushort)VK_LSHIFT, true, false));
+        if (rShiftDown) list.Add(((ushort)VK_RSHIFT, true, false));
+        if (lWinDown) list.Add(((ushort)VK_LWIN, true, true));
+        if (rWinDown) list.Add(((ushort)VK_RWIN, true, true));
 
-        var (ok, text, isReadOnly) = _uiaWorker.TryReadFocusedSelection(maxChars + 1, L1TimeoutMs);
-        if (!ok)
-        {
-            return (SelectionCaptureResult.Unavailable, target, isReadOnly);
-        }
-        return (ClassifyCapturedText(text, maxChars, SelectionSource.UiAutomation, target, isReadOnly), target, isReadOnly);
+        bool anyCtrlDown = lCtrlDown || rCtrlDown;
+        if (!anyCtrlDown) list.Add(((ushort)VK_LCONTROL, false, false));
+        list.Add(((ushort)VK_C, false, false));
+        list.Add(((ushort)VK_C, true, false));
+        if (!anyCtrlDown) list.Add(((ushort)VK_LCONTROL, true, false));
+        return list.ToArray();
     }
 
-    // ─── L1 → L2 分级捕获（须在 UI/STA 线程调用） ──────────────────
+    internal static bool IsWin32EditClassName(string? className)
+    {
+        if (string.IsNullOrWhiteSpace(className)) return false;
+        return string.Equals(className, "Edit", StringComparison.OrdinalIgnoreCase)
+            || className.StartsWith("RICHEDIT", StringComparison.OrdinalIgnoreCase)
+            || className.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // ─── L1 同步只读探测（须在 UI/STA 线程调用） ──────────────────
+
+    public SelectionCaptureResult CaptureSyncL1(int maxChars)
+    {
+        var snapshot = RunSyncL1Probe(maxChars);
+        if (snapshot.Result.ProbeOutcome.Kind is SelectionProbeKind.Valid
+            or SelectionProbeKind.Oversized
+            or SelectionProbeKind.BlockedSensitiveClipboard)
+        {
+            _pendingL1Snapshot = null;
+        }
+        else
+        {
+            _pendingL1Snapshot = snapshot;
+        }
+        return snapshot.Result;
+    }
+
+    public bool ShouldFallbackToClipboardInSharedMode(SelectionCaptureResult l1Result)
+    {
+        var snapshot = ConsumeFreshL1SnapshotIfValid(matchingCurrentFrontmost: true);
+        if (snapshot is null) return false;
+
+        var elevation = TextInsertionService.CheckForegroundWindowElevation();
+        bool shouldFallback = ShouldAttemptSharedModeClipboardFallback(
+            snapshot.ProcessName,
+            l1Result,
+            snapshot.ConfirmedEmptyByUia,
+            elevation);
+
+        if (shouldFallback)
+        {
+            _pendingL1Snapshot = snapshot with { IsSharedModeFallback = true };
+        }
+        else
+        {
+            LogDiagnostic(
+                phase: "l1_skip_l2",
+                procName: snapshot.ProcessName,
+                ctrlType: snapshot.FocusedControlTypeId,
+                ariaRole: snapshot.FocusedAriaRole,
+                signal: snapshot.FocusedSignal,
+                pathTag: snapshot.ConfirmedEmptyByUia ? "confirmed_empty" : (elevation == ForegroundElevation.Elevated ? "elevated" : "blocked"),
+                result: l1Result,
+                elapsedMs: 0);
+        }
+        return shouldFallback;
+    }
+
+    private PendingL1Snapshot? ConsumeFreshL1SnapshotIfValid(bool matchingCurrentFrontmost)
+    {
+        var snapshot = _pendingL1Snapshot;
+        _pendingL1Snapshot = null;
+        if (snapshot is null) return null;
+
+        var ageMs = Stopwatch.GetElapsedTime(snapshot.CapturedAtTicks).TotalMilliseconds;
+        if (ageMs > L1SnapshotTtlMs) return null;
+
+        if (matchingCurrentFrontmost)
+        {
+            var current = _textInsertion.CaptureForegroundTarget();
+            if (current.Window != snapshot.Target.Window || current.ProcessId != snapshot.Target.ProcessId)
+            {
+                return null;
+            }
+        }
+        return snapshot;
+    }
+
+    private PendingL1Snapshot RunSyncL1Probe(int maxChars)
+    {
+        var startTicks = Stopwatch.GetTimestamp();
+        var target = _textInsertion.CaptureForegroundTarget();
+        var procName = NormalizeProcessName(ResolveProcessName(target.ProcessId));
+        if (IsPasswordManagerProcess(procName))
+        {
+            return new PendingL1Snapshot(
+                target, procName, SelectionCaptureResult.BlockedSensitiveClipboard,
+                ConfirmedEmptyByUia: false, ReadOnlySignal.Indeterminate, false, null, null, false, Stopwatch.GetTimestamp());
+        }
+
+        bool? win32EditReadOnly = TryInspectWin32FocusedEditReadOnly(target.Window);
+        bool allowActivationRetry = target.ProcessId != 0
+            && IsChromiumLazyActivationProcess(procName)
+            && !_attemptedActivationPids.Contains(target.ProcessId);
+
+        int timeoutMs = allowActivationRetry ? L1ActivationTimeoutMs : L1NormalTimeoutMs;
+        int retries = allowActivationRetry ? L1ActivationRetries : 0;
+
+        var probe = _uiaWorker.TryReadSelection(
+            target.Window,
+            procName,
+            maxChars + 1,
+            timeoutMs,
+            retries,
+            win32EditReadOnly);
+
+        if (allowActivationRetry)
+        {
+            if (_attemptedActivationPids.Count > 64) _attemptedActivationPids.Clear();
+            _attemptedActivationPids.Add(target.ProcessId);
+        }
+
+        SelectionCaptureResult result = !probe.Ok
+            ? SelectionCaptureResult.Unavailable
+            : ClassifyCapturedText(probe.Text, maxChars, SelectionSource.UiAutomation, target, probe.IsReadOnly);
+
+        var elapsedMs = Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds;
+        LogDiagnostic(
+            phase: result.ProbeOutcome.Kind == SelectionProbeKind.Valid ? "l1_hit" : "l1_miss",
+            procName: procName,
+            ctrlType: probe.FocusedControlTypeId,
+            ariaRole: probe.FocusedAriaRole,
+            signal: probe.FocusedSignal,
+            pathTag: probe.FailureTag is not null ? $"{probe.PathTag}:{probe.FailureTag}" : probe.PathTag,
+            result: result,
+            elapsedMs: elapsedMs);
+
+        return new PendingL1Snapshot(
+            target,
+            procName,
+            result,
+            probe.ConfirmedEmpty,
+            probe.FocusedSignal,
+            probe.FocusedAncestorEditable,
+            probe.FocusedControlTypeId,
+            probe.FocusedAriaRole,
+            probe.FromDocumentContainer,
+            Stopwatch.GetTimestamp());
+    }
+
+    // ─── L1 → L2 分级捕获（必须在 UI/STA 线程调用，全程 ConfigureAwait(true)） ──
 
     public async Task<SelectionCaptureResult> CaptureAsync(
         bool allowClipboardFallback,
         int maxChars,
         CancellationToken cancellationToken = default)
     {
-        var (l1, l1Target, l1ReadOnlyHint) = CaptureSyncL1WithReadOnlyHint(maxChars);
-        if (!allowClipboardFallback) return l1;
+        var snapshot = allowClipboardFallback
+            ? ConsumeFreshL1SnapshotIfValid(matchingCurrentFrontmost: true)
+            : null;
+        snapshot ??= RunSyncL1Probe(maxChars);
 
-        if (l1.ProbeOutcome.Kind is SelectionProbeKind.Valid
+        if (!allowClipboardFallback) return snapshot.Result;
+
+        if (snapshot.Result.ProbeOutcome.Kind is SelectionProbeKind.Valid
             or SelectionProbeKind.Oversized
             or SelectionProbeKind.BlockedSensitiveClipboard)
         {
-            return l1;
+            return snapshot.Result;
         }
 
-        return await CaptureUsingClipboardFallbackAsync(maxChars, l1Target, l1ReadOnlyHint, cancellationToken).ConfigureAwait(true);
+        return await CaptureUsingClipboardFallbackAsync(maxChars, snapshot, cancellationToken).ConfigureAwait(true);
     }
 
     private async Task<SelectionCaptureResult> CaptureUsingClipboardFallbackAsync(
         int maxChars,
-        ForegroundTarget l1Target,
-        bool l1ReadOnlyHint,
+        PendingL1Snapshot l1Snapshot,
         CancellationToken cancellationToken)
     {
+        var startTicks = Stopwatch.GetTimestamp();
         var target = _textInsertion.CaptureForegroundTarget();
-        var procName = ResolveProcessName(target.ProcessId);
+        var procName = NormalizeProcessName(ResolveProcessName(target.ProcessId));
+        var phasePrefix = l1Snapshot.IsSharedModeFallback ? "l2_shared" : "l2_dedicated";
+
         if (IsTerminalProcess(procName))
         {
+            LogDiagnostic(phasePrefix + "_blocked", procName, l1Snapshot.FocusedControlTypeId, l1Snapshot.FocusedAriaRole, l1Snapshot.FocusedSignal, "terminal", SelectionCaptureResult.BlockedTerminal, 0);
             return SelectionCaptureResult.BlockedTerminal;
         }
         if (IsPasswordManagerProcess(procName))
         {
+            LogDiagnostic(phasePrefix + "_blocked", procName, l1Snapshot.FocusedControlTypeId, l1Snapshot.FocusedAriaRole, l1Snapshot.FocusedSignal, "pwdmgr", SelectionCaptureResult.BlockedSensitiveClipboard, 0);
             return SelectionCaptureResult.BlockedSensitiveClipboard;
+        }
+        if (TextInsertionService.CheckForegroundWindowElevation() == ForegroundElevation.Elevated)
+        {
+            LogDiagnostic(phasePrefix + "_blocked", procName, l1Snapshot.FocusedControlTypeId, l1Snapshot.FocusedAriaRole, l1Snapshot.FocusedSignal, "uipi_elevated", SelectionCaptureResult.Unavailable, 0);
+            return SelectionCaptureResult.Unavailable;
         }
 
         // 先刷新挂起的剪贴板延迟恢复，避免新旧快照交错。
@@ -245,6 +672,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 
         if (CheckCurrentClipboardIsSensitive())
         {
+            LogDiagnostic(phasePrefix + "_blocked", procName, l1Snapshot.FocusedControlTypeId, l1Snapshot.FocusedAriaRole, l1Snapshot.FocusedSignal, "sensitive_clip", SelectionCaptureResult.BlockedSensitiveClipboard, 0);
             return SelectionCaptureResult.BlockedSensitiveClipboard;
         }
 
@@ -253,25 +681,33 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 
         if (!SendSafeCtrlC())
         {
+            LogDiagnostic(phasePrefix + "_fail", procName, l1Snapshot.FocusedControlTypeId, l1Snapshot.FocusedAriaRole, l1Snapshot.FocusedSignal, "sendinput_fail", SelectionCaptureResult.Unavailable, Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds);
             return SelectionCaptureResult.Unavailable;
         }
 
+        int maxPolls = l1Snapshot.IsSharedModeFallback ? L2MaxPollIterationsShared : L2MaxPollIterationsDedicated;
         string? copiedText = null;
-        for (int i = 0; i < L2MaxPollIterations; i++)
+        bool seqChanged = false;
+
+        for (int i = 0; i < maxPolls; i++)
         {
             if (cancellationToken.IsCancellationRequested)
             {
                 if (GetClipboardSequenceNumber() != baselineSeq)
                 {
-                    TextInsertionService.RestoreClipboardSnapshotUnconditionally(snapshot, applyExclusionFormats: true);
+                    RestoreAndMarkSelfExcluded(snapshot);
                 }
                 return SelectionCaptureResult.None;
             }
+
             if (GetClipboardSequenceNumber() != baselineSeq)
             {
+                seqChanged = true;
                 copiedText = TryReadClipboardText();
-                break;
+                // 若恰好命中 EmptyClipboard→SetClipboardData 空窗或短暂剪贴板锁占用（返回 null），继续在预算内等待，不提前 break。
+                if (copiedText is not null) break;
             }
+
             try
             {
                 await Task.Delay(L2PollIntervalMs, cancellationToken).ConfigureAwait(true);
@@ -280,26 +716,53 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             {
                 if (GetClipboardSequenceNumber() != baselineSeq)
                 {
-                    TextInsertionService.RestoreClipboardSnapshotUnconditionally(snapshot, applyExclusionFormats: true);
+                    RestoreAndMarkSelfExcluded(snapshot);
                 }
                 return SelectionCaptureResult.None;
             }
         }
+
         if (copiedText is null && GetClipboardSequenceNumber() != baselineSeq)
         {
+            seqChanged = true;
             copiedText = TryReadClipboardText();
         }
 
-        if (GetClipboardSequenceNumber() != baselineSeq)
+        if (seqChanged || GetClipboardSequenceNumber() != baselineSeq)
         {
-            TextInsertionService.RestoreClipboardSnapshotUnconditionally(snapshot, applyExclusionFormats: true);
+            RestoreAndMarkSelfExcluded(snapshot);
         }
 
-        bool isReadOnly = l1ReadOnlyHint
-            && l1Target.ProcessId != 0
-            && l1Target.ProcessId == target.ProcessId
-            && l1Target.Window == target.Window;
-        return ClassifyCapturedText(copiedText, maxChars, SelectionSource.Clipboard, target, isReadOnly);
+        bool sameTarget = l1Snapshot.Target.ProcessId != 0
+            && l1Snapshot.Target.ProcessId == target.ProcessId
+            && l1Snapshot.Target.Window == target.Window;
+
+        bool isReadOnly = sameTarget && ResolveReadOnly(
+            rangeIsReadOnly: null,
+            enclosingSignal: ReadOnlySignal.Indeterminate,
+            enclosingAncestorEditable: false,
+            focusedSignal: l1Snapshot.FocusedSignal,
+            focusedAncestorEditable: l1Snapshot.FocusedAncestorEditable,
+            fromDocumentContainer: l1Snapshot.FromDocumentContainer,
+            focusedControlTypeId: l1Snapshot.FocusedControlTypeId);
+
+        var result = ClassifyCapturedText(copiedText, maxChars, SelectionSource.Clipboard, target, isReadOnly);
+        LogDiagnostic(
+            phase: result.ProbeOutcome.Kind == SelectionProbeKind.Valid ? phasePrefix + "_hit" : phasePrefix + "_empty",
+            procName: procName,
+            ctrlType: sameTarget ? l1Snapshot.FocusedControlTypeId : null,
+            ariaRole: sameTarget ? l1Snapshot.FocusedAriaRole : null,
+            signal: sameTarget ? l1Snapshot.FocusedSignal : ReadOnlySignal.Indeterminate,
+            pathTag: seqChanged ? "seq_changed" : "seq_unchanged",
+            result: result,
+            elapsedMs: Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds);
+        return result;
+    }
+
+    private void RestoreAndMarkSelfExcluded(TextInsertionService.ClipboardSnapshot snapshot)
+    {
+        TextInsertionService.RestoreClipboardSnapshotUnconditionally(snapshot, applyExclusionFormats: true);
+        _textInsertion.MarkSelfExcludedClipboardSequence(GetClipboardSequenceNumber());
     }
 
     private static string? TryReadClipboardText()
@@ -310,21 +773,30 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                 ? Clipboard.GetText(TextDataFormat.UnicodeText)
                 : (Clipboard.ContainsText() ? Clipboard.GetText() : null);
         }
+        catch (ThreadStateException ex)
+        {
+            AppLog.Warn("selection", $"读取剪贴板线程模型异常（需 STA）: {ex.Message}");
+            return null;
+        }
         catch
         {
             return null;
         }
     }
 
-    private static bool CheckCurrentClipboardIsSensitive()
+    private bool CheckCurrentClipboardIsSensitive()
     {
         try
         {
+            var currentSeq = GetClipboardSequenceNumber();
+            bool isSelfOwned = _textInsertion.IsSelfExcludedClipboardSequence(currentSeq);
+            if (isSelfOwned) return false;
+
             bool hasMonitorExclude = FormatExcludeMonitor.Value != 0
                 && IsClipboardFormatAvailable(FormatExcludeMonitor.Value);
             int? historyFlag = TryReadClipboardDword("CanIncludeInClipboardHistory");
             int? cloudFlag = TryReadClipboardDword("CanUploadToCloudClipboard");
-            return IsSensitiveClipboard(hasMonitorExclude, historyFlag, cloudFlag);
+            return IsThirdPartySensitiveClipboard(isSelfOwned, hasMonitorExclude, historyFlag, cloudFlag);
         }
         catch
         {
@@ -359,17 +831,23 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 
     private static bool SendSafeCtrlC()
     {
-        var sequence = BuildSafeCopySequence(
-            ctrlDown: (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0,
-            altDown: (GetAsyncKeyState(VK_MENU) & 0x8000) != 0,
-            shiftDown: (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0,
-            lWinDown: (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0,
-            rWinDown: (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0);
+        static bool IsDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
-        var inputs = new INPUT[sequence.Length];
-        for (int i = 0; i < sequence.Length; i++)
+        var steps = BuildSafeCopyKeySteps(
+            lCtrlDown: IsDown(VK_LCONTROL),
+            rCtrlDown: IsDown(VK_RCONTROL),
+            lAltDown: IsDown(VK_LMENU),
+            rAltDown: IsDown(VK_RMENU),
+            lShiftDown: IsDown(VK_LSHIFT),
+            rShiftDown: IsDown(VK_RSHIFT),
+            lWinDown: IsDown(VK_LWIN),
+            rWinDown: IsDown(VK_RWIN));
+
+        var inputs = new INPUT[steps.Length];
+        for (int i = 0; i < steps.Length; i++)
         {
-            var (vk, keyUp) = sequence[i];
+            var (vk, keyUp, extended) = steps[i];
+            uint flags = (keyUp ? KEYEVENTF_KEYUP : 0) | (extended ? KEYEVENTF_EXTENDEDKEY : 0);
             inputs[i] = new INPUT
             {
                 type = INPUT_KEYBOARD,
@@ -378,8 +856,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     ki = new KEYBDINPUT
                     {
                         wVk = vk,
-                        wScan = (ushort)MapVirtualKeyW(vk, 0),
-                        dwFlags = keyUp ? KEYEVENTF_KEYUP : 0,
+                        wScan = vk == VK_NOOP_MASK ? (ushort)0 : (ushort)MapVirtualKeyW(vk, 0),
+                        dwFlags = flags,
                         time = 0,
                         dwExtraInfo = SyntheticCopyMagic,
                     },
@@ -388,6 +866,35 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         }
         var sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
         return sent == inputs.Length;
+    }
+
+    /// <summary>
+    /// 轻量读取经典 Win32 Edit / RichEdit 焦点控件的 <c>ES_READONLY</c> 样式（零 SendMessage、零密码框检测）。
+    /// 非经典 Edit 控件返回 null。
+    /// </summary>
+    private static bool? TryInspectWin32FocusedEditReadOnly(IntPtr foregroundHwnd)
+    {
+        if (foregroundHwnd == IntPtr.Zero) return null;
+        try
+        {
+            var threadId = GetWindowThreadProcessId(foregroundHwnd, out _);
+            if (threadId == 0) return null;
+            var gui = new GUITHREADINFO { cbSize = (uint)Marshal.SizeOf<GUITHREADINFO>() };
+            if (!GetGUIThreadInfo(threadId, ref gui) || gui.hwndFocus == IntPtr.Zero) return null;
+
+            var buf = new char[64];
+            int len = GetClassNameW(gui.hwndFocus, buf, buf.Length);
+            if (len <= 0) return null;
+            var className = new string(buf, 0, len);
+            if (!IsWin32EditClassName(className)) return null;
+
+            int style = GetWindowLong(gui.hwndFocus, GWL_STYLE);
+            return (style & ES_READONLY) != 0;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string? ResolveProcessName(uint processId)
@@ -404,20 +911,63 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         }
     }
 
+    /// <summary>严格零文本的选区探测诊断日志（只记录进程名、控件类型、只读信号与耗时，绝不记录选区正文）。</summary>
+    private static void LogDiagnostic(
+        string phase,
+        string? procName,
+        int? ctrlType,
+        string? ariaRole,
+        ReadOnlySignal signal,
+        string pathTag,
+        SelectionCaptureResult result,
+        double elapsedMs)
+    {
+        var proc = string.IsNullOrEmpty(procName) ? "-" : procName;
+        var ct = ctrlType.HasValue ? ctrlType.Value.ToString() : "-";
+        var aria = string.IsNullOrWhiteSpace(ariaRole) ? "-" : ariaRole.Trim();
+        var sig = signal switch
+        {
+            ReadOnlySignal.Editable => "edit",
+            ReadOnlySignal.ReadOnly => "ro",
+            _ => "unk",
+        };
+        var outTag = result.ProbeOutcome.Kind switch
+        {
+            SelectionProbeKind.Valid => $"captured:{result.Source?.ToMetricsTag() ?? "-"}",
+            SelectionProbeKind.None => "none",
+            SelectionProbeKind.Unavailable => "unavailable",
+            SelectionProbeKind.WhitespaceOnly => "whitespace",
+            SelectionProbeKind.Oversized => "oversized",
+            SelectionProbeKind.BlockedSensitiveClipboard => "sensitive_clip",
+            SelectionProbeKind.BlockedTerminal => "terminal",
+            _ => "other",
+        };
+        var chars = result.ProbeOutcome.CharCount;
+        var roTag = result.Context is { } ctx ? (ctx.IsReadOnly ? "1" : "0") : "-";
+        AppLog.Info(
+            "selection",
+            $"phase={phase} proc={proc} ct={ct} aria={aria} sig={sig} path={pathTag} out={outTag} chars={chars} ro={roTag} ms={elapsedMs:F0}");
+    }
+
     public void Dispose()
     {
         _uiaWorker.Dispose();
     }
 
-    // ─── 单一长寿命 MTA COM 工作线程（不引入 WPF，80ms 硬超时隔离） ──────
+    // ─── 单一长寿命 MTA COM 工作线程（优先 CUIAutomation8，零 WPF，硬超时隔离） ──
 
     private sealed class UiaMtaWorker : IDisposable
     {
-        private sealed record WorkItem(int MaxChars, ManualResetEventSlim Done)
+        private sealed record WorkItem(
+            IntPtr ForegroundHwnd,
+            string ProcessName,
+            int MaxChars,
+            int BudgetMs,
+            int ActivationRetries,
+            bool? Win32EditReadOnly,
+            ManualResetEventSlim Done)
         {
-            public bool Succeeded { get; set; }
-            public string? Text { get; set; }
-            public bool IsReadOnly { get; set; }
+            public UiaProbeResult? Result { get; set; }
         }
 
         private readonly BlockingCollection<WorkItem> _queue = new(boundedCapacity: 2);
@@ -425,22 +975,36 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         private readonly object _initLock = new();
         private bool _disposed;
 
-        public (bool Ok, string? Text, bool IsReadOnly) TryReadFocusedSelection(int maxChars, int timeoutMs)
+        public void Warmup()
         {
-            if (_disposed) return (false, null, false);
+            if (_disposed) return;
+            EnsureThreadStarted();
+        }
+
+        public UiaProbeResult TryReadSelection(
+            IntPtr foregroundHwnd,
+            string processName,
+            int maxChars,
+            int timeoutMs,
+            int activationRetries,
+            bool? win32EditReadOnly)
+        {
+            if (_disposed)
+            {
+                return new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", "disposed");
+            }
             EnsureThreadStarted();
             using var done = new ManualResetEventSlim(false);
-            var item = new WorkItem(maxChars, done);
+            var item = new WorkItem(foregroundHwnd, processName, maxChars, timeoutMs, activationRetries, win32EditReadOnly, done);
             if (!_queue.TryAdd(item))
             {
-                // 上一次超时调用仍在后台收尾，直接回落不阻塞热键。
-                return (false, null, false);
+                return new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", "busy");
             }
             if (!done.Wait(timeoutMs))
             {
-                return (false, null, false);
+                return new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", "timeout");
             }
-            return (item.Succeeded, item.Text, item.IsReadOnly);
+            return item.Result ?? new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", "empty_item");
         }
 
         private void EnsureThreadStarted()
@@ -462,9 +1026,16 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         private void RunLoop()
         {
             IUIAutomation? uia = null;
+            IUIAutomationTreeWalker? walker = null;
+            IUIAutomationCondition? documentCondition = null;
             try
             {
-                uia = (IUIAutomation)new CUIAutomation();
+                uia = CreateUiaInstance();
+                if (uia is not null)
+                {
+                    try { walker = uia.ControlViewWalker; } catch { }
+                    try { documentCondition = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, UIA_DocumentControlTypeId); } catch { }
+                }
             }
             catch (Exception ex)
             {
@@ -479,18 +1050,16 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     {
                         if (uia is null)
                         {
-                            item.Succeeded = false;
+                            item.Result = new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", "init_null");
                         }
                         else
                         {
-                            (item.Succeeded, item.Text, item.IsReadOnly) = ReadSelectionOnce(uia, item.MaxChars);
+                            item.Result = ReadSelectionWithRetry(uia, walker, documentCondition, item);
                         }
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        item.Succeeded = false;
-                        item.Text = null;
-                        item.IsReadOnly = false;
+                        item.Result = new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", ex.GetType().Name);
                     }
                     finally
                     {
@@ -500,42 +1069,457 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             }
             finally
             {
-                if (uia is not null)
-                {
-                    try { Marshal.FinalReleaseComObject(uia); } catch { }
-                }
+                SafeRelease(documentCondition);
+                SafeRelease(walker);
+                SafeRelease(uia);
             }
         }
 
-        private static (bool Ok, string? Text, bool IsReadOnly) ReadSelectionOnce(IUIAutomation uia, int maxChars)
+        private static IUIAutomation? CreateUiaInstance()
         {
-            IUIAutomationElement? element = null;
+            try
+            {
+                var uia8 = (IUIAutomation)new CUIAutomation8();
+                if (uia8 is IUIAutomation2 uia2)
+                {
+                    try
+                    {
+                        uia2.SetConnectionTimeout(L1UiaTransactionTimeoutMs);
+                        uia2.SetTransactionTimeout(L1UiaTransactionTimeoutMs);
+                    }
+                    catch
+                    {
+                        // 忽略不支持超时设置的旧环境
+                    }
+                }
+                return uia8;
+            }
+            catch
+            {
+                return (IUIAutomation)new CUIAutomation();
+            }
+        }
+
+        private static UiaProbeResult ReadSelectionWithRetry(
+            IUIAutomation uia,
+            IUIAutomationTreeWalker? walker,
+            IUIAutomationCondition? documentCondition,
+            WorkItem item)
+        {
+            var deadlineTicks = Stopwatch.GetTimestamp() + (long)(item.BudgetMs * (Stopwatch.Frequency / 1000.0));
+            var result = ReadSelectionOnce(uia, walker, documentCondition, item.ForegroundHwnd, item.ProcessName, item.MaxChars, item.Win32EditReadOnly, deadlineTicks);
+
+            if (item.ActivationRetries <= 0 || !string.IsNullOrEmpty(result.Text) || result.ConfirmedEmpty)
+            {
+                return result;
+            }
+
+            // Chromium/Electron 首次接触 UIA 会触发渲染器异步构建 AX 树：做至多 2 次短间隔重试。
+            for (int attempt = 0; attempt < item.ActivationRetries; attempt++)
+            {
+                var remainingMs = (deadlineTicks - Stopwatch.GetTimestamp()) * 1000.0 / Stopwatch.Frequency;
+                if (remainingMs <= L1ActivationRetryDelayMs + 10) break;
+
+                Thread.Sleep(L1ActivationRetryDelayMs);
+                var retry = ReadSelectionOnce(uia, walker, documentCondition, item.ForegroundHwnd, item.ProcessName, item.MaxChars, item.Win32EditReadOnly, deadlineTicks);
+                result = retry;
+                if (!string.IsNullOrEmpty(retry.Text) || retry.ConfirmedEmpty)
+                {
+                    return retry with { PathTag = $"{retry.PathTag}+act{attempt + 1}" };
+                }
+            }
+
+            return result;
+        }
+
+        private static UiaProbeResult ReadSelectionOnce(
+            IUIAutomation uia,
+            IUIAutomationTreeWalker? walker,
+            IUIAutomationCondition? documentCondition,
+            IntPtr foregroundHwnd,
+            string processName,
+            int maxChars,
+            bool? win32EditReadOnly,
+            long deadlineTicks)
+        {
+            IUIAutomationElement? focused = null;
+            try
+            {
+                focused = uia.GetFocusedElement();
+                bool? valueIsReadOnly = focused is not null ? TryReadExplicitBoolProperty(focused, UIA_ValueIsReadOnlyPropertyId) : null;
+                int? focusedCtrlType = focused is not null ? TryReadIntProperty(focused, UIA_ControlTypePropertyId) : null;
+                string? focusedAriaRole = focused is not null ? TryReadStringProperty(focused, UIA_AriaRolePropertyId) : null;
+                var focusedSignal = ClassifyElementReadOnlySignal(valueIsReadOnly, focusedCtrlType, focusedAriaRole, win32EditReadOnly);
+
+                // 1) 直接查焦点元素自身的 TextPattern
+                if (focused is not null)
+                {
+                    var directHit = TryExtractSelectionFromElement(
+                        focused,
+                        walker,
+                        maxChars,
+                        focusedSignal,
+                        focusedAncestorEditable: false,
+                        focusedCtrlType,
+                        focusedAriaRole,
+                        fromDocumentContainer: focusedCtrlType == UIA_DocumentControlTypeId,
+                        pathTag: "focused",
+                        deadlineTicks);
+
+                    if (directHit is not null)
+                    {
+                        if (!string.IsNullOrEmpty(directHit.Text)) return directHit;
+                        if (focusedSignal == ReadOnlySignal.Editable)
+                        {
+                            return directHit with { ConfirmedEmpty = true };
+                        }
+                    }
+
+                    // 2) TextChildPattern.TextContainer（网页/富文本内嵌子节点指向其 TextPattern 容器）
+                    if (Stopwatch.GetTimestamp() < deadlineTicks)
+                    {
+                        var childHit = TryExtractViaTextChildContainer(
+                            focused,
+                            walker,
+                            maxChars,
+                            focusedSignal,
+                            focusedCtrlType,
+                            focusedAriaRole,
+                            deadlineTicks);
+                        if (childHit is not null && !string.IsNullOrEmpty(childHit.Text))
+                        {
+                            return childHit;
+                        }
+                    }
+
+                    // 3) 沿 ControlViewWalker 向上爬树（停在 Window）寻找实现 TextPattern 的祖先（如 Edge/Chrome Document）
+                    if (walker is not null && Stopwatch.GetTimestamp() < deadlineTicks)
+                    {
+                        var (ancestorHit, focusedAncestorEditable) = TryExtractViaAncestors(
+                            focused,
+                            walker,
+                            maxChars,
+                            focusedSignal,
+                            focusedCtrlType,
+                            focusedAriaRole,
+                            deadlineTicks);
+                        if (ancestorHit is not null && !string.IsNullOrEmpty(ancestorHit.Text))
+                        {
+                            return ancestorHit;
+                        }
+
+                        // 若祖先未命中，继续看第 4 步前先保留已采到的祖先可编辑信号
+                        if (IsBrowserProcess(processName)
+                            && documentCondition is not null
+                            && foregroundHwnd != IntPtr.Zero
+                            && Stopwatch.GetTimestamp() < deadlineTicks)
+                        {
+                            var docHit = TryExtractFromWindowDocument(
+                                uia,
+                                walker,
+                                documentCondition,
+                                foregroundHwnd,
+                                maxChars,
+                                focusedSignal,
+                                focusedAncestorEditable,
+                                focusedCtrlType,
+                                focusedAriaRole,
+                                deadlineTicks);
+                            if (docHit is not null && !string.IsNullOrEmpty(docHit.Text))
+                            {
+                                return docHit;
+                            }
+                        }
+
+                        if (ancestorHit is not null)
+                        {
+                            return ancestorHit;
+                        }
+
+                        return new UiaProbeResult(
+                            Ok: false,
+                            Text: null,
+                            IsReadOnly: ResolveReadOnly(null, ReadOnlySignal.Indeterminate, false, focusedSignal, focusedAncestorEditable, focusedCtrlType == UIA_DocumentControlTypeId, focusedCtrlType),
+                            ConfirmedEmpty: false,
+                            FocusedSignal: focusedSignal,
+                            FocusedAncestorEditable: focusedAncestorEditable,
+                            FocusedControlTypeId: focusedCtrlType,
+                            FocusedAriaRole: focusedAriaRole,
+                            FromDocumentContainer: focusedCtrlType == UIA_DocumentControlTypeId,
+                            PathTag: "focused",
+                            FailureTag: "no_text_pattern");
+                    }
+                }
+
+                // 4) 焦点元素为空（或无 walker）时，对浏览器从前台窗口找 Document
+                if (IsBrowserProcess(processName)
+                    && documentCondition is not null
+                    && foregroundHwnd != IntPtr.Zero
+                    && Stopwatch.GetTimestamp() < deadlineTicks)
+                {
+                    var docHit = TryExtractFromWindowDocument(
+                        uia,
+                        walker,
+                        documentCondition,
+                        foregroundHwnd,
+                        maxChars,
+                        focusedSignal,
+                        focusedAncestorEditable: false,
+                        focusedCtrlType,
+                        focusedAriaRole,
+                        deadlineTicks);
+                    if (docHit is not null && !string.IsNullOrEmpty(docHit.Text))
+                    {
+                        return docHit;
+                    }
+                }
+
+                return new UiaProbeResult(
+                    Ok: false,
+                    Text: null,
+                    IsReadOnly: ResolveReadOnly(null, ReadOnlySignal.Indeterminate, false, focusedSignal, false, focusedCtrlType == UIA_DocumentControlTypeId, focusedCtrlType),
+                    ConfirmedEmpty: false,
+                    FocusedSignal: focusedSignal,
+                    FocusedAncestorEditable: false,
+                    FocusedControlTypeId: focusedCtrlType,
+                    FocusedAriaRole: focusedAriaRole,
+                    FromDocumentContainer: focusedCtrlType == UIA_DocumentControlTypeId,
+                    PathTag: focused is null ? "no_focus" : "focused",
+                    FailureTag: focused is null ? "focused_null" : "no_text_pattern");
+            }
+            catch (COMException ex)
+            {
+                return new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", $"com_0x{ex.HResult:X8}");
+            }
+            finally
+            {
+                SafeRelease(focused);
+            }
+        }
+
+        private static UiaProbeResult? TryExtractViaTextChildContainer(
+            IUIAutomationElement focused,
+            IUIAutomationTreeWalker? walker,
+            int maxChars,
+            ReadOnlySignal focusedSignal,
+            int? focusedCtrlType,
+            string? focusedAriaRole,
+            long deadlineTicks)
+        {
+            object? rawChildPattern = null;
+            IUIAutomationElement? container = null;
+            try
+            {
+                rawChildPattern = focused.GetCurrentPattern(UIA_TextChildPatternId);
+                if (rawChildPattern is not IUIAutomationTextChildPattern textChild) return null;
+
+                container = textChild.TextContainer;
+                if (container is null || ReferenceEquals(container, focused)) return null;
+
+                int? containerType = TryReadIntProperty(container, UIA_ControlTypePropertyId);
+                return TryExtractSelectionFromElement(
+                    container,
+                    walker,
+                    maxChars,
+                    focusedSignal,
+                    focusedAncestorEditable: false,
+                    focusedCtrlType,
+                    focusedAriaRole,
+                    fromDocumentContainer: containerType == UIA_DocumentControlTypeId,
+                    pathTag: "text_child",
+                    deadlineTicks);
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (container is not null && !ReferenceEquals(container, focused)) SafeRelease(container);
+                SafeRelease(rawChildPattern);
+            }
+        }
+
+        private static (UiaProbeResult? Hit, bool FocusedAncestorEditable) TryExtractViaAncestors(
+            IUIAutomationElement focused,
+            IUIAutomationTreeWalker walker,
+            int maxChars,
+            ReadOnlySignal focusedSignal,
+            int? focusedCtrlType,
+            string? focusedAriaRole,
+            long deadlineTicks)
+        {
+            bool ancestorEditable = false;
+            bool passedDocument = focusedCtrlType == UIA_DocumentControlTypeId;
+            IUIAutomationElement current = focused;
+            UiaProbeResult? emptyResult = null;
+
+            for (int hop = 0; hop < L1MaxAncestorHops && Stopwatch.GetTimestamp() < deadlineTicks; hop++)
+            {
+                IUIAutomationElement? parent = null;
+                try
+                {
+                    parent = walker.GetParentElement(current);
+                }
+                catch
+                {
+                    break;
+                }
+
+                if (!ReferenceEquals(current, focused)) SafeRelease(current);
+                if (parent is null) return (emptyResult, ancestorEditable);
+                current = parent;
+
+                int? ct = TryReadIntProperty(current, UIA_ControlTypePropertyId);
+                if (ct == UIA_WindowControlTypeId)
+                {
+                    SafeRelease(current);
+                    return (emptyResult, ancestorEditable);
+                }
+
+                if (!passedDocument && ct != UIA_DocumentControlTypeId)
+                {
+                    bool? valRo = TryReadExplicitBoolProperty(current, UIA_ValueIsReadOnlyPropertyId);
+                    string? aria = TryReadStringProperty(current, UIA_AriaRolePropertyId);
+                    if (ClassifyElementReadOnlySignal(valRo, ct, aria) == ReadOnlySignal.Editable)
+                    {
+                        ancestorEditable = true;
+                    }
+                }
+
+                bool isDoc = ct == UIA_DocumentControlTypeId;
+                var hit = TryExtractSelectionFromElement(
+                    current,
+                    walker,
+                    maxChars,
+                    focusedSignal,
+                    ancestorEditable,
+                    focusedCtrlType,
+                    focusedAriaRole,
+                    fromDocumentContainer: isDoc,
+                    pathTag: isDoc ? "ancestor_doc" : "ancestor",
+                    deadlineTicks);
+
+                if (hit is not null)
+                {
+                    if (!string.IsNullOrEmpty(hit.Text))
+                    {
+                        SafeRelease(current);
+                        return (hit, ancestorEditable);
+                    }
+                    emptyResult ??= hit;
+                }
+
+                if (isDoc) passedDocument = true;
+            }
+
+            if (!ReferenceEquals(current, focused)) SafeRelease(current);
+            return (emptyResult, ancestorEditable);
+        }
+
+        private static UiaProbeResult? TryExtractFromWindowDocument(
+            IUIAutomation uia,
+            IUIAutomationTreeWalker? walker,
+            IUIAutomationCondition documentCondition,
+            IntPtr foregroundHwnd,
+            int maxChars,
+            ReadOnlySignal focusedSignal,
+            bool focusedAncestorEditable,
+            int? focusedCtrlType,
+            string? focusedAriaRole,
+            long deadlineTicks)
+        {
+            IUIAutomationElement? windowEl = null;
+            IUIAutomationElement? docEl = null;
+            try
+            {
+                windowEl = uia.ElementFromHandle(foregroundHwnd);
+                if (windowEl is null || Stopwatch.GetTimestamp() >= deadlineTicks) return null;
+
+                docEl = windowEl.FindFirst(TreeScope_Descendants, documentCondition);
+                if (docEl is null || Stopwatch.GetTimestamp() >= deadlineTicks) return null;
+
+                return TryExtractSelectionFromElement(
+                    docEl,
+                    walker,
+                    maxChars,
+                    focusedSignal,
+                    focusedAncestorEditable,
+                    focusedCtrlType,
+                    focusedAriaRole,
+                    fromDocumentContainer: true,
+                    pathTag: "win_doc",
+                    deadlineTicks);
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (docEl is not null && !ReferenceEquals(docEl, windowEl)) SafeRelease(docEl);
+                SafeRelease(windowEl);
+            }
+        }
+
+        private static UiaProbeResult? TryExtractSelectionFromElement(
+            IUIAutomationElement providerElement,
+            IUIAutomationTreeWalker? walker,
+            int maxChars,
+            ReadOnlySignal focusedSignal,
+            bool focusedAncestorEditable,
+            int? focusedCtrlType,
+            string? focusedAriaRole,
+            bool fromDocumentContainer,
+            string pathTag,
+            long deadlineTicks)
+        {
             object? rawPattern = null;
             IUIAutomationTextRangeArray? ranges = null;
             try
             {
-                element = uia.GetFocusedElement();
-                if (element is null) return (false, null, false);
-
-                bool? valueIsReadOnly = TryReadBoolProperty(element, UIA_ValueIsReadOnlyPropertyId);
-                int? controlTypeId = TryReadIntProperty(element, UIA_ControlTypePropertyId);
-                bool elementReadOnly = ClassifyReadOnly(null, valueIsReadOnly, controlTypeId);
-
-                rawPattern = element.GetCurrentPattern(UIA_TextPatternId);
-                if (rawPattern is not IUIAutomationTextPattern textPattern)
-                {
-                    return (false, null, elementReadOnly);
-                }
+                rawPattern = providerElement.GetCurrentPattern(UIA_TextPatternId);
+                if (rawPattern is not IUIAutomationTextPattern textPattern) return null;
 
                 ranges = textPattern.GetSelection();
-                if (ranges is null) return (true, "", elementReadOnly);
+                if (ranges is null)
+                {
+                    return new UiaProbeResult(
+                        Ok: true,
+                        Text: "",
+                        IsReadOnly: false,
+                        ConfirmedEmpty: false,
+                        FocusedSignal: focusedSignal,
+                        FocusedAncestorEditable: focusedAncestorEditable,
+                        FocusedControlTypeId: focusedCtrlType,
+                        FocusedAriaRole: focusedAriaRole,
+                        FromDocumentContainer: fromDocumentContainer,
+                        PathTag: pathTag);
+                }
 
                 int count = ranges.Length;
-                if (count <= 0) return (true, "", elementReadOnly);
+                if (count <= 0)
+                {
+                    return new UiaProbeResult(
+                        Ok: true,
+                        Text: "",
+                        IsReadOnly: false,
+                        ConfirmedEmpty: false,
+                        FocusedSignal: focusedSignal,
+                        FocusedAncestorEditable: focusedAncestorEditable,
+                        FocusedControlTypeId: focusedCtrlType,
+                        FocusedAriaRole: focusedAriaRole,
+                        FromDocumentContainer: fromDocumentContainer,
+                        PathTag: pathTag);
+                }
 
                 var sb = new StringBuilder();
                 int remaining = maxChars;
                 bool? rangeIsReadOnly = null;
+                ReadOnlySignal enclosingSignal = ReadOnlySignal.Indeterminate;
+                bool enclosingAncestorEditable = false;
+                bool inspectedEnclosing = false;
+
                 for (int i = 0; i < count && remaining > 0; i++)
                 {
                     IUIAutomationTextRange? range = null;
@@ -543,43 +1527,138 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     {
                         range = ranges.GetElement(i);
                         if (range is null) continue;
+
+                        var part = range.GetText(remaining);
+                        if (string.IsNullOrEmpty(part)) continue;
+
+                        sb.Append(part);
+                        remaining -= part.Length;
+
                         if (rangeIsReadOnly is null)
                         {
                             rangeIsReadOnly = TryReadBoolTextAttribute(range, UIA_IsReadOnlyAttributeId);
                         }
-                        var part = range.GetText(remaining);
-                        if (!string.IsNullOrEmpty(part))
+                        if (rangeIsReadOnly is null && !inspectedEnclosing && Stopwatch.GetTimestamp() < deadlineTicks)
                         {
-                            sb.Append(part);
-                            remaining -= part.Length;
+                            inspectedEnclosing = true;
+                            (enclosingSignal, enclosingAncestorEditable) = InspectRangeEnclosingReadOnly(range, walker, deadlineTicks);
                         }
                     }
                     finally
                     {
-                        if (range is not null) Marshal.FinalReleaseComObject(range);
+                        SafeRelease(range);
                     }
                 }
-                bool isReadOnly = ClassifyReadOnly(rangeIsReadOnly, valueIsReadOnly, controlTypeId);
-                return (true, sb.ToString(), isReadOnly);
+
+                var text = sb.ToString();
+                bool isReadOnly = text.Length > 0 && ResolveReadOnly(
+                    rangeIsReadOnly,
+                    enclosingSignal,
+                    enclosingAncestorEditable,
+                    focusedSignal,
+                    focusedAncestorEditable,
+                    fromDocumentContainer,
+                    focusedCtrlType);
+
+                return new UiaProbeResult(
+                    Ok: true,
+                    Text: text,
+                    IsReadOnly: isReadOnly,
+                    ConfirmedEmpty: false,
+                    FocusedSignal: focusedSignal,
+                    FocusedAncestorEditable: focusedAncestorEditable,
+                    FocusedControlTypeId: focusedCtrlType,
+                    FocusedAriaRole: focusedAriaRole,
+                    FromDocumentContainer: fromDocumentContainer,
+                    PathTag: pathTag);
             }
-            catch (COMException)
+            catch
             {
-                return (false, null, false);
+                return null;
             }
             finally
             {
-                if (ranges is not null) Marshal.FinalReleaseComObject(ranges);
-                if (rawPattern is not null && Marshal.IsComObject(rawPattern)) Marshal.FinalReleaseComObject(rawPattern);
-                if (element is not null) Marshal.FinalReleaseComObject(element);
+                SafeRelease(ranges);
+                SafeRelease(rawPattern);
             }
         }
 
-        private static bool? TryReadBoolProperty(IUIAutomationElement element, int propertyId)
+        /// <summary>
+        /// 定位选区最内层包裹元素并向上检查至 <c>Document</c>/<c>Window</c>（严禁越界爬入浏览器外壳），
+        /// 对齐 macOS <c>resolveWebSelectionReadOnlyContext</c> 与 <c>hasEditableAncestor(stopAtWebArea: true)</c>。
+        /// </summary>
+        private static (ReadOnlySignal EnclosingSignal, bool AncestorEditable) InspectRangeEnclosingReadOnly(
+            IUIAutomationTextRange range,
+            IUIAutomationTreeWalker? walker,
+            long deadlineTicks)
+        {
+            IUIAutomationElement? enclosing = null;
+            try
+            {
+                enclosing = range.GetEnclosingElement();
+                if (enclosing is null) return (ReadOnlySignal.Indeterminate, false);
+
+                bool? valRo = TryReadExplicitBoolProperty(enclosing, UIA_ValueIsReadOnlyPropertyId);
+                int? ct = TryReadIntProperty(enclosing, UIA_ControlTypePropertyId);
+                string? aria = TryReadStringProperty(enclosing, UIA_AriaRolePropertyId);
+                var signal = ClassifyElementReadOnlySignal(valRo, ct, aria);
+
+                if (signal == ReadOnlySignal.Editable) return (signal, false);
+                if (walker is null || ct is UIA_DocumentControlTypeId or UIA_WindowControlTypeId)
+                {
+                    return (signal, false);
+                }
+
+                IUIAutomationElement current = enclosing;
+                for (int hop = 0; hop < L1MaxEnclosingAncestorHops && Stopwatch.GetTimestamp() < deadlineTicks; hop++)
+                {
+                    IUIAutomationElement? parent = null;
+                    try { parent = walker.GetParentElement(current); }
+                    catch { break; }
+
+                    if (!ReferenceEquals(current, enclosing)) SafeRelease(current);
+                    if (parent is null) return (signal, false);
+                    current = parent;
+
+                    int? pct = TryReadIntProperty(current, UIA_ControlTypePropertyId);
+                    if (pct is UIA_DocumentControlTypeId or UIA_WindowControlTypeId)
+                    {
+                        SafeRelease(current);
+                        return (signal, false);
+                    }
+
+                    bool? pValRo = TryReadExplicitBoolProperty(current, UIA_ValueIsReadOnlyPropertyId);
+                    string? pAria = TryReadStringProperty(current, UIA_AriaRolePropertyId);
+                    if (ClassifyElementReadOnlySignal(pValRo, pct, pAria) == ReadOnlySignal.Editable)
+                    {
+                        SafeRelease(current);
+                        return (signal, true);
+                    }
+                }
+                if (!ReferenceEquals(current, enclosing)) SafeRelease(current);
+                return (signal, false);
+            }
+            catch
+            {
+                return (ReadOnlySignal.Indeterminate, false);
+            }
+            finally
+            {
+                SafeRelease(enclosing);
+            }
+        }
+
+        /// <summary>
+        /// 使用 <c>GetCurrentPropertyValueEx(..., ignoreDefaultValue: 1)</c> 读取显式布尔属性：
+        /// 控件不支持该属性时 UIA 返回 <c>ReservedNotSupportedValue</c>（COM 对象，非 bool），从而安全映射为 <c>null</c>，
+        /// 彻底避免 <c>UIA_ValueIsReadOnlyPropertyId</c> 在无 ValuePattern 时默认返回 <c>true</c> 的陷阱。
+        /// </summary>
+        private static bool? TryReadExplicitBoolProperty(IUIAutomationElement element, int propertyId)
         {
             object? value = null;
             try
             {
-                value = element.GetCurrentPropertyValue(propertyId);
+                value = element.GetCurrentPropertyValueEx(propertyId, ignoreDefaultValue: 1);
                 return value is bool b ? b : null;
             }
             catch
@@ -588,10 +1667,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             }
             finally
             {
-                if (value is not null && Marshal.IsComObject(value))
-                {
-                    try { Marshal.FinalReleaseComObject(value); } catch { }
-                }
+                SafeRelease(value);
             }
         }
 
@@ -609,10 +1685,25 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             }
             finally
             {
-                if (value is not null && Marshal.IsComObject(value))
-                {
-                    try { Marshal.FinalReleaseComObject(value); } catch { }
-                }
+                SafeRelease(value);
+            }
+        }
+
+        private static string? TryReadStringProperty(IUIAutomationElement element, int propertyId)
+        {
+            object? value = null;
+            try
+            {
+                value = element.GetCurrentPropertyValueEx(propertyId, ignoreDefaultValue: 1);
+                return value is string s && !string.IsNullOrWhiteSpace(s) ? s : null;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                SafeRelease(value);
             }
         }
 
@@ -630,10 +1721,15 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             }
             finally
             {
-                if (value is not null && Marshal.IsComObject(value))
-                {
-                    try { Marshal.FinalReleaseComObject(value); } catch { }
-                }
+                SafeRelease(value);
+            }
+        }
+
+        private static void SafeRelease(object? comObject)
+        {
+            if (comObject is not null && Marshal.IsComObject(comObject))
+            {
+                try { Marshal.ReleaseComObject(comObject); } catch { }
             }
         }
 
@@ -647,8 +1743,22 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 
     // ─── 最小原生 COM UIAutomation 声明（严格对齐 UIAutomationClient.h vtable 顺序） ──
 
+    [ComImport, Guid("E22AD333-B25F-460C-83D0-0581107395C9")]
+    private class CUIAutomation8 { }
+
     [ComImport, Guid("FF48DBA4-60EF-4201-AA87-54103EEF594E")]
     private class CUIAutomation { }
+
+    [ComImport, Guid("352FFBA8-0973-437C-A61F-F64CAFD81DF9")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationCondition { }
+
+    [ComImport, Guid("4042C624-389C-4AFC-A630-9DF854A541FC")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationTreeWalker
+    {
+        IUIAutomationElement? GetParentElement(IUIAutomationElement element);
+    }
 
     [ComImport, Guid("30CBE57D-D9D0-452A-AB13-7AC5AC4825EE")]
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -657,9 +1767,50 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         void _Slot0_CompareElements();
         void _Slot1_CompareRuntimeIds();
         void _Slot2_GetRootElement();
-        void _Slot3_ElementFromHandle();
+        IUIAutomationElement? ElementFromHandle(IntPtr hwnd);
         void _Slot4_ElementFromPoint();
         IUIAutomationElement? GetFocusedElement();
+        void _Slot6_GetRootElementBuildCache();
+        void _Slot7_ElementFromHandleBuildCache();
+        void _Slot8_ElementFromPointBuildCache();
+        void _Slot9_GetFocusedElementBuildCache();
+        void _Slot10_CreateTreeWalker();
+        IUIAutomationTreeWalker? ControlViewWalker { get; }
+        void _Slot12_ContentViewWalker();
+        void _Slot13_RawViewWalker();
+        void _Slot14_RawViewCondition();
+        void _Slot15_ControlViewCondition();
+        void _Slot16_ContentViewCondition();
+        void _Slot17_CreateCacheRequest();
+        void _Slot18_CreateTrueCondition();
+        void _Slot19_CreateFalseCondition();
+        IUIAutomationCondition? CreatePropertyCondition(int propertyId, [MarshalAs(UnmanagedType.Struct)] object value);
+    }
+
+    /// <summary>
+    /// <c>IUIAutomation2</c>（继承自 <c>IUIAutomation</c> 的 55 个方法：vtable 索引 3..57，扩展属性位于 58..63）。
+    /// </summary>
+    [ComImport, Guid("34723AFF-0C9D-49D0-9896-7AB52DF8CD8A")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomation2
+    {
+        void _Base00(); void _Base01(); void _Base02(); void _Base03(); void _Base04();
+        void _Base05(); void _Base06(); void _Base07(); void _Base08(); void _Base09();
+        void _Base10(); void _Base11(); void _Base12(); void _Base13(); void _Base14();
+        void _Base15(); void _Base16(); void _Base17(); void _Base18(); void _Base19();
+        void _Base20(); void _Base21(); void _Base22(); void _Base23(); void _Base24();
+        void _Base25(); void _Base26(); void _Base27(); void _Base28(); void _Base29();
+        void _Base30(); void _Base31(); void _Base32(); void _Base33(); void _Base34();
+        void _Base35(); void _Base36(); void _Base37(); void _Base38(); void _Base39();
+        void _Base40(); void _Base41(); void _Base42(); void _Base43(); void _Base44();
+        void _Base45(); void _Base46(); void _Base47(); void _Base48(); void _Base49();
+        void _Base50(); void _Base51(); void _Base52(); void _Base53(); void _Base54();
+        int GetAutoSetFocus();
+        void SetAutoSetFocus(int autoSetFocus);
+        uint GetConnectionTimeout();
+        void SetConnectionTimeout(uint timeout);
+        uint GetTransactionTimeout();
+        void SetTransactionTimeout(uint timeout);
     }
 
     [ComImport, Guid("D22108AA-8AC5-49A5-837B-37BBB3D7591E")]
@@ -668,14 +1819,15 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     {
         void _Slot0_SetFocus();
         void _Slot1_GetRuntimeId();
-        void _Slot2_FindFirst();
+        IUIAutomationElement? FindFirst(int scope, IUIAutomationCondition condition);
         void _Slot3_FindAll();
         void _Slot4_FindFirstBuildCache();
         void _Slot5_FindAllBuildCache();
         void _Slot6_BuildUpdatedCache();
         [return: MarshalAs(UnmanagedType.Struct)]
         object? GetCurrentPropertyValue(int propertyId);
-        void _Slot8_GetCurrentPropertyValueEx();
+        [return: MarshalAs(UnmanagedType.Struct)]
+        object? GetCurrentPropertyValueEx(int propertyId, int ignoreDefaultValue);
         void _Slot9_GetCachedPropertyValue();
         void _Slot10_GetCachedPropertyValueEx();
         void _Slot11_GetCurrentPatternAs();
@@ -691,6 +1843,14 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         void _Slot0_RangeFromPoint();
         void _Slot1_RangeFromChild();
         IUIAutomationTextRangeArray? GetSelection();
+    }
+
+    [ComImport, Guid("6552B038-AE05-40C8-ABFD-AA08352AAB86")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationTextChildPattern
+    {
+        IUIAutomationElement? TextContainer { get; }
+        IUIAutomationTextRange? TextRange { get; }
     }
 
     [ComImport, Guid("CE4AE76A-E717-4C98-81EA-47371D028EB6")]
@@ -714,7 +1874,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         [return: MarshalAs(UnmanagedType.Struct)]
         object? GetAttributeValue(int attributeId);
         void _Slot7_GetBoundingRectangles();
-        void _Slot8_GetEnclosingElement();
+        IUIAutomationElement? GetEnclosingElement();
         [return: MarshalAs(UnmanagedType.BStr)]
         string? GetText(int maxLength);
     }

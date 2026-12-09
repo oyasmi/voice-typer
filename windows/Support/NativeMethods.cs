@@ -88,6 +88,7 @@ internal static class NativeMethods
 
     // ─── SendInput ───────────────────────────────────────────────
     public const int INPUT_KEYBOARD = 1;
+    public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     public const uint KEYEVENTF_KEYUP = 0x0002;
     public const uint KEYEVENTF_UNICODE = 0x0004;
     public const uint KEYEVENTF_SCANCODE = 0x0008;
@@ -95,10 +96,18 @@ internal static class NativeMethods
     public const int VK_CONTROL = 0x11;
     public const int VK_MENU = 0x12;   // Alt
     public const int VK_SHIFT = 0x10;
+    public const int VK_LSHIFT = 0xA0;
+    public const int VK_RSHIFT = 0xA1;
+    public const int VK_LCONTROL = 0xA2;
+    public const int VK_RCONTROL = 0xA3;
+    public const int VK_LMENU = 0xA4;
+    public const int VK_RMENU = 0xA5;
     public const int VK_LWIN = 0x5B;
     public const int VK_RWIN = 0x5C;
     public const int VK_C = 0x43;
     public const int VK_V = 0x56;
+    /// <summary>无映射掩码哑键（0xFF），用于清场 Alt 时阻止目标窗口激活菜单栏。</summary>
+    public const ushort VK_NOOP_MASK = 0xFF;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct INPUT
@@ -155,8 +164,11 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
-    // ─── 窗体扩展样式（HUD 用） ─────────────────────────────────
+    // ─── 窗体样式与扩展样式（HUD 与只读编辑控件轻量识别用） ────────
+    public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
+    /// <summary>经典 Win32 Edit / RichEdit 只读样式位（严禁检查 ES_PASSWORD，遵守 windows/DESIGN.md §35）。</summary>
+    public const int ES_READONLY = 0x0800;
     public const int WS_EX_TRANSPARENT = 0x00000020;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_LAYERED = 0x00080000;
@@ -167,6 +179,9 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetClassNameW(IntPtr hWnd, [Out] char[] lpClassName, int nMaxCount);
 
     // ─── DWM 圆角与边框（Win11 22000+）──────────────────────────
     // 老版本 Windows 10 上这些调用会返回错误 HRESULT，调用方需忽略失败并回退到 Region 裁剪。

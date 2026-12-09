@@ -202,9 +202,10 @@ internal sealed class VoiceTyperController : IDisposable
     private string? _blockedReason;
     private PendingInsert? _pendingInsert;
     private IDisposable? _pendingInsertTimer;
-    /// <summary>专属热键异步 L2 捕获代号：捕获期间松键 / 按 Esc / Stop 递增作废迟到回调（Plan §3.3 #12）。</summary>
+    /// <summary>异步 L2 捕获代号与槽位：捕获期间松键 / 按 Esc / Stop 递增作废迟到回调（Plan §3.3 #12）。</summary>
     private ulong _pendingCaptureGeneration;
     private CancellationTokenSource? _pendingCaptureCts;
+    private HotkeySlot? _pendingCaptureSlot;
     private bool IsCapturingSelection => _pendingCaptureCts is not null;
 
     /// <summary>
@@ -385,6 +386,8 @@ internal sealed class VoiceTyperController : IDisposable
         _isRunning = true;
         // 空闲时先把输入端点解析好，按下热键时只剩打开设备本身。
         _audio.PrepareInput(AudioInputPolicy.FromConfigValue(_config.Audio.InputDevice));
+        // 启用改写模式时预热后台 UIA 工作线程，消灭首次按热键冷启动吃掉超时预算的问题。
+        if (_config.Rewrite.Enabled) _selectionCapture?.Warmup();
         // 被门禁时不能发 Idle：那会把协调器的当前状态从"下载中"覆盖成"就绪"，托盘显示与真实能力脱节。
         // 就绪后由协调器自己置 Idle。
         if (_blockedReason is null) StateChanged?.Invoke(AppStateInfo.Idle);
@@ -512,6 +515,7 @@ internal sealed class VoiceTyperController : IDisposable
     private void CancelPendingSelectionCapture()
     {
         _pendingCaptureGeneration++;
+        _pendingCaptureSlot = null;
         if (_pendingCaptureCts is { } cts)
         {
             _pendingCaptureCts = null;
@@ -574,7 +578,7 @@ internal sealed class VoiceTyperController : IDisposable
     {
         if (!_isRunning) return;
         var slotHotkey = HotkeyConfigFor(slot);
-        if (IsCapturingSelection && slotHotkey.ModeValue == HotkeyMode.Hold)
+        if (IsCapturingSelection && _pendingCaptureSlot == slot && slotHotkey.ModeValue == HotkeyMode.Hold)
         {
             // Plan §3.3 #12：异步 L2 捕获尚未返回时用户已松开按住热键，立即作废迟到回调。
             CancelPendingSelectionCapture();
@@ -614,7 +618,7 @@ internal sealed class VoiceTyperController : IDisposable
     /// <summary>单独修饰键（Hold 模式）在按住期间被用作组合快捷键：静默丢弃本次录音，不弹任何提示。</summary>
     private void DiscardByGesture(HotkeySlot slot)
     {
-        if (IsCapturingSelection)
+        if (IsCapturingSelection && _pendingCaptureSlot == slot)
         {
             CancelPendingSelectionCapture();
             _hotkey.AcceptsCancelWhenInactive = false;
@@ -697,21 +701,40 @@ internal sealed class VoiceTyperController : IDisposable
             return;
         }
 
-        // 复用主热键模式：仅同步只读 L1（UIA，80ms 硬超时），零剪贴板副作用。
+        var probeStart = _now();
+        // 复用主热键模式：先执行同步 L1 UIA 探测；未命中但命中安全条件兜底（自绘应用/浏览器且非终端/密码管理器/整行复制 IDE）时，
+        // 在 UI/STA 线程走短预算安全 L2 剪贴板探测（对齐 macOS shared_hotkey 条件 L2）。
         if (slot == HotkeySlot.Dictation)
         {
-            var probeStart = _now();
             var capture = _selectionCapture?.CaptureSyncL1(_config.Rewrite.MaxSelectionChars) ?? SelectionCaptureResult.None;
+            if (_selectionCapture?.ShouldFallbackToClipboardInSharedMode(capture) == true)
+            {
+                BeginAsyncSelectionCapture(pressedAt, slot, probeStart);
+                return;
+            }
             var probeTicks = Math.Max(0, _now() - probeStart);
             HandleSelectionCaptureOutcome(pressedAt, slot, capture, probeTicks);
             return;
         }
 
-        // 专属改写热键：异步 L1 + L2 安全 Ctrl+C 兜底，受 generation 代号门禁保护（Plan §3.3 #12）。
-        BeginAsyncSelectionCapture(pressedAt, slot);
+        // 专属改写热键：先同步 L1 探测，命中即零异步开销进入；仅 L1 落空时走 UI/STA 异步 L2 安全 Ctrl+C 兜底，
+        // 受 generation 代号门禁保护（Plan §3.3 #12）。
+        var l1 = _selectionCapture?.CaptureSyncL1(_config.Rewrite.MaxSelectionChars) ?? SelectionCaptureResult.None;
+        if (l1.ProbeOutcome.Kind is SelectionProbeKind.Valid
+            or SelectionProbeKind.Oversized
+            or SelectionProbeKind.SecureField
+            or SelectionProbeKind.BlockedSensitiveClipboard
+            or SelectionProbeKind.BlockedTerminal)
+        {
+            var probeTicks = Math.Max(0, _now() - probeStart);
+            HandleSelectionCaptureOutcome(pressedAt, slot, l1, probeTicks);
+            return;
+        }
+
+        BeginAsyncSelectionCapture(pressedAt, slot, probeStart);
     }
 
-    private void BeginAsyncSelectionCapture(long pressedAt, HotkeySlot slot)
+    private void BeginAsyncSelectionCapture(long pressedAt, HotkeySlot slot, long probeStart)
     {
         if (_selectionCapture is null)
         {
@@ -722,35 +745,46 @@ internal sealed class VoiceTyperController : IDisposable
         var generation = ++_pendingCaptureGeneration;
         var cts = new CancellationTokenSource();
         _pendingCaptureCts = cts;
+        _pendingCaptureSlot = slot;
         _hotkey.AcceptsCancelWhenInactive = true;
-        var probeStart = _now();
         var maxChars = _config.Rewrite.MaxSelectionChars;
 
-        _ = Task.Run(async () =>
+        // 必须在当前 UI/STA 线程启动异步捕获，绝不用 Task.Run 切到 MTA 线程（WinForms Clipboard.* 要求 STA，
+        // 在 MTA 线程调用会 100% 抛出 ThreadStateException 并被静默吞掉）。
+        _ = RunAsyncSelectionCaptureAsync(pressedAt, slot, probeStart, generation, cts, maxChars);
+    }
+
+    private async Task RunAsyncSelectionCaptureAsync(
+        long pressedAt,
+        HotkeySlot slot,
+        long probeStart,
+        ulong generation,
+        CancellationTokenSource cts,
+        int maxChars)
+    {
+        SelectionCaptureResult result;
+        try
         {
-            SelectionCaptureResult result;
-            try
-            {
-                result = await _selectionCapture.CaptureAsync(allowClipboardFallback: true, maxChars, cts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn("selection", $"异步选区捕获异常: {ex.GetType().Name}");
-                result = SelectionCaptureResult.Unavailable;
-            }
-            var probeTicks = Math.Max(0, _now() - probeStart);
-            _post(() =>
-            {
-                if (!_isRunning || generation != _pendingCaptureGeneration || cts.IsCancellationRequested) return;
-                _pendingCaptureCts = null;
-                cts.Dispose();
-                _hotkey.AcceptsCancelWhenInactive = false;
-                HandleSelectionCaptureOutcome(pressedAt, slot, result, probeTicks);
-            });
+            result = await _selectionCapture!.CaptureAsync(allowClipboardFallback: true, maxChars, cts.Token).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("selection", $"异步选区捕获异常: {ex.GetType().Name}");
+            result = SelectionCaptureResult.Unavailable;
+        }
+        var probeTicks = Math.Max(0, _now() - probeStart);
+        _post(() =>
+        {
+            if (!_isRunning || generation != _pendingCaptureGeneration || cts.IsCancellationRequested) return;
+            _pendingCaptureCts = null;
+            _pendingCaptureSlot = null;
+            cts.Dispose();
+            _hotkey.AcceptsCancelWhenInactive = false;
+            HandleSelectionCaptureOutcome(pressedAt, slot, result, probeTicks);
         });
     }
 

@@ -102,7 +102,11 @@ internal interface ITextInserting
 /// <summary>前台选区安全捕获抽象（RW-5），供控制器脱离真实 UIA / 剪贴板单测。</summary>
 internal interface ISelectionCapturing
 {
+    /// <summary>在控制器启动且启用改写时预热后台 UIA 工作线程，避免首次按热键被冷启动吃掉超时预算。</summary>
+    void Warmup() { }
     SelectionCaptureResult CaptureSyncL1(int maxChars);
+    /// <summary>复用主热键模式下 L1 未命中时，判断是否应安全触发条件 L2 剪贴板兜底。</summary>
+    bool ShouldFallbackToClipboardInSharedMode(SelectionCaptureResult l1Result) => false;
     Task<SelectionCaptureResult> CaptureAsync(bool allowClipboardFallback, int maxChars, CancellationToken cancellationToken = default);
 }
 

@@ -2462,14 +2462,33 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 - **30 秒剪贴板自动暂存与极简 Fluent 浮卡**：`TextInsertionService` 新增 `CopyTemporarilyToClipboard(text, restoreAfter)`（默认 30s，复用既有 `PendingRestore` 原始快照继承、排除历史标记与序列号变更守卫）；新增独立 `UI/ReadOnlyResultCardForm.cs`（`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`，零触碰 `RecordingHud` 的 `WS_EX_TRANSPARENT` 与 `_useDwmRoundCorners` 不变量；无「复制」按钮，标题显示「解读结果 · 已复制（30s）」）；`MultiHotkeyCoordinator.cs` 新增对等 `ResultCardKeyFilter` 并接入 `HotkeyService`（`Enter` 与 `Esc` 均只关闭卡片、不影响 30s 暂存，外部打字立即解除 `Enter` 拦截并配对消费 `keyUp`）。
 - **Prompt / Few-Shot 与控制器闭环**：`Resources/rewrite.md` 与 `LlmRewriter.cs` 与 macOS 逐字节同步（12 组 Few-Shot，含直接口述替换、只读报错解释、中文聊天委婉回复与英文邮件按对方语种回复；`<selection_mode>readonly</selection_mode>` 协议与泄漏熔断）；`VoiceTyperController` 在只读选区成功时不粘贴，自动 30s 暂存剪贴板、走 `ReadOnlyResultReady` 并落 `DictationOutcome.ReadOnlyCard` + `sel_ro=1`；顺手修复前次提交遗留的 `SecretReadStatus.Loaded` → `SecretReadStatus.Ok` 与 `VocabularyTests.DecodeFieldsAppendedAtEnd` 断言。
 
-### 42.3 验证状态（诚实口径）
+### 42.4 Windows 选区捕获与只读/可写判定加固（2026-12-10，对齐 macOS `9ec2308` / `b03dfef` / `c09f5c1`）
+
+针对 Windows 真机实测在 Edge 浏览器、微信等应用中几乎无法进入改写/解读模式（全部落回普通听写）的问题，完成四层根治：
+
+1. **L2 STA 线程模型与剪贴板自锁修复（Phase A）**：
+   - `VoiceTyperController.BeginAsyncSelectionCapture` 移除误包 `Task.Run`，改为直接在 UI/STA 线程启动 `async` 捕获（`ConfigureAwait(true)`），彻底消除后台 MTA 线程调 WinForms `Clipboard.*` 必抛 `ThreadStateException` 被静默吞掉的根伤；同时同步 L1 优先短路（`dedicated_hotkey` 命中 L1 时零异步开销）。
+   - `TextInsertionService` 新增 `_lastSelfExcludedSequence`（`MarkSelfExcludedClipboardSequence` / `IsSelfExcludedClipboardSequence`），`SelectionCaptureService.CheckCurrentClipboardIsSensitive` 豁免本进程自身写回/暂存序列号，根除 `RestoreClipboardSnapshotUnconditionally(..., applyExclusionFormats: true)` 导致的二次 L2 自锁。
+   - L2 轮询在序列号变化但 `TryReadClipboardText()` 返回 `null`（命中 `EmptyClipboard`→`SetClipboardData` 空窗或短暂剪贴板锁竞争）时在预算内继续等待；`BuildSafeCopyKeySteps` 精确区分左右修饰键与 `KEYEVENTF_EXTENDEDKEY`，清场 Alt 前先注入 `VK_NOOP_MASK` 防止激活菜单栏。
+   - 新增严格遵守日志零文本红线的 `selection` 诊断日志（仅记录 `phase / proc / ct / aria / sig / path / out / chars / ro / ms`）。
+2. **L1 UIA 多路径探测与惰性激活（Phase B）**：
+   - `UiaMtaWorker` 优先实例化 `CUIAutomation8` 并经 `IUIAutomation2`（vtable 58–63，零 WPF）将 `ConnectionTimeout` / `TransactionTimeout` 设为 150ms，控制器 `Start()` 启用改写时主动 `Warmup()` 消灭首次 80ms 冷超时。
+   - 探测链路升级为四级：① 焦点元素 `TextPattern` → ② `TextChildPattern.TextContainer` → ③ `ControlViewWalker` 祖先上溯（最多 16 跳、遇 `Window` 停止）→ ④ 浏览器前台窗口 `ElementFromHandle` + `ControlType.Document` 子树查找；对 Chromium/Electron 进程按 PID 记账执行一次 2×40ms 惰性激活短重试。
+3. **`shared_hotkey` 条件安全 L2（Phase C）**：
+   - `VoiceTyperController` 在 `shared_hotkey` 同步 L1 未命中后调用 `ShouldFallbackToClipboardInSharedMode`：仅在 UIA 未确证空选区（`ConfirmedEmptyByUia == false`）、非终端、非密码管理器、非提权窗口（UIPI）、非整行复制型 IDE（VS Code / Cursor / JetBrains / Sublime / Notepad++ / Obsidian 等），且命中自绘应用白名单（`weixin` / `wechat` / `wxwork` / `qq` / `dingtalk` / `feishu` / `lark` / `telegram` / `wps` / PDF 等）或浏览器进程时，走 ≤80ms 安全 L2（复用 300ms L1 快照不重复跨进程 IPC）。
+4. **只读/可写判定加固（Phase D）**：
+   - 改用 `IUIAutomationElement.GetCurrentPropertyValueEx(UIA_ValueIsReadOnlyPropertyId, ignoreDefaultValue: 1)` 读取显式属性，根除无 `ValuePattern` 控件默认返回 `true` 造成的大面积误判只读。
+   - `ResolveReadOnly` 融合 `range.GetAttributeValue(UIA_IsReadOnlyAttributeId)`、`range.GetEnclosingElement()` 受界祖先链（停在 `Document`/`Window`，不越界爬入浏览器外壳）、焦点控件 `ControlType` / `UIA_AriaRolePropertyId (30101)` 与经典 Win32 `Edit`/`RichEdit` 的 `ES_READONLY`（仅 `GetWindowLong`，严守 `§35` 不查 `ES_PASSWORD`、不阻断普通听写）。
+
+### 42.5 验证状态（2026-12-10 诚实口径）
 
 | 维度 | 状态 | 说明 |
 | --- | --- | --- |
-| Windows `.NET 10` 交叉编译（Debug / Release / Tests，Linux 主机） | **已通过** | `dotnet build -p:EnableWindowsTargeting=true`（Release、Debug 主工程与 `VoiceTyper.Tests` 测试工程）全部 **0 警告 / 0 错误** |
-| Windows 非 WinForms 自动化测试（Linux 主机） | **已通过** | 按 `DEVELOPMENT.md` 去除运行时 `WindowsDesktop` 依赖运行全量 565 项用例：**544 项通过 / 8 项跳过（Model/OptIn）/ 13 项为预期 WinForms STA Linux 基线**（`SetupFormTests` ×9、`HudCornerStrategyTests` ×2、`RecognitionHistoryFormTests` ×2），**0 项非 STA 失败**；含 `LocalizationTests` 全绿及全部 59 项改写/选区/多热键/度量用例（新增 `Path13`、`ClassifyReadOnly`、`ResultCardKeyFilter`、`ReadOnlyRewrite_EmitsSelectionModeTag` 及共享夹具 `rewrite_cases.json`）；双端 `rewrite.md` 逐字节一致 |
-| Windows 原生 CI（`windows-build.yml` 含 `SetupFormTests` / `HudCornerStrategyTests`） | **待 CI 运行** | 推送后由 GitHub Actions Windows runner 验证全量 Fast 套件 |
-| Windows x64 / arm64 真机（Phase 4 14 类应用矩阵 + 只读轻卡） | **未验证** | 重点核验终端黑名单不发 `Ctrl+C`、多 DPI/高对比度紫光 HUD、浏览器/PDF 只读浮卡与一步 `Ctrl+Z` 撤销 |
+| Windows `.NET 10` 交叉编译（Release / Debug / Tests，Linux 主机） | **已通过** | `dotnet build -p:EnableWindowsTargeting=true`（Release、Debug 主工程与 `VoiceTyper.Tests`）全部 **0 警告 / 0 错误**；顺带修复前次提交 `46c0666` 遗留在 `RewriteControllerTests.Path14` 的 5 处编译错误 |
+| Windows 非 WinForms 自动化测试（Linux 主机） | **已通过** | 选区/改写/剪贴板定向套件 **81/81 通过**；全量 Fast 套件（排除 `Model`/`OptIn`）**570/583 通过**，13 项失败全部为预期 WinForms STA Linux 基线（`SetupFormTests` ×9、`HudCornerStrategyTests` ×2、`RecognitionHistoryFormTests` ×2），**0 项非 STA 失败** |
+| Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 GitHub Actions Windows runner 验证全量 Fast 套件 |
+| Windows x64 / arm64 真机（Edge / 微信 / 记事本 / VS Code） | **待真机实测** | 需实机核验 Edge 网页正文（解读）vs 输入框（改写）、微信聊天记录（解读）vs 输入框（改写）、连续二次 L2 不自锁、`app.log` 中 `selection` 诊断日志与一步 `Ctrl+Z` 撤销 |
+
 
 
 
