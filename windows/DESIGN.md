@@ -2412,7 +2412,7 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 
 ---
 
-## 41. 跨平台同步：P2 Fbank SIMD / 零分配束搜索、LLM 流式开关与场景感知（2026-12-08，未发布）
+## 41. 跨平台同步：P2 Fbank SIMD / 零分配束搜索、LLM 流式开关与场景感知（2026-12-08，纳入 3.6.8）
 
 按 `AGENTS.md` 跨平台同步原则，将 macOS P2-4（前端与热词解码性能优化）及 P2-3（LLM 流式校对开关与零隐私 `<scene>` 场景感知）同步移植至 Windows（P2-1 macOS AppKit/Liquid Glass 拆分与 P2-2 CoreAudio AUHAL 属 macOS 平台专属）：
 
@@ -2437,7 +2437,7 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 
 ---
 
-## 42. 选中文本 + 语音指令改写模式（RW-1–RW-8，2026-12-09，未发布）
+## 42. 选中文本 + 语音指令改写模式（RW-1–RW-8，2026-12-09，纳入 3.6.8）
 
 按 `AGENTS.md` 跨平台同步原则及权威规格 `macos/docs/REWRITE_MODE_SPEC.md`、`macos/docs/REWRITE_MODE_PLAN.md`，分三阶段完成 Windows 对等实现（`rewrite.enabled` 默认 `false`，关闭时零选区探测开销；严守 `windows/DESIGN.md §35` 不引入输入框/密码框检测、不启用 `<UseWPF>true</UseWPF>`、保持 `RecordingHud._useDwmRoundCorners` 双圆角不变量）。
 
