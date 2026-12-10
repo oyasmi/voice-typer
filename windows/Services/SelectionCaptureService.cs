@@ -39,13 +39,118 @@ internal enum ReadOnlySignal
     Indeterminate,
 }
 
-/// <summary>捕获到的前台选区上下文（RW-1 §3.1 / RW-D15）。</summary>
-internal sealed record SelectionContext(
-    string Text,
-    int CharCount,
-    SelectionSource Source,
-    ForegroundTarget Target,
-    bool IsReadOnly = false);
+/// <summary>选区可编辑性三档置信度（RW-D18，与 macOS <c>EditabilityConfidence</c> 对齐）。</summary>
+internal enum EditabilityConfidence
+{
+    Editable,
+    ReadOnly,
+    Uncertain,
+}
+
+internal static class EditabilityConfidenceExtensions
+{
+    public static string ToMetricsTag(this EditabilityConfidence confidence) => confidence switch
+    {
+        EditabilityConfidence.Editable => "edit",
+        EditabilityConfidence.ReadOnly => "ro",
+        _ => "unk",
+    };
+}
+
+/// <summary>零文本诊断日志用的可编辑性裁决依据。</summary>
+internal enum EditabilityBasis
+{
+    RangeAttr,
+    Enclosing,
+    Focused,
+    BrowserDoc,
+    Unknown,
+}
+
+internal static class EditabilityBasisExtensions
+{
+    public static string ToLogTag(this EditabilityBasis basis) => basis switch
+    {
+        EditabilityBasis.RangeAttr => "range_attr",
+        EditabilityBasis.Enclosing => "enclosing",
+        EditabilityBasis.Focused => "focused",
+        EditabilityBasis.BrowserDoc => "browser_doc",
+        _ => "unknown",
+    };
+}
+
+/// <summary>捕获到的前台选区上下文（RW-1 §3.1 / RW-D15 / RW-D18）。</summary>
+internal sealed record SelectionContext
+{
+    public string Text { get; init; }
+    public int CharCount { get; init; }
+    public SelectionSource Source { get; init; }
+    public ForegroundTarget Target { get; init; }
+    public EditabilityConfidence Editability { get; init; }
+
+    /// <summary>是否确认只读控件（P0-1 / RW-D15）。</summary>
+    public bool IsReadOnly => Editability == EditabilityConfidence.ReadOnly;
+
+    /// <summary>完成后是否走安全阅读浮卡（确认只读或不确定均不盲目覆盖原文，RW-D18）。</summary>
+    public bool UsesResultCard => Editability != EditabilityConfidence.Editable;
+
+    public SelectionContext(
+        string Text,
+        int CharCount,
+        SelectionSource Source,
+        ForegroundTarget Target,
+        bool IsReadOnly = false,
+        EditabilityConfidence? Editability = null)
+    {
+        this.Text = Text;
+        this.CharCount = CharCount;
+        this.Source = Source;
+        this.Target = Target;
+        this.Editability = Editability ?? (IsReadOnly ? EditabilityConfidence.ReadOnly : EditabilityConfidence.Editable);
+    }
+
+    /// <summary>折叠空白与换行并截取选区开头摘要（仅用于 HUD 瞬态展示，绝不落盘日志或度量）。</summary>
+    public static string? HudSnippet(string? text, int maxChars = 12)
+    {
+        if (string.IsNullOrEmpty(text) || maxChars <= 0) return null;
+        var sb = new StringBuilder(Math.Min(text.Length, maxChars + 2));
+        bool pendingSpace = false;
+        int count = 0;
+        bool truncated = false;
+
+        foreach (char c in text)
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                if (sb.Length > 0) pendingSpace = true;
+                continue;
+            }
+            if (pendingSpace)
+            {
+                if (count >= maxChars)
+                {
+                    truncated = true;
+                    break;
+                }
+                sb.Append(' ');
+                count++;
+                pendingSpace = false;
+            }
+            if (count >= maxChars)
+            {
+                truncated = true;
+                break;
+            }
+            sb.Append(c);
+            count++;
+        }
+
+        if (sb.Length == 0) return null;
+        var trimmed = sb.ToString().Trim();
+        if (trimmed.Length == 0) return null;
+        return truncated ? trimmed + "…" : trimmed;
+    }
+}
 
 /// <summary>选区捕获结果（含 L1/L2 安全拦截与超限判定）。</summary>
 internal sealed record SelectionCaptureResult(
@@ -81,7 +186,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     private const int L1ActivationTimeoutMs = 220;
     private const int L1ActivationRetries = 2;
     private const int L1ActivationRetryDelayMs = 40;
-    private const int L1UiaTransactionTimeoutMs = 150;
+    private const int L1UiaTransactionTimeoutMs = 80;
+    private const int L1VerifyTimeoutMs = 50;
     private const int L1MaxAncestorHops = 16;
     private const int L1MaxEnclosingAncestorHops = 12;
     private const int L2PollIntervalMs = 10;
@@ -208,7 +314,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     private sealed record UiaProbeResult(
         bool Ok,
         string? Text,
-        bool IsReadOnly,
+        EditabilityConfidence Editability,
+        EditabilityBasis Basis,
         bool ConfirmedEmpty,
         ReadOnlySignal FocusedSignal,
         bool FocusedAncestorEditable,
@@ -333,8 +440,47 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     }
 
     /// <summary>
-    /// 融合多源信号的最终只读判定（范围属性 + 包裹节点及受界祖先链 + 焦点信号 + 网页 Document 兜底）：
-    /// 显式可编辑优先，显式只读次之，完全不确定时保守回落可编辑（RW-D15）。
+    /// 融合多源信号的三档可编辑性置信度裁决（RW-D18 / RW-D19）：
+    /// <list type="bullet">
+    /// <item>存在明确正向可编辑证据 → <see cref="EditabilityConfidence.Editable"/>；</item>
+    /// <item>存在明确只读证据，或浏览器进程下命中 <c>Document</c> 容器 → <see cref="EditabilityConfidence.ReadOnly"/>；</item>
+    /// <item>其余无正向证据也无只读证据（含非浏览器 <c>Document</c> 或自绘应用 L2 捕获）→ <see cref="EditabilityConfidence.Uncertain"/>。</item>
+    /// </list>
+    /// </summary>
+    internal static (EditabilityConfidence Confidence, EditabilityBasis Basis) ResolveEditabilityConfidence(
+        bool? rangeIsReadOnly,
+        ReadOnlySignal enclosingSignal,
+        bool enclosingAncestorEditable,
+        ReadOnlySignal focusedSignal,
+        bool focusedAncestorEditable,
+        bool fromDocumentContainer,
+        int? focusedControlTypeId = null,
+        bool isBrowserProcess = false)
+    {
+        if (rangeIsReadOnly == false) return (EditabilityConfidence.Editable, EditabilityBasis.RangeAttr);
+        if (rangeIsReadOnly == true) return (EditabilityConfidence.ReadOnly, EditabilityBasis.RangeAttr);
+
+        if (enclosingSignal == ReadOnlySignal.Editable || enclosingAncestorEditable)
+            return (EditabilityConfidence.Editable, EditabilityBasis.Enclosing);
+        if (enclosingSignal == ReadOnlySignal.ReadOnly)
+            return (EditabilityConfidence.ReadOnly, EditabilityBasis.Enclosing);
+
+        if (focusedSignal == ReadOnlySignal.Editable || focusedAncestorEditable)
+            return (EditabilityConfidence.Editable, EditabilityBasis.Focused);
+        if (focusedSignal == ReadOnlySignal.ReadOnly)
+            return (EditabilityConfidence.ReadOnly, EditabilityBasis.Focused);
+
+        // 网页 Document 选区仅限定对浏览器进程判只读，避免误伤 Word / WPS / Win11 记事本等 Document 编辑器（RW-D19）。
+        if (isBrowserProcess && (fromDocumentContainer || focusedControlTypeId == UIA_DocumentControlTypeId))
+        {
+            return (EditabilityConfidence.ReadOnly, EditabilityBasis.BrowserDoc);
+        }
+
+        return (EditabilityConfidence.Uncertain, EditabilityBasis.Unknown);
+    }
+
+    /// <summary>
+    /// 兼容保留的二值只读便捷入口（默认按浏览器上下文以兼容旧单测；新代码应直接调 <see cref="ResolveEditabilityConfidence"/>）。
     /// </summary>
     internal static bool ResolveReadOnly(
         bool? rangeIsReadOnly,
@@ -343,25 +489,17 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         ReadOnlySignal focusedSignal,
         bool focusedAncestorEditable,
         bool fromDocumentContainer,
-        int? focusedControlTypeId = null)
-    {
-        if (rangeIsReadOnly == false) return false;
-        if (rangeIsReadOnly == true) return true;
-
-        if (enclosingSignal == ReadOnlySignal.Editable || enclosingAncestorEditable) return false;
-        if (enclosingSignal == ReadOnlySignal.ReadOnly) return true;
-
-        if (focusedSignal == ReadOnlySignal.Editable || focusedAncestorEditable) return false;
-        if (focusedSignal == ReadOnlySignal.ReadOnly) return true;
-
-        // 网页 Document 选区（L1 从 Document 命中或 L2 时焦点就是 Document）且无任何可编辑信号 → 只读正文（解读模式）。
-        if (fromDocumentContainer || focusedControlTypeId == UIA_DocumentControlTypeId)
-        {
-            return true;
-        }
-
-        return false;
-    }
+        int? focusedControlTypeId = null,
+        bool isBrowserProcess = true) =>
+        ResolveEditabilityConfidence(
+            rangeIsReadOnly,
+            enclosingSignal,
+            enclosingAncestorEditable,
+            focusedSignal,
+            focusedAncestorEditable,
+            fromDocumentContainer,
+            focusedControlTypeId,
+            isBrowserProcess).Confidence == EditabilityConfidence.ReadOnly;
 
     /// <summary>
     /// 兼容保留的简化纯逻辑只读判定（供既有单测与极简调用点使用）。
@@ -410,13 +548,46 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         int maxChars,
         SelectionSource source,
         ForegroundTarget target,
-        bool isReadOnly = false)
+        bool isReadOnly = false,
+        EditabilityConfidence? editability = null)
     {
         if (string.IsNullOrEmpty(rawText)) return SelectionCaptureResult.None;
         if (string.IsNullOrWhiteSpace(rawText)) return SelectionCaptureResult.WhitespaceOnly;
         // INV-5：超限选区绝不截断，直接拒止。
         if (rawText.Length > maxChars) return SelectionCaptureResult.Oversized(rawText.Length);
-        return SelectionCaptureResult.Captured(new SelectionContext(rawText, rawText.Length, source, target, isReadOnly));
+        return SelectionCaptureResult.Captured(new SelectionContext(rawText, rawText.Length, source, target, isReadOnly, editability));
+    }
+
+    /// <summary>写回前 UIA 选区内容复核纯函数（INV-4 / RW-D19）：UIA 读不到时保守放行，明确不一致时返回 false。</summary>
+    internal static bool IsVerifiedSelectionMatch(string expectedText, bool probeOk, string? currentText)
+    {
+        if (!probeOk) return true;
+        return string.Equals(currentText, expectedText, StringComparison.Ordinal);
+    }
+
+    /// <summary>通过顶层窗口类名识别任意 Chromium / Electron 窗口（零名单通用惰性激活，RW-D19）。</summary>
+    internal static bool IsChromiumWindowClassName(string? className) =>
+        string.Equals(className, "Chrome_WidgetWin_1", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(className, "Chrome_WidgetWin_0", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>多段 UIA TextRange 拼接（防单词粘连与重复空行，RW-D19）。</summary>
+    internal static void AppendRangePart(StringBuilder sb, string part, ref int remaining)
+    {
+        if (string.IsNullOrEmpty(part) || remaining <= 0) return;
+        if (sb.Length > 0 && remaining > 0)
+        {
+            char last = sb[^1];
+            char first = part[0];
+            if (last is not ('\n' or '\r') && first is not ('\n' or '\r'))
+            {
+                sb.Append('\n');
+                remaining--;
+                if (remaining <= 0) return;
+            }
+        }
+        int take = Math.Min(part.Length, remaining);
+        sb.Append(part, 0, take);
+        remaining -= take;
     }
 
     /// <summary>
@@ -568,8 +739,10 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         }
 
         bool? win32EditReadOnly = TryInspectWin32FocusedEditReadOnly(target.Window);
+        bool isChromiumWindow = IsChromiumLazyActivationProcess(procName)
+            || IsChromiumWindowClassName(TryGetWindowClassName(target.Window));
         bool allowActivationRetry = target.ProcessId != 0
-            && IsChromiumLazyActivationProcess(procName)
+            && isChromiumWindow
             && !_attemptedActivationPids.Contains(target.ProcessId);
 
         int timeoutMs = allowActivationRetry ? L1ActivationTimeoutMs : L1NormalTimeoutMs;
@@ -591,7 +764,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 
         SelectionCaptureResult result = !probe.Ok
             ? SelectionCaptureResult.Unavailable
-            : ClassifyCapturedText(probe.Text, maxChars, SelectionSource.UiAutomation, target, probe.IsReadOnly);
+            : ClassifyCapturedText(probe.Text, maxChars, SelectionSource.UiAutomation, target, editability: probe.Editability);
 
         var elapsedMs = Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds;
         LogDiagnostic(
@@ -601,6 +774,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             ariaRole: probe.FocusedAriaRole,
             signal: probe.FocusedSignal,
             pathTag: probe.FailureTag is not null ? $"{probe.PathTag}:{probe.FailureTag}" : probe.PathTag,
+            basis: result.ProbeOutcome.Kind == SelectionProbeKind.Valid ? probe.Basis : null,
             result: result,
             elapsedMs: elapsedMs);
 
@@ -615,6 +789,30 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             probe.FocusedAriaRole,
             probe.FromDocumentContainer,
             Stopwatch.GetTimestamp());
+    }
+
+    /// <summary>
+    /// 写回前轻量复核 UIA 选区存活与内容一致（INV-4 / §7.4 / RW-D19，预算 50ms）：
+    /// 仅对 <see cref="SelectionSource.UiAutomation"/> 来源生效；UIA 超时或不可读时保守返回 true。
+    /// </summary>
+    public bool IsSelectionStillPresent(SelectionContext context)
+    {
+        if (context.Source != SelectionSource.UiAutomation) return true;
+        var target = _textInsertion.CaptureForegroundTarget();
+        if (context.Target.Window != IntPtr.Zero
+            && (target.Window != context.Target.Window || target.ProcessId != context.Target.ProcessId))
+        {
+            return false;
+        }
+        var procName = NormalizeProcessName(ResolveProcessName(target.ProcessId));
+        var probe = _uiaWorker.TryReadSelection(
+            target.Window,
+            procName,
+            Math.Max(1, context.CharCount + 2),
+            L1VerifyTimeoutMs,
+            activationRetries: 0,
+            win32EditReadOnly: null);
+        return IsVerifiedSelectionMatch(context.Text, probe.Ok, probe.Text);
     }
 
     // ─── L1 → L2 分级捕获（必须在 UI/STA 线程调用，全程 ConfigureAwait(true)） ──
@@ -737,16 +935,19 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             && l1Snapshot.Target.ProcessId == target.ProcessId
             && l1Snapshot.Target.Window == target.Window;
 
-        bool isReadOnly = sameTarget && ResolveReadOnly(
-            rangeIsReadOnly: null,
-            enclosingSignal: ReadOnlySignal.Indeterminate,
-            enclosingAncestorEditable: false,
-            focusedSignal: l1Snapshot.FocusedSignal,
-            focusedAncestorEditable: l1Snapshot.FocusedAncestorEditable,
-            fromDocumentContainer: l1Snapshot.FromDocumentContainer,
-            focusedControlTypeId: l1Snapshot.FocusedControlTypeId);
+        var (editability, basis) = sameTarget
+            ? ResolveEditabilityConfidence(
+                rangeIsReadOnly: null,
+                enclosingSignal: ReadOnlySignal.Indeterminate,
+                enclosingAncestorEditable: false,
+                focusedSignal: l1Snapshot.FocusedSignal,
+                focusedAncestorEditable: l1Snapshot.FocusedAncestorEditable,
+                fromDocumentContainer: l1Snapshot.FromDocumentContainer,
+                focusedControlTypeId: l1Snapshot.FocusedControlTypeId,
+                isBrowserProcess: IsBrowserProcess(procName))
+            : (EditabilityConfidence.Uncertain, EditabilityBasis.Unknown);
 
-        var result = ClassifyCapturedText(copiedText, maxChars, SelectionSource.Clipboard, target, isReadOnly);
+        var result = ClassifyCapturedText(copiedText, maxChars, SelectionSource.Clipboard, target, editability: editability);
         LogDiagnostic(
             phase: result.ProbeOutcome.Kind == SelectionProbeKind.Valid ? phasePrefix + "_hit" : phasePrefix + "_empty",
             procName: procName,
@@ -754,6 +955,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             ariaRole: sameTarget ? l1Snapshot.FocusedAriaRole : null,
             signal: sameTarget ? l1Snapshot.FocusedSignal : ReadOnlySignal.Indeterminate,
             pathTag: seqChanged ? "seq_changed" : "seq_unchanged",
+            basis: result.ProbeOutcome.Kind == SelectionProbeKind.Valid ? basis : null,
             result: result,
             elapsedMs: Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds);
         return result;
@@ -897,6 +1099,21 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         }
     }
 
+    private static string? TryGetWindowClassName(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return null;
+        try
+        {
+            var buf = new char[64];
+            int len = GetClassNameW(hwnd, buf, buf.Length);
+            return len > 0 ? new string(buf, 0, len) : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static string? ResolveProcessName(uint processId)
     {
         if (processId == 0) return null;
@@ -920,7 +1137,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         ReadOnlySignal signal,
         string pathTag,
         SelectionCaptureResult result,
-        double elapsedMs)
+        double elapsedMs,
+        EditabilityBasis? basis = null)
     {
         var proc = string.IsNullOrEmpty(procName) ? "-" : procName;
         var ct = ctrlType.HasValue ? ctrlType.Value.ToString() : "-";
@@ -944,9 +1162,11 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         };
         var chars = result.ProbeOutcome.CharCount;
         var roTag = result.Context is { } ctx ? (ctx.IsReadOnly ? "1" : "0") : "-";
+        var confTag = result.Context is { } ctxConf ? ctxConf.Editability.ToMetricsTag() : "-";
+        var basisTag = basis is { } b ? b.ToLogTag() : "-";
         AppLog.Info(
             "selection",
-            $"phase={phase} proc={proc} ct={ct} aria={aria} sig={sig} path={pathTag} out={outTag} chars={chars} ro={roTag} ms={elapsedMs:F0}");
+            $"phase={phase} proc={proc} ct={ct} aria={aria} sig={sig} path={pathTag} out={outTag} chars={chars} ro={roTag} conf={confTag} basis={basisTag} ms={elapsedMs:F0}");
     }
 
     public void Dispose()
@@ -963,6 +1183,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             string ProcessName,
             int MaxChars,
             int BudgetMs,
+            long DeadlineTicks,
             int ActivationRetries,
             bool? Win32EditReadOnly,
             ManualResetEventSlim Done)
@@ -974,6 +1195,9 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         private Thread? _thread;
         private readonly object _initLock = new();
         private bool _disposed;
+
+        private static UiaProbeResult FailureResult(string failureTag) =>
+            new(false, null, EditabilityConfidence.Uncertain, EditabilityBasis.Unknown, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", failureTag);
 
         public void Warmup()
         {
@@ -991,20 +1215,21 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         {
             if (_disposed)
             {
-                return new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", "disposed");
+                return FailureResult("disposed");
             }
             EnsureThreadStarted();
             using var done = new ManualResetEventSlim(false);
-            var item = new WorkItem(foregroundHwnd, processName, maxChars, timeoutMs, activationRetries, win32EditReadOnly, done);
+            long deadlineTicks = Stopwatch.GetTimestamp() + (long)(timeoutMs * (Stopwatch.Frequency / 1000.0));
+            var item = new WorkItem(foregroundHwnd, processName, maxChars, timeoutMs, deadlineTicks, activationRetries, win32EditReadOnly, done);
             if (!_queue.TryAdd(item))
             {
-                return new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", "busy");
+                return FailureResult("busy");
             }
             if (!done.Wait(timeoutMs))
             {
-                return new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", "timeout");
+                return FailureResult("timeout");
             }
-            return item.Result ?? new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", "empty_item");
+            return item.Result ?? FailureResult("empty_item");
         }
 
         private void EnsureThreadStarted()
@@ -1048,9 +1273,13 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                 {
                     try
                     {
-                        if (uia is null)
+                        if (Stopwatch.GetTimestamp() >= item.DeadlineTicks)
                         {
-                            item.Result = new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", "init_null");
+                            item.Result = FailureResult("expired");
+                        }
+                        else if (uia is null)
+                        {
+                            item.Result = FailureResult("init_null");
                         }
                         else
                         {
@@ -1059,7 +1288,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     }
                     catch (Exception ex)
                     {
-                        item.Result = new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", ex.GetType().Name);
+                        item.Result = FailureResult(ex.GetType().Name);
                     }
                     finally
                     {
@@ -1106,7 +1335,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             IUIAutomationCondition? documentCondition,
             WorkItem item)
         {
-            var deadlineTicks = Stopwatch.GetTimestamp() + (long)(item.BudgetMs * (Stopwatch.Frequency / 1000.0));
+            var deadlineTicks = item.DeadlineTicks;
             var result = ReadSelectionOnce(uia, walker, documentCondition, item.ForegroundHwnd, item.ProcessName, item.MaxChars, item.Win32EditReadOnly, deadlineTicks);
 
             if (item.ActivationRetries <= 0 || !string.IsNullOrEmpty(result.Text) || result.ConfirmedEmpty)
@@ -1146,12 +1375,14 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             try
             {
                 focused = uia.GetFocusedElement();
+                bool isBrowser = IsBrowserProcess(processName);
                 bool? valueIsReadOnly = focused is not null ? TryReadExplicitBoolProperty(focused, UIA_ValueIsReadOnlyPropertyId) : null;
                 int? focusedCtrlType = focused is not null ? TryReadIntProperty(focused, UIA_ControlTypePropertyId) : null;
                 string? focusedAriaRole = focused is not null ? TryReadStringProperty(focused, UIA_AriaRolePropertyId) : null;
                 var focusedSignal = ClassifyElementReadOnlySignal(valueIsReadOnly, focusedCtrlType, focusedAriaRole, win32EditReadOnly);
 
                 // 1) 直接查焦点元素自身的 TextPattern
+                UiaProbeResult? directEmptyHit = null;
                 if (focused is not null)
                 {
                     var directHit = TryExtractSelectionFromElement(
@@ -1163,6 +1394,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                         focusedCtrlType,
                         focusedAriaRole,
                         fromDocumentContainer: focusedCtrlType == UIA_DocumentControlTypeId,
+                        isBrowserProcess: isBrowser,
                         pathTag: "focused",
                         deadlineTicks);
 
@@ -1173,6 +1405,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                         {
                             return directHit with { ConfirmedEmpty = true };
                         }
+                        // 焦点自身实现 TextPattern 且明确空选区：先记录，待祖先与 Document 均无选区后再确证空选区（RW-D19）。
+                        directEmptyHit = directHit;
                     }
 
                     // 2) TextChildPattern.TextContainer（网页/富文本内嵌子节点指向其 TextPattern 容器）
@@ -1185,6 +1419,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                             focusedSignal,
                             focusedCtrlType,
                             focusedAriaRole,
+                            isBrowser,
                             deadlineTicks);
                         if (childHit is not null && !string.IsNullOrEmpty(childHit.Text))
                         {
@@ -1202,6 +1437,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                             focusedSignal,
                             focusedCtrlType,
                             focusedAriaRole,
+                            isBrowser,
                             deadlineTicks);
                         if (ancestorHit is not null && !string.IsNullOrEmpty(ancestorHit.Text))
                         {
@@ -1209,7 +1445,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                         }
 
                         // 若祖先未命中，继续看第 4 步前先保留已采到的祖先可编辑信号
-                        if (IsBrowserProcess(processName)
+                        if (isBrowser
                             && documentCondition is not null
                             && foregroundHwnd != IntPtr.Zero
                             && Stopwatch.GetTimestamp() < deadlineTicks)
@@ -1231,15 +1467,24 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                             }
                         }
 
+                        if (directEmptyHit is not null)
+                        {
+                            return directEmptyHit with { ConfirmedEmpty = true };
+                        }
+
                         if (ancestorHit is not null)
                         {
                             return ancestorHit;
                         }
 
+                        var (fallbackConf, fallbackBasis) = ResolveEditabilityConfidence(
+                            null, ReadOnlySignal.Indeterminate, false, focusedSignal, focusedAncestorEditable,
+                            focusedCtrlType == UIA_DocumentControlTypeId, focusedCtrlType, isBrowser);
                         return new UiaProbeResult(
                             Ok: false,
                             Text: null,
-                            IsReadOnly: ResolveReadOnly(null, ReadOnlySignal.Indeterminate, false, focusedSignal, focusedAncestorEditable, focusedCtrlType == UIA_DocumentControlTypeId, focusedCtrlType),
+                            Editability: fallbackConf,
+                            Basis: fallbackBasis,
                             ConfirmedEmpty: false,
                             FocusedSignal: focusedSignal,
                             FocusedAncestorEditable: focusedAncestorEditable,
@@ -1252,7 +1497,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                 }
 
                 // 4) 焦点元素为空（或无 walker）时，对浏览器从前台窗口找 Document
-                if (IsBrowserProcess(processName)
+                if (isBrowser
                     && documentCondition is not null
                     && foregroundHwnd != IntPtr.Zero
                     && Stopwatch.GetTimestamp() < deadlineTicks)
@@ -1274,10 +1519,19 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     }
                 }
 
+                if (directEmptyHit is not null)
+                {
+                    return directEmptyHit with { ConfirmedEmpty = true };
+                }
+
+                var (endConf, endBasis) = ResolveEditabilityConfidence(
+                    null, ReadOnlySignal.Indeterminate, false, focusedSignal, false,
+                    focusedCtrlType == UIA_DocumentControlTypeId, focusedCtrlType, isBrowser);
                 return new UiaProbeResult(
                     Ok: false,
                     Text: null,
-                    IsReadOnly: ResolveReadOnly(null, ReadOnlySignal.Indeterminate, false, focusedSignal, false, focusedCtrlType == UIA_DocumentControlTypeId, focusedCtrlType),
+                    Editability: endConf,
+                    Basis: endBasis,
                     ConfirmedEmpty: false,
                     FocusedSignal: focusedSignal,
                     FocusedAncestorEditable: false,
@@ -1289,7 +1543,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             }
             catch (COMException ex)
             {
-                return new UiaProbeResult(false, null, false, false, ReadOnlySignal.Indeterminate, false, null, null, false, "uia", $"com_0x{ex.HResult:X8}");
+                return FailureResult($"com_0x{ex.HResult:X8}");
             }
             finally
             {
@@ -1304,6 +1558,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             ReadOnlySignal focusedSignal,
             int? focusedCtrlType,
             string? focusedAriaRole,
+            bool isBrowserProcess,
             long deadlineTicks)
         {
             object? rawChildPattern = null;
@@ -1326,6 +1581,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     focusedCtrlType,
                     focusedAriaRole,
                     fromDocumentContainer: containerType == UIA_DocumentControlTypeId,
+                    isBrowserProcess: isBrowserProcess,
                     pathTag: "text_child",
                     deadlineTicks);
             }
@@ -1347,6 +1603,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             ReadOnlySignal focusedSignal,
             int? focusedCtrlType,
             string? focusedAriaRole,
+            bool isBrowserProcess,
             long deadlineTicks)
         {
             bool ancestorEditable = false;
@@ -1397,6 +1654,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     focusedCtrlType,
                     focusedAriaRole,
                     fromDocumentContainer: isDoc,
+                    isBrowserProcess: isBrowserProcess,
                     pathTag: isDoc ? "ancestor_doc" : "ancestor",
                     deadlineTicks);
 
@@ -1448,6 +1706,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     focusedCtrlType,
                     focusedAriaRole,
                     fromDocumentContainer: true,
+                    isBrowserProcess: true,
                     pathTag: "win_doc",
                     deadlineTicks);
             }
@@ -1471,6 +1730,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             int? focusedCtrlType,
             string? focusedAriaRole,
             bool fromDocumentContainer,
+            bool isBrowserProcess,
             string pathTag,
             long deadlineTicks)
         {
@@ -1487,7 +1747,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     return new UiaProbeResult(
                         Ok: true,
                         Text: "",
-                        IsReadOnly: false,
+                        Editability: EditabilityConfidence.Uncertain,
+                        Basis: EditabilityBasis.Unknown,
                         ConfirmedEmpty: false,
                         FocusedSignal: focusedSignal,
                         FocusedAncestorEditable: focusedAncestorEditable,
@@ -1503,7 +1764,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     return new UiaProbeResult(
                         Ok: true,
                         Text: "",
-                        IsReadOnly: false,
+                        Editability: EditabilityConfidence.Uncertain,
+                        Basis: EditabilityBasis.Unknown,
                         ConfirmedEmpty: false,
                         FocusedSignal: focusedSignal,
                         FocusedAncestorEditable: focusedAncestorEditable,
@@ -1531,8 +1793,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                         var part = range.GetText(remaining);
                         if (string.IsNullOrEmpty(part)) continue;
 
-                        sb.Append(part);
-                        remaining -= part.Length;
+                        AppendRangePart(sb, part, ref remaining);
 
                         if (rangeIsReadOnly is null)
                         {
@@ -1551,19 +1812,23 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                 }
 
                 var text = sb.ToString();
-                bool isReadOnly = text.Length > 0 && ResolveReadOnly(
-                    rangeIsReadOnly,
-                    enclosingSignal,
-                    enclosingAncestorEditable,
-                    focusedSignal,
-                    focusedAncestorEditable,
-                    fromDocumentContainer,
-                    focusedCtrlType);
+                var (editability, basis) = text.Length > 0
+                    ? ResolveEditabilityConfidence(
+                        rangeIsReadOnly,
+                        enclosingSignal,
+                        enclosingAncestorEditable,
+                        focusedSignal,
+                        focusedAncestorEditable,
+                        fromDocumentContainer,
+                        focusedCtrlType,
+                        isBrowserProcess)
+                    : (EditabilityConfidence.Uncertain, EditabilityBasis.Unknown);
 
                 return new UiaProbeResult(
                     Ok: true,
                     Text: text,
-                    IsReadOnly: isReadOnly,
+                    Editability: editability,
+                    Basis: basis,
                     ConfirmedEmpty: false,
                     FocusedSignal: focusedSignal,
                     FocusedAncestorEditable: focusedAncestorEditable,

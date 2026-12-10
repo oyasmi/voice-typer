@@ -2504,6 +2504,25 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 | Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 GitHub Actions Windows runner 验证全量 Fast 套件（含 STA 用例） |
 | Windows x64 / arm64 真机（100%/150%/200% DPI） | **待真机实测** | 需实机核验 1/5/15/40 行长度梯度、浅/深背景对比度、无原生白滚动条露边、胶囊悬停/拖拽不抢焦点、自由划选 `Ctrl+C`、高对比度回退、NearCursor 下半区翻转与选区捕获矩阵 |
 
+### 42.7 审查加固：三档可编辑性置信度、安全浮卡收口与双端探测收敛（2026-12-10，与 macOS 同步，`RW-D18` / `RW-D19`）
+
+1. **三档可编辑性置信度与 `Document` 规则收窄（`Services/SelectionCaptureService.cs`）**：
+   - 将 `ResolveReadOnly` 升级为三档 `EditabilityConfidence`（`Editable` / `ReadOnly` / `Uncertain`），`SelectionContext` 同步暴露 `Editability` 与 `UsesResultCard`（`Editability != Editable`）。
+   - `fromDocumentContainer || focusedControlTypeId == UIA_DocumentControlTypeId` 仅对 `IsBrowserProcess(processName)` 生效，消除对 Word / WPS / Win11 记事本等 `Document` 编辑器的只读误判；其余无正向可编辑信号也无只读信号的场景（如微信 4.x 自绘应用走 L2 捕获）落入 `Uncertain`，走安全阅读浮卡（不发 `<selection_mode>readonly</selection_mode>`、允许 `allowPartialOnLength`、标题「改写结果 · 已复制」），彻底避免对只读区盲目空粘贴导致结果丢失。
+2. **统一安全浮卡、`Ctrl+V` 自动关卡与关卡后 30 秒恢复**：
+   - `MultiHotkeyCoordinator.ResultCardKeyFilter` 与 `HotkeyService` 在浮卡可见时监听纯 `Ctrl+V`（`VK_V` 且仅按下 Ctrl）：**放行粘贴按键（不消费）同时自动关闭浮卡**，与 `[Enter / Esc] 关闭` 零模式混淆。
+   - `TextInsertionService.CopyTemporarilyToClipboard` 支持 `deferRestoreUntilDismiss` 并新增 `ScheduleDeferredClipboardRestore`，由 `VoiceTyperController.NotifyResultCardDismissed` 在关闭浮卡时启动 30 秒倒计时，避免读完长结果切窗粘贴时已超时恢复。
+3. **写前 UIA 内容复核、选区信封还原与 UIA 细节收敛**：
+   - 新增 `ISelectionCapturing.IsSelectionStillPresent`（50ms 预算，仅 `UiAutomation` 来源，UIA 超时/失败保守放行，明确空或文本已变时降级剪贴板并提示）。
+   - `LlmRewriter.RestoreSelectionEnvelope`（共享夹具 `rewrite_cases.json` `envelope_restore_cases` 9 条用例锁定）在可编辑直替前还原原选区前导空行/缺失缩进与尾部空白/换行，并在原选区为纯 `\r\n` 风格时归一输出为 `\r\n`。
+   - `UiaMtaWorker` 将 `L1UiaTransactionTimeoutMs` 压至 `80ms`（≤ L1 预算 `90ms`）并在出队时跳过已超截止时间的陈旧任务；焦点自身实现 `TextPattern` 返回空选区时，在祖先与浏览器 `Document` 均未命中后确证 `ConfirmedEmpty`；多段 UIA range 拼接经 `AppendRangePart` 插入 `\n`（防双换行）；通过 `GetClassNameW` 通用识别 `Chrome_WidgetWin_1` / `Chrome_WidgetWin_0` 自动触发 Chromium/Electron 惰性激活重试；改写器为空统一返回 `RewriteFailureReason.Auth` 对齐 macOS。
+   - HUD 录音态显示选区开头 12 字摘要（纯瞬态 UI，严守零文本红线）；`selection` 日志追加 `conf=`/`basis=`，`DictationMetrics` 末尾追加 `sel_conf=`（零 `string` 枚举）。
+4. **验证状态（2026-12-10 诚实口径，Linux `.NET 10` 主机）**：
+   - `dotnet build`（Release / Debug 主工程与 `VoiceTyper.Tests`）全部 **0 警告 / 0 错误**；
+   - 定向套件（`RewriteConfigTests` / `RewriteControllerTests` / `LlmRewriterTests` / `SelectionCaptureTests` / `MultiHotkeyTests` / `DictationMetricsTests` / `LocalizationTests` / `VocabularyTests` / `ReadOnlyCardLayoutTests`）**107/107 通过**；
+   - 全量 Fast 套件（排除 `Model`/`OptIn`）**589/602 通过**，仅 13 项预期 Linux WinForms STA 基线失败（`SetupFormTests` ×9、`HudCornerStrategyTests` ×2、`RecognitionHistoryFormTests` ×2），**0 项非 STA 失败**；
+   - **Windows 原生 CI（`windows-build.yml`）与 Windows x64/arm64 真机矩阵验收待执行**。
+
 ---
 
 ## 43. 设置窗口 Win11 Fluent 2 重构、高 DPI（150%–250%）适配、深色模式与服务商预设（2026-12-10，纳入 3.6.8）

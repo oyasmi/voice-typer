@@ -285,9 +285,88 @@ public class SelectionCaptureTests
         Assert.Equal(ReadOnlySignal.ReadOnly, SelectionCaptureService.ClassifyElementReadOnlySignal(null, SelectionCaptureService.UIA_EditControlTypeId, win32EditReadOnly: true));
         Assert.Equal(ReadOnlySignal.Editable, SelectionCaptureService.ClassifyElementReadOnlySignal(null, null, win32EditReadOnly: false));
 
-        // 5) Win32 Edit 类名识别
+        // 5) Win32 Edit 类名识别与 Chromium 通用窗口类名识别
         Assert.True(SelectionCaptureService.IsWin32EditClassName("Edit"));
         Assert.True(SelectionCaptureService.IsWin32EditClassName("RICHEDIT50W"));
         Assert.False(SelectionCaptureService.IsWin32EditClassName("Chrome_WidgetWin_1"));
+        Assert.True(SelectionCaptureService.IsChromiumWindowClassName("Chrome_WidgetWin_1"));
+        Assert.True(SelectionCaptureService.IsChromiumWindowClassName("chrome_widgetwin_0"));
+        Assert.False(SelectionCaptureService.IsChromiumWindowClassName("Notepad"));
+    }
+
+    [Fact]
+    public void ThreeTierEditability_ScopesDocumentRuleToBrowsersAndMarksUnknownAsUncertain()
+    {
+        // 非浏览器进程（如 WPS / Word / Win11 记事本）的 Document 控件无只读证据时不得误判为 ReadOnly，应落入 Uncertain（RW-D18 / RW-D19）
+        var (wpsConf, _) = SelectionCaptureService.ResolveEditabilityConfidence(
+            rangeIsReadOnly: null,
+            enclosingSignal: ReadOnlySignal.Indeterminate,
+            enclosingAncestorEditable: false,
+            focusedSignal: ReadOnlySignal.Indeterminate,
+            focusedAncestorEditable: false,
+            fromDocumentContainer: true,
+            focusedControlTypeId: SelectionCaptureService.UIA_DocumentControlTypeId,
+            isBrowserProcess: false);
+        Assert.Equal(EditabilityConfidence.Uncertain, wpsConf);
+
+        // 浏览器进程的 Document 控件无编辑证据时判 ReadOnly
+        var (edgeConf, edgeBasis) = SelectionCaptureService.ResolveEditabilityConfidence(
+            rangeIsReadOnly: null,
+            enclosingSignal: ReadOnlySignal.Indeterminate,
+            enclosingAncestorEditable: false,
+            focusedSignal: ReadOnlySignal.Indeterminate,
+            focusedAncestorEditable: false,
+            fromDocumentContainer: true,
+            focusedControlTypeId: SelectionCaptureService.UIA_DocumentControlTypeId,
+            isBrowserProcess: true);
+        Assert.Equal(EditabilityConfidence.ReadOnly, edgeConf);
+        Assert.Equal(EditabilityBasis.BrowserDoc, edgeBasis);
+
+        // 微信 4.x 自绘应用走 L2 且无 UIA 信号 → Uncertain（不再盲目空粘贴）
+        var (wxConf, _) = SelectionCaptureService.ResolveEditabilityConfidence(
+            rangeIsReadOnly: null,
+            enclosingSignal: ReadOnlySignal.Indeterminate,
+            enclosingAncestorEditable: false,
+            focusedSignal: ReadOnlySignal.Indeterminate,
+            focusedAncestorEditable: false,
+            fromDocumentContainer: false,
+            focusedControlTypeId: null,
+            isBrowserProcess: false);
+        Assert.Equal(EditabilityConfidence.Uncertain, wxConf);
+
+        // 明确可编辑信号 → Editable
+        var (editConf, _) = SelectionCaptureService.ResolveEditabilityConfidence(
+            rangeIsReadOnly: false,
+            enclosingSignal: ReadOnlySignal.Indeterminate,
+            enclosingAncestorEditable: false,
+            focusedSignal: ReadOnlySignal.Indeterminate,
+            focusedAncestorEditable: false,
+            fromDocumentContainer: true,
+            focusedControlTypeId: SelectionCaptureService.UIA_DocumentControlTypeId,
+            isBrowserProcess: true);
+        Assert.Equal(EditabilityConfidence.Editable, editConf);
+    }
+
+    [Fact]
+    public void SelectionVerificationMultiRangeJoinAndHudSnippet()
+    {
+        // 写回前选区复核：UIA 不可读保守放行，读到一致放行，读到空或不同内容拦截
+        Assert.True(SelectionCaptureService.IsVerifiedSelectionMatch("hello", probeOk: false, currentText: null));
+        Assert.True(SelectionCaptureService.IsVerifiedSelectionMatch("hello", probeOk: true, currentText: "hello"));
+        Assert.False(SelectionCaptureService.IsVerifiedSelectionMatch("hello", probeOk: true, currentText: ""));
+        Assert.False(SelectionCaptureService.IsVerifiedSelectionMatch("hello", probeOk: true, currentText: "world"));
+
+        // 多段 UIA range 拼接插 \n 且不产生双换行
+        var sb = new System.Text.StringBuilder();
+        int remaining = 100;
+        SelectionCaptureService.AppendRangePart(sb, "第一段", ref remaining);
+        SelectionCaptureService.AppendRangePart(sb, "第二段", ref remaining);
+        SelectionCaptureService.AppendRangePart(sb, "\n第三段", ref remaining);
+        Assert.Equal("第一段\n第二段\n第三段", sb.ToString());
+
+        // HUD 选区摘要折叠空白并截断
+        Assert.Equal("你好， 世界", SelectionContext.HudSnippet("  你好，\r\n  世界  "));
+        Assert.Equal("不好意思，这个需求因为接…", SelectionContext.HudSnippet("不好意思，这个需求因为接口联调卡住了"));
+        Assert.Null(SelectionContext.HudSnippet("   \r\n\t  "));
     }
 }

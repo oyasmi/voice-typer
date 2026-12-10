@@ -145,6 +145,8 @@ struct DictationMetrics {
     var rewriteFailure: RewriteFailureReason?
     /// 捕获到的选区是否为只读控件（P0-1 / RW-D15）。
     var selectionReadOnly: Bool?
+    /// 选区可编辑性三档置信度（RW-D18，严格零 String）。
+    var selectionConfidence: EditabilityConfidence?
 
     init(sessionID: UInt16, mode: HotkeyMode, hotkey: HotkeyKind, pressedAt: UInt64) {
         self.sessionID = sessionID
@@ -208,6 +210,7 @@ struct DictationMetrics {
             ("rw_source", rewriteSource?.rawValue ?? "-"),
             ("rw_fail", rewriteFailure?.rawValue ?? "-"),
             ("sel_ro", selectionReadOnly.map { $0 ? "1" : "0" } ?? "-"),
+            ("sel_conf", selectionConfidence?.rawValue ?? "-"),
         ]
         return "dictation " + fields.map { "\($0.0)=\($0.1)" }.joined(separator: " ")
     }

@@ -678,5 +678,61 @@
       "expected_max_tokens": 2048,
       "expected_timeout": 35.0
     }
+  ],
+  "envelope_restore_cases": [
+    {
+      "id": "plain_text_no_edge_whitespace_unchanged",
+      "original": "你好世界",
+      "rewritten": "Hello, world!",
+      "expected": "Hello, world!"
+    },
+    {
+      "id": "trailing_lf_paragraph_preserved",
+      "original": "这是第一段文字。\n",
+      "rewritten": "This is the first paragraph.",
+      "expected": "This is the first paragraph.\n"
+    },
+    {
+      "id": "trailing_space_word_selection_preserved",
+      "original": "hello ",
+      "rewritten": "你好",
+      "expected": "你好 "
+    },
+    {
+      "id": "leading_space_and_trailing_space_preserved",
+      "original": " world ",
+      "rewritten": "世界",
+      "expected": " 世界 "
+    },
+    {
+      "id": "leading_and_trailing_blank_lines_preserved",
+      "original": "\n\n第一段正文\n\n",
+      "rewritten": "First paragraph",
+      "expected": "\n\nFirst paragraph\n\n"
+    },
+    {
+      "id": "indented_code_does_not_double_indent_and_keeps_trailing_lf",
+      "original": "    let a = 1\n    let b = 2\n",
+      "rewritten": "    let a = 2\n    let b = 3",
+      "expected": "    let a = 2\n    let b = 3\n"
+    },
+    {
+      "id": "indented_code_restores_dropped_leading_indent",
+      "original": "\treturn x\n",
+      "rewritten": "return x + 1",
+      "expected": "\treturn x + 1\n"
+    },
+    {
+      "id": "crlf_original_normalizes_multiline_output_and_keeps_trailing_crlf",
+      "original": "第一行\r\n第二行\r\n",
+      "rewritten": "Line 1\nLine 2",
+      "expected": "Line 1\r\nLine 2\r\n"
+    },
+    {
+      "id": "mixed_lf_and_crlf_does_not_force_crlf",
+      "original": "第一行\r\n第二行\n",
+      "rewritten": "Line 1\nLine 2",
+      "expected": "Line 1\nLine 2\n"
+    }
   ]
 }

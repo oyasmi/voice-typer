@@ -873,15 +873,20 @@ final class AppCoordinator {
         }
         let card = ReadOnlyResultCardController(config: config.ui)
         card.onDismiss = { [weak self] in
-            self?.voiceTyperController?.setResultCardKeyState(visible: false, enterArmed: false)
+            self?.voiceTyperController?.notifyResultCardDismissed()
         }
         readOnlyResultCardController = card
         return card
     }
 
     private func dismissReadOnlyResultCardIfVisible() {
+        let wasVisible = readOnlyResultCardController?.isCardVisible == true
         readOnlyResultCardController?.dismissCard(notifyDismiss: false)
-        voiceTyperController?.setResultCardKeyState(visible: false, enterArmed: false)
+        if wasVisible {
+            voiceTyperController?.notifyResultCardDismissed()
+        } else {
+            voiceTyperController?.setResultCardKeyState(visible: false, enterArmed: false)
+        }
     }
 
     /// 总是注入同一个文本插入服务（R8-A2）；单独成函数以便测试断言。
@@ -1084,9 +1089,15 @@ final class AppCoordinator {
         case .dictate:
             customStatus = nil
         case .rewrite(let ctx):
-            customStatus = ctx.isReadOnly
-                ? LF("解读 · 已选 %d 字", ctx.charCount)
-                : LF("改写 · 已选 %d 字", ctx.charCount)
+            if let snippet = SelectionContext.hudSnippet(for: ctx.text) {
+                customStatus = ctx.isReadOnly
+                    ? LF("解读 · 「%@」%d 字", snippet, ctx.charCount)
+                    : LF("改写 · 「%@」%d 字", snippet, ctx.charCount)
+            } else {
+                customStatus = ctx.isReadOnly
+                    ? LF("解读 · 已选 %d 字", ctx.charCount)
+                    : LF("改写 · 已选 %d 字", ctx.charCount)
+            }
         case .generate:
             customStatus = L("指令生成")
         }
@@ -1207,11 +1218,17 @@ final class AppCoordinator {
             forwardToOnboarding(.inserted(text))
         case .readOnlyCard(let text):
             clearDictationError()
-            AppLog.app.info("只读解读完成 chars=\(text.count, privacy: .public)")
+            let isUncertain: Bool
+            if case .rewrite(let ctx) = finishedIntent {
+                isUncertain = ctx.editability == .uncertain
+            } else {
+                isUncertain = false
+            }
+            AppLog.app.info("结果浮卡展示完成 chars=\(text.count, privacy: .public) uncertain=\(isUncertain ? 1 : 0, privacy: .public)")
             recordingHUDController?.hideHUD()
             let card = ensureReadOnlyResultCard()
             card.updateConfig(config.ui)
-            card.show(text: text)
+            card.show(text: text, isUncertain: isUncertain)
             voiceTyperController?.setResultCardKeyState(visible: true, enterArmed: true)
         case .empty:
             // 识别跑通但一个字都没有：给一个明确的、指向输入设备的提示（B4）。

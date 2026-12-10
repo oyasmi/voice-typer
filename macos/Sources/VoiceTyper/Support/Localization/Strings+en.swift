@@ -587,6 +587,7 @@ extension L10n {
         "语音改写": "Voice Rewrite",
         "语音改写（在设置中配置）": "Voice Rewrite (configure in Settings)",
         "改写 · 已选 %d 字": "Rewrite · %d chars selected",
+        "改写 · 「%@」%d 字": "Rewrite · \"%@\" %d chars",
         "指令生成": "Generate",
         "识别指令中": "Recognizing instruction",
         "改写中…": "Rewriting…",
@@ -687,12 +688,14 @@ extension L10n {
         // MARK: - 只读选区结果浮卡（P0-1 / RW-D15）
         "（只读解读）": "(Read-Only)",
         "解读 · 已选 %d 字": "Explain · %d chars selected",
+        "解读 · 「%@」%d 字": "Explain · \"%@\" %d chars",
         "解读中…": "Analyzing…",
-        "解读结果 · 已复制（30s）": "Result · Copied (30s)",
+        "解读结果 · 已复制": "Result · Copied",
+        "改写结果 · 已复制": "Rewrite · Copied",
         "关闭": "Close",
         "%d 字": "%d chars",
-        "只读解读已完成并已暂存剪贴板，按回车或 Esc 关闭":
-            "Read-only result ready and staged to clipboard for 30s. Press Return or Esc to close.",
+        "结果已完成并已暂存剪贴板，按粘贴键可替换，按回车或 Esc 关闭":
+            "Result ready and staged to clipboard. Press Paste to replace, or press Return or Esc to dismiss.",
         "解读失败（请检查改写 API Key）": "Interpretation failed (check Rewrite API key)",
         "解读超时，请稍后重试": "Interpretation timed out. Please try again.",
         "解读输出过长被截断": "Interpretation output was truncated",

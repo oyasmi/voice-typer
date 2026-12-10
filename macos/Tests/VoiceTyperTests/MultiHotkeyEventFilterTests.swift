@@ -153,5 +153,18 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
         XCTAssertTrue(escDown.consume)
         let escUp = filter.handle(.keyUp(keyCode: Int64(kVK_Escape)))
         XCTAssertTrue(escUp.consume)
+
+        // RW-D18：卡片展示期间按纯 ⌘V 粘贴，必须放行按键（不消费）同时自动关闭浮卡
+        filter.setState(visible: true, enterArmed: true)
+        let pasteDown = filter.handle(.keyDown(
+            keyCode: Int64(kVK_ANSI_V),
+            flags: CGEventFlags.maskCommand.rawValue,
+            isRepeat: false
+        ))
+        XCTAssertEqual(pasteDown.action, .dismiss)
+        XCTAssertFalse(pasteDown.consume)
+        XCTAssertFalse(filter.isVisible)
+        let pasteUp = filter.handle(.keyUp(keyCode: Int64(kVK_ANSI_V)))
+        XCTAssertFalse(pasteUp.consume)
     }
 }

@@ -1562,7 +1562,7 @@ final class ReadOnlyResultCardController: NSWindowController {
     private let foregroundClipView = NSView()
 
     private let glyphView = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: L("解读结果 · 已复制（30s）"))
+    private let titleLabel = NSTextField(labelWithString: L("解读结果 · 已复制"))
     private let closeButton = NSButton(title: "", target: nil, action: nil)
 
     private let bodyContainer = NSView()
@@ -1610,12 +1610,12 @@ final class ReadOnlyResultCardController: NSWindowController {
         applyAppearance()
     }
 
-    func show(text: String) {
+    func show(text: String, isUncertain: Bool = false) {
         ensureUIBuilt()
         currentText = text
         isCardVisible = true
 
-        titleLabel.stringValue = L("解读结果 · 已复制（30s）")
+        titleLabel.stringValue = isUncertain ? L("改写结果 · 已复制") : L("解读结果 · 已复制")
         closeButton.toolTip = L("关闭")
         closeButton.setAccessibilityLabel(L("关闭"))
         charCountLabel.stringValue = LF("%d 字", text.count)
@@ -1703,7 +1703,7 @@ final class ReadOnlyResultCardController: NSWindowController {
                 element: app,
                 notification: .announcementRequested,
                 userInfo: [
-                    .announcement: L("只读解读已完成并已暂存剪贴板，按回车或 Esc 关闭"),
+                    .announcement: L("结果已完成并已暂存剪贴板，按粘贴键可替换，按回车或 Esc 关闭"),
                     .priority: NSAccessibilityPriorityLevel.high.rawValue,
                 ]
             )

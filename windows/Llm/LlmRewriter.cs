@@ -114,7 +114,18 @@ internal sealed class LlmRewriter : IRewriteExecuting
         bool isReadOnly,
         Action<string>? onDelta = null,
         CancellationToken cancellationToken = default) =>
-        ExecuteAsync(RewriteMode.Rewrite, selectedText, instruction, glossary, scene, isReadOnly, probeFresh: false, onDelta, cancellationToken);
+        RewriteAsync(selectedText, instruction, glossary, scene, isReadOnly, allowPartialOnLength: isReadOnly, onDelta, cancellationToken);
+
+    public Task<RewriteOutcome> RewriteAsync(
+        string selectedText,
+        string instruction,
+        IReadOnlyList<string>? glossary,
+        AppSceneCategory scene,
+        bool isReadOnly,
+        bool allowPartialOnLength,
+        Action<string>? onDelta = null,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(RewriteMode.Rewrite, selectedText, instruction, glossary, scene, isReadOnly, allowPartialOnLength, probeFresh: false, onDelta, cancellationToken);
 
     public Task<RewriteOutcome> GenerateAsync(
         string instruction,
@@ -122,7 +133,7 @@ internal sealed class LlmRewriter : IRewriteExecuting
         AppSceneCategory scene = AppSceneCategory.General,
         Action<string>? onDelta = null,
         CancellationToken cancellationToken = default) =>
-        ExecuteAsync(RewriteMode.Generate, null, instruction, glossary, scene, isReadOnly: false, probeFresh: false, onDelta, cancellationToken);
+        ExecuteAsync(RewriteMode.Generate, null, instruction, glossary, scene, isReadOnly: false, allowPartialOnLength: false, probeFresh: false, onDelta, cancellationToken);
 
     /// <summary>供设置页「测试改写」沙盒使用：抛出可读错误，始终重新探测能力状态。</summary>
     public async Task<string> TestRewriteAsync(
@@ -162,6 +173,7 @@ internal sealed class LlmRewriter : IRewriteExecuting
         IReadOnlyList<string>? glossary,
         AppSceneCategory scene,
         bool isReadOnly,
+        bool allowPartialOnLength,
         bool probeFresh,
         Action<string>? onDelta,
         CancellationToken cancellationToken)
@@ -194,8 +206,8 @@ internal sealed class LlmRewriter : IRewriteExecuting
                 onPreview: onDelta,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            var allowPartialOnLength = mode == RewriteMode.Rewrite && isReadOnly;
-            var (ok, cleaned, failReason) = ValidateOutput(response.Content, selectedText, response.FinishReason, allowPartialOnLength);
+            var effectiveAllowPartial = mode == RewriteMode.Rewrite && allowPartialOnLength;
+            var (ok, cleaned, failReason) = ValidateOutput(response.Content, selectedText, response.FinishReason, effectiveAllowPartial);
             if (!ok || cleaned is null)
             {
                 var finishTag = string.IsNullOrEmpty(response.FinishReason) ? "-" : response.FinishReason;
@@ -203,10 +215,10 @@ internal sealed class LlmRewriter : IRewriteExecuting
                 AppLog.Warn("llm", $"LLM 改写输出被安全熔断（mode={mode}, readonly={(isReadOnly ? 1 : 0)}, reason={failReason.ToCode()}, finish={finishTag}, max_tokens={maxTokens}, comp_tokens={compTokens}, out_chars={response.Content.Length}）");
                 return RewriteOutcome.Fail(failReason);
             }
-            if (allowPartialOnLength && response.FinishReason == "length")
+            if (effectiveAllowPartial && response.FinishReason == "length")
             {
                 var compTokens = response.Usage?.CompletionTokens?.ToString() ?? "-";
-                AppLog.Warn("llm", $"只读解读输出触达长度上限，已降级展示已生成部分（max_tokens={maxTokens}, comp_tokens={compTokens}, out_chars={cleaned.Length}）");
+                AppLog.Warn("llm", $"浮卡解读/改写输出触达长度上限，已降级展示已生成部分（max_tokens={maxTokens}, comp_tokens={compTokens}, out_chars={cleaned.Length}）");
             }
             return RewriteOutcome.Ok(cleaned, response.Usage, response.RetriedWithoutThinking);
         }
@@ -577,6 +589,108 @@ internal sealed class LlmRewriter : IRewriteExecuting
     /// 裁剪输出首尾空白；当原选区带首行水平缩进（如 IDE 中选中的代码块）时，
     /// 仅裁剪末尾空白及前导空行，保留首行正文前的空格/Tab 缩进。
     /// </summary>
+    /// <summary>
+    /// 仅对可编辑直接替换路径生效的选区首尾空白/换行「信封还原」与 CRLF 归一（RW-D19）：
+    /// 还原原选区前导空行（以及当模型丢失首行水平空白时的前导空格/Tab）与尾部空白/换行序列；
+    /// 若原选区为纯 <c>\r\n</c> 换行风格，将输出中的独立 <c>\n</c> 同步归一为 <c>\r\n</c>。
+    /// </summary>
+    internal static string RestoreSelectionEnvelope(string rewritten, string original)
+    {
+        if (string.IsNullOrEmpty(rewritten) || string.IsNullOrEmpty(original))
+        {
+            return rewritten;
+        }
+
+        int leadEnd = 0;
+        int lastLeadBreakAfter = -1;
+        while (leadEnd < original.Length)
+        {
+            char c = original[leadEnd];
+            if (c is ' ' or '\t')
+            {
+                leadEnd++;
+            }
+            else if (c is '\r' or '\n')
+            {
+                leadEnd++;
+                lastLeadBreakAfter = leadEnd;
+            }
+            else
+            {
+                break;
+            }
+        }
+        if (leadEnd >= original.Length) return rewritten;
+
+        string leadingBlankLines = lastLeadBreakAfter >= 0 ? original[..lastLeadBreakAfter] : "";
+        string leadingHorizontal = lastLeadBreakAfter >= 0
+            ? original[lastLeadBreakAfter..leadEnd]
+            : original[..leadEnd];
+
+        bool rewrittenStartsHorizontal = rewritten[0] is ' ' or '\t';
+        string prefix = leadingBlankLines + (rewrittenStartsHorizontal ? "" : leadingHorizontal);
+
+        int tailStart = original.Length;
+        while (tailStart > leadEnd)
+        {
+            char c = original[tailStart - 1];
+            if (c is ' ' or '\t' or '\r' or '\n')
+            {
+                tailStart--;
+            }
+            else
+            {
+                break;
+            }
+        }
+        string trailing = tailStart < original.Length ? original[tailStart..] : "";
+        string suffix = trailing.Length > 0 && !rewritten.EndsWith(trailing, StringComparison.Ordinal)
+            ? trailing
+            : "";
+
+        string combined = prefix + rewritten + suffix;
+        if (!IsPureCrlf(original)) return combined;
+        return NormalizeLineEndingsToCrlf(combined);
+    }
+
+    private static bool IsPureCrlf(string text)
+    {
+        int crlfCount = 0;
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
+            {
+                crlfCount++;
+                i++;
+                continue;
+            }
+            if (text[i] == '\n') return false;
+        }
+        return crlfCount > 0;
+    }
+
+    private static string NormalizeLineEndingsToCrlf(string text)
+    {
+        var sb = new System.Text.StringBuilder(text.Length + 8);
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
+            {
+                sb.Append("\r\n");
+                i++;
+            }
+            else if (text[i] == '\n')
+            {
+                sb.Append("\r\n");
+            }
+            else
+            {
+                sb.Append(text[i]);
+            }
+        }
+        return sb.ToString();
+    }
+
     private static string TrimEdges(string text, bool preserveLeadingIndent)
     {
         if (!preserveLeadingIndent)

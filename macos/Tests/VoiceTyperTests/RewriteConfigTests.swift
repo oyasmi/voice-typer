@@ -14,6 +14,7 @@ final class RewriteConfigTests: XCTestCase {
         let prompt_assembly_cases: [PromptAssemblyCase]
         let output_validation_cases: [OutputValidationCase]
         let budget_cases: [BudgetCase]
+        let envelope_restore_cases: [EnvelopeRestoreCase]
     }
 
     private struct RoutingCase: Decodable {
@@ -79,6 +80,13 @@ final class RewriteConfigTests: XCTestCase {
         let allow_thinking: Bool
         let expected_max_tokens: Int
         let expected_timeout: Double
+    }
+
+    private struct EnvelopeRestoreCase: Decodable {
+        let id: String
+        let original: String
+        let rewritten: String
+        let expected: String
     }
 
     private func loadFixture() throws -> RewriteFixture {
@@ -257,6 +265,18 @@ final class RewriteConfigTests: XCTestCase {
             )
             XCTAssertEqual(maxTokens, item.expected_max_tokens, "case \(item.id)")
             XCTAssertEqual(timeout, item.expected_timeout, accuracy: 0.0001, "case \(item.id)")
+        }
+    }
+
+    // MARK: - 5.5 选区首尾空白/换行信封还原与 CRLF 归一（RW-D19）
+
+    func testSharedEnvelopeRestoreCases() throws {
+        let fixture = try loadFixture()
+        XCTAssertFalse(fixture.envelope_restore_cases.isEmpty)
+
+        for item in fixture.envelope_restore_cases {
+            let actual = LLMRewriter.restoreSelectionEnvelope(item.rewritten, original: item.original)
+            XCTAssertEqual(actual, item.expected, "case \(item.id)")
         }
     }
 

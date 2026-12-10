@@ -10,18 +10,34 @@ enum SelectionSource: String, Equatable, Sendable {
     case clipboard = "clip"
 }
 
-/// 捕获到的前台选区上下文（RW-1 §3.1）。
+/// 选区可编辑性三档置信度（RW-D18）：
+/// - `editable`：存在明确正向可编辑信号，可直接替换；
+/// - `readOnly`：存在明确只读信号，走解读浮卡（附 `<selection_mode>readonly</selection_mode>`）；
+/// - `uncertain`：无正向可编辑信号也无只读信号（如自绘应用 L2 捕获），走安全浮卡避免空粘贴吞结果。
+enum EditabilityConfidence: String, Equatable, Sendable {
+    case editable = "edit"
+    case readOnly = "ro"
+    case uncertain = "unk"
+}
+
+/// 捕获到的前台选区上下文（RW-1 §3.1 / RW-D15 / RW-D18）。
 struct SelectionContext: Equatable, Sendable {
     /// 保留原始缩进与换行的选中文本。
     let text: String
     let charCount: Int
     let source: SelectionSource
     let frontmostPID: pid_t?
-    /// macOS L1 可用时记录的选区位置/长度，供写回前复核选区是否仍存在（INV-4）。
+    /// macOS L1 可用时记录的选区位置/长度，供写回前复核选区是否仍存在（INV-4 / RW-D19）。
     let expectedRangeLocation: Int?
     let expectedRangeLength: Int?
-    /// 目标选区是否来自只读控件（P0-1 / RW-D15）：为 true 时绝不粘贴覆盖，改由轻量结果浮卡展示。
-    let isReadOnly: Bool
+    /// 选区可编辑性三档置信度（RW-D18）。
+    let editability: EditabilityConfidence
+
+    /// 是否确认只读控件（P0-1 / RW-D15）。
+    var isReadOnly: Bool { editability == .readOnly }
+
+    /// 完成后是否走安全阅读浮卡（确认只读或不确定均不盲目覆盖原文，RW-D18）。
+    var usesResultCard: Bool { editability != .editable }
 
     init(
         text: String,
@@ -29,7 +45,8 @@ struct SelectionContext: Equatable, Sendable {
         frontmostPID: pid_t? = nil,
         expectedRangeLocation: Int? = nil,
         expectedRangeLength: Int? = nil,
-        isReadOnly: Bool = false
+        isReadOnly: Bool = false,
+        editability: EditabilityConfidence? = nil
     ) {
         self.text = text
         self.charCount = text.count
@@ -37,7 +54,45 @@ struct SelectionContext: Equatable, Sendable {
         self.frontmostPID = frontmostPID
         self.expectedRangeLocation = expectedRangeLocation
         self.expectedRangeLength = expectedRangeLength
-        self.isReadOnly = isReadOnly
+        self.editability = editability ?? (isReadOnly ? .readOnly : .editable)
+    }
+
+    /// 折叠空白与换行并截取选区开头摘要（仅用于 HUD 瞬态展示，绝不落盘日志或度量）。
+    static func hudSnippet(for text: String, maxChars: Int = 12) -> String? {
+        guard maxChars > 0 else { return nil }
+        var collapsed = ""
+        collapsed.reserveCapacity(min(text.count, maxChars + 2))
+        var pendingSpace = false
+        var count = 0
+        var truncated = false
+
+        for ch in text {
+            if ch.isWhitespace || ch.isNewline {
+                if !collapsed.isEmpty {
+                    pendingSpace = true
+                }
+                continue
+            }
+            if pendingSpace {
+                if count >= maxChars {
+                    truncated = true
+                    break
+                }
+                collapsed.append(" ")
+                count += 1
+                pendingSpace = false
+            }
+            if count >= maxChars {
+                truncated = true
+                break
+            }
+            collapsed.append(ch)
+            count += 1
+        }
+        guard !collapsed.isEmpty else { return nil }
+        let trimmed = collapsed.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        return truncated ? trimmed + "…" : trimmed
     }
 }
 
@@ -81,11 +136,26 @@ enum SelectionCaptureResult: Equatable, Sendable {
 ///   - 结合 L1 信号与 `AXMenuBar` `Cut (⌘X)` 启用状态精准判定只读态，避免无 AX 应用误走空粘贴。
 @MainActor
 final class SelectionCaptureService {
-    /// 单个 AX 元素的三态只读信号（纯逻辑可单测）。
+    /// 单个 AX 元素的四态只读信号（纯逻辑可单测；区分强只读与弱只读，RW-D18）。
     enum ReadOnlySignal: String, Equatable, Sendable {
         case editable
         case readOnly
+        /// 仅文本输入类角色（AXTextArea/AXTextField/AXComboBox）属性不可写时的弱只读信号，
+        /// 对非浏览器/非终端应用可再参考菜单栏 `Cut && Paste` 裁决。
+        case weakReadOnly = "weak_ro"
         case indeterminate
+    }
+
+    /// 零文本诊断日志用的可编辑性裁决依据枚举。
+    enum EditabilityBasis: String, Equatable, Sendable {
+        case ancestorEditable = "ancestor"
+        case editableAttr = "attr"
+        case role = "role"
+        case settable = "settable"
+        case weakMenu = "weak_menu"
+        case chromiumNoFocus = "chromium_nofocus"
+        case menuCut = "menu_cut"
+        case unknown = "unknown"
     }
 
     /// 前台应用顶部菜单栏「编辑」菜单项的可用状态快照（按 `⌘C`/`⌘X`/`⌘V` 语言无关匹配）。
@@ -192,6 +262,25 @@ final class SelectionCaptureService {
         "com.anthropic.claudefordesktop",
     ]
 
+    /// 已知无选区按 `⌘C` 会复制整行的代码编辑器 / IDE Bundle ID 集合（小写）：
+    /// 在 `shared_hotkey` 下严禁自动走条件 L2 兜底，避免普通听写误复制当前行。
+    nonisolated static let copyWholeLineEditorBundleIDs: Set<String> = [
+        "com.microsoft.vscode",
+        "com.microsoft.vscodeinsiders",
+        "com.todesktop.230313mzl4w4u92", // Cursor
+        "com.exafunction.windsurf",
+        "dev.zed.zed",
+        "md.obsidian",
+        "com.sublimetext.3",
+        "com.sublimetext.4",
+    ]
+
+    /// 整行复制编辑器 Bundle ID 前缀集合（小写，覆盖全部 JetBrains 与 Sublime 变体）。
+    nonisolated static let copyWholeLineEditorBundlePrefixes: [String] = [
+        "com.jetbrains.",
+        "com.sublimetext.",
+    ]
+
     /// 已知不完整暴露 AX 选区协议（且可能不暴露标准 `AXMenuBar` Copy 状态）的非终端自绘桌面应用（小写）：
     /// 在 `shared_hotkey` 下若 L1 落空且菜单栏未明确报告 `copyEnabled == false`，允许触发安全条件 L2 探测。
     nonisolated static let sharedModeClipboardFallbackBundleIDs: Set<String> = [
@@ -228,6 +317,7 @@ final class SelectionCaptureService {
         let ancestorHasEditable: Bool
         let usedTextMarker: Bool
         let menuState: MenuBarEditState?
+        let editabilityBasis: EditabilityBasis
     }
 
     private let focusInspector: FocusInspecting
@@ -237,6 +327,8 @@ final class SelectionCaptureService {
     private var pendingL1Snapshot: PendingL1Snapshot?
     /// 已尝试过 AX 树按需激活的进程 PID 集合，防止部分不回显该属性的应用每次按键都重复 90ms 重试等待。
     private var attemptedAXActivationPIDs: Set<pid_t> = []
+    /// 通用框架探测（Electron / CEF）按 PID 缓存结果，避免每次按键做文件系统访问。
+    private var frameworkActivationCache: [pid_t: String?] = [:]
 
     init(
         focusInspector: FocusInspecting = AXFocusInspector(),
@@ -265,6 +357,12 @@ final class SelectionCaptureService {
     nonisolated static func isTerminalBundleID(_ bundleID: String?) -> Bool {
         guard let id = normalizedBundleID(bundleID) else { return false }
         return terminalBundleIDs.contains(id)
+    }
+
+    nonisolated static func isCopyWholeLineEditorBundleID(_ bundleID: String?) -> Bool {
+        guard let id = normalizedBundleID(bundleID) else { return false }
+        if copyWholeLineEditorBundleIDs.contains(id) { return true }
+        return copyWholeLineEditorBundlePrefixes.contains { id.hasPrefix($0) }
     }
 
     nonisolated static func isSharedModeClipboardFallbackBundleID(_ bundleID: String?) -> Bool {
@@ -306,18 +404,22 @@ final class SelectionCaptureService {
         kAXOutlineRole as String,
     ]
 
-    /// 需结合 `IsAttributeSettable` 双重确认才判只读的容器/文本角色集合。
-    nonisolated private static let conditionalReadOnlyRoles: Set<String> = [
+    /// 需结合 `IsAttributeSettable` 双重确认才判弱只读的文本输入角色（非浏览器/非终端可参考菜单 `Cut && Paste`）。
+    nonisolated private static let weakReadOnlyTextRoles: Set<String> = [
         kAXTextFieldRole as String,
         kAXTextAreaRole as String,
         kAXComboBoxRole as String,
+    ]
+
+    /// 需结合 `IsAttributeSettable` 双重确认即判强只读的容器角色集合（含 `AXWebArea`，防止 Edge 菜单 `Cut` 常亮误翻）。
+    nonisolated private static let strongConditionalReadOnlyRoles: Set<String> = [
         "AXWebArea",
         kAXGroupRole as String,
         "AXDocument",
         kAXScrollAreaRole as String,
     ]
 
-    /// 单个 AX 元素的三态只读分类（可脱离真实系统单测）。
+    /// 单个 AX 元素的四态只读分类（可脱离真实系统单测）。
     nonisolated static func classifyElementReadOnlySignal(
         role: String?,
         isValueSettable: Bool?,
@@ -339,35 +441,74 @@ final class SelectionCaptureService {
         if staticReadOnlyRoles.contains(role) {
             return .readOnly
         }
-        if conditionalReadOnlyRoles.contains(role) {
+        if weakReadOnlyTextRoles.contains(role) {
+            return (isValueSettable == false && isSelectedTextSettable == false) ? .weakReadOnly : .indeterminate
+        }
+        if strongConditionalReadOnlyRoles.contains(role) {
             return (isValueSettable == false && isSelectedTextSettable == false) ? .readOnly : .indeterminate
         }
         return .indeterminate
     }
 
-    /// 纯逻辑只读选区分类（P0-1 / RW-D15）：保守策略——仅在存在明确 AX 只读证据时返回 true，
-    /// 任一可编辑信号为 true 或状态不确定时一律返回 false（避免误拦可编辑输入框）。
+    /// 纯逻辑只读选区分类（兼容保留）：存在强或弱只读证据时返回 true。
     nonisolated static func classifyReadOnly(
         role: String?,
         isValueSettable: Bool?,
         isSelectedTextSettable: Bool?,
         isEditableAttribute: Bool?
     ) -> Bool {
-        classifyElementReadOnlySignal(
+        let signal = classifyElementReadOnlySignal(
             role: role,
             isValueSettable: isValueSettable,
             isSelectedTextSettable: isSelectedTextSettable,
             isEditableAttribute: isEditableAttribute
-        ) == .readOnly
+        )
+        return signal == .readOnly || signal == .weakReadOnly
     }
 
-    /// 融合多源信号的最终只读判定（元素 AX 信号 + 网页祖先可编辑信号 + 顶部菜单栏 `Cut` 信号 + Chromium 无焦点网页兜底）：
-    /// - 任一明确可编辑信号（祖先可编辑 / 元素可编辑）优先判 `false`（改写）；
-    /// - 若元素明确只读，判 `true`（解读）；
-    /// - 若元素信号不确定且已捕获非空选区：
-    ///   - Chromium 浏览器中完全没有焦点控件（`hasFocusedElement == false`）但捕获到选区，几乎必为未聚焦的只读网页正文
-    ///     （Chromium 顶部 Edit → Cut 菜单项常亮，不能据此误判可编辑），判 `true`（解读）；
-    ///   - 其余应用以菜单栏 `Cut (⌘X)` 裁决：`true` 判可编辑、`false` 判只读；未知则保守回落 `false`。
+    /// 融合多源信号的三档可编辑性置信度裁决（RW-D18）：
+    /// - 明确正向可编辑证据（祖先可编辑 / 元素可编辑 / 非浏览器非终端弱只读且菜单 `Cut && Paste` 均可用 / 菜单 `Cut==true`）→ `.editable`；
+    /// - 明确只读证据（强只读 / 未被菜单翻盘的弱只读 / Chromium 无焦点捕获 / 菜单 `Cut==false`）→ `.readOnly`；
+    /// - 其余无正向证据也无只读证据 → `.uncertain`（走安全浮卡而非盲目空粘贴）。
+    nonisolated static func resolveEditabilityConfidence(
+        elementSignal: ReadOnlySignal,
+        ancestorHasEditable: Bool = false,
+        menuState: MenuBarEditState? = nil,
+        hasCapturedSelection: Bool = true,
+        bundleID: String? = nil,
+        hasFocusedElement: Bool = true
+    ) -> (confidence: EditabilityConfidence, basis: EditabilityBasis) {
+        if ancestorHasEditable {
+            return (.editable, .ancestorEditable)
+        }
+        switch elementSignal {
+        case .editable:
+            return (.editable, .editableAttr)
+        case .readOnly:
+            return (.readOnly, .role)
+        case .weakReadOnly:
+            if !isChromiumBundleID(bundleID)
+                && !isTerminalBundleID(bundleID)
+                && menuState?.cutEnabled == true
+                && menuState?.pasteEnabled == true {
+                return (.editable, .weakMenu)
+            }
+            return (.readOnly, .settable)
+        case .indeterminate:
+            if hasCapturedSelection && !hasFocusedElement && isChromiumBundleID(bundleID) {
+                return (.readOnly, .chromiumNoFocus)
+            }
+            if menuState?.cutEnabled == true {
+                return (.editable, .menuCut)
+            }
+            if hasCapturedSelection && menuState?.cutEnabled == false {
+                return (.readOnly, .menuCut)
+            }
+            return (.uncertain, .unknown)
+        }
+    }
+
+    /// 兼容保留的二值只读便捷入口：等价于 `resolveEditabilityConfidence(...).confidence == .readOnly`。
     nonisolated static func resolveReadOnly(
         elementSignal: ReadOnlySignal,
         ancestorHasEditable: Bool = false,
@@ -376,26 +517,14 @@ final class SelectionCaptureService {
         bundleID: String? = nil,
         hasFocusedElement: Bool = true
     ) -> Bool {
-        if ancestorHasEditable {
-            return false
-        }
-        switch elementSignal {
-        case .editable:
-            return false
-        case .readOnly:
-            return true
-        case .indeterminate:
-            if hasCapturedSelection && !hasFocusedElement && isChromiumBundleID(bundleID) {
-                return true
-            }
-            if menuState?.cutEnabled == true {
-                return false
-            }
-            if hasCapturedSelection && menuState?.cutEnabled == false {
-                return true
-            }
-            return false
-        }
+        resolveEditabilityConfidence(
+            elementSignal: elementSignal,
+            ancestorHasEditable: ancestorHasEditable,
+            menuState: menuState,
+            hasCapturedSelection: hasCapturedSelection,
+            bundleID: bundleID,
+            hasFocusedElement: hasFocusedElement
+        ).confidence == .readOnly
     }
 
     /// `shared_hotkey` 在 L1 落空时是否应触发条件安全 L2 剪贴板探测（纯逻辑可单测）：
@@ -420,7 +549,9 @@ final class SelectionCaptureService {
         case .none, .unavailable, .whitespaceOnly:
             break
         }
-        if isPasswordManagerBundleID(bundleID) || isTerminalBundleID(bundleID) {
+        if isPasswordManagerBundleID(bundleID)
+            || isTerminalBundleID(bundleID)
+            || isCopyWholeLineEditorBundleID(bundleID) {
             return false
         }
         if let copyEnabled = menuState?.copyEnabled {
@@ -436,7 +567,8 @@ final class SelectionCaptureService {
         frontmostPID: pid_t? = nil,
         rangeLocation: Int? = nil,
         rangeLength: Int? = nil,
-        isReadOnly: Bool = false
+        isReadOnly: Bool = false,
+        editability: EditabilityConfidence? = nil
     ) -> SelectionCaptureResult {
         guard let rawText, !rawText.isEmpty else {
             return .none
@@ -454,8 +586,37 @@ final class SelectionCaptureService {
             frontmostPID: frontmostPID,
             expectedRangeLocation: rangeLocation,
             expectedRangeLength: rangeLength,
-            isReadOnly: isReadOnly
+            isReadOnly: isReadOnly,
+            editability: editability
         ))
+    }
+
+    /// 写回前选区存活与内容复核纯函数（INV-4 / RW-D19）：
+    /// - 仅在明确读到 Range 或当前选中文本且与捕获时不一致时返回 false；
+    /// - 读不到（nil）时保守返回 true，避免跨查询不支持 AX 的应用误降级。
+    nonisolated static func isVerifiedSelectionMatch(
+        expectedText: String,
+        expectedRangeLocation: Int?,
+        expectedRangeLength: Int?,
+        currentRangeLocation: Int?,
+        currentRangeLength: Int?,
+        currentText: String?
+    ) -> Bool {
+        if let currentRangeLength {
+            if currentRangeLength <= 0 {
+                return false
+            }
+            if let expectedRangeLocation, let currentRangeLocation, currentRangeLocation != expectedRangeLocation {
+                return false
+            }
+            if let expectedRangeLength, currentRangeLength != expectedRangeLength {
+                return false
+            }
+        }
+        if let currentText {
+            return currentText == expectedText
+        }
+        return true
     }
 
     // MARK: - L1 同步只读探测
@@ -477,7 +638,8 @@ final class SelectionCaptureService {
         }
         if snapshot.confirmedEmptyByAX
             || Self.isPasswordManagerBundleID(snapshot.bundleID)
-            || Self.isTerminalBundleID(snapshot.bundleID) {
+            || Self.isTerminalBundleID(snapshot.bundleID)
+            || Self.isCopyWholeLineEditorBundleID(snapshot.bundleID) {
             return false
         }
         switch l1Result {
@@ -510,6 +672,7 @@ final class SelectionCaptureService {
                 usedMarker: false,
                 activatedAX: false,
                 menuState: snapshot.menuState,
+                basis: nil,
                 result: l1Result
             )
         }
@@ -578,7 +741,7 @@ final class SelectionCaptureService {
         } else if !probe.confirmedEmptyByAX,
                   let pid,
                   !attemptedAXActivationPIDs.contains(pid),
-                  let attrName = Self.accessibilityActivationAttribute(for: bundleID) {
+                  let attrName = resolveActivationAttribute(pid: pid, bundleID: bundleID, bundleURL: frontApp?.bundleURL) {
             if attemptedAXActivationPIDs.count > 64 {
                 attemptedAXActivationPIDs.removeAll()
             }
@@ -605,6 +768,7 @@ final class SelectionCaptureService {
                 usedMarker: probe.usedTextMarker,
                 activatedAX: activatedAX,
                 menuState: probe.menuState,
+                basis: probe.editabilityBasis,
                 result: probe.result
             )
         }
@@ -649,19 +813,81 @@ final class SelectionCaptureService {
         )
     }
 
-    /// 写回前复核选区存活（INV-4 / §7.4）：
-    /// 仅对通过 AX L1 捕获且记录过 range 的选区做 ≤50ms 轻量复核；
-    /// 明确读到 `range.length == 0` 返回 false（选区已被取消），读不到时保守返回 true。
+    /// 优先查静态表；未命中时按 PID 缓存探测应用包内 Electron / CEF 框架（RW-D19）。
+    private func resolveActivationAttribute(pid: pid_t, bundleID: String?, bundleURL: URL?) -> String? {
+        if let staticAttr = Self.accessibilityActivationAttribute(for: bundleID) {
+            return staticAttr
+        }
+        if let cached = frameworkActivationCache[pid] {
+            return cached
+        }
+        if frameworkActivationCache.count > 64 {
+            frameworkActivationCache.removeAll()
+        }
+        let detected = Self.detectFrameworkActivationAttribute(bundleURL: bundleURL)
+        frameworkActivationCache[pid] = detected
+        return detected
+    }
+
+    /// 检查应用包内是否包含 Electron / CEF 框架（仅在首次未命中 L1 时执行一次，按 PID 缓存）。
+    nonisolated static func detectFrameworkActivationAttribute(bundleURL: URL?) -> String? {
+        guard let bundleURL else { return nil }
+        let frameworksDir = bundleURL.appendingPathComponent("Contents/Frameworks", isDirectory: true)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: frameworksDir.appendingPathComponent("Electron Framework.framework").path)
+            || fm.fileExists(atPath: frameworksDir.appendingPathComponent("Chromium Embedded Framework.framework").path) {
+            return "AXManualAccessibility"
+        }
+        return nil
+    }
+
+    /// 写回前复核选区存活与内容匹配（INV-4 / §7.4 / RW-D19）：
+    /// - 仅对通过 AX L1 捕获的选区做 ≤50ms 轻量复核（不做不稳定的 `CFEqual` 身份比对）；
+    /// - 可读到 Range 时要求 `location`/`length` 与捕获一致且 `length > 0`；
+    /// - 可读到当前选区文本（含网页 TextMarker 路径）时要求与捕获时逐字一致；
+    /// - AX 不可读或超时时保守返回 true，绝不误拦截正常改写。
     func isSelectionStillPresent(for context: SelectionContext) -> Bool {
-        guard context.source == .accessibility, context.expectedRangeLength != nil else {
+        guard context.source == .accessibility else {
             return true
         }
         guard AXIsProcessTrusted(),
-              let element = AXMessaging.focusedElement(timeout: Self.verifyAliveTimeout),
-              let currentRange = Self.selectedRange(of: element) else {
+              let element = AXMessaging.focusedElement(timeout: Self.verifyAliveTimeout)
+                ?? context.frontmostPID.flatMap({ Self.focusedElementOfApplication(pid: $0, timeout: Self.verifyAliveTimeout) }) else {
             return true
         }
-        return currentRange.length > 0
+
+        let currentRange = Self.selectedRange(of: element)
+        var currentText: String?
+
+        var selectedObj: CFTypeRef?
+        let textStatus = AXUIElementCopyAttributeValue(
+            element,
+            kAXSelectedTextAttribute as CFString,
+            &selectedObj
+        )
+        if textStatus == .success, let str = selectedObj as? String {
+            if !str.isEmpty || context.expectedRangeLength != nil {
+                currentText = str
+            }
+        }
+
+        // 网页 TextMarker 捕获路径（expectedRangeLength == nil）若标准属性未读到文本，再做一次短预算 TextMarker 复读。
+        if currentText == nil, context.expectedRangeLength == nil {
+            let role = Self.axRole(of: element)
+            let deadline = DispatchTime.now().uptimeNanoseconds &+ 40_000_000
+            if let webHit = Self.extractWebTextMarkerSelection(from: element, initialRole: role, deadline: deadline) {
+                currentText = webHit.text
+            }
+        }
+
+        return Self.isVerifiedSelectionMatch(
+            expectedText: context.text,
+            expectedRangeLocation: context.expectedRangeLocation,
+            expectedRangeLength: context.expectedRangeLength,
+            currentRangeLocation: currentRange?.location,
+            currentRangeLength: currentRange?.length,
+            currentText: currentText
+        )
     }
 
     // MARK: - L2 安全 ⌘C 兜底
@@ -730,6 +956,7 @@ final class SelectionCaptureService {
                 usedMarker: false,
                 activatedAX: false,
                 menuState: l1Snapshot.pid == pid ? l1Snapshot.menuState : nil,
+                basis: nil,
                 result: .none
             )
             return .none
@@ -741,12 +968,15 @@ final class SelectionCaptureService {
         let hasFocusedElement: Bool = sameProcess ? l1Snapshot.hasFocusedElement : false
         var menuState: MenuBarEditState? = sameProcess ? l1Snapshot.menuState : nil
 
-        // 若 L1 未能确定只读态且此前未查过菜单栏（例如 dedicated_hotkey 路径），补查一次 Edit 菜单项状态。
-        if elementSignal == .indeterminate && !ancestorEditable && menuState == nil, let pid {
+        // 若 L1 未能确定可编辑性且此前未查过菜单栏（例如 dedicated_hotkey 或 weakReadOnly），补查一次 Edit 菜单项状态。
+        let needsMenuCheck = (elementSignal == .indeterminate || elementSignal == .weakReadOnly)
+            && !ancestorEditable
+            && menuState == nil
+        if needsMenuCheck, let pid {
             menuState = Self.inspectMenuBarEditState(pid: pid)
         }
 
-        let isReadOnly = Self.resolveReadOnly(
+        let (editability, basis) = Self.resolveEditabilityConfidence(
             elementSignal: elementSignal,
             ancestorHasEditable: ancestorEditable,
             menuState: menuState,
@@ -759,7 +989,7 @@ final class SelectionCaptureService {
             maxChars: maxChars,
             source: .clipboard,
             frontmostPID: pid,
-            isReadOnly: isReadOnly
+            editability: editability
         )
         Self.logDiagnostic(
             phase: l1Snapshot.isSharedModeFallback ? "l2_shared" : "l2_dedicated",
@@ -769,6 +999,7 @@ final class SelectionCaptureService {
             usedMarker: false,
             activatedAX: false,
             menuState: menuState,
+            basis: basis,
             result: result
         )
         return result
@@ -807,7 +1038,8 @@ final class SelectionCaptureService {
                 elementSignal: .indeterminate,
                 ancestorHasEditable: false,
                 usedTextMarker: false,
-                menuState: nil
+                menuState: nil,
+                editabilityBasis: .unknown
             )
         }
 
@@ -832,10 +1064,13 @@ final class SelectionCaptureService {
                     deadline: DispatchTime.now().uptimeNanoseconds &+ Self.webProbeBudgetNanos
                 )
             var menuState: MenuBarEditState?
-            if focusedSignal == .indeterminate && !ancestorEditable, let pid {
+            let needsMenu = (focusedSignal == .indeterminate
+                || (focusedSignal == .weakReadOnly && !isChromiumBundleID(bundleID) && !isTerminalBundleID(bundleID)))
+                && !ancestorEditable
+            if needsMenu, let pid {
                 menuState = inspectMenuBarEditState(pid: pid)
             }
-            let isReadOnly = resolveReadOnly(
+            let (editability, basis) = resolveEditabilityConfidence(
                 elementSignal: focusedSignal,
                 ancestorHasEditable: ancestorEditable,
                 menuState: menuState,
@@ -850,7 +1085,7 @@ final class SelectionCaptureService {
                 frontmostPID: pid,
                 rangeLocation: range?.location,
                 rangeLength: range?.length,
-                isReadOnly: isReadOnly
+                editability: editability
             )
             return L1ElementProbe(
                 result: result,
@@ -860,7 +1095,8 @@ final class SelectionCaptureService {
                 elementSignal: focusedSignal,
                 ancestorHasEditable: ancestorEditable,
                 usedTextMarker: false,
-                menuState: menuState
+                menuState: menuState,
+                editabilityBasis: basis
             )
         }
 
@@ -868,10 +1104,13 @@ final class SelectionCaptureService {
         let deadline = DispatchTime.now().uptimeNanoseconds &+ Self.webProbeBudgetNanos
         if let webHit = extractWebTextMarkerSelection(from: element, initialRole: focusedRole, deadline: deadline) {
             var menuState: MenuBarEditState?
-            if webHit.elementSignal == .indeterminate && !webHit.ancestorHasEditable, let pid {
+            let needsMenu = (webHit.elementSignal == .indeterminate
+                || (webHit.elementSignal == .weakReadOnly && !isChromiumBundleID(bundleID) && !isTerminalBundleID(bundleID)))
+                && !webHit.ancestorHasEditable
+            if needsMenu, let pid {
                 menuState = inspectMenuBarEditState(pid: pid)
             }
-            let isReadOnly = resolveReadOnly(
+            let (editability, basis) = resolveEditabilityConfidence(
                 elementSignal: webHit.elementSignal,
                 ancestorHasEditable: webHit.ancestorHasEditable,
                 menuState: menuState,
@@ -886,7 +1125,7 @@ final class SelectionCaptureService {
                 frontmostPID: pid,
                 rangeLocation: nil,
                 rangeLength: nil,
-                isReadOnly: isReadOnly
+                editability: editability
             )
             return L1ElementProbe(
                 result: result,
@@ -896,12 +1135,15 @@ final class SelectionCaptureService {
                 elementSignal: webHit.elementSignal,
                 ancestorHasEditable: webHit.ancestorHasEditable,
                 usedTextMarker: true,
-                menuState: menuState
+                menuState: menuState,
+                editabilityBasis: basis
             )
         }
 
-        // 焦点是明确可编辑控件且 AX 明确返回空串（""），说明当前确实无选区，避免被 IDE/Electron 常亮的 Copy 菜单误带入 80ms L2。
-        let confirmedEmptyByAX = focusedSignal == .editable
+        // 焦点是明确可编辑控件或文本输入类角色（AXTextArea/AXTextField/AXComboBox）且 AX 明确返回空串（""），
+        // 说明当前确实无选区，避免被 IDE/Electron 常亮的 Copy 菜单误带入 80ms L2 或触发整行复制（RW-D19）。
+        let isTextInputRole = focusedRole.map { weakReadOnlyTextRoles.contains($0) } ?? false
+        let confirmedEmptyByAX = (focusedSignal == .editable || isTextInputRole)
             && textStatus == .success
             && (selectedObject as? String)?.isEmpty == true
         let fallbackResult: SelectionCaptureResult = (textStatus == .noValue || textStatus == .success) ? .none : .unavailable
@@ -913,7 +1155,8 @@ final class SelectionCaptureService {
             elementSignal: focusedSignal,
             ancestorHasEditable: false,
             usedTextMarker: false,
-            menuState: nil
+            menuState: nil,
+            editabilityBasis: .unknown
         )
     }
 
@@ -1291,35 +1534,39 @@ final class SelectionCaptureService {
         usedMarker: Bool,
         activatedAX: Bool,
         menuState: MenuBarEditState?,
+        basis: EditabilityBasis?,
         result: SelectionCaptureResult
     ) {
         let bundle = bundleID ?? "-"
         let roleTag = role ?? "-"
         let menuC = menuState?.copyEnabled.map { $0 ? "1" : "0" } ?? "-"
         let menuX = menuState?.cutEnabled.map { $0 ? "1" : "0" } ?? "-"
+        let basisTag = basis?.rawValue ?? "-"
         let outcomeTag: String
         let chars: Int
         let roTag: String
+        let confTag: String
         switch result {
         case .captured(let ctx):
             outcomeTag = "captured:\(ctx.source.rawValue)"
             chars = ctx.charCount
             roTag = ctx.isReadOnly ? "1" : "0"
+            confTag = ctx.editability.rawValue
         case .none:
-            outcomeTag = "none"; chars = 0; roTag = "-"
+            outcomeTag = "none"; chars = 0; roTag = "-"; confTag = "-"
         case .unavailable:
-            outcomeTag = "unavailable"; chars = 0; roTag = "-"
+            outcomeTag = "unavailable"; chars = 0; roTag = "-"; confTag = "-"
         case .whitespaceOnly:
-            outcomeTag = "whitespace"; chars = 0; roTag = "-"
+            outcomeTag = "whitespace"; chars = 0; roTag = "-"; confTag = "-"
         case .oversized(let n):
-            outcomeTag = "oversized"; chars = n; roTag = "-"
+            outcomeTag = "oversized"; chars = n; roTag = "-"; confTag = "-"
         case .secureField:
-            outcomeTag = "secure"; chars = 0; roTag = "-"
+            outcomeTag = "secure"; chars = 0; roTag = "-"; confTag = "-"
         case .blockedSensitiveClipboard:
-            outcomeTag = "sensitive_clip"; chars = 0; roTag = "-"
+            outcomeTag = "sensitive_clip"; chars = 0; roTag = "-"; confTag = "-"
         }
         AppLog.app.info(
-            "selection phase=\(phase, privacy: .public) bundle=\(bundle, privacy: .public) role=\(roleTag, privacy: .public) sig=\(signal.rawValue, privacy: .public) marker=\(usedMarker ? 1 : 0, privacy: .public) ax_act=\(activatedAX ? 1 : 0, privacy: .public) menu_c=\(menuC, privacy: .public) menu_x=\(menuX, privacy: .public) out=\(outcomeTag, privacy: .public) chars=\(chars, privacy: .public) ro=\(roTag, privacy: .public)"
+            "selection phase=\(phase, privacy: .public) bundle=\(bundle, privacy: .public) role=\(roleTag, privacy: .public) sig=\(signal.rawValue, privacy: .public) marker=\(usedMarker ? 1 : 0, privacy: .public) ax_act=\(activatedAX ? 1 : 0, privacy: .public) menu_c=\(menuC, privacy: .public) menu_x=\(menuX, privacy: .public) out=\(outcomeTag, privacy: .public) chars=\(chars, privacy: .public) ro=\(roTag, privacy: .public) conf=\(confTag, privacy: .public) basis=\(basisTag, privacy: .public)"
         )
     }
 }

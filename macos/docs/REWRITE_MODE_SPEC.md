@@ -77,6 +77,8 @@ VoiceTyper 既有的「语音听写 + 智能校对」链路解决的是**高保�
 | **RW-D15** | 只读选区轻量结果浮卡与 30s 剪贴板暂存（P0-1） | 复用同一热键，在选区探测阶段以保守策略识别目标控件是否为只读（macOS AX 角色/`IsAttributeSettable`/`AXEditable`；Windows 原生 COM UIA `IsReadOnly` 文本属性/`ValueIsReadOnly`/`TextControlType`，不确定一律回落可编辑）。命中只读选区时：录音态提示「解读 · 已选 N 字」，LLM 附带 `<selection_mode>readonly</selection_mode>`，生成成功后**绝不执行 `⌘V`/`Ctrl+V` 覆盖**，而是**自动暂存到剪贴板 30 秒**（复用 `PendingRestore` + 临时排除历史标记，30 秒后剪贴板未变化则自动无损恢复原剪贴板）并就地展开极简结果浮卡（支持滚动/划选、无「复制」按钮）；`Enter`、`Esc` 或点击 `×` 均**只关闭卡片**且不影响 30 秒剪贴板暂存，用户在外部开始打字即自动解除 `Enter` 拦截。 |
 | **RW-D16** | 直接口述替换兼容（P0-3） | 优化 `rewrite.md` 与 Few-Shot：在可编辑选区下，若 `<instruction>` 未说显式动作词而直接口述替代新内容（如选中旧日期/旧句直接说新日期/新句），直接按原上下文风格输出替换文本，不拼接新旧内容、不附解释。 |
 | **RW-D17** | 只读选区起草回复与语种自适应 | 在同热键只读选区链路内直接承接「选中对方聊天/邮件 → 口述回复意图 → 浮卡预览 + 30 秒剪贴板暂存 → 切输入框粘贴发送」工作流，无需引入独立剪贴板热键；`rewrite.md` 第 10 条与第 11、12 组 Few-Shot（总计 12 组）明确要求完成对话立场与人称反转，并**默认沿用对方原文语种**（中文来信回中文、英文来信回英文，除非指令明确要求切换语种）。 |
+| **RW-D18** | 三档可编辑性置信度、安全浮卡收口与关卡后 30s 恢复 | 将只读判定升级为三档 `EditabilityConfidence`（`editable` / `readOnly` / `uncertain`）：仅存在明确正向可编辑证据时直接替换；明确只读走解读浮卡（带 `<selection_mode>readonly</selection_mode>`）；**不确定（如 Windows 微信 4.x / 无 AX 自绘应用）不盲目空粘贴，复用同一浮卡安全展示**（不带 `readonly` 标记以兼容改写/直替/回复/解读，且允许 `allowPartialOnLength`）。全浮卡统一 `[Enter / Esc] 关闭`（零模式混淆），并监听 `⌘V` / `Ctrl+V` 放行粘贴同时自动收起浮卡；30 秒剪贴板自动恢复改为**从卡片关闭时开始倒计时**（卡片展示期间不提前失效）。 |
+| **RW-D19** | 替换信封还原、双端写前内容复核与探测收敛 | 可编辑直接替换前通过纯函数 `restoreSelectionEnvelope` 还原原选区前导空行/缺失缩进与尾部空白/换行并按原文归一 `\r\n`（由共享夹具 `rewrite_cases.json` 锁死）；写回前双端均对可读选区做内容/范围复核（不做 `CFEqual`/`RuntimeId` 身份比对，不可读时保守放行）；Windows `Document` 只读规则收窄至浏览器进程；macOS 区分非浏览器/非终端文本控件的强/弱只读并补整行复制编辑器保护；双端补充轻量通用 Chromium/Electron 框架探测与 HUD 录音态选区摘要。 |
 
 ---
 
@@ -475,10 +477,14 @@ rewrite:
 
 ### 7.4 安全写回与一步撤销（`replaceSelection`）
 
-1. **写回前复核（INV-4）**：
+1. **写回前复核（INV-4 / RW-D19）**：
    - 核对前台进程 PID（macOS）或 `ForegroundTarget(Window, ProcessId)`（Windows）是否与录音开始时一致；若前台已切换，不执行粘贴，改为 `copyToClipboard(rewrittenText)` + 记入内存历史（`copiedFocusChanged`）+ HUD 提示「目标窗口已切换，改写结果已复制」。
-   - **macOS 额外选区存活复核**：若 `SelectionContext.source == .accessibility` 且 `expectedRange != nil`，写回前执行一次 ≤50ms 的轻量 AX 查询确认当前 `kAXSelectedTextRange.length > 0`；若用户录音期间误点空白取消了选区（`length == 0`），**绝不直接粘贴到未知光标处**，同样降级为 `copyToClipboard` + 提示「选区已取消，改写结果已复制到剪贴板」。
-2. **原子替换粘贴**：
+   - **双端轻量选区存活与内容复核（≤50ms，不做 `CFEqual`/`RuntimeId` 元素身份比对）**：
+     - **macOS**：`SelectionContext.source == .accessibility` 时复核当前焦点：若记录过 `expectedRangeLocation/Length` 且可读到当前 Range，要求 `location` 与 `length` 均一致（且 `length > 0`）；若可读到当前选区文本（含网页 TextMarker 路径），要求与捕获时的 `context.text` 逐字一致。AX 不可读或超时时保守放行。
+     - **Windows**：`SelectionContext.Source == SelectionSource.UiAutomation` 时复用 `UiaMtaWorker` 以 50ms 预算复读当前选区文本；若明确读到空选区或与捕获时 `context.Text` 不一致，同样降级为 `copyToClipboard`；UIA 失败或超时时保守放行。
+   - 若复核判定选区已取消或已变化，**绝不盲目覆盖新位置**，降级为 `copyToClipboard` + 提示「选区已取消，改写结果已复制到剪贴板」。
+2. **首尾空白/换行「信封还原」与原子替换粘贴（RW-D12 / RW-D19）**：
+   - 仅在可编辑直接替换路径（非浮卡、非 `.generate`）写回前执行纯函数 `restoreSelectionEnvelope(rewritten:original:)`：还原原选区的前导空行（以及当模型丢失首行水平空白时的前导水平空白）与尾部空白/换行序列（如三击选段末尾 `\n`、双击选词末尾空格），并在原选区为纯 `\r\n` 风格时将输出统一转为 `\r\n`（由 `rewrite_cases.json` 共享夹具锁死）。
    - 双端均复用 `TextInsertionService` 的安全剪贴板 + `⌘V` / `Ctrl+V` 路径（macOS 新增 `replaceSelection(text:expectedFrontmostPID:)` 跳过 `AXMessaging` 直接走安全粘贴路径；Windows 复用现有 `Insert(text, expected)` 的修饰键等待 + 后台备份 + `SendInput` Ctrl+V + 延迟恢复剪贴板）。
    - 理由：跳过 macOS AX 直接 `kAXSelectedText` 写入，可避免部分 AppKit/Electron/JetBrains 应用绕过 UndoManager 导致 `⌘Z` 无法撤销，确保全生态单步撤销（RW-D12）。
    - **历史记录**：改写成功的结果正常记入内存历史（`DictationHistory` / `RecognitionHistory`，退出即清、不落盘），用户随时可从菜单找回最近一次改写正文。
@@ -622,6 +628,8 @@ internal enum HotkeySlot { Dictation, Rewrite }
 | `sel_ms` | `-` / `3` | 选区探测耗时（毫秒） |
 | `rw_source` | `-` / `reuse` / `model` / `custom` | 本次改写使用的模型来源档位 |
 | `rw_fail` | `-` / `timeout` / `truncated` / `tag_leak` / ... | 改写失败分类枚举 |
+| `sel_ro` | `-` / `1` / `0` | 捕获到的选区是否为确认只读（`editability == .readOnly`） |
+| `sel_conf` | `-` / `edit` / `ro` / `unk` | 选区可编辑性三档置信度枚举（`RW-D18`，严格零 `String`） |
 
 新增 `Outcome` 枚举值：`no_selection`、`selection_too_long`、`rewrite_not_configured`、`rewrite_failed`。
 
@@ -633,6 +641,7 @@ internal enum HotkeySlot { Dictation, Rewrite }
 3. `prompt_assembly_cases`：校验 `<scene>` / `<glossary>` / `<selected_text>` / `<instruction>` 拼接顺序、`<instruction>` 内 `<`/`>` 转全角、`<selected_text>` 保留 `Vec<T>` 但转义 `</selected_text>` 注入闭标签。
 4. `output_validation_cases`：校验正常文本、`<think>...</think>` 剥离、未闭合 `<think>` 拒止、`<rewritten_text>` 成对剥离、`<instruction>` 标签泄漏拒止、`finish_reason=="length"` 拒止、空响应拒止、死循环复读检测（含原选区合法重复不误杀测试）。
 5. `budget_cases`：校验不同选区长度与 `allow_thinking` 开关下的 `effectiveMaxTokens` 与 `effectiveTimeout` 边界。
+6. `envelope_restore_cases`：校验可编辑替换写回前的首尾空白/换行信封还原、缩进不重复叠加与 `\r\n` 换行符归一（`RW-D19`）。
 
 ---
 
@@ -703,3 +712,26 @@ internal enum HotkeySlot { Dictation, Rewrite }
   - 明确「无动词短语（英文/简洁点/更正式）」仍属常规编辑指令，防止被 P0-3 直接替换误吸；直接替换需清洗 ASR 填充/同音字/自纠并对齐原选区片段标点边界（避免带入多余句号）；
   - 明确信息不足时使用留白/占位符、严禁反问用户；非索引位置占位符（`%@`/`%d`）不得调换顺序；仅禁协议包装标签，不误伤业务 HTML/XML/JSX。
 - 双端 `LLMRewriter.swift` / `LlmRewriter.cs` 保持 **12 组正交 Few-Shot**（完整对照见 §6.3）：修复 #2 占位符换序与 `<glossary>` 纠偏示范、补齐 #4 轻度校对与 #8 行内片段直接替换、对齐 #11 英文邮件 `document` 语气，并将 Prompt 注入防御置于 #12 末位以打破只读近因偏置。
+
+### 12.3 审查加固：三档可编辑性置信度、安全浮卡收口与双端探测收敛（`RW-D18` / `RW-D19`）
+
+1. **三档可编辑性置信度（`EditabilityConfidence`）**：
+   - `SelectionContext` 新增 `editability: EditabilityConfidence`（`editable` / `readOnly` / `uncertain`），`isReadOnly` 保持为 `editability == .readOnly`，并新增 `usesResultCard = (editability != .editable)`。
+   - **macOS**：
+     - 仅对**非浏览器、非终端**的 `AXTextArea` / `AXTextField` / `AXComboBox` 区分弱只读（`weakReadOnly`：`kAXValue` 与 `kAXSelectedText` 均显式不可写时，若菜单 `Cut == true && Paste == true` 则判 `editable`，否则判 `readOnly`）；`AXWebArea`、`AXDocument`、`AXGroup`、`AXScrollArea`、静态角色、`AXEditable == false` 与终端维持强 `readOnly`（保护 Edge 158 与 Ghostty 实机成果）。
+     - 其余无正向可编辑信号也无只读信号时返回 `uncertain`（不再盲目回落可编辑直接空粘贴）。
+   - **Windows**：
+     - `fromDocumentContainer || focusedControlTypeId == UIA_DocumentControlTypeId` 仅对 `IsBrowserProcess(processName)` 生效（避免误伤 Word / WPS / Win11 记事本等 `Document` 编辑器）。
+     - 其余无正向可编辑信号也无只读信号时（典型如微信 4.x / QQ / 自绘应用走 L2 捕获）返回 `uncertain`。
+2. **统一安全浮卡与关卡后 30 秒暂存倒计时**：
+   - `editable`：常规直接替换（含写前选区内容/范围复核与 `restoreSelectionEnvelope` 信封还原）。
+   - `readOnly`：LLM 附 `<selection_mode>readonly</selection_mode>` + `allowPartialOnLength = true`，出浮卡（标题 `解读结果 · 已复制`）。
+   - `uncertain`：不附 `readonly` 标签（兼顾改写、直接口述替换、起草回复与解读），允许 `allowPartialOnLength = true`，出浮卡（标题 `改写结果 · 已复制`）并自动暂存剪贴板。
+   - 浮卡全模式保持 `[Enter / Esc] 关闭`（零模式混淆），并在 `ResultCardKeyFilter` 中监听纯 `⌘V` / `Ctrl+V`：**放行粘贴按键（不消费）同时自动关闭浮卡**，让不确定可编辑场景下一次粘贴即可同时替换原文并收起浮卡。
+   - 30 秒剪贴板自动恢复由「出卡即倒计时」升级为「**卡片展示期间暂不还原，关闭卡片后启动 30 秒倒计时**」（应用退出、下次听写或用户复制新内容仍按既有 `PendingRestore` 继承与 `changeCount`/序列号守卫安全收口）。
+3. **探测收敛与体验增强**：
+   - **HUD 录音态选区摘要**：录音态状态文案附带折叠换行后的选区开头约 12 字摘要（如 `改写 · 「不好意思，这个需求…」32 字`），仅瞬态 UI 渲染，严守日志与度量零文本红线。
+   - **整行复制保护与安全空选区确证**：macOS 补齐 `copyWholeLineEditorBundleIDs` / 前缀（JetBrains / Sublime / Zed / VS Code / Cursor / Windsurf / Obsidian）拦截共享热键 L2，并放宽 `AXTextArea/AXTextField/AXComboBox` 显式空串的 `confirmedEmptyByAX`；Windows 在祖先与 Document 均未命中选区后，若焦点自身实现了 `TextPattern` 且明确空选区即置 `ConfirmedEmpty = true`。
+   - **轻量通用框架探测（按 PID 缓存）**：Windows 用 `GetClassNameW` 识别 `Chrome_WidgetWin_1` 自动启用 UIA 惰性激活重试；macOS 首次 L1 落空时检查应用包内 `Electron Framework.framework` / `Chromium Embedded Framework.framework` 自动激活 `AXManualAccessibility`。
+   - **Windows UIA 细节收敛**：`L1UiaTransactionTimeoutMs` 压至 `80ms`（≤ L1 预算 `90ms`）并在 `UiaMtaWorker` 跳过已过期任务；多段 UIA range 拼接插 `\n`（防双换行）；改写器为空统一返回 `RewriteFailureReason.Auth`。
+   - **零文本诊断**：双端 `selection` 诊断日志行补打 `conf=` 与 `basis=`；`DictationMetrics` 末尾追加 `sel_conf=`（严格零 `String` 枚举）。

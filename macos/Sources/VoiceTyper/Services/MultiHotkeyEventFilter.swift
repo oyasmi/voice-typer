@@ -171,7 +171,8 @@ struct ResultCardKeyFilter {
             }
             guard isVisible else { return Decision() }
 
-            let hasModifier = (flags & Self.modifierMask) != 0
+            let maskedModifiers = flags & Self.modifierMask
+            let hasModifier = maskedModifiers != 0
             if !hasModifier, keyCode == Int64(kVK_Escape) {
                 isVisible = false
                 isEnterArmed = false
@@ -185,6 +186,14 @@ struct ResultCardKeyFilter {
                 isEnterArmed = false
                 consumedKeyCodes.insert(keyCode)
                 return Decision(action: .dismiss, consume: true)
+            }
+
+            // RW-D18：用户按纯 ⌘V 粘贴时放行按键（不消费），同时自动关闭结果浮卡。
+            if maskedModifiers == CGEventFlags.maskCommand.rawValue,
+               keyCode == Int64(kVK_ANSI_V) {
+                isVisible = false
+                isEnterArmed = false
+                return Decision(action: .dismiss, consume: false)
             }
 
             // 用户按下任意其他键（包括快捷键组合或开始打字）：立即解除 Enter 拦截并放行原键。

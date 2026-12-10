@@ -154,6 +154,7 @@ internal sealed class ResultCardKeyFilter
 {
     private const int VkEscape = 0x1B;
     private const int VkReturn = 0x0D;
+    private const int VkV = 0x56;
 
     private volatile bool _isVisible;
     private volatile bool _isEnterArmed;
@@ -175,7 +176,7 @@ internal sealed class ResultCardKeyFilter
         _consumedVks.Clear();
     }
 
-    public (ResultCardKeyAction Action, bool Consume) OnKey(int vk, bool isDown, bool hasModifiers)
+    public (ResultCardKeyAction Action, bool Consume) OnKey(int vk, bool isDown, bool hasModifiers, bool isPureCtrl = false)
     {
         if (!isDown)
         {
@@ -213,6 +214,14 @@ internal sealed class ResultCardKeyFilter
             _isEnterArmed = false;
             _consumedVks.Add(vk);
             return (ResultCardKeyAction.Dismiss, true);
+        }
+
+        // RW-D18：用户按纯 Ctrl+V 粘贴时放行按键（不消费），同时自动关闭结果浮卡。
+        if (isPureCtrl && vk == VkV)
+        {
+            _isVisible = false;
+            _isEnterArmed = false;
+            return (ResultCardKeyAction.Dismiss, false);
         }
 
         if (_isEnterArmed)

@@ -81,8 +81,16 @@ protocol TextInserting: AnyObject {
     /// 改写模式原子替换选区（跳过 AX 直走安全剪贴板粘贴以保障一步 `⌘Z` 撤销，INV-4 / RW-D12）。
     func replaceSelection(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult
     func copyToClipboard(text: String)
-    /// 将只读解读结果临时暂存到剪贴板并在 `restoreAfter` 秒后自动恢复原剪贴板（RW-D15）。
+    /// 将浮卡解读/改写结果临时暂存到剪贴板并在 `restoreAfter` 秒后自动恢复原剪贴板（RW-D15）。
     @discardableResult func copyTemporarilyToClipboard(text: String, restoreAfter: TimeInterval) -> Bool
+    /// 支持卡片关闭后再开始倒计时的剪贴板暂存重载（RW-D18）。
+    @discardableResult func copyTemporarilyToClipboard(
+        text: String,
+        restoreAfter: TimeInterval,
+        deferRestoreUntilDismiss: Bool
+    ) -> Bool
+    /// 浮卡关闭后启动延迟恢复倒计时（RW-D18）。
+    func scheduleDeferredClipboardRestore(after delay: TimeInterval)
     /// 最近一次插入的 AX 回读判定（R8-A3a），稍后在主线程回调；未走 AX 时回调 nil。
     func verifyLastInsertion(_ completion: @escaping (InsertionVerification?) -> Void)
     /// 进入识别阶段时按需提前备份剪贴板，返回耗时（纳秒）；没有备份返回 nil（R8-A5）。
@@ -99,6 +107,14 @@ extension TextInserting {
         copyToClipboard(text: text)
         return true
     }
+    @discardableResult func copyTemporarilyToClipboard(
+        text: String,
+        restoreAfter: TimeInterval,
+        deferRestoreUntilDismiss: Bool
+    ) -> Bool {
+        copyTemporarilyToClipboard(text: text, restoreAfter: restoreAfter)
+    }
+    func scheduleDeferredClipboardRestore(after delay: TimeInterval) {}
     func verifyLastInsertion(_ completion: @escaping (InsertionVerification?) -> Void) { completion(nil) }
     func prepareForInsert() -> UInt64? { nil }
     func discardPreparedBackup() {}
@@ -130,6 +146,15 @@ protocol RewriteExecuting: Sendable {
         isReadOnly: Bool,
         onDelta: (@Sendable (String) -> Void)?
     ) async -> RewriteOutcome
+    func rewrite(
+        selectedText: String,
+        instruction: String,
+        glossary: [String],
+        scene: AppSceneCategory,
+        isReadOnly: Bool,
+        allowPartialOnLength: Bool,
+        onDelta: (@Sendable (String) -> Void)?
+    ) async -> RewriteOutcome
     func generate(
         instruction: String,
         glossary: [String],
@@ -139,6 +164,25 @@ protocol RewriteExecuting: Sendable {
 }
 
 extension RewriteExecuting {
+    func rewrite(
+        selectedText: String,
+        instruction: String,
+        glossary: [String],
+        scene: AppSceneCategory,
+        isReadOnly: Bool,
+        allowPartialOnLength: Bool,
+        onDelta: (@Sendable (String) -> Void)?
+    ) async -> RewriteOutcome {
+        await rewrite(
+            selectedText: selectedText,
+            instruction: instruction,
+            glossary: glossary,
+            scene: scene,
+            isReadOnly: isReadOnly,
+            onDelta: onDelta
+        )
+    }
+
     func rewrite(
         selectedText: String,
         instruction: String,

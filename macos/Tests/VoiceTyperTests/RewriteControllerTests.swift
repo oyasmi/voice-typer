@@ -81,6 +81,8 @@ final class RewriteControllerTests: XCTestCase {
         private(set) var replacedTexts: [String] = []
         private(set) var copiedTexts: [String] = []
         private(set) var temporaryCopies: [(text: String, restoreAfter: TimeInterval)] = []
+        private(set) var deferredTemporaryCopyFlags: [Bool] = []
+        private(set) var scheduledDeferredRestoreDelays: [TimeInterval] = []
         var insertResult: TextInsertionResult = .inserted(.accessibility)
         var replaceResult: TextInsertionResult = .inserted(.paste)
 
@@ -102,6 +104,21 @@ final class RewriteControllerTests: XCTestCase {
         func copyTemporarilyToClipboard(text: String, restoreAfter: TimeInterval) -> Bool {
             temporaryCopies.append((text, restoreAfter))
             return true
+        }
+
+        @discardableResult
+        func copyTemporarilyToClipboard(
+            text: String,
+            restoreAfter: TimeInterval,
+            deferRestoreUntilDismiss: Bool
+        ) -> Bool {
+            temporaryCopies.append((text, restoreAfter))
+            deferredTemporaryCopyFlags.append(deferRestoreUntilDismiss)
+            return true
+        }
+
+        func scheduleDeferredClipboardRestore(after delay: TimeInterval) {
+            scheduledDeferredRestoreDelays.append(delay)
         }
     }
 
@@ -869,5 +886,61 @@ final class RewriteControllerTests: XCTestCase {
         XCTAssertEqual(generateCalls.count, 1)
         XCTAssertTrue(generateCalls[0].glossary.isEmpty, "指令生成绝不向 LLM 传递个人词汇表")
         XCTAssertTrue(generateCalls[0].instruction.contains("贺娜英"))
+    }
+
+    /// #16: 三档置信度 `.uncertain` 走安全浮卡（不带 readonly 标记、延迟至关闭后启动 30s 恢复）；
+    /// 可编辑直替则通过 `restoreSelectionEnvelope` 还原原选区尾部换行（RW-D18 / RW-D19）。
+    func test16_UncertainConfidenceUsesResultCardWithDeferredRestoreAndEditableRestoresEnvelope() async throws {
+        let h = try await makeHarness { cfg in
+            cfg.rewrite.enabled = true
+            cfg.rewrite.trigger = .sharedHotkey
+        }
+
+        // (a) uncertain 选区：不粘贴，走浮卡且 deferRestoreUntilDismiss == true，关闭卡片后启动 30s 倒计时
+        let uncertainCtx = SelectionContext(
+            text: "发给客户的一段话",
+            source: .clipboard,
+            frontmostPID: 88,
+            editability: .uncertain
+        )
+        h.selection.syncL1Result = .captured(uncertainCtx)
+        h.engine.setText("改委婉一点")
+        await h.rewriter.setOutcome(.succeeded(text: "委婉版本", usage: nil, retriedWithoutThinking: false))
+
+        h.hotkey.press(.dictation)
+        feedSpeech(h)
+        h.hotkey.release(.dictation)
+        await waitForCondition { h.recorder.completions.count == 1 }
+
+        let callsAfterUncertain = await h.rewriter.rewriteCalls
+        XCTAssertEqual(callsAfterUncertain.first?.isReadOnly, false, "uncertain 不应向 LLM 发送 readonly 标签")
+        XCTAssertTrue(h.insertion.replacedTexts.isEmpty, "uncertain 绝不盲目覆盖原文")
+        XCTAssertEqual(h.recorder.completions.last, .readOnlyCard(text: "委婉版本"))
+        XCTAssertEqual(h.insertion.deferredTemporaryCopyFlags.last, true)
+        XCTAssertEqual(h.recorder.metrics.last?.selectionConfidence, .uncertain)
+
+        h.controller.notifyResultCardDismissed()
+        XCTAssertEqual(h.insertion.scheduledDeferredRestoreDelays, [TextInsertionService.readOnlyClipboardRestoreDelay])
+
+        // (b) editable 选区含尾部换行：直接替换并还原末尾 \n
+        let editableCtx = SelectionContext(
+            text: "这是一段正文。\n",
+            source: .accessibility,
+            frontmostPID: 88,
+            expectedRangeLocation: 0,
+            expectedRangeLength: 8,
+            editability: .editable
+        )
+        h.selection.syncL1Result = .captured(editableCtx)
+        h.engine.setText("翻译成英文")
+        await h.rewriter.setOutcome(.succeeded(text: "This is a paragraph.", usage: nil, retriedWithoutThinking: false))
+
+        h.hotkey.press(.dictation)
+        feedSpeech(h)
+        h.hotkey.release(.dictation)
+        await waitForCondition { h.recorder.completions.count == 2 }
+
+        XCTAssertEqual(h.insertion.replacedTexts, ["This is a paragraph.\n"])
+        XCTAssertEqual(h.recorder.metrics.last?.selectionConfidence, .editable)
     }
 }

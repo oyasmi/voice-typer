@@ -88,8 +88,13 @@ internal interface ITextInserting
     TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected) => Insert(text, expected);
     /// <summary>把文本写入剪贴板作为兜底；返回是否真正写入成功。</summary>
     bool CopyToClipboard(string text);
-    /// <summary>将只读解读结果临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板（RW-D15）。</summary>
+    /// <summary>将浮卡解读/改写结果临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板（RW-D15）。</summary>
     bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter) => CopyToClipboard(text);
+    /// <summary>支持浮卡关闭后再启动倒计时的剪贴板暂存重载（RW-D18）。</summary>
+    bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter, bool deferRestoreUntilDismiss) =>
+        CopyTemporarilyToClipboard(text, restoreAfter);
+    /// <summary>浮卡关闭后启动延迟剪贴板恢复倒计时（RW-D18）。</summary>
+    void ScheduleDeferredClipboardRestore(TimeSpan delay) { }
     /// <summary>目标窗口是否以更高权限运行（UIPI 会阻止向它注入输入）。</summary>
     ForegroundElevation CheckForegroundElevation();
     /// <summary>录音结束、进入识别时调用：提前在后台备份用户的剪贴板，让随后的 <see cref="Insert"/> 不必在 UI 线程上做。
@@ -108,6 +113,8 @@ internal interface ISelectionCapturing
     /// <summary>复用主热键模式下 L1 未命中时，判断是否应安全触发条件 L2 剪贴板兜底。</summary>
     bool ShouldFallbackToClipboardInSharedMode(SelectionCaptureResult l1Result) => false;
     Task<SelectionCaptureResult> CaptureAsync(bool allowClipboardFallback, int maxChars, CancellationToken cancellationToken = default);
+    /// <summary>写回前轻量复核 UIA 选区存活与内容一致（INV-4 / RW-D19）；不可读或非 UIA 来源保守返回 true。</summary>
+    bool IsSelectionStillPresent(SelectionContext context) => true;
 }
 
 /// <summary>改写/生成执行器抽象（RW-3），供控制器脱离真实网络单测。</summary>
@@ -130,6 +137,16 @@ internal interface IRewriteExecuting : IDisposable
         Action<string>? onDelta = null,
         CancellationToken cancellationToken = default) =>
         RewriteAsync(selectedText, instruction, glossary, scene, onDelta, cancellationToken);
+    Task<RewriteOutcome> RewriteAsync(
+        string selectedText,
+        string instruction,
+        IReadOnlyList<string>? glossary,
+        AppSceneCategory scene,
+        bool isReadOnly,
+        bool allowPartialOnLength,
+        Action<string>? onDelta = null,
+        CancellationToken cancellationToken = default) =>
+        RewriteAsync(selectedText, instruction, glossary, scene, isReadOnly, onDelta, cancellationToken);
     Task<RewriteOutcome> GenerateAsync(
         string instruction,
         IReadOnlyList<string>? glossary = null,

@@ -264,10 +264,14 @@ internal sealed class TextInsertionService : ITextInserting
     }
 
     /// <summary>
-    /// 将只读解读结果临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板（RW-D15）：
-    /// 复用既有原始快照继承与排除历史标记写入；到期前若用户手动复制了其他内容，绝不回滚覆盖。
+    /// 将浮卡解读/改写结果临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板（RW-D15 / RW-D18）：
+    /// 复用既有原始快照继承与排除历史标记写入；<paramref name="deferRestoreUntilDismiss"/> 为 true 时在卡片展示期间不启动倒计时，
+    /// 待关闭卡片调用 <see cref="ScheduleDeferredClipboardRestore"/> 时再开始 30s 倒计时。
     /// </summary>
-    public bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter)
+    public bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter) =>
+        CopyTemporarilyToClipboard(text, restoreAfter, deferRestoreUntilDismiss: false);
+
+    public bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter, bool deferRestoreUntilDismiss)
     {
         _prefetch = null;
         _pendingRestoreCts?.Cancel();
@@ -292,7 +296,7 @@ internal sealed class TextInsertionService : ITextInserting
 
         if (!TryWriteConcealedText(text))
         {
-            AppLog.Error("input", "只读解读结果暂存剪贴板失败");
+            AppLog.Error("input", "浮卡结果暂存剪贴板失败");
             RestoreClipboardSnapshotUnconditionally(backup);
             _pendingRestore = null;
             return false;
@@ -300,8 +304,22 @@ internal sealed class TextInsertionService : ITextInserting
 
         var expectedSequence = GetClipboardSequenceNumber();
         MarkSelfExcludedClipboardSequence(expectedSequence);
-        ScheduleRestore(backup, text, expectedSequence, restoreAfter);
+        if (deferRestoreUntilDismiss)
+        {
+            _pendingRestore = new PendingRestore(backup, text, expectedSequence);
+        }
+        else
+        {
+            ScheduleRestore(backup, text, expectedSequence, restoreAfter);
+        }
         return true;
+    }
+
+    /// <summary>浮卡关闭后启动延迟剪贴板恢复倒计时（RW-D18）；若无待恢复快照或已启动倒计时则为空操作。</summary>
+    public void ScheduleDeferredClipboardRestore(TimeSpan delay)
+    {
+        if (_pendingRestoreCts is not null || _pendingRestore is not { } pending) return;
+        ScheduleRestore(pending.Snapshot, pending.WrittenText, pending.WrittenSequence, delay);
     }
 
     /// <summary>插入失败/焦点已变化时的兜底：把识别结果写入剪贴板，避免长听写内容彻底丢失。

@@ -263,6 +263,12 @@ final class VoiceTyperController {
     func setResultCardKeyState(visible: Bool, enterArmed: Bool) {
         hotkeyService.setResultCardKeyState(visible: visible, enterArmed: enterArmed)
     }
+
+    /// 浮卡关闭收口（RW-D18）：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。
+    func notifyResultCardDismissed() {
+        hotkeyService.setResultCardKeyState(visible: false, enterArmed: false)
+        textInsertionService.scheduleDeferredClipboardRestore(after: TextInsertionService.readOnlyClipboardRestoreDelay)
+    }
     var isStarted: Bool { isRunning }
 
     /// 「已输入」之后的附加说明。
@@ -1122,6 +1128,7 @@ final class VoiceTyperController {
             initialMetrics.selectionSource = ctx.source
             initialMetrics.selectionCharCount = ctx.charCount
             initialMetrics.selectionReadOnly = ctx.isReadOnly
+            initialMetrics.selectionConfidence = ctx.editability
         }
         if isRewrite {
             initialMetrics.rewriteSource = llmRewriter?.sourceTag
@@ -1298,15 +1305,18 @@ final class VoiceTyperController {
         let mode: RewriteMode
         let selectedText: String?
         let isReadOnly: Bool
+        let allowPartialOnLength: Bool
         switch utterance.intent {
         case .rewrite(let ctx):
             mode = .rewrite
             selectedText = ctx.text
             isReadOnly = ctx.isReadOnly
+            allowPartialOnLength = ctx.usesResultCard
         case .generate:
             mode = .generate
             selectedText = nil
             isReadOnly = false
+            allowPartialOnLength = false
         case .dictate:
             return
         }
@@ -1343,6 +1353,7 @@ final class VoiceTyperController {
                     glossary: glossary,
                     scene: scene,
                     isReadOnly: isReadOnly,
+                    allowPartialOnLength: allowPartialOnLength,
                     onDelta: onDelta
                 )
             } else {
@@ -1518,10 +1529,11 @@ final class VoiceTyperController {
     ) -> DictationMetrics.Outcome {
         guard isRunning else { return .discarded }
 
-        if case .rewrite(let ctx) = utterance.intent, ctx.isReadOnly {
+        if case .rewrite(let ctx) = utterance.intent, ctx.usesResultCard {
             _ = textInsertionService.copyTemporarilyToClipboard(
                 text: finalText,
-                restoreAfter: TextInsertionService.readOnlyClipboardRestoreDelay
+                restoreAfter: TextInsertionService.readOnlyClipboardRestoreDelay,
+                deferRestoreUntilDismiss: true
             )
             emit(.resultAvailable(finalText, .readOnlyResult))
             emit(.finished(.readOnlyCard(text: finalText)))
@@ -1538,10 +1550,17 @@ final class VoiceTyperController {
         if case .rewrite(let ctx) = utterance.intent,
            !selectionCaptureService.isSelectionStillPresent(for: ctx) {
             textInsertionService.copyToClipboard(text: finalText)
-            AppLog.app.warning("改写完成但原选区已取消，改为复制到剪贴板")
+            AppLog.app.warning("改写完成但原选区已取消或变化，改为复制到剪贴板")
             emit(.resultAvailable(finalText, .copiedFocusChanged))
             emit(.finished(.error(L("选区已取消，改写结果已复制到剪贴板"))))
             return .focusChanged
+        }
+
+        let insertionText: String
+        if mode == .rewrite, case .rewrite(let ctx) = utterance.intent {
+            insertionText = LLMRewriter.restoreSelectionEnvelope(finalText, original: ctx.text)
+        } else {
+            insertionText = finalText
         }
 
         emit(.phaseChanged(.inserting))
@@ -1549,12 +1568,12 @@ final class VoiceTyperController {
         let insertResult: TextInsertionResult
         if mode == .rewrite {
             insertResult = textInsertionService.replaceSelection(
-                text: finalText,
+                text: insertionText,
                 expectedFrontmostPID: utterance.expectedFrontmostPID
             )
         } else {
             insertResult = textInsertionService.insert(
-                text: finalText,
+                text: insertionText,
                 expectedFrontmostPID: utterance.expectedFrontmostPID
             )
         }

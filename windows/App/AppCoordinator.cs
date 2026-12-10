@@ -255,7 +255,7 @@ internal sealed class AppCoordinator : IDisposable
             // 浮窗真正画到屏幕上的时刻并入本次听写的耗时摘要（控制器可能被重建，按当前实例转发）。
             _hud.ProgressPainted = (ready, timestamp) => _controller?.NoteHudPainted(ready, timestamp);
             _resultCard = new ReadOnlyResultCardForm(_config.UI);
-            _resultCard.OnDismissRequested = () => _controller?.SetResultCardKeyState(false, false);
+            _resultCard.OnDismissRequested = () => _controller?.NotifyResultCardDismissed();
         }
         else
         {
@@ -780,10 +780,12 @@ internal sealed class AppCoordinator : IDisposable
         };
         controller.ReadOnlyResultReady = text =>
         {
-            AppLog.Info("coordinator", $"只读解读完成 chars={text.Length}");
+            bool isUncertain = _activeIntent is VoiceTyperController.SessionIntent.Rewrite rw
+                && rw.Context.Editability == EditabilityConfidence.Uncertain;
+            AppLog.Info("coordinator", $"结果浮卡展示完成 chars={text.Length} uncertain={(isUncertain ? 1 : 0)}");
             _hud?.HideHud();
             _resultCard?.ApplyConfig(_config.UI);
-            _resultCard?.ShowResult(text);
+            _resultCard?.ShowResult(text, isUncertain);
             controller.SetResultCardKeyState(true, true);
         };
         controller.ResultCardDismissRequested = () => _resultCard?.DismissCard();
@@ -841,8 +843,16 @@ internal sealed class AppCoordinator : IDisposable
 
     private void DismissReadOnlyResultCardIfVisible()
     {
+        bool wasVisible = _resultCard?.IsCardVisible == true;
         _resultCard?.DismissCard(notifyDismiss: false);
-        _controller?.SetResultCardKeyState(false, false);
+        if (wasVisible)
+        {
+            _controller?.NotifyResultCardDismissed();
+        }
+        else
+        {
+            _controller?.SetResultCardKeyState(false, false);
+        }
     }
 
     /// <summary>
@@ -883,9 +893,13 @@ internal sealed class AppCoordinator : IDisposable
         var theme = _activeIntent.IsRewriteFamily ? HudTheme.Rewrite : HudTheme.Dictation;
         string? customStatus = _activeIntent switch
         {
-            VoiceTyperController.SessionIntent.Rewrite rw => rw.Context.IsReadOnly
-                ? L10n.F("解读 · 已选 {0} 字", rw.Context.CharCount)
-                : L10n.F("改写 · 已选 {0} 字", rw.Context.CharCount),
+            VoiceTyperController.SessionIntent.Rewrite rw => SelectionContext.HudSnippet(rw.Context.Text) is { } snippet
+                ? (rw.Context.IsReadOnly
+                    ? L10n.F("解读 · 「{0}」{1} 字", snippet, rw.Context.CharCount)
+                    : L10n.F("改写 · 「{0}」{1} 字", snippet, rw.Context.CharCount))
+                : (rw.Context.IsReadOnly
+                    ? L10n.F("解读 · 已选 {0} 字", rw.Context.CharCount)
+                    : L10n.F("改写 · 已选 {0} 字", rw.Context.CharCount)),
             VoiceTyperController.SessionIntent.Generate => L10n.T("指令生成"),
             _ => null,
         };

@@ -117,5 +117,15 @@ public class MultiHotkeyTests
         // 此时 Esc 仍可关闭浮卡并配对吞掉 keyUp
         Assert.Equal((ResultCardKeyAction.Dismiss, true), filter.OnKey(NativeMethods.VK_ESCAPE, isDown: true, hasModifiers: false));
         Assert.Equal((ResultCardKeyAction.None, true), filter.OnKey(NativeMethods.VK_ESCAPE, isDown: false, hasModifiers: false));
+
+        // RW-D18：卡片展示期间按纯 Ctrl+V 粘贴，必须放行按键（不消费）同时自动关闭浮卡
+        filter.SetState(visible: true, enterArmed: true);
+        Assert.Equal(
+            (ResultCardKeyAction.Dismiss, false),
+            filter.OnKey(0x56, isDown: true, hasModifiers: true, isPureCtrl: true));
+        Assert.False(filter.IsVisible);
+        Assert.Equal(
+            (ResultCardKeyAction.None, false),
+            filter.OnKey(0x56, isDown: false, hasModifiers: true, isPureCtrl: true));
     }
 }

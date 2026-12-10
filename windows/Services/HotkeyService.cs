@@ -539,13 +539,15 @@ internal sealed class HotkeyService : IHotkeyListening
 
         if (action == HotkeyAction.None && !consume && !(coordinator?.IsAnyEngaged ?? false))
         {
-            bool hasModifiers =
-                ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0)
-                || ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0)
+            bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+            bool otherModDown =
+                ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0)
                 || ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0)
                 || ((GetAsyncKeyState(VK_LWIN) & 0x8000) != 0)
                 || ((GetAsyncKeyState(VK_RWIN) & 0x8000) != 0);
-            var (cardAction, cardConsume) = _resultCardFilter.OnKey(vk, isKeyDown, hasModifiers);
+            bool hasModifiers = ctrlDown || otherModDown;
+            bool isPureCtrl = ctrlDown && !otherModDown;
+            var (cardAction, cardConsume) = _resultCardFilter.OnKey(vk, isKeyDown, hasModifiers, isPureCtrl);
             switch (cardAction)
             {
                 case ResultCardKeyAction.Dismiss:

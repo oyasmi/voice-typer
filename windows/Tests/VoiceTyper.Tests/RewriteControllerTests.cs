@@ -105,10 +105,25 @@ public class RewriteControllerTests
             return true;
         }
 
+        public readonly List<bool> DeferredTemporaryCopyFlags = new();
+        public readonly List<TimeSpan> ScheduledDeferredRestores = new();
+
         public bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter)
         {
             TemporaryCopies.Add((text, restoreAfter));
             return true;
+        }
+
+        public bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter, bool deferRestoreUntilDismiss)
+        {
+            TemporaryCopies.Add((text, restoreAfter));
+            DeferredTemporaryCopyFlags.Add(deferRestoreUntilDismiss);
+            return true;
+        }
+
+        public void ScheduleDeferredClipboardRestore(TimeSpan delay)
+        {
+            ScheduledDeferredRestores.Add(delay);
         }
 
         public ForegroundElevation CheckForegroundElevation() => ForegroundElevation.NotElevated;
@@ -124,6 +139,7 @@ public class RewriteControllerTests
         public SelectionCaptureResult SyncL1Result = SelectionCaptureResult.None;
         public SelectionCaptureResult AsyncResult = SelectionCaptureResult.None;
         public TaskCompletionSource<SelectionCaptureResult>? DeferredAsyncTcs;
+        public bool SelectionStillPresent = true;
 
         public void Warmup() => WarmupCalls++;
 
@@ -135,6 +151,8 @@ public class RewriteControllerTests
 
         public bool ShouldFallbackToClipboardInSharedMode(SelectionCaptureResult l1Result) =>
             SharedModeShouldFallback;
+
+        public bool IsSelectionStillPresent(SelectionContext context) => SelectionStillPresent;
 
         public Task<SelectionCaptureResult> CaptureAsync(bool allowClipboardFallback, int maxChars, CancellationToken cancellationToken = default)
         {
@@ -819,5 +837,76 @@ public class RewriteControllerTests
 
         Assert.Equal(0, h.Audio.StartCount);
         Assert.False(h.Controller.HasActiveDictation);
+    }
+
+    /// 路径 17：三档置信度 Uncertain 走安全浮卡（不带 readonly 标签、关卡后才启动 30s 恢复）；
+    /// 可编辑直替则做写前选区内容复核（选区消失降级剪贴板）与首尾换行/CRLF 信封还原（RW-D18 / RW-D19）。
+    [Fact]
+    public async Task Path17_UncertainUsesCardWithDeferredRestoreAndEditableVerifiesSelectionAndRestoresEnvelope()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Rewrite.Enabled = true;
+            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+        });
+
+        // (a) Uncertain 选区 → 不覆盖原文、走浮卡且 deferRestoreUntilDismiss=true，关闭卡片后启动 30s 倒计时
+        var uncertainCtx = new SelectionContext(
+            "微信自绘选区",
+            6,
+            SelectionSource.Clipboard,
+            h.Text.CurrentTarget,
+            Editability: EditabilityConfidence.Uncertain);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(uncertainCtx);
+        h.Sessions.NextFinalText = "改委婉一点";
+        h.Rewriter.NextOutcome = RewriteOutcome.Ok("委婉版本", null, false);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+
+        Assert.False(h.Rewriter.LastIsReadOnly);
+        Assert.Empty(h.Text.Replaced);
+        Assert.Equal(new[] { "委婉版本" }, h.ReadOnlyResults);
+        Assert.Equal(new[] { true }, h.Text.DeferredTemporaryCopyFlags);
+        Assert.Equal(EditabilityConfidence.Uncertain, h.Metrics[^1].SelectionConfidence);
+
+        h.Controller.NotifyResultCardDismissed();
+        Assert.Equal(new[] { TextInsertionService.ReadOnlyClipboardRestoreDelay }, h.Text.ScheduledDeferredRestores);
+
+        // (b) Editable 选区（CRLF 段落）：替换时保留末尾 \r\n 并归一内部换行
+        var editableCtx = new SelectionContext(
+            "第一行\r\n第二行\r\n",
+            8,
+            SelectionSource.UiAutomation,
+            h.Text.CurrentTarget,
+            Editability: EditabilityConfidence.Editable);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(editableCtx);
+        h.Selection.SelectionStillPresent = true;
+        h.Sessions.NextFinalText = "翻译成英文";
+        h.Rewriter.NextOutcome = RewriteOutcome.Ok("Line 1\nLine 2", null, false);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 2);
+
+        Assert.Equal(new[] { "Line 1\r\nLine 2\r\n" }, h.Text.Replaced);
+        Assert.Equal(EditabilityConfidence.Editable, h.Metrics[^1].SelectionConfidence);
+
+        // (c) Editable 选区但在 LLM 等待期间选区已取消/变化 → 写前复核拦截并降级剪贴板，绝不覆盖新光标
+        h.Selection.SelectionStillPresent = false;
+        h.Sessions.NextFinalText = "润色";
+        h.Rewriter.NextOutcome = RewriteOutcome.Ok("润色结果", null, false);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 3);
+
+        Assert.Single(h.Text.Replaced); // 未增加新替换
+        Assert.Contains("润色结果", h.Text.Copied);
+        Assert.Equal(DictationOutcome.FocusChanged, h.Metrics[^1].Outcome);
     }
 }

@@ -35,7 +35,7 @@ final class DictationMetricsTests: XCTestCase {
                 + "llm_result=corrected llm_retry=0 insert=34 insert_path=ax release_to_done=921 "
                 + "previews=7 previews_skipped=3 preview_max=88 cold=0 finalize_timeout=0 llm_fail=- preview_avg=- final_wait=- tail_speech=- insert_verify=- clip_backup=- "
                 + "decode_mode=- vocab_hits=- decode_ms=- asr_hints=0 "
-                + "intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=-"
+                + "intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=- sel_conf=-"
         )
     }
 
@@ -46,14 +46,14 @@ final class DictationMetricsTests: XCTestCase {
         metrics.timings.hotwordHits = 2
         metrics.timings.decodeNanos = 1_260_000
         XCTAssertTrue(metrics.summaryLine().hasSuffix(
-            "clip_backup=- decode_mode=beam vocab_hits=2 decode_ms=1.3 asr_hints=- intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=-"
+            "clip_backup=- decode_mode=beam vocab_hits=2 decode_ms=1.3 asr_hints=- intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=- sel_conf=-"
         ))
 
         metrics.timings.decodeMode = .greedy
         metrics.timings.hotwordHits = 0
         metrics.timings.decodeNanos = 300_000
         XCTAssertTrue(metrics.summaryLine().hasSuffix(
-            "decode_mode=greedy vocab_hits=0 decode_ms=0.3 asr_hints=- intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=-"
+            "decode_mode=greedy vocab_hits=0 decode_ms=0.3 asr_hints=- intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=- sel_conf=-"
         ))
     }
 
@@ -67,16 +67,23 @@ final class DictationMetricsTests: XCTestCase {
         metrics.rewriteSource = .model
         metrics.rewriteFailure = .timeout
         metrics.selectionReadOnly = false
+        metrics.selectionConfidence = .editable
         let line = metrics.summaryLine()
         XCTAssertTrue(line.contains("outcome=rewrite_failed"))
-        XCTAssertTrue(line.hasSuffix("intent=rewrite sel_src=ax sel_chars=128 sel_ms=3 rw_source=model rw_fail=timeout sel_ro=0"))
+        XCTAssertTrue(line.hasSuffix("intent=rewrite sel_src=ax sel_chars=128 sel_ms=3 rw_source=model rw_fail=timeout sel_ro=0 sel_conf=edit"))
 
         metrics.outcome = .readOnlyCard
         metrics.rewriteFailure = nil
         metrics.selectionReadOnly = true
+        metrics.selectionConfidence = .readOnly
         let roLine = metrics.summaryLine()
         XCTAssertTrue(roLine.contains("outcome=read_only_card"))
-        XCTAssertTrue(roLine.hasSuffix("intent=rewrite sel_src=ax sel_chars=128 sel_ms=3 rw_source=model rw_fail=- sel_ro=1"))
+        XCTAssertTrue(roLine.hasSuffix("intent=rewrite sel_src=ax sel_chars=128 sel_ms=3 rw_source=model rw_fail=- sel_ro=1 sel_conf=ro"))
+
+        metrics.selectionReadOnly = false
+        metrics.selectionConfidence = .uncertain
+        let unkLine = metrics.summaryLine()
+        XCTAssertTrue(unkLine.hasSuffix("intent=rewrite sel_src=ax sel_chars=128 sel_ms=3 rw_source=model rw_fail=- sel_ro=0 sel_conf=unk"))
     }
 
     func testIntervalNeverGoesNegative() {

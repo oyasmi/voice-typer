@@ -62,6 +62,26 @@ actor LLMRewriter {
         isReadOnly: Bool = false,
         onDelta: (@Sendable (String) -> Void)? = nil
     ) async -> RewriteOutcome {
+        await rewrite(
+            selectedText: selectedText,
+            instruction: instruction,
+            glossary: glossary,
+            scene: scene,
+            isReadOnly: isReadOnly,
+            allowPartialOnLength: isReadOnly,
+            onDelta: onDelta
+        )
+    }
+
+    func rewrite(
+        selectedText: String,
+        instruction: String,
+        glossary: [String],
+        scene: AppSceneCategory,
+        isReadOnly: Bool,
+        allowPartialOnLength: Bool,
+        onDelta: (@Sendable (String) -> Void)?
+    ) async -> RewriteOutcome {
         await execute(
             mode: .rewrite,
             selectedText: selectedText,
@@ -69,6 +89,7 @@ actor LLMRewriter {
             glossary: glossary,
             scene: scene,
             isReadOnly: isReadOnly,
+            allowPartialOnLength: allowPartialOnLength,
             probeFresh: false,
             onDelta: onDelta
         )
@@ -87,6 +108,7 @@ actor LLMRewriter {
             glossary: glossary,
             scene: scene,
             isReadOnly: false,
+            allowPartialOnLength: false,
             probeFresh: false,
             onDelta: onDelta
         )
@@ -149,6 +171,7 @@ actor LLMRewriter {
         glossary: [String],
         scene: AppSceneCategory,
         isReadOnly: Bool,
+        allowPartialOnLength: Bool,
         probeFresh: Bool,
         onDelta: (@Sendable (String) -> Void)?
     ) async -> RewriteOutcome {
@@ -194,17 +217,17 @@ actor LLMRewriter {
                 previewSanitizer: { raw in Self.sanitizedStreamingPreview(for: raw) },
                 onPreview: onDelta
             )
-            let allowPartialOnLength = (mode == .rewrite && isReadOnly)
+            let effectiveAllowPartial = (mode == .rewrite && allowPartialOnLength)
             switch Self.validateOutput(
                 response.content,
                 originalSelectedText: selectedText,
                 finishReason: response.finishReason,
-                allowPartialOnLength: allowPartialOnLength
+                allowPartialOnLength: effectiveAllowPartial
             ) {
             case .success(let cleaned):
-                if allowPartialOnLength && response.finishReason == "length" {
+                if effectiveAllowPartial && response.finishReason == "length" {
                     let compTokens = response.usage?.completionTokens.map(String.init) ?? "-"
-                    AppLog.llm.warning("只读解读输出触达长度上限，已降级展示已生成部分（max_tokens=\(maxTokens, privacy: .public), comp_tokens=\(compTokens, privacy: .public), out_chars=\(cleaned.count, privacy: .public)）")
+                    AppLog.llm.warning("浮卡解读/改写输出触达长度上限，已降级展示已生成部分（max_tokens=\(maxTokens, privacy: .public), comp_tokens=\(compTokens, privacy: .public), out_chars=\(cleaned.count, privacy: .public)）")
                 }
                 return .succeeded(
                     text: cleaned,
@@ -591,6 +614,107 @@ actor LLMRewriter {
     private static func originalContainsTag(_ originalLower: String, tagName: String) -> Bool {
         guard !originalLower.isEmpty else { return false }
         return originalLower.contains("<\(tagName)") || originalLower.contains("</\(tagName)")
+    }
+
+    /// 仅对可编辑直接替换路径生效的选区首尾空白/换行「信封还原」与 CRLF 归一（RW-D19）：
+    /// - 还原原选区前导空行，以及当模型输出未带水平缩进时还原首行前导空格/Tab；
+    /// - 还原原选区尾部空白/换行序列（如三击选段末尾 `\n`、双击选词末尾空格）；
+    /// - 若原选区为纯 `\r\n` 换行风格，将输出中的独立 `\n` 同步归一为 `\r\n`。
+    static func restoreSelectionEnvelope(_ rewritten: String, original: String) -> String {
+        guard !rewritten.isEmpty, !original.isEmpty else { return rewritten }
+
+        let origScalars = original.unicodeScalars
+        var leadEnd = origScalars.startIndex
+        var lastLeadBreakAfter: String.UnicodeScalarView.Index?
+        while leadEnd < origScalars.endIndex {
+            let s = origScalars[leadEnd]
+            if s == " " || s == "\t" {
+                leadEnd = origScalars.index(after: leadEnd)
+            } else if s == "\r" || s == "\n" {
+                leadEnd = origScalars.index(after: leadEnd)
+                lastLeadBreakAfter = leadEnd
+            } else {
+                break
+            }
+        }
+        guard leadEnd < origScalars.endIndex else { return rewritten }
+
+        let leadingBlankLines: String
+        let leadingHorizontal: String
+        if let breakAfter = lastLeadBreakAfter {
+            leadingBlankLines = String(origScalars[origScalars.startIndex..<breakAfter])
+            leadingHorizontal = String(origScalars[breakAfter..<leadEnd])
+        } else {
+            leadingBlankLines = ""
+            leadingHorizontal = String(origScalars[origScalars.startIndex..<leadEnd])
+        }
+
+        let rewrittenStartsHorizontal: Bool = {
+            guard let first = rewritten.unicodeScalars.first else { return false }
+            return first == " " || first == "\t"
+        }()
+        let prefix = leadingBlankLines + (rewrittenStartsHorizontal ? "" : leadingHorizontal)
+
+        var tailStart = origScalars.endIndex
+        while tailStart > leadEnd {
+            let prev = origScalars.index(before: tailStart)
+            let s = origScalars[prev]
+            if s == " " || s == "\t" || s == "\r" || s == "\n" {
+                tailStart = prev
+            } else {
+                break
+            }
+        }
+        let trailing = String(origScalars[tailStart..<origScalars.endIndex])
+        let suffix = (!trailing.isEmpty && !rewritten.hasSuffix(trailing)) ? trailing : ""
+
+        let combined = prefix + rewritten + suffix
+        guard isPureCRLF(original) else { return combined }
+        return normalizeLineEndingsToCRLF(combined)
+    }
+
+    private static func isPureCRLF(_ text: String) -> Bool {
+        let scalars = text.unicodeScalars
+        var crlfCount = 0
+        var idx = scalars.startIndex
+        while idx < scalars.endIndex {
+            let s = scalars[idx]
+            let next = scalars.index(after: idx)
+            if s == "\r", next < scalars.endIndex, scalars[next] == "\n" {
+                crlfCount += 1
+                idx = scalars.index(after: next)
+                continue
+            }
+            if s == "\n" {
+                return false
+            }
+            idx = next
+        }
+        return crlfCount > 0
+    }
+
+    private static func normalizeLineEndingsToCRLF(_ text: String) -> String {
+        let scalars = text.unicodeScalars
+        var out = String.UnicodeScalarView()
+        out.reserveCapacity(scalars.count + 8)
+        var idx = scalars.startIndex
+        while idx < scalars.endIndex {
+            let s = scalars[idx]
+            let next = scalars.index(after: idx)
+            if s == "\r", next < scalars.endIndex, scalars[next] == "\n" {
+                out.append("\r")
+                out.append("\n")
+                idx = scalars.index(after: next)
+            } else if s == "\n" {
+                out.append("\r")
+                out.append("\n")
+                idx = next
+            } else {
+                out.append(s)
+                idx = next
+            }
+        }
+        return String(out)
     }
 
     private static func hasLeadingHorizontalIndent(_ text: String?) -> Bool {

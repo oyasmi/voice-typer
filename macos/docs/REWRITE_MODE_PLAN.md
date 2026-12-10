@@ -292,7 +292,8 @@ enum RewriteTriggerRouter {
 | 11 | 录音中途失焦 / 取消选区 | 录音中点击别的应用或空白处 | 录音中 Alt+Tab 切窗 | 改写完成后不盲目粘贴，改为复制到剪贴板并记入历史、HUD 明确提示 |
 | 12 | 故障路径演练（INV-2） | 填错误 API Key 或断网后选中改写 | 同左 | HUD 显示「改写失败，原选区未修改」，原选区毫发无损 |
 | 13 | 视觉与无障碍 | 亮/暗壁纸、低不透明度、Reduce Motion、VoiceOver | 100%/150%/200% 多 DPI、混合 DPI、高对比度、关闭系统动画 | 紫光 HUD 清晰无裁切无残影、键帽仅示 `[Esc] 取消`、高对比度可读 |
-| 14 | 三档模型与 Prompt 实测 | 快模型 vs 强模型（如 `gpt-4.1` / `qwen-max` / `claude-sonnet` / 推理模型 `allow_thinking`） | 同左 | 实测 §6.3 全部 8 类任务 + Prompt 注入用例 + 「无选区直接生成」用例；记录首字延迟（流式开/关）与端到端耗时 |
+| 14 | 三档模型与 Prompt 实测 | 快模型 vs 强模型（如 `gpt-4.1` / `qwen-max` / `claude-sonnet` / 推理模型 `allow_thinking`） | 同左 | 实测 §6.3 全部 12 组任务 + Prompt 注入用例 + 「无选区直接生成」用例；记录首字延迟（流式开/关）与端到端耗时 |
+| 15 | 扩充跨生态边界应用（RW-D18 / RW-D19） | Safari / Mail（WebKit 原生 TextMarker）、Firefox / Zen、Preview / PDF Expert、JetBrains / Sublime / Zed（验证共享热键不误触发整行复制与弱只读菜单 `Cut && Paste`）、Xcode | Word / Outlook 阅读窗格（`IsReadOnly`）、WPS 文字（验证 `Document` 不误判只读）、Excel 单元格编辑态、Firefox、经典 Win32 Edit（验证 `\r\n` 归一）、微信 4.x 气泡与输入框（验证 `uncertain` 浮卡 + `Ctrl+V` 自动关卡）、Acrobat | 核验三档置信度分流、`⌘V`/`Ctrl+V` 粘贴同步关卡、关卡后再计时 30s 剪贴板恢复、三击选段末尾换行保真、以及 macOS「先选中再取消选中紧接着按热键」测 `AXEnabled` 是否陈旧 |
 
 ### 4.2 Prompt 与参数调优回写标准
 

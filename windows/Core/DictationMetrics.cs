@@ -171,6 +171,8 @@ internal sealed class DictationMetrics
     public RewriteFailureReason? RewriteFailure;
     /// <summary>捕获到的选区是否为只读控件（P0-1 / RW-D15）。</summary>
     public bool? SelectionReadOnly;
+    /// <summary>选区可编辑性三档置信度（RW-D18，严格零 string）。</summary>
+    public EditabilityConfidence? SelectionConfidence;
 
     private static long? Interval(long? from, long? to) => from is { } f && to is { } t && t >= f ? t - f : null;
 
@@ -294,6 +296,7 @@ internal sealed class DictationMetrics
             ("rw_fail", RewriteFailure is { } rwFail && rwFail != RewriteFailureReason.None
                 ? rwFail.ToCode() : "-"),
             ("sel_ro", SelectionReadOnly is { } selRo ? (selRo ? "1" : "0") : "-"),
+            ("sel_conf", SelectionConfidence is { } selConf ? selConf.ToMetricsTag() : "-"),
         };
         return "dictation " + string.Join(" ", fields.ConvertAll(f => f.Key + "=" + f.Value));
     }

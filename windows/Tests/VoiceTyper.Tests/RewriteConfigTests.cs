@@ -218,4 +218,23 @@ public class RewriteConfigTests
                 4);
         }
     }
+
+    [Fact]
+    public void SharedEnvelopeRestoreCases_MatchSpec()
+    {
+        using var doc = LoadFixture();
+        var cases = doc.RootElement.GetProperty("envelope_restore_cases");
+        Assert.True(cases.GetArrayLength() > 0);
+
+        foreach (var item in cases.EnumerateArray())
+        {
+            var id = item.GetProperty("id").GetString()!;
+            var original = item.GetProperty("original").GetString()!;
+            var rewritten = item.GetProperty("rewritten").GetString()!;
+            var expected = item.GetProperty("expected").GetString()!;
+            var actual = LlmRewriter.RestoreSelectionEnvelope(rewritten, original);
+            Assert.Equal(expected, actual);
+            Assert.False(string.IsNullOrEmpty(id));
+        }
+    }
 }

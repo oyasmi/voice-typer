@@ -43,7 +43,7 @@ internal sealed class ReadOnlyResultCardForm : Form
     private readonly StringFormat _titleFormat;
     private readonly StringFormat _measureFormat;
 
-    private string _titleText = L10n.T("解读结果 · 已复制（30s）");
+    private string _titleText = L10n.T("解读结果 · 已复制");
     private string _countText = "";
     private string _currentText = "";
     private bool _enterArmed = true;
@@ -110,12 +110,12 @@ internal sealed class ReadOnlyResultCardForm : Form
         _placement = config.HudPositionValue;
     }
 
-    public void ShowResult(string text)
+    public void ShowResult(string text, bool isUncertain = false)
     {
         _currentText = text ?? string.Empty;
         _enterArmed = true;
 
-        _titleText = L10n.T("解读结果 · 已复制（30s）");
+        _titleText = isUncertain ? L10n.T("改写结果 · 已复制") : L10n.T("解读结果 · 已复制");
         _closeButton.AccessibleName = L10n.T("关闭");
         _countText = L10n.F("{0} 字", _currentText.Length);
         AccessibleName = _titleText;

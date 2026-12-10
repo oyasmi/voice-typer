@@ -275,5 +275,136 @@ final class SelectionCaptureTests: XCTestCase {
         XCTAssertTrue(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
             bundleID: "com.tencent.xinWeChat", l1Result: .unavailable, menuState: copyOn
         ))
+
+        // 整行复制编辑器（JetBrains / Sublime / Zed / VS Code）：即使 Copy 菜单常亮也禁止共享热键 L2（RW-D19）
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.jetbrains.intellij", l1Result: .none, menuState: copyOn
+        ))
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "com.sublimetext.4", l1Result: .none, menuState: copyOn
+        ))
+        XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
+            bundleID: "dev.zed.Zed", l1Result: .none, menuState: copyOn
+        ))
+    }
+
+    func testThreeTierEditabilityAndWeakReadOnlySplit() {
+        let bothMenu = SelectionCaptureService.MenuBarEditState(copyEnabled: true, cutEnabled: true, pasteEnabled: true)
+        let cutOnlyMenu = SelectionCaptureService.MenuBarEditState(copyEnabled: true, cutEnabled: true, pasteEnabled: false)
+
+        // 文本输入类角色属性不可写 → 弱只读；非浏览器非终端且 Cut && Paste 均可用 → 翻为 editable
+        let textAreaSignal = SelectionCaptureService.classifyElementReadOnlySignal(
+            role: "AXTextArea", isValueSettable: false, isSelectedTextSettable: false, isEditableAttribute: nil
+        )
+        XCTAssertEqual(textAreaSignal, .weakReadOnly)
+        XCTAssertEqual(
+            SelectionCaptureService.resolveEditabilityConfidence(
+                elementSignal: textAreaSignal,
+                menuState: bothMenu,
+                bundleID: "com.jetbrains.intellij"
+            ).confidence,
+            .editable
+        )
+        XCTAssertEqual(
+            SelectionCaptureService.resolveEditabilityConfidence(
+                elementSignal: textAreaSignal,
+                menuState: cutOnlyMenu,
+                bundleID: "com.jetbrains.intellij"
+            ).confidence,
+            .readOnly
+        )
+        // 终端（Ghostty）与 Chromium 即使菜单常亮也绝不被弱只读翻盘
+        XCTAssertEqual(
+            SelectionCaptureService.resolveEditabilityConfidence(
+                elementSignal: textAreaSignal,
+                menuState: bothMenu,
+                bundleID: "com.mitchellh.ghostty"
+            ).confidence,
+            .readOnly
+        )
+        XCTAssertEqual(
+            SelectionCaptureService.resolveEditabilityConfidence(
+                elementSignal: textAreaSignal,
+                menuState: bothMenu,
+                bundleID: "com.microsoft.edgemac"
+            ).confidence,
+            .readOnly
+        )
+
+        // AXWebArea 属强只读，即使 Edge 菜单 Cut && Paste 均亮着也绝不翻盘
+        let webAreaSignal = SelectionCaptureService.classifyElementReadOnlySignal(
+            role: "AXWebArea", isValueSettable: false, isSelectedTextSettable: false, isEditableAttribute: nil
+        )
+        XCTAssertEqual(webAreaSignal, .readOnly)
+        XCTAssertEqual(
+            SelectionCaptureService.resolveEditabilityConfidence(
+                elementSignal: webAreaSignal,
+                menuState: bothMenu,
+                bundleID: "com.microsoft.edgemac"
+            ).confidence,
+            .readOnly
+        )
+
+        // 无正向可编辑信号也无只读信号 → uncertain（走安全浮卡而非盲目粘贴，RW-D18）
+        XCTAssertEqual(
+            SelectionCaptureService.resolveEditabilityConfidence(
+                elementSignal: .indeterminate,
+                menuState: nil,
+                bundleID: "com.tencent.xinWeChat"
+            ).confidence,
+            .uncertain
+        )
+    }
+
+    func testSelectionVerificationAndHudSnippet() {
+        // Range 与正文均一致 → 通过
+        XCTAssertTrue(SelectionCaptureService.isVerifiedSelectionMatch(
+            expectedText: "hello",
+            expectedRangeLocation: 10,
+            expectedRangeLength: 5,
+            currentRangeLocation: 10,
+            currentRangeLength: 5,
+            currentText: "hello"
+        ))
+        // 选区被取消（length == 0）或移动到别处 → 拦截
+        XCTAssertFalse(SelectionCaptureService.isVerifiedSelectionMatch(
+            expectedText: "hello",
+            expectedRangeLocation: 10,
+            expectedRangeLength: 5,
+            currentRangeLocation: 10,
+            currentRangeLength: 0,
+            currentText: ""
+        ))
+        XCTAssertFalse(SelectionCaptureService.isVerifiedSelectionMatch(
+            expectedText: "hello",
+            expectedRangeLocation: 10,
+            expectedRangeLength: 5,
+            currentRangeLocation: 20,
+            currentRangeLength: 5,
+            currentText: "hello"
+        ))
+        // 同位置但正文已切换（例如切换标签页/会话）→ 拦截
+        XCTAssertFalse(SelectionCaptureService.isVerifiedSelectionMatch(
+            expectedText: "hello",
+            expectedRangeLocation: nil,
+            expectedRangeLength: nil,
+            currentRangeLocation: nil,
+            currentRangeLength: nil,
+            currentText: "world"
+        ))
+        // AX 读不到（nil）→ 保守放行
+        XCTAssertTrue(SelectionCaptureService.isVerifiedSelectionMatch(
+            expectedText: "hello",
+            expectedRangeLocation: 10,
+            expectedRangeLength: 5,
+            currentRangeLocation: nil,
+            currentRangeLength: nil,
+            currentText: nil
+        ))
+
+        // HUD 选区摘要折叠空白并截断
+        XCTAssertEqual(SelectionContext.hudSnippet(for: "  你好，\n  世界  "), "你好， 世界")
+        XCTAssertEqual(SelectionContext.hudSnippet(for: "不好意思，这个需求因为接口联调卡住了"), "不好意思，这个需求因为接…")
+        XCTAssertNil(SelectionContext.hudSnippet(for: "   \n\t  "))
     }
 }
