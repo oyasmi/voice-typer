@@ -2504,6 +2504,36 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 | Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 GitHub Actions Windows runner 验证全量 Fast 套件（含 STA 用例） |
 | Windows x64 / arm64 真机（100%/150%/200% DPI） | **待真机实测** | 需实机核验 1/5/15/40 行长度梯度、浅/深背景对比度、无原生白滚动条露边、胶囊悬停/拖拽不抢焦点、自由划选 `Ctrl+C`、高对比度回退、NearCursor 下半区翻转与选区捕获矩阵 |
 
+---
+
+## 43. 设置窗口 Win11 Fluent 2 重构、高 DPI（150%–250%）适配、深色模式与服务商预设（2026-12-10，纳入 3.6.8）
+
+针对 Windows 设置窗口在 150% / 200% / 250% 主流高分缩放屏下窗口偏大易撞 94% 上限、输入框与按钮高度断层、词汇表行高切字、缺少 Fluent 2 视觉秩序及对比 macOS 缺少服务商预设等问题，坚持**继续使用 .NET 10 + WinForms、零新增 NuGet 依赖、保留既有 7 项侧栏与跨页草稿/统一保存事务语义**的原则，一次性落地 Phase 1 + Phase 2 + 服务商预设与深色模式升级：
+
+### 43.1 核心改动
+
+1. **主题体系与深色模式（`Program.cs`、`Support/NativeMethods.cs`、`UI/FluentSettingsTheme.cs`）**：
+   - `Program.Main` 启用 `Application.SetColorMode(SystemColorMode.System)`，使标准 WinForms 控件自动跟随 Windows 浅/深色主题；`FluentSettingsTheme` 与 `Application.IsDarkModeEnabled` 同源，提供浅色、深色（与 `RecordingHud` / `ReadOnlyResultCardForm` 视觉同源）及 `SystemInformation.HighContrast` 三套完整语义色板；
+   - `NativeMethods` 增补 `DWMWA_USE_IMMERSIVE_DARK_MODE (20)`、`DWMWA_CAPTION_COLOR (35)`、`DWMWA_TEXT_COLOR (36)`，窗口句柄创建及 `WM_SETTINGCHANGE`/`WM_THEMECHANGED` 时自动融合 Win11 标题栏颜色（Win10 安全忽略）。
+2. **高 DPI（150% / 200% / 250%）尺寸体系与硬伤根治（`UI/SetupForm.cs`、`UI/SettingsField.cs`、`UI/MicTestPanel.cs`、`UI/SetupForm.Vocabulary.cs`、`UI/VocabularyFromHistoryForm.cs`）**：
+   - 默认客户区收敛为 `860 × 600 DIP`（最小 `680 × 460 DIP`），首次打开在 150%/200%/250% 笔记本工作区若发生压缩则经 `WindowFit.Center` 重新居中；`FluentScrollPanel` 在超宽屏下对称留白将内容列居中限宽至 `720 DIP`。
+   - 基准字号升至 `9.5pt`（字段主标题 `9.5pt Bold`、辅助说明 `8.75pt`、页面标题 `16.5pt Bold`），输入框/下拉框自然高度（~27 DIP）、按钮（`30 DIP`）与侧栏导航项（`36 DIP`）高度拉齐。
+   - `SettingsField` 并排编辑器垂直居中，堆叠断点由 `560 DIP` 下调至 `460 DIP`；`WrapLabel` 接管折行测高与 `SetBoundsCore`，移除旧 `StyleLabel` 往父容器挂双重闭包的布局抖动；全局开启双缓冲，并为 `FluentComboBox` / `FluentNumericUpDown` 拦截未聚焦时的 `WM_MOUSEWHEEL` 转发至外层滚动页防止误改配置。
+   - 修复 `DataGridView` 在高 DPI 下的行高/表头高度（`LogicalToDeviceUnits(34)`）与状态列最小宽（`LogicalToDeviceUnits(64)`），并在 `OnDpiChanged` 同步刷新；修复 `ShowDownloadDetails()` 漏设 `AutoScaleMode.Dpi` 问题；修复 `MicTestPanel` 电平条靠硬编码 `Margin.Top = 12` 对齐导致的垂直错位；同步美化 `VocabularyFromHistoryForm` 主题与边界适配。
+3. **Win11 Fluent 2 轻量自绘控件集与逐页升级（`UI/FluentSettingsControls.cs`、`UI/SettingsStack.cs`、`UI/SetupForm.Layout.cs`、`UI/SetupForm.Rewrite.cs`、`Llm/LlmProviderPreset.cs`）**：
+   - 新增 `FluentNavButton`（左侧 3×16 DIP 选中蓝条 + 15×15 抗锯齿 `GraphicsPath` 纯矢量线框图标 + 核心 5 项 / 系统 2 项分组线）、`FluentButton`（5 DIP 圆角 + 键盘专用焦点环）、`FluentDisclosureButton`（矢量旋转箭头）、`FluentToggleSwitch`（继承 `CheckBox` 的 40×20 DIP 圆角药丸开关）、`FluentSlider`（精确十进制滑块 + 右侧百分比/数值读数，用于浮窗不透明度与 LLM 温度）、`FluentProgressBar`、`FluentHotkeyBadge`、`SecretInputRow`（API Key 显示/隐藏按钮）与 `SettingsFooterBar`（单行紧凑响应式底部保存栏 + 状态圆点 + 1px 顶部分割线）；
+   - `SettingsStack` 增补 `IsCard` / `DrawRowDividers` 支持，绘制 8 DIP 圆角描边卡片与行间 1px 极细分割线（保持既有零多余留白不变量）；
+   - 新增 `Llm/LlmProviderPreset.cs`（对齐 macOS 五家预设：OpenAI / DeepSeek / 通义千问 DashScope / 硅基流动 / Ollama 本机），接入「智能纠错」与「语音改写（独立配置）」页一键填充；「词汇」页新增 0 条词汇空状态引导与扁平现代网格样式；「外观与通用」页浮窗设为不显示时自动禁灰不透明度滑块。
+
+### 43.2 验证状态（2026-12-10 诚实口径）
+
+| 维度 | 状态 | 说明 |
+| --- | --- | --- |
+| Windows `.NET 10` 交叉编译（Release / Debug / Tests，Linux 主机） | **已通过** | `make windows-check`（Release `win-x64`）与 `VoiceTyper.Tests` 编译全部 **0 警告 / 0 错误**；`win-x64` / `win-arm64` 交叉发布结构校验通过 |
+| Windows 非 WinForms 自动化测试（Linux 主机） | **已通过** | 排除 WinForms STA 基线与模型/联网用例共 **585/585 通过**，覆盖 `LocalizationTests`（零漏翻、零冗余键、占位符全一致）及新增 `UiFitAndInputTests`（150%/200%/250% 主流高分屏默认窗尺寸、`LlmProviderPreset` 5 预设、`FluentSettingsTheme` 浅/深/高对比度三色板） |
+| Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 GitHub Actions Windows runner 执行全量 Fast 套件（含 `SetupFormTests` STA 布局与词汇表行高断言，并产出浅色 + 深色中英文预览 PNG） |
+| Windows x64 / arm64 真机（100% / 150% / 200% / 250% DPI） | **待真机实测** | 需实机核验 100%/150%/200%/250% 与跨屏拖拽表现、词汇表无切字、系统浅/深色自动切换与标题栏融色、高对比度回退、滚轮经过下拉框不误改、服务商预设填充与热键录制交互 |
+
 
 
 

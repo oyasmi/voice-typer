@@ -1,5 +1,6 @@
 using System.Drawing;
 using VoiceTyper.Core;
+using VoiceTyper.Llm;
 using VoiceTyper.Services;
 using VoiceTyper.UI;
 using Xunit;
@@ -58,6 +59,58 @@ public class UiFitAndInputTests
 
         var held = TextInsertionService.BuildPasteSequence(ctrlAlreadyDown: true);
         Assert.Equal(new[] { (0x56, false), (0x56, true) }, held.Select(i => ((int)i.Vk, i.KeyUp)).ToArray());
+    }
+
+    [Theory]
+    [InlineData(144, 1920, 1032)] // 1080p @ 150%
+    [InlineData(192, 2560, 1392)] // 1440p @ 200%
+    [InlineData(240, 2880, 1680)] // 2.8K @ 250%
+    [InlineData(240, 3840, 2040)] // 4K @ 250%
+    public void SettingsWindowDefaultSize_FitsMainstreamHighDpiScreensWithoutAggressiveClamping(int dpi, int workW, int workH)
+    {
+        // 外框约 +16×39 DIP（Win11 标题栏 + 边框）
+        var outerW = (SetupForm.DefaultClientWidthDip + 16) * dpi / 96;
+        var outerH = (SetupForm.DefaultClientHeightDip + 39) * dpi / 96;
+        var minW = SetupForm.MinimumWidthDip * dpi / 96;
+        var minH = SetupForm.MinimumHeightDip * dpi / 96;
+        var area = new Rectangle(0, 0, workW, workH);
+
+        var (size, min) = WindowFit.Fit(new Size(outerW, outerH), new Size(minW, minH), area);
+        Assert.True(size.Width <= area.Width && size.Height <= area.Height);
+        Assert.True(min.Width <= size.Width && min.Height <= size.Height);
+        // 默认宽在所有主流高 DPI 屏均不应被裁切
+        Assert.Equal(outerW, size.Width);
+    }
+
+    [Fact]
+    public void LlmProviderPresets_CoverAllFiveStandardProvidersWithValidUrls()
+    {
+        Assert.Equal(5, LlmProviderPreset.All.Count);
+        foreach (var preset in LlmProviderPreset.All)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(preset.DisplayName));
+            Assert.False(string.IsNullOrWhiteSpace(preset.RecommendedModel));
+            Assert.True(Uri.TryCreate(preset.BaseUrl, UriKind.Absolute, out var uri));
+            Assert.True(uri.Scheme is "http" or "https");
+        }
+    }
+
+    [Fact]
+    public void FluentSettingsTheme_LightDarkHighContrast_HaveDistinctReadableSurfaces()
+    {
+        var light = FluentSettingsTheme.Resolve(isDark: false, isHighContrast: false);
+        var dark = FluentSettingsTheme.Resolve(isDark: true, isHighContrast: false);
+        var hc = FluentSettingsTheme.Resolve(isDark: false, isHighContrast: true);
+
+        Assert.False(light.IsDark);
+        Assert.True(dark.IsDark);
+        Assert.True(hc.IsHighContrast);
+        Assert.True(light.WindowBack.GetBrightness() > 0.85f);
+        Assert.True(light.TextPrimary.GetBrightness() < 0.25f);
+        Assert.True(dark.WindowBack.GetBrightness() < 0.25f);
+        Assert.True(dark.TextPrimary.GetBrightness() > 0.85f);
+        Assert.NotEqual(light.CardBack, light.WindowBack);
+        Assert.NotEqual(dark.CardBack, dark.WindowBack);
     }
 
 }

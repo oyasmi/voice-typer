@@ -14,15 +14,16 @@ namespace VoiceTyper.UI;
 /// </summary>
 internal sealed class VocabularyFromHistoryForm : Form
 {
+    private readonly FluentSettingsPalette _theme = FluentSettingsTheme.Current;
     private readonly ListBox _entries = new() { Dock = DockStyle.Fill, IntegralHeight = false };
     private readonly TextBox _content = new()
     {
         Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
-        ScrollBars = ScrollBars.Vertical, WordWrap = true, BackColor = SystemColors.Window,
+        ScrollBars = ScrollBars.Vertical, WordWrap = true,
     };
     private readonly Label _heardLabel = new() { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(3, 6, 3, 6) };
     private readonly TextBox _termField = new() { Dock = DockStyle.Fill };
-    private readonly Button _addButton = new() { AutoSize = true, DialogResult = DialogResult.OK };
+    private readonly FluentButton _addButton = new() { Kind = FluentButtonKind.Primary, DialogResult = DialogResult.OK };
 
     /// <summary>用户选中的、被认错的片段（「听起来像」）。</summary>
     public string Heard { get; private set; } = "";
@@ -31,6 +32,7 @@ internal sealed class VocabularyFromHistoryForm : Form
 
     public VocabularyFromHistoryForm(IReadOnlyList<RecognitionHistory.Entry> newestFirst)
     {
+        DoubleBuffered = true;
         Text = L10n.T("从最近结果添加词汇");
         Font = UiFonts.Get(9.5f);
         AutoScaleDimensions = new SizeF(96, 96);
@@ -40,8 +42,19 @@ internal sealed class VocabularyFromHistoryForm : Form
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
         ShowInTaskbar = false;
+        BackColor = _theme.WindowBack;
+        ForeColor = _theme.TextPrimary;
+        HandleCreated += (_, _) => FluentSettingsTheme.ApplyTitleBar(this, _theme);
+        Load += (_, _) =>
+        {
+            var area = Screen.FromControl(this).WorkingArea;
+            var min = LogicalToDeviceUnits(new Size(420, 380));
+            var (size, fittedMin) = WindowFit.Fit(Size, min, area);
+            MinimumSize = fittedMin;
+            Bounds = new Rectangle(WindowFit.Center(size, area), size);
+        };
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 6 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 6, BackColor = _theme.WindowBack };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -51,9 +64,10 @@ internal sealed class VocabularyFromHistoryForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var hint = new Label
+        var hint = new WrapLabel
         {
-            AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(3, 0, 3, 10),
+            Margin = new Padding(3, 0, 3, 10),
+            ForeColor = _theme.TextSecondary,
             Text = newestFirst.Count == 0
                 ? L10n.T("还没有最近结果。听写一次后再来；最近结果只保存在内存里，退出应用即清空。")
                 : L10n.T("选一条最近结果，在全文里选中被认错的部分，再填上正确写法。"),
@@ -61,6 +75,8 @@ internal sealed class VocabularyFromHistoryForm : Form
         layout.Controls.Add(hint, 0, 0);
         layout.SetColumnSpan(hint, 2);
 
+        _entries.BackColor = _theme.InputBack;
+        _entries.ForeColor = _theme.InputText;
         _entries.AccessibleName = L10n.T("识别记录列表");
         _entries.FormattingEnabled = true;
         _entries.Format += (_, e) =>
@@ -82,6 +98,8 @@ internal sealed class VocabularyFromHistoryForm : Form
         layout.SetColumnSpan(_entries, 2);
 
         // TextBox 没有选区变化事件：鼠标拖选、Shift+方向键选择结束后读一次选中的文字。
+        _content.BackColor = _theme.InputBack;
+        _content.ForeColor = _theme.InputText;
         _content.AccessibleName = L10n.T("所选记录全文");
         _content.MouseUp += (_, _) => SetHeard(_content.SelectedText);
         _content.KeyUp += (_, _) => SetHeard(_content.SelectedText);
@@ -91,6 +109,8 @@ internal sealed class VocabularyFromHistoryForm : Form
         layout.Controls.Add(FieldLabel(L10n.T("听起来像")), 0, 3);
         layout.Controls.Add(_heardLabel, 1, 3);
         layout.Controls.Add(FieldLabel(L10n.T("正确写法")), 0, 4);
+        _termField.BackColor = _theme.InputBack;
+        _termField.ForeColor = _theme.InputText;
         _termField.AccessibleName = L10n.T("正确写法");
         _termField.TextChanged += (_, _) => RefreshAddButton();
         layout.Controls.Add(_termField, 1, 4);
@@ -98,9 +118,12 @@ internal sealed class VocabularyFromHistoryForm : Form
         var buttons = new FlowLayoutPanel
         {
             AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
+            BackColor = _theme.WindowBack, Margin = new Padding(0, 8, 0, 0),
         };
-        var cancel = new Button { Text = L10n.T("取消"), AutoSize = true, DialogResult = DialogResult.Cancel };
+        var cancel = new FluentButton { Text = L10n.T("取消"), Kind = FluentButtonKind.Secondary, DialogResult = DialogResult.Cancel };
+        cancel.ApplyTheme(_theme);
         _addButton.Text = L10n.T("添加");
+        _addButton.ApplyTheme(_theme);
         buttons.Controls.AddRange(new Control[] { cancel, _addButton });
         layout.Controls.Add(buttons, 0, 5);
         layout.SetColumnSpan(buttons, 2);
@@ -120,7 +143,7 @@ internal sealed class VocabularyFromHistoryForm : Form
         if (heard == Heard && _heardLabel.Text.Length > 0) return;
         Heard = heard;
         _heardLabel.Text = heard.Length == 0 ? L10n.T("（先在上面选中片段）") : heard;
-        _heardLabel.ForeColor = heard.Length == 0 ? SystemColors.GrayText : SystemColors.ControlText;
+        _heardLabel.ForeColor = heard.Length == 0 ? _theme.TextSecondary : _theme.TextPrimary;
         // 预填选中的片段，用户把它改成正确写法即可。
         _termField.Text = heard;
         RefreshAddButton();
@@ -128,8 +151,8 @@ internal sealed class VocabularyFromHistoryForm : Form
 
     private void RefreshAddButton() => _addButton.Enabled = Heard.Length > 0 && Term.Length > 0;
 
-    private static Label FieldLabel(string text) => new()
+    private Label FieldLabel(string text) => new()
     {
-        Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 12, 6),
+        Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 12, 6), ForeColor = _theme.TextPrimary,
     };
 }

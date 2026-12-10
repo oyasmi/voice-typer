@@ -67,7 +67,7 @@ public class SetupFormTests
         Assert.False(form.HasUnsavedChanges);
         double preview = 0;
         form.OnPreviewHudOpacity = value => preview = value;
-        Field<NumericUpDown>(form, "_opacityField").Value = 0.55m;
+        Field<FluentSlider>(form, "_opacityField").Value = 0.55m;
         Field<ComboBox>(form, "_languageCombo").SelectedItem = AsrLanguage.En;
         form.SelectTab(SetupTab.Correction);
         form.LoadEditableContent(new AppConfig(), refreshDevices: false);
@@ -86,7 +86,7 @@ public class SetupFormTests
         form.LoadEditableContent(new AppConfig(), refreshDevices: false);
         Field<TextBox>(form, "_llmApiKeyField").Text = "test-only-key";
         Field<NumericUpDown>(form, "_idleUnloadField").Value = 15;
-        Field<NumericUpDown>(form, "_opacityField").Value = 0.6m;
+        Field<FluentSlider>(form, "_opacityField").Value = 0.6m;
         Field<ComboBox>(form, "_hotkeyModeCombo").SelectedItem = HotkeyMode.Toggle;
         var microphones = Field<ComboBox>(form, "_micDeviceCombo");
         microphones.Items.Add(new MicChoice("test-device", "测试麦克风"));
@@ -235,13 +235,13 @@ public class SetupFormTests
                 Field<CheckBox>(form, "_llmEnabledCheck").Checked = true;
                 Field<CheckBox>(form, "_rewriteEnabledCheck").Checked = true;
                 Field<Label>(form, "_generalMessage").Text = string.Join(" ", Enumerable.Repeat("保存失败，请检查设置后重试。Please check settings and retry.", 3));
-                foreach (var width in new[] { 1000, 720, 900, 720 })
+                foreach (var width in new[] { 1000, 860, 680, 900, 680 })
                 {
                     form.ClientSize = new Size(width, 540);
                     foreach (var tab in Enum.GetValues<SetupTab>())
                     {
                         form.SelectTab(tab);
-                        foreach (var toggle in Descendants(form).OfType<Button>().Where(b => b.Visible && b.Text.StartsWith("+ ")).ToArray())
+                        foreach (var toggle in Descendants(form).OfType<FluentDisclosureButton>().Where(b => b.Visible && !b.Expanded).ToArray())
                             toggle.PerformClick();
                         form.PerformLayout(); Application.DoEvents();
                         var pages = Field<Dictionary<SetupTab, Control>>(form, "_pages");
@@ -257,13 +257,22 @@ public class SetupFormTests
                             Assert.True(field.Height <= field.GetPreferredSize(new Size(field.Width, 0)).Height + 2,
                                 $"字段存在多余留白：{language} / {tab} / {width} / {field.Height}");
                             foreach (Control control in field.Controls)
-                                Assert.True(field.ClientRectangle.Contains(control.Bounds), $"字段被裁切：{language} / {tab} / {width} / {control.GetType().Name}");
+                                if (control.Visible)
+                                    Assert.True(field.ClientRectangle.Contains(control.Bounds), $"字段被裁切：{language} / {tab} / {width} / {control.GetType().Name}");
                         }
                         foreach (var stack in Descendants(page).OfType<SettingsStack>().Where(s => s.Visible))
                         {
                             var bottom = stack.Controls.Cast<Control>().Where(c => c.Visible)
                                 .Select(c => c.Bottom + c.Margin.Bottom).DefaultIfEmpty(stack.Padding.Top).Max();
                             Assert.InRange(stack.Height - bottom - stack.Padding.Bottom, 0, 2);
+                        }
+                        if (tab == SetupTab.Vocabulary)
+                        {
+                            var grid = Field<DataGridView>(form, "_vocabularyGrid");
+                            Assert.True(grid.RowTemplate.Height >= grid.DefaultCellStyle.Font!.Height + 6,
+                                $"词汇表行高不足，高 DPI 下会切字：{grid.RowTemplate.Height} vs font {grid.DefaultCellStyle.Font.Height}");
+                            Assert.True(grid.ColumnHeadersHeight >= grid.ColumnHeadersDefaultCellStyle.Font!.Height + 6,
+                                $"词汇表表头高度不足：{grid.ColumnHeadersHeight}");
                         }
                     }
                 }
@@ -321,6 +330,16 @@ public class SetupFormTests
                 using var errorBitmap = new Bitmap(form.Width, form.Height);
                 form.DrawToBitmap(errorBitmap, new Rectangle(Point.Empty, form.Size));
                 errorBitmap.Save(Path.Combine(directory!, $"settings-{language}-errors.png"), ImageFormat.Png);
+
+                // 同时输出深色主题预览，方便 CI 附件直接复查浅/深双色板质感。
+                form.ClientSize = new Size(SetupForm.DefaultClientWidthDip, SetupForm.DefaultClientHeightDip);
+                form.ApplyTheme(FluentSettingsTheme.Dark);
+                form.UpdateStatus(MicProbeResult.Available, AsrState.Ready, null, null, "Right Ctrl", "", null);
+                form.SelectTab(SetupTab.Hotkey);
+                form.PerformLayout(); Application.DoEvents();
+                using var darkBitmap = new Bitmap(form.Width, form.Height);
+                form.DrawToBitmap(darkBitmap, new Rectangle(Point.Empty, form.Size));
+                darkBitmap.Save(Path.Combine(directory!, $"settings-{language}-dark-Hotkey.png"), ImageFormat.Png);
                 form.Hide();
             }
         }

@@ -1,8 +1,12 @@
+using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Text.Json;
 using System.Windows.Forms;
 using VoiceTyper.Asr;
 using VoiceTyper.Core;
+using VoiceTyper.Llm;
 using VoiceTyper.Services;
 using VoiceTyper.Support;
 
@@ -10,14 +14,18 @@ namespace VoiceTyper.UI;
 
 internal sealed partial class SetupForm
 {
-    private static readonly Color Accent = Color.FromArgb(38, 99, 218);
-    private static readonly Color Muted = Color.FromArgb(99, 110, 128);
+    private enum MessageTone { Primary, Muted, Accent, Success, Warning, Danger }
+
     private readonly Panel _pageHost = new() { Dock = DockStyle.Fill };
     private readonly Dictionary<SetupTab, Control> _pages = new();
-    private readonly Dictionary<SetupTab, Button> _navigation = new();
-    private readonly Button _discardButton = new();
-    private readonly Button _modelDetailsButton = new();
-    private readonly Label _modelProgressText = new();
+    private readonly Dictionary<SetupTab, FluentNavButton> _navigation = new();
+    private readonly List<ContextMenuStrip> _disposableMenus = new();
+    private readonly FluentButton _discardButton = new();
+    private readonly FluentButton _modelDetailsButton = new();
+    private readonly WrapLabel _modelProgressText = new();
+    private Panel? _sidebarScroll;
+    private SettingsStack? _sidebarStack;
+    private SettingsFooterBar? _footerBar;
     private bool _loading;
     private bool _saving;
     private bool _dirty;
@@ -25,8 +33,31 @@ internal sealed partial class SetupForm
     private readonly MicTestPanel _micTest = new();
     private readonly TextBox _recentDictationsBox = new();
     private Font? _monoFont;
-    private readonly Button _copyDiagnosticsButton = new();
+    private readonly FluentButton _copyDiagnosticsButton = new();
     private string _downloadDetails = "";
+
+    private Color ResolveTone(MessageTone tone) => tone switch
+    {
+        MessageTone.Primary => _theme.TextPrimary,
+        MessageTone.Accent => _theme.Accent,
+        MessageTone.Success => _theme.Success,
+        MessageTone.Warning => _theme.Warning,
+        MessageTone.Danger => _theme.Danger,
+        _ => _theme.TextSecondary,
+    };
+
+    private void SetLabelTone(Label label, MessageTone tone)
+    {
+        label.Tag = tone;
+        label.ForeColor = ResolveTone(tone);
+    }
+
+    private void SetMessage(Label label, string text, MessageTone tone)
+    {
+        label.Text = text;
+        label.Visible = !string.IsNullOrEmpty(text);
+        SetLabelTone(label, tone);
+    }
 
     private void BuildSettingsLayout()
     {
@@ -34,47 +65,70 @@ internal sealed partial class SetupForm
         _windowLayout.Margin = Padding.Empty;
         _windowLayout.ColumnCount = 2;
         _windowLayout.RowCount = 2;
-        _windowLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 178));
+        _windowLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, SidebarWidthDip));
         _windowLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _windowLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _windowLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
         var sidebar = Stack();
         sidebar.Dock = DockStyle.Top;
-        sidebar.BackColor = Color.FromArgb(239, 242, 247);
-        sidebar.Padding = new Padding(16, 26, 16, 16);
-        Add(sidebar, TextLabel("VoiceTyper", 15, true));
-        Add(sidebar, TextLabel(L10n.T("设置"), 9, false, Muted));
+        sidebar.Padding = new Padding(12, 20, 12, 16);
+        _sidebarStack = sidebar;
 
+        var appTitle = TextLabel("VoiceTyper", 14.5f, bold: true, MessageTone.Primary);
+        appTitle.Margin = new Padding(8, 0, 0, 2);
+        Add(sidebar, appTitle);
+
+        var appSubtitle = TextLabel(L10n.T("设置"), 8.75f, bold: false, MessageTone.Muted);
+        appSubtitle.Margin = new Padding(8, 0, 0, 14);
+        Add(sidebar, appSubtitle);
+
+        // 核心功能分组（5 项）
         AddNavigation(sidebar, SetupTab.Hotkey, L10n.T("听写"));
         AddNavigation(sidebar, SetupTab.Recognition, L10n.T("语音模型"));
         AddNavigation(sidebar, SetupTab.Vocabulary, L10n.T("词汇"));
         AddNavigation(sidebar, SetupTab.Correction, L10n.T("智能纠错"));
         AddNavigation(sidebar, SetupTab.Rewrite, L10n.T("语音改写"));
+
+        Add(sidebar, new FluentDivider());
+
+        // 系统与诊断分组（2 项）
         AddNavigation(sidebar, SetupTab.General, L10n.T("外观与通用"));
         AddNavigation(sidebar, SetupTab.Permissions, L10n.T("诊断与帮助"));
+
         _versionLabel.Text = L10n.F("版本 {0}", AppConstants.Version);
-        StyleLabel(_versionLabel, Muted);
-        _versionLabel.Margin = new Padding(0, 24, 0, 0);
+        StyleLabel(_versionLabel, MessageTone.Muted, 8.5f);
+        _versionLabel.Margin = new Padding(10, 18, 0, 0);
         Add(sidebar, _versionLabel);
-        var sidebarScroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true,
-            BackColor = sidebar.BackColor, Margin = Padding.Empty };
+
+        var sidebarScroll = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            Margin = Padding.Empty,
+        };
+        sidebarScroll.Paint += (_, e) =>
+        {
+            using var pen = new Pen(_theme.SidebarBorder, Math.Max(1f, DeviceDpi / 96f));
+            e.Graphics.DrawLine(pen, sidebarScroll.Width - 1, 0, sidebarScroll.Width - 1, sidebarScroll.Height);
+        };
         sidebarScroll.Controls.Add(sidebar);
+        _sidebarScroll = sidebarScroll;
         _windowLayout.Controls.Add(sidebarScroll, 0, 0);
         _windowLayout.SetRowSpan(sidebarScroll, 2);
 
         var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
         main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         main.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _bannerPanel.Dock = DockStyle.Fill;
-        _bannerPanel.AutoSize = true;
+
         _bannerPanel.Visible = false;
         var banner = Stack();
-        banner.Padding = new Padding(24, 12, 24, 12);
-        StyleLabel(_bannerLabel, Color.DarkGoldenrod);
+        banner.Padding = new Padding(22, 10, 22, 10);
+        StyleLabel(_bannerLabel, MessageTone.Warning, 9f);
         Add(banner, _bannerLabel);
         StyleButton(_bannerOpenMicSettings, L10n.T("打开麦克风设置"));
         _bannerOpenMicSettings.Click += (_, _) => OpenMicrophonePrivacySettings();
-        Add(banner, _bannerOpenMicSettings);
+        Add(banner, ButtonRow(_bannerOpenMicSettings));
         _bannerPanel.Controls.Add(banner);
         main.Controls.Add(_bannerPanel, 0, 0);
         main.Controls.Add(_pageHost, 0, 1);
@@ -94,13 +148,7 @@ internal sealed partial class SetupForm
 
     private void AddNavigation(TableLayoutPanel sidebar, SetupTab tab, string title)
     {
-        var button = new Button
-        {
-            Text = title, Dock = DockStyle.Fill, Height = 42, FlatStyle = FlatStyle.Flat,
-            TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12, 0, 0, 0),
-            Margin = new Padding(0, tab == SetupTab.Hotkey ? 24 : 4, 0, 0), Cursor = Cursors.Hand,
-        };
-        button.FlatAppearance.BorderSize = 0;
+        var button = new FluentNavButton(tab, title);
         button.Click += (_, _) => ShowSettingsPage(tab);
         _navigation.Add(tab, button);
         Add(sidebar, button);
@@ -113,22 +161,20 @@ internal sealed partial class SetupForm
         _micTest.Stop(); // 离开页面就关掉麦克风，不让指示灯一直亮着
         _selectedTab = tab;
         foreach (var (key, page) in _pages) page.Visible = key == tab;
-        foreach (var (key, button) in _navigation)
-        {
-            button.BackColor = key == tab ? Color.FromArgb(222, 232, 251) : Color.FromArgb(239, 242, 247);
-            button.ForeColor = key == tab ? Accent : Color.FromArgb(52, 62, 80);
-        }
+        foreach (var (key, button) in _navigation) button.Selected = key == tab;
         RefreshPermissionPolling();
     }
 
     private TableLayoutPanel Page(SetupTab tab, string title, string description)
     {
-        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(26, 22, 26, 18), Visible = false };
+        var scroll = new FluentScrollPanel { Visible = false };
         var content = Stack();
         content.Dock = DockStyle.Top;
-        Add(content, TextLabel(title, 18, true));
-        var hint = TextLabel(description, 9, false, Muted);
-        hint.Margin = new Padding(0, 5, 0, 18);
+        var heading = TextLabel(title, 16.5f, bold: true, MessageTone.Primary);
+        heading.Margin = new Padding(0, 0, 0, 4);
+        Add(content, heading);
+        var hint = TextLabel(description, 9f, bold: false, MessageTone.Muted);
+        hint.Margin = new Padding(0, 0, 0, 14);
         Add(content, hint);
         scroll.Controls.Add(content);
         _pageHost.Controls.Add(scroll);
@@ -140,9 +186,15 @@ internal sealed partial class SetupForm
     {
         var page = Page(SetupTab.Hotkey, L10n.T("听写"), L10n.T("选择输入方式，按下快捷键即可开始说话。"));
         var hotkey = Card(page, L10n.T("快捷键"));
-        StyleLabel(_hotkeyPreview, Accent, 17, true);
-        Add(hotkey, _hotkeyPreview);
-        StyleButton(_recordHotkeyButton, L10n.T("录制热键"), true);
+
+        var badge = new FluentHotkeyBadge();
+        _hotkeyPreview.Dock = DockStyle.None;
+        _hotkeyPreview.AutoSize = true;
+        _hotkeyPreview.Font = UiFonts.Get(13f, bold: true);
+        SetLabelTone(_hotkeyPreview, MessageTone.Accent);
+        badge.Controls.Add(_hotkeyPreview);
+
+        StyleButton(_recordHotkeyButton, L10n.T("录制热键"), primary: true);
         _recordHotkeyButton.Click += (_, _) => ToggleHotkeyRecording();
         StyleButton(_useRightCtrlButton, L10n.T("使用右 Ctrl"));
         _useRightCtrlButton.Click += (_, _) =>
@@ -157,15 +209,29 @@ internal sealed partial class SetupForm
             _modCtrl.Checked = true;
             foreach (var modifier in new[] { _modAlt, _modShift, _modWin }) modifier.Checked = false;
         };
-        Add(hotkey, ButtonRow(_recordHotkeyButton, _useRightCtrlButton, _useCtrlTabButton));
-        Add(hotkey, TextLabel(L10n.T("首选右 Ctrl；没有此键时可用 Ctrl + Tab（将替代应用的切换标签页快捷键）。"), 9, false, Muted));
+
+        var hotkeyRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = true,
+            Margin = new Padding(0, 2, 0, 4),
+        };
+        hotkeyRow.Controls.AddRange(new Control[] { badge, _recordHotkeyButton, _useRightCtrlButton, _useCtrlTabButton });
+        Add(hotkey, hotkeyRow);
+        Add(hotkey, TextLabel(L10n.T("首选右 Ctrl；没有此键时可用 Ctrl + Tab（将替代应用的切换标签页快捷键）。"), 8.75f, false, MessageTone.Muted));
+
         ConfigureCombo(_hotkeyModeCombo, Enum.GetValues<HotkeyMode>(), value => ((HotkeyMode)value).DisplayName());
         AddField(hotkey, L10n.T("触发方式"), L10n.T("按住说话，或按一次开始、再按一次结束。"), _hotkeyModeCombo);
+
         var manual = Stack();
-        var modifiers = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = true };
+        var modifiers = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, WrapContents = true, Margin = new Padding(0, 2, 0, 4) };
         foreach (var (control, title) in new[] { (_modCtrl, "Ctrl"), (_modAlt, "Alt"), (_modShift, "Shift"), (_modWin, "Win") })
         {
-            control.Text = title; control.AutoSize = true;
+            control.Text = title;
+            control.AutoSize = true;
+            control.Margin = new Padding(0, 2, 14, 2);
             control.CheckedChanged += (_, _) => UpdateHotkeyPreview();
             modifiers.Controls.Add(control);
         }
@@ -173,7 +239,8 @@ internal sealed partial class SetupForm
         _hotkeyKey.TextChanged += (_, _) => UpdateHotkeyPreview();
         AddField(manual, L10n.T("主键"), L10n.T("字母、数字、F1–F12、Tab 或右 Ctrl。"), _hotkeyKey);
         AddDisclosure(hotkey, L10n.T("手动编辑快捷键"), manual);
-        StyleLabel(_hotkeyMessage, Muted);
+        StyleLabel(_hotkeyMessage, MessageTone.Muted, 8.75f);
+        _hotkeyMessage.Visible = false;
         Add(hotkey, _hotkeyMessage);
 
         var input = Card(page, L10n.T("语音输入"));
@@ -186,7 +253,6 @@ internal sealed partial class SetupForm
         _micTest.DeviceValue = () => (_micDeviceCombo.SelectedItem as MicChoice)?.Value ?? AudioConfig.Auto;
         _micTest.StartRequested = value => OnStartMicTest?.Invoke(value);
         _micTest.StopRequested = () => OnStopMicTest?.Invoke();
-        StyleButton(_micTest.ToggleButton, L10n.T("测试麦克风"));
         _micTest.Dock = DockStyle.Top;
         _micTest.FitToWidth = true;
         _micDeviceCombo.SelectedIndexChanged += (_, _) => _micTest.Stop();
@@ -199,27 +265,28 @@ internal sealed partial class SetupForm
     {
         var page = Page(SetupTab.Recognition, L10n.T("语音模型"), L10n.T("模型保存在本机，准备完成后即可离线听写。"));
         var model = Card(page, "SenseVoice-Small");
-        StyleLabel(_modelStatusLabel, Muted, 10, true);
-        StyleLabel(_modelPathLabel, Muted, 8);
-        StyleLabel(_modelErrorLabel, Color.Firebrick);
-        _modelProgressBar.Dock = DockStyle.Top;
-        _modelProgressBar.Height = 8;
+        StyleLabel(_modelStatusLabel, MessageTone.Primary, 10f, bold: true);
+        StyleLabel(_modelPathLabel, MessageTone.Muted, 8.5f);
+        _modelPathLabel.Visible = false;
+        StyleLabel(_modelErrorLabel, MessageTone.Danger, 8.75f);
+        _modelErrorLabel.Visible = false;
         _modelProgressBar.Visible = false;
-        StyleLabel(_modelProgressText, Muted);
+        StyleLabel(_modelProgressText, MessageTone.Muted, 8.75f);
         _modelProgressText.Visible = false;
-        Add(model, _modelStatusLabel); Add(model, _modelPathLabel); Add(model, _modelProgressBar);
-        Add(model, _modelProgressText); Add(model, _modelErrorLabel);
-        StyleButton(_modelActionButton, L10n.T("开始下载模型"), true);
+        Add(model, _modelStatusLabel);
+        Add(model, _modelPathLabel);
+        Add(model, _modelProgressBar);
+        Add(model, _modelProgressText);
+        Add(model, _modelErrorLabel);
+        StyleButton(_modelActionButton, L10n.T("开始下载模型"), primary: true);
         _modelActionButton.Click += (_, _) => HandleModelAction();
         StyleButton(_modelDetailsButton, L10n.T("查看下载详情"));
         _modelDetailsButton.Visible = false;
         _modelDetailsButton.Click += (_, _) => ShowDownloadDetails();
         Add(model, ButtonRow(_modelActionButton, _modelDetailsButton));
+
         var performance = Card(page, L10n.T("运行方式"));
-        _preloadCheck.Text = L10n.T("启动时预加载模型");
-        _preloadCheck.AutoSize = true;
-        Add(performance, _preloadCheck);
-        Add(performance, TextLabel(L10n.T("提前准备识别引擎，减少首次听写的等待。"), 9, false, Muted));
+        AddToggleField(performance, L10n.T("启动时预加载模型"), L10n.T("提前准备识别引擎，减少首次听写的等待。"), _preloadCheck);
         ConfigureNumber(_idleUnloadField, ConfigLimits.IdleUnloadMinutesMin, ConfigLimits.IdleUnloadMinutesMax, 0, 1);
         AddField(performance, L10n.T("空闲卸载（分钟）"), L10n.T("设为 0 时保持模型常驻。"), _idleUnloadField);
         var advanced = Stack();
@@ -232,17 +299,30 @@ internal sealed partial class SetupForm
     {
         var page = Page(SetupTab.Correction, L10n.T("智能纠错"), L10n.T("可选功能：仅发送识别后的文字，不发送音频。"));
         var card = Card(page, L10n.T("文字纠错"));
-        _llmEnabledCheck.Text = L10n.T("启用智能纠错（LLM）");
-        _llmEnabledCheck.AutoSize = true;
-        Add(card, _llmEnabledCheck);
+        AddToggleField(card, L10n.T("启用智能纠错（LLM）"), L10n.T("用兼容 OpenAI 的接口修正同音错字与口语填充词。"), _llmEnabledCheck);
+
         var fields = Stack();
+        fields.DrawRowDividers = true;
+
+        var presetBtn = CreateProviderPresetButton(preset =>
+        {
+            _llmEnabledCheck.Checked = true;
+            _llmBaseUrlField.Text = preset.BaseUrl;
+            _llmModelField.Text = preset.RecommendedModel;
+            SetMessage(_recognitionMessage, L10n.F("已填入 {0} 预设，请补充 API Key 后保存。", preset.DisplayName), MessageTone.Accent);
+        });
+        AddField(fields, L10n.T("常用服务商预设"), L10n.T("一键填入服务地址与推荐模型；API Key 需自行填写。"), presetBtn);
+
         _llmBaseUrlField.PlaceholderText = "https://api.openai.com/v1";
         AddField(fields, L10n.T("服务地址"), L10n.T("兼容 OpenAI 的 API 地址。"), _llmBaseUrlField, fullWidth: true);
-        _llmApiKeyField.UseSystemPasswordChar = true;
-        AddField(fields, "API Key", L10n.T("密钥由 Windows 加密保存。"), _llmApiKeyField, fullWidth: true);
+        var llmSecretRow = new SecretInputRow(_llmApiKeyField, L10n.T("显示"), L10n.T("隐藏"));
+        AddField(fields, "API Key", L10n.T("密钥由 Windows 加密保存。"), llmSecretRow, fullWidth: true);
         AddField(fields, L10n.T("模型名称"), L10n.T("填写服务提供方支持的模型名称。"), _llmModelField, fullWidth: true);
+
         var advanced = Stack();
-        ConfigureNumber(_llmTemperatureField, ConfigLimits.TemperatureMinDecimal, ConfigLimits.TemperatureMaxDecimal, 2, 0.05m);
+        advanced.DrawRowDividers = true;
+        ConfigureSlider(_llmTemperatureField, ConfigLimits.TemperatureMinDecimal, ConfigLimits.TemperatureMaxDecimal, 2, 0.05m,
+            v => v.ToString("0.00", CultureInfo.InvariantCulture));
         ConfigureNumber(_llmMaxTokensField, ConfigLimits.MaxTokensMin, ConfigLimits.MaxTokensMax, 0, 64);
         ConfigureNumber(_llmTimeoutField, ConfigLimits.TimeoutSecondsMinDecimal, ConfigLimits.TimeoutSecondsMaxDecimal, 0, 1);
         AddField(advanced, L10n.T("温度"), L10n.T("数值越低，纠错结果越稳定。"), _llmTemperatureField);
@@ -250,17 +330,17 @@ internal sealed partial class SetupForm
         AddField(advanced, L10n.T("超时（秒）"), L10n.T("超时后仍使用原识别文本。"), _llmTimeoutField);
         AddDisclosure(fields, L10n.T("高级设置"), advanced);
 
-        _llmStreamCheck.Text = L10n.T("流式显示校对进度");
-        _llmStreamCheck.AutoSize = true;
-        Add(fields, _llmStreamCheck);
-        Add(fields, TextLabel(L10n.T("开启后通过流式接口在浮窗实时预览校对进度，待整段校验通过后再一次性上屏；默认关闭以兼容所有接口网关。"), 9, false, Muted));
+        AddToggleField(fields, L10n.T("流式显示校对进度"),
+            L10n.T("开启后通过流式接口在浮窗实时预览校对进度，待整段校验通过后再一次性上屏；默认关闭以兼容所有接口网关。"),
+            _llmStreamCheck);
 
-        _llmTraceLogCheck.Text = L10n.T("记录校对日志（用于效果评估）");
-        _llmTraceLogCheck.AutoSize = true;
-        Add(fields, _llmTraceLogCheck);
+        AddToggleField(fields, L10n.T("记录校对日志（用于效果评估）"),
+            L10n.T("开启后会将识别原文、声学备选与校对结果保存在本机，不会上传。默认写到系统临时目录；如需长期保留可自定义路径。"),
+            _llmTraceLogCheck);
+
         var tracePanel = Stack();
         _llmTraceLogPathField.PlaceholderText = L10n.T("留空默认 %TEMP%\\VoiceTyper\\correction_trace.jsonl");
-        AddField(tracePanel, L10n.T("日志路径"), L10n.T("开启后会将识别原文、声学备选与校对结果保存在本机，不会上传。默认写到系统临时目录；如需长期保留可自定义路径。"), _llmTraceLogPathField, fullWidth: true);
+        AddField(tracePanel, L10n.T("日志路径"), L10n.T("留空则自动保存到系统临时目录，重启后可随时清理。"), _llmTraceLogPathField, fullWidth: true);
         StyleButton(_revealTraceLogButton, L10n.T("打开日志目录"));
         _revealTraceLogButton.Click += (_, _) => OnRevealTraceLog?.Invoke(_llmTraceLogPathField.Text);
         StyleButton(_clearTraceLogButton, L10n.T("清空日志"));
@@ -275,7 +355,7 @@ internal sealed partial class SetupForm
             if (confirm == DialogResult.OK)
             {
                 OnClearTraceLog?.Invoke(_llmTraceLogPathField.Text);
-                SetMessage(_recognitionMessage, L10n.T("已清空本机校对日志。"), Muted);
+                SetMessage(_recognitionMessage, L10n.T("已清空本机校对日志。"), MessageTone.Muted);
             }
         };
         Add(tracePanel, ButtonRow(_revealTraceLogButton, _clearTraceLogButton));
@@ -285,11 +365,12 @@ internal sealed partial class SetupForm
 
         StyleButton(_llmTestButton, L10n.T("测试纠错"));
         _llmTestButton.Click += async (_, _) => await HandleTestLlmCorrection();
-        Add(fields, _llmTestButton);
+        Add(fields, ButtonRow(_llmTestButton));
         Add(card, fields);
         _llmEnabledCheck.CheckedChanged += (_, _) => fields.Visible = _llmEnabledCheck.Checked;
         fields.Visible = false;
-        StyleLabel(_recognitionMessage, Muted);
+        StyleLabel(_recognitionMessage, MessageTone.Muted, 8.75f);
+        _recognitionMessage.Visible = false;
         Add(card, _recognitionMessage);
     }
 
@@ -299,16 +380,21 @@ internal sealed partial class SetupForm
         var appearance = Card(page, L10n.T("听写浮窗"));
         ConfigureCombo(_hudPositionCombo, Enum.GetValues<HudPlacement>(), value => ((HudPlacement)value).DisplayName());
         AddField(appearance, L10n.T("浮窗位置"), L10n.T("选择听写反馈在屏幕上的位置；修改时会弹出示例。"), _hudPositionCombo);
-        ConfigureNumber(_opacityField, ConfigLimits.OpacityMinDecimal, ConfigLimits.OpacityMaxDecimal, 2, 0.05m);
-        AddField(appearance, L10n.T("不透明度"), L10n.T("修改时立即预览并弹出示例；撤销后恢复。"), _opacityField);
+        ConfigureSlider(_opacityField, ConfigLimits.OpacityMinDecimal, ConfigLimits.OpacityMaxDecimal, 2, 0.05m,
+            v => $"{Math.Round(v * 100m, MidpointRounding.AwayFromZero):0}%");
+        AddField(appearance, L10n.T("不透明度"), L10n.T("拖动时立即预览并弹出示例；撤销后恢复。"), _opacityField);
         _opacityField.ValueChanged += (_, _) => { if (!_loading) OnPreviewHudOpacity?.Invoke((double)_opacityField.Value); };
         _hudPositionCombo.SelectedIndexChanged += (_, _) =>
         {
-            if (!_loading && _hudPositionCombo.SelectedItem is HudPlacement placement) OnPreviewHudPlacement?.Invoke(placement);
+            if (_hudPositionCombo.SelectedItem is HudPlacement placement)
+            {
+                _opacityField.Enabled = placement != HudPlacement.Hidden;
+                if (!_loading) OnPreviewHudPlacement?.Invoke(placement);
+            }
         };
+
         var general = Card(page, L10n.T("应用"));
-        _startupCheck.Text = L10n.T("开机自启"); _startupCheck.AutoSize = true;
-        Add(general, _startupCheck);
+        AddToggleField(general, L10n.T("开机自启"), L10n.T("登录 Windows 时自动启动到系统托盘。"), _startupCheck);
         ConfigureCombo(_interfaceLanguageCombo, Enum.GetValues<AppLanguage>(), value => ((AppLanguage)value).DisplayName());
         AddField(general, L10n.T("界面语言"), L10n.T("保存后重启应用，使全部界面文本生效。"), _interfaceLanguageCombo);
     }
@@ -317,63 +403,181 @@ internal sealed partial class SetupForm
     {
         var page = Page(SetupTab.Permissions, L10n.T("诊断与帮助"), L10n.T("检查麦克风访问状态，查看故障与使用说明。"));
         var microphone = Card(page, L10n.T("麦克风访问"));
-        StyleLabel(_micStatusLabel, Muted, 10, true); Add(microphone, _micStatusLabel);
+        StyleLabel(_micStatusLabel, MessageTone.Muted, 10f, bold: true);
+        Add(microphone, _micStatusLabel);
         StyleButton(_micRetryButton, L10n.T("重新检测"));
         _micRetryButton.Click += (_, _) => OnRetryMicProbe?.Invoke();
         StyleButton(_micOpenSettingsButton, L10n.T("打开麦克风设置"));
         _micOpenSettingsButton.Click += (_, _) => OpenMicrophonePrivacySettings();
         Add(microphone, ButtonRow(_micRetryButton, _micOpenSettingsButton));
-        Add(microphone, TextLabel(L10n.T("如果无法向以管理员身份运行的应用输入文字，请让两个应用以相同权限运行。"), 9, false, Muted));
+        Add(microphone, TextLabel(L10n.T("如果无法向以管理员身份运行的应用输入文字，请让两个应用以相同权限运行。"), 8.75f, false, MessageTone.Muted));
+
         var recent = Card(page, L10n.T("最近听写"));
         Add(recent, TextLabel(
             L10n.T("最近 20 次的耗时（毫秒），不含任何识别内容。ready = 按下到可开口，done = 松键到完成，asr = 终稿识别，wait = 终稿排队，preview = 预览平均。"),
-            9, false, Muted));
-        _recentDictationsBox.Multiline = true; _recentDictationsBox.ReadOnly = true; _recentDictationsBox.WordWrap = false;
-        _recentDictationsBox.ScrollBars = ScrollBars.Both; _recentDictationsBox.Height = 150;
-        _recentDictationsBox.Dock = DockStyle.Top; _recentDictationsBox.BackColor = Color.White;
-        _monoFont = new Font("Consolas", 8.5f); // 等宽字体让各行的数字对齐；窗体持有并在 Dispose 时释放
+            8.75f, false, MessageTone.Muted));
+        _recentDictationsBox.Multiline = true;
+        _recentDictationsBox.ReadOnly = true;
+        _recentDictationsBox.WordWrap = false;
+        _recentDictationsBox.ScrollBars = ScrollBars.Both;
+        _recentDictationsBox.Height = 150;
+        _recentDictationsBox.Dock = DockStyle.Top;
+        _recentDictationsBox.BorderStyle = BorderStyle.FixedSingle;
+        _recentDictationsBox.Margin = new Padding(0, 4, 0, 8);
+        _monoFont = new Font("Consolas", 9f); // 等宽字体让各行的数字对齐；窗体持有并在 Dispose 时释放
         _recentDictationsBox.Font = _monoFont;
         _recentDictationsBox.Text = L10n.T("（还没有听写记录）");
         Add(recent, _recentDictationsBox);
         StyleButton(_copyDiagnosticsButton, L10n.T("复制诊断信息"));
         _copyDiagnosticsButton.Click += (_, _) => CopyDiagnostics();
         Add(recent, ButtonRow(_copyDiagnosticsButton));
+
         var help = Card(page, L10n.T("帮助与诊断"));
-        var logs = new Button(); StyleButton(logs, L10n.T("打开日志目录"));
+        var logs = new FluentButton();
+        StyleButton(logs, L10n.T("打开日志目录"));
         logs.Click += (_, _) => OpenLocalFolder(AppConstants.LogDirectory);
-        var config = new Button(); StyleButton(config, L10n.T("打开配置目录"));
+        var config = new FluentButton();
+        StyleButton(config, L10n.T("打开配置目录"));
         config.Click += (_, _) => OpenLocalFolder(AppConstants.ConfigDirectory);
         Add(help, ButtonRow(logs, config));
-        Add(help, TextLabel("Powered by SenseVoice-Small · FunAudioLLM", 9, false, Muted));
+        Add(help, TextLabel("Powered by SenseVoice-Small · FunAudioLLM", 8.75f, false, MessageTone.Muted));
     }
 
     private void BuildSaveFooter()
     {
-        var footer = new SettingsStack { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 2,
-            Padding = new Padding(26, 8, 26, 10), BackColor = Color.White, Margin = Padding.Empty };
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        footer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        footer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        StyleLabel(_generalMessage, Muted);
-        footer.Controls.Add(_generalMessage, 0, 0);
+        StyleLabel(_generalMessage, MessageTone.Muted, 9f);
         StyleButton(_discardButton, L10n.T("撤销更改"));
         _discardButton.Click += (_, _) => DiscardChanges();
-        StyleButton(_saveRecognitionButton, L10n.T("保存并应用"), true);
+        StyleButton(_saveRecognitionButton, L10n.T("保存并应用"), primary: true);
         _saveRecognitionButton.Click += async (_, _) => await HandleSaveAll();
-        var actions = ButtonRow(_discardButton, _saveRecognitionButton);
-        actions.WrapContents = true;
-        actions.Dock = DockStyle.Top;
-        actions.FlowDirection = FlowDirection.RightToLeft;
-        actions.Controls.SetChildIndex(_saveRecognitionButton, 0);
-        footer.Controls.Add(actions, 0, 1);
-        _windowLayout.Controls.Add(footer, 1, 1);
+
+        _footerBar = new SettingsFooterBar(_generalMessage, _discardButton, _saveRecognitionButton);
+        _windowLayout.Controls.Add(_footerBar, 1, 1);
         AcceptButton = _saveRecognitionButton;
     }
 
-    private static TableLayoutPanel Stack() => new SettingsStack
+    private FluentButton CreateProviderPresetButton(Action<LlmProviderPreset> onSelect)
     {
-        AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1,
-        Dock = DockStyle.Top, Margin = Padding.Empty, Padding = Padding.Empty,
+        var button = new FluentButton();
+        StyleButton(button, L10n.T("快速填充 ▾"));
+        var menu = new ContextMenuStrip { ShowImageMargin = false };
+        foreach (var preset in LlmProviderPreset.All)
+        {
+            var captured = preset;
+            var item = new ToolStripMenuItem($"{preset.DisplayName}  ({preset.RecommendedModel})");
+            item.Click += (_, _) => onSelect(captured);
+            menu.Items.Add(item);
+        }
+        _disposableMenus.Add(menu);
+        button.Click += (_, _) => menu.Show(button, new Point(0, button.Height));
+        return button;
+    }
+
+    internal void ApplyTheme(FluentSettingsPalette palette)
+    {
+        _theme = palette;
+        BackColor = palette.WindowBack;
+        ForeColor = palette.TextPrimary;
+        _windowLayout.BackColor = palette.WindowBack;
+        _pageHost.BackColor = palette.WindowBack;
+
+        if (_sidebarScroll is not null) _sidebarScroll.BackColor = palette.SidebarBack;
+        if (_sidebarStack is not null) _sidebarStack.BackColor = palette.SidebarBack;
+        _footerBar?.ApplyTheme(palette);
+        _bannerPanel.ApplyTheme(palette);
+        _micTest.ApplyTheme(palette);
+
+        ApplyThemeRecursive(this, palette);
+        ApplyVocabularyTheme(palette);
+        FluentSettingsTheme.ApplyTitleBar(this, palette);
+        Invalidate(true);
+    }
+
+    private void ApplyThemeRecursive(Control root, FluentSettingsPalette palette)
+    {
+        foreach (Control control in root.Controls)
+        {
+            switch (control)
+            {
+                case SettingsStack stack:
+                    stack.ApplyTheme(palette);
+                    if (!stack.IsCard && stack != _sidebarStack)
+                        stack.BackColor = stack.Parent?.BackColor ?? palette.WindowBack;
+                    break;
+                case FluentScrollPanel scroll:
+                    scroll.BackColor = palette.WindowBack;
+                    break;
+                case FluentNavButton nav:
+                    nav.ApplyTheme(palette);
+                    break;
+                case FluentButton btn:
+                    btn.ApplyTheme(palette);
+                    break;
+                case FluentDisclosureButton disc:
+                    disc.ApplyTheme(palette);
+                    break;
+                case FluentToggleSwitch toggle:
+                    toggle.ApplyTheme(palette);
+                    break;
+                case FluentSlider slider:
+                    slider.ApplyTheme(palette);
+                    break;
+                case FluentProgressBar progress:
+                    progress.ApplyTheme(palette);
+                    break;
+                case FluentHotkeyBadge badge:
+                    badge.ApplyTheme(palette);
+                    break;
+                case FluentDivider divider:
+                    divider.ApplyTheme(palette);
+                    break;
+                case SecretInputRow secretRow:
+                    secretRow.ApplyTheme(palette);
+                    break;
+                case SettingsField field:
+                    field.ApplyTheme(palette);
+                    break;
+                case FlowLayoutPanel flow when flow is not MicTestPanel:
+                    flow.BackColor = flow.Parent?.BackColor ?? palette.CardBack;
+                    break;
+                case TextBox text:
+                    text.BackColor = palette.InputBack;
+                    text.ForeColor = palette.InputText;
+                    break;
+                case ComboBox combo:
+                    combo.BackColor = palette.InputBack;
+                    combo.ForeColor = palette.InputText;
+                    break;
+                case NumericUpDown num:
+                    num.BackColor = palette.InputBack;
+                    num.ForeColor = palette.InputText;
+                    break;
+                case CheckBox check:
+                    check.ForeColor = palette.TextPrimary;
+                    check.BackColor = check.Parent?.BackColor ?? palette.CardBack;
+                    break;
+                case Label label:
+                    if (label.Tag is MessageTone tone) label.ForeColor = ResolveTone(tone);
+                    else if (label.Parent == _bannerPanel || label == _bannerLabel) label.ForeColor = palette.BannerText;
+                    else label.ForeColor = palette.TextPrimary;
+                    label.BackColor = Color.Transparent;
+                    break;
+            }
+            if (control is not MicTestPanel)
+            {
+                ApplyThemeRecursive(control, palette);
+            }
+        }
+    }
+
+    private static SettingsStack Stack() => new()
+    {
+        AutoSize = true,
+        AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        ColumnCount = 1,
+        Dock = DockStyle.Top,
+        Margin = Padding.Empty,
+        Padding = Padding.Empty,
         ColumnStyles = { new ColumnStyle(SizeType.Percent, 100) },
     };
 
@@ -384,84 +588,97 @@ internal sealed partial class SetupForm
         stack.Controls.Add(control, 0, row);
     }
 
-    private static TableLayoutPanel Card(TableLayoutPanel page, string title)
+    private SettingsStack Card(TableLayoutPanel page, string title)
     {
+        // Win11 Settings 风格：分组标题轻巧置顶于圆角卡片上方，卡片内部自带圆角描边与行间分割线。
+        var heading = TextLabel(title, 9.5f, bold: true, MessageTone.Primary);
+        heading.Margin = new Padding(2, 4, 0, 6);
+        Add(page, heading);
+
         var card = Stack();
-        card.BackColor = Color.White;
-        card.Padding = new Padding(20, 12, 20, 12);
+        card.IsCard = true;
+        card.DrawRowDividers = true;
+        card.Padding = new Padding(18, 10, 18, 10);
         card.Margin = new Padding(0, 0, 0, 14);
-        var heading = TextLabel(title, 11, true);
-        heading.Margin = new Padding(0, 0, 0, 12);
-        Add(card, heading); Add(page, card);
+        Add(page, card);
         return card;
     }
 
-    private static Label TextLabel(string text, float size, bool bold = false, Color? color = null)
+    private WrapLabel TextLabel(string text, float size, bool bold = false, MessageTone tone = MessageTone.Primary)
     {
-        var label = new Label { Text = text };
-        StyleLabel(label, color ?? Color.FromArgb(34, 43, 58), size, bold);
+        var label = new WrapLabel { Text = text };
+        StyleLabel(label, tone, size, bold);
         return label;
     }
 
-    private static void StyleLabel(Label label, Color color, float size = 9, bool bold = false)
+    private void StyleLabel(Label label, MessageTone tone, float size = 9f, bool bold = false)
     {
-        label.AutoSize = true; label.Dock = DockStyle.Top;
-        label.Margin = new Padding(0, 3, 0, 6);
+        label.AutoSize = true;
+        label.Dock = DockStyle.Top;
+        label.Margin = new Padding(0, 3, 0, 5);
         label.Font = UiFonts.Get(size, bold);
-        label.ForeColor = color;
-        // 包括错误和长设备说明在内，所有文本随实际可用宽度换行，不依赖固定高度。
-        label.ParentChanged += (_, _) =>
-        {
-            if (label.Parent is not { } parent) return;
-            void ResizeLabel()
-            {
-                var width = parent.ClientSize.Width - parent.Padding.Horizontal;
-                if (parent is TableLayoutPanel table)
-                {
-                    var columns = table.GetColumnWidths();
-                    var column = table.GetColumn(label);
-                    if (column >= 0 && column < columns.Length && columns[column] > 0) width = columns[column];
-                }
-                var maximum = new Size(Math.Max(1, width - label.Margin.Horizontal), 0);
-                if (label.MaximumSize != maximum) label.MaximumSize = maximum;
-            }
-            parent.SizeChanged += (_, _) => ResizeLabel();
-            parent.Layout += (_, _) => ResizeLabel();
-            ResizeLabel();
-        };
+        SetLabelTone(label, tone);
     }
 
-    private static void StyleButton(Button button, string text, bool primary = false)
+    private static void StyleButton(FluentButton button, string text, bool primary = false)
     {
-        button.Text = text; button.AutoSize = true; button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        button.Padding = new Padding(12, 6, 12, 6); button.MinimumSize = new Size(92, 34);
-        button.FlatStyle = FlatStyle.Flat; button.Cursor = Cursors.Hand;
-        button.FlatAppearance.BorderColor = primary ? Accent : Color.FromArgb(213, 220, 230);
-        button.BackColor = primary ? Accent : Color.White;
-        button.ForeColor = primary ? Color.White : Color.FromArgb(43, 54, 71);
-        button.Margin = new Padding(0, 3, 8, 3);
+        button.Text = text;
+        button.Kind = primary ? FluentButtonKind.Primary : FluentButtonKind.Secondary;
     }
 
     private static FlowLayoutPanel ButtonRow(params Button[] buttons)
     {
-        var row = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Dock = DockStyle.Top, WrapContents = true, Margin = Padding.Empty };
+        var row = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = true,
+            Margin = new Padding(0, 4, 0, 2),
+        };
         row.Controls.AddRange(buttons);
         return row;
     }
 
-    private static void AddField(TableLayoutPanel card, string title, string description, Control editor, bool fullWidth = false)
+    private void AddField(TableLayoutPanel card, string title, string description, Control editor, bool fullWidth = false)
     {
-        // 数值和短主键保持紧凑；设备名、URL、密钥和模型名使用整行。
-        var width = editor is NumericUpDown ? 120 : editor is TextBox ? 160 : 240;
-        var heading = new Label { Text = title, Font = UiFonts.Get(9, true), ForeColor = Color.FromArgb(34, 43, 58) };
-        var hint = new Label { Text = description, Font = UiFonts.Get(9), ForeColor = Muted };
+        // 按控件类型设定舒适且克制的视觉宽度：开关 44、数值 112、按钮 140、主键 160、滑块 210、常规下拉 230。
+        var width = editor switch
+        {
+            FluentToggleSwitch => 44,
+            NumericUpDown => 112,
+            FluentButton => 140,
+            TextBox => 160,
+            FluentSlider => 210,
+            _ => 230,
+        };
+        var heading = new Label { Text = title, Font = UiFonts.Get(9.5f, true), ForeColor = _theme.TextPrimary };
+        var hint = new Label { Text = description, Font = UiFonts.Get(8.75f), ForeColor = _theme.TextSecondary };
         Add(card, new SettingsField(heading, hint, editor, fullWidth, width));
+    }
+
+    private void AddToggleField(TableLayoutPanel card, string title, string description, FluentToggleSwitch toggle)
+    {
+        toggle.Text = "";
+        toggle.AccessibleName = title;
+        AddField(card, title, description, toggle, fullWidth: false);
     }
 
     private static void ConfigureNumber(NumericUpDown number, decimal min, decimal max, int decimals, decimal step)
     {
-        number.DecimalPlaces = decimals; number.Minimum = min; number.Maximum = max; number.Increment = step;
+        number.DecimalPlaces = decimals;
+        number.Minimum = min;
+        number.Maximum = max;
+        number.Increment = step;
+    }
+
+    private static void ConfigureSlider(FluentSlider slider, decimal min, decimal max, int decimals, decimal step, Func<decimal, string> format)
+    {
+        slider.DecimalPlaces = decimals;
+        slider.Minimum = min;
+        slider.Maximum = max;
+        slider.Increment = step;
+        slider.FormatValue = format;
     }
 
     private static void SetNumberValue(NumericUpDown number, double value)
@@ -471,28 +688,71 @@ internal sealed partial class SetupForm
         number.Value = Math.Clamp(rounded, number.Minimum, number.Maximum);
     }
 
+    private static void SetSliderValue(FluentSlider slider, double value)
+    {
+        var clamped = double.IsFinite(value) ? value : (double)slider.Minimum;
+        var rounded = Math.Round((decimal)Math.Clamp(clamped, (double)slider.Minimum, (double)slider.Maximum), slider.DecimalPlaces, MidpointRounding.AwayFromZero);
+        slider.Value = Math.Clamp(rounded, slider.Minimum, slider.Maximum);
+    }
+
     private static void ConfigureCombo<T>(ComboBox combo, T[] items, Func<object, string> display) where T : notnull
     {
-        combo.DropDownStyle = ComboBoxStyle.DropDownList; combo.FormattingEnabled = true;
+        combo.DropDownStyle = ComboBoxStyle.DropDownList;
+        combo.FormattingEnabled = true;
         foreach (var item in items) combo.Items.Add(item);
         combo.Format += (_, args) => { if (args.ListItem is not null) args.Value = display(args.ListItem); };
     }
 
     private static void AddDisclosure(TableLayoutPanel parent, string title, TableLayoutPanel content)
     {
-        var toggle = new Button(); StyleButton(toggle, "+ " + title);
-        toggle.FlatAppearance.BorderSize = 0; toggle.ForeColor = Accent;
+        var toggle = new FluentDisclosureButton(title);
         content.Visible = false;
-        toggle.Click += (_, _) => { content.Visible = !content.Visible; toggle.Text = (content.Visible ? "− " : "+ ") + title; };
-        Add(parent, toggle); Add(parent, content);
+        toggle.Click += (_, _) =>
+        {
+            content.Visible = !content.Visible;
+            toggle.Expanded = content.Visible;
+        };
+        Add(parent, toggle);
+        Add(parent, content);
     }
 
     private void ShowDownloadDetails()
     {
-        using var dialog = new Form { Text = L10n.T("下载诊断详情"), Size = new Size(680, 480),
-            StartPosition = FormStartPosition.CenterParent, Font = Font, MinimizeBox = false, MaximizeBox = false };
-        var text = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both,
-            WordWrap = false, Dock = DockStyle.Fill, Text = _downloadDetails.Replace("\n", Environment.NewLine) };
+        using var dialog = new Form
+        {
+            Text = L10n.T("下载诊断详情"),
+            AutoScaleMode = AutoScaleMode.Dpi,
+            AutoScaleDimensions = new SizeF(96f, 96f),
+            ClientSize = new Size(640, 440),
+            MinimumSize = new Size(420, 300),
+            StartPosition = FormStartPosition.CenterParent,
+            Font = Font,
+            BackColor = _theme.WindowBack,
+            ForeColor = _theme.TextPrimary,
+            MinimizeBox = false,
+            MaximizeBox = true,
+        };
+        dialog.HandleCreated += (_, _) => FluentSettingsTheme.ApplyTitleBar(dialog, _theme);
+        dialog.Load += (_, _) =>
+        {
+            var area = Screen.FromControl(dialog).WorkingArea;
+            var min = dialog.LogicalToDeviceUnits(new Size(420, 300));
+            var (size, fittedMin) = WindowFit.Fit(dialog.Size, min, area);
+            dialog.MinimumSize = fittedMin;
+            dialog.Bounds = new Rectangle(WindowFit.Center(size, area), size);
+        };
+        var text = new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Both,
+            WordWrap = false,
+            Dock = DockStyle.Fill,
+            Font = _monoFont ?? Font,
+            BackColor = _theme.InputBack,
+            ForeColor = _theme.InputText,
+            Text = _downloadDetails.Replace("\n", Environment.NewLine),
+        };
         dialog.Controls.Add(text);
         dialog.ShowDialog(this); // 标准文本框支持 Ctrl+A / Ctrl+C；不自动覆盖剪贴板。
     }
@@ -513,6 +773,7 @@ internal sealed partial class SetupForm
                 case ComboBox combo: combo.SelectedIndexChanged += (_, _) => RefreshDirtyState(); break;
                 case CheckBox check: check.CheckedChanged += (_, _) => RefreshDirtyState(); break;
                 case NumericUpDown number: number.ValueChanged += (_, _) => RefreshDirtyState(); break;
+                case FluentSlider slider: slider.ValueChanged += (_, _) => RefreshDirtyState(); break;
             }
             WireDraftEvents(control);
         }
@@ -530,17 +791,30 @@ internal sealed partial class SetupForm
         draft.UI.InterfaceLanguageValue = (AppLanguage)(_interfaceLanguageCombo.SelectedItem ?? AppLanguage.Zh);
         draft.UI.HudPositionValue = (HudPlacement)(_hudPositionCombo.SelectedItem ?? HudPlacement.BottomCenter);
         var modifiers = new List<string>();
-        if (_modCtrl.Checked) modifiers.Add("ctrl"); if (_modAlt.Checked) modifiers.Add("alt");
-        if (_modShift.Checked) modifiers.Add("shift"); if (_modWin.Checked) modifiers.Add("win");
+        if (_modCtrl.Checked) modifiers.Add("ctrl");
+        if (_modAlt.Checked) modifiers.Add("alt");
+        if (_modShift.Checked) modifiers.Add("shift");
+        if (_modWin.Checked) modifiers.Add("win");
         var key = _hotkeyKey.Text.Trim().ToLowerInvariant();
         if (ModifierHotkeys.IsModifierOnlyKey(key)) modifiers.Clear();
-        draft.Hotkey = new HotkeyConfig { Key = key, Modifiers = modifiers,
-            ModeValue = (HotkeyMode)(_hotkeyModeCombo.SelectedItem ?? HotkeyMode.Hold) };
-        draft.Llm = new LlmConfig { Enabled = _llmEnabledCheck.Checked, BaseUrl = _llmBaseUrlField.Text.Trim(),
-            Model = _llmModelField.Text.Trim(), Temperature = (double)_llmTemperatureField.Value,
-            MaxTokens = (int)_llmMaxTokensField.Value, Timeout = (double)_llmTimeoutField.Value,
+        draft.Hotkey = new HotkeyConfig
+        {
+            Key = key,
+            Modifiers = modifiers,
+            ModeValue = (HotkeyMode)(_hotkeyModeCombo.SelectedItem ?? HotkeyMode.Hold),
+        };
+        draft.Llm = new LlmConfig
+        {
+            Enabled = _llmEnabledCheck.Checked,
+            BaseUrl = _llmBaseUrlField.Text.Trim(),
+            Model = _llmModelField.Text.Trim(),
+            Temperature = (double)_llmTemperatureField.Value,
+            MaxTokens = (int)_llmMaxTokensField.Value,
+            Timeout = (double)_llmTimeoutField.Value,
             Stream = _llmStreamCheck.Checked,
-            TraceLog = _llmTraceLogCheck.Checked, TraceLogPath = _llmTraceLogPathField.Text.Trim() };
+            TraceLog = _llmTraceLogCheck.Checked,
+            TraceLogPath = _llmTraceLogPathField.Text.Trim(),
+        };
         draft.Vocabulary = BuildVocabularyDraft();
         draft.Rewrite = BuildRewriteDraft();
         return draft;
@@ -558,7 +832,7 @@ internal sealed partial class SetupForm
             || _startupCheck.Checked != _loadedStartup;
         _saveRecognitionButton.Enabled = _discardButton.Enabled = _dirty;
         _generalMessage.Text = _dirty ? L10n.T("有未保存的更改") : L10n.T("所有更改已保存");
-        _generalMessage.ForeColor = _dirty ? Accent : Muted;
+        SetLabelTone(_generalMessage, _dirty ? MessageTone.Accent : MessageTone.Muted);
         UpdateRewriteSharedSummary();
     }
 
@@ -580,7 +854,7 @@ internal sealed partial class SetupForm
             || (!ModifierHotkeys.IsModifierOnlyKey(draft.Hotkey.Key) && draft.Hotkey.Modifiers.Count == 0))
         {
             ShowSettingsPage(SetupTab.Hotkey);
-            SetMessage(_generalMessage, L10n.T("请录制有效快捷键；组合键至少需要一个修饰键。"), Color.Firebrick);
+            SetMessage(_generalMessage, L10n.T("请录制有效快捷键；组合键至少需要一个修饰键。"), MessageTone.Danger);
             return;
         }
         if (draft.Rewrite.Enabled && draft.Rewrite.TriggerValue == RewriteTriggerMode.DedicatedHotkey)
@@ -589,13 +863,13 @@ internal sealed partial class SetupForm
                 || (!ModifierHotkeys.IsModifierOnlyKey(draft.Rewrite.Hotkey.Key) && draft.Rewrite.Hotkey.Modifiers.Count == 0))
             {
                 ShowSettingsPage(SetupTab.Rewrite);
-                SetMessage(_generalMessage, L10n.T("请为语音改写设置有效的专属快捷键；组合键至少需要一个修饰键。"), Color.Firebrick);
+                SetMessage(_generalMessage, L10n.T("请为语音改写设置有效的专属快捷键；组合键至少需要一个修饰键。"), MessageTone.Danger);
                 return;
             }
             if (draft.Rewrite.Hotkey.ConflictsWith(draft.Hotkey))
             {
                 ShowSettingsPage(SetupTab.Rewrite);
-                SetMessage(_generalMessage, L10n.F("改写热键不能与主听写热键（{0}）冲突。", draft.Hotkey.DisplayString), Color.Firebrick);
+                SetMessage(_generalMessage, L10n.F("改写热键不能与主听写热键（{0}）冲突。", draft.Hotkey.DisplayString), MessageTone.Danger);
                 return;
             }
         }
@@ -608,7 +882,7 @@ internal sealed partial class SetupForm
         string? newRewriteKey = rewriteApiKey == _loadedRewriteApiKey ? null : rewriteApiKey;
         _saving = true;
         _pageHost.Enabled = _saveRecognitionButton.Enabled = _discardButton.Enabled = false;
-        SetMessage(_generalMessage, L10n.T("保存中..."), Muted);
+        SetMessage(_generalMessage, L10n.T("保存中..."), MessageTone.Muted);
         try
         {
             if (OnSaveAll is not null)
@@ -625,16 +899,17 @@ internal sealed partial class SetupForm
             _dirty = false;
             SetMessage(_generalMessage, !startupOk ? L10n.T("设置已保存，但开机自启更新失败，请重试。")
                 : languageChanged ? L10n.T("界面语言已保存。请重启 VoiceTyper 使全部界面文本生效。")
-                : L10n.T("设置已保存并生效。"), startupOk ? Color.SeaGreen : Color.Firebrick);
+                : L10n.T("设置已保存并生效。"), startupOk ? MessageTone.Success : MessageTone.Danger);
         }
         catch (Exception error)
         {
             AppLog.Warn("ui", $"设置保存失败：{error.GetType().Name}");
-            SetMessage(_generalMessage, L10n.F("保存失败：{0}", error.Message), Color.Firebrick);
+            SetMessage(_generalMessage, L10n.F("保存失败：{0}", error.Message), MessageTone.Danger);
         }
         finally
         {
-            _saving = false; _pageHost.Enabled = true;
+            _saving = false;
+            _pageHost.Enabled = true;
             _saveRecognitionButton.Enabled = _discardButton.Enabled = _dirty;
         }
     }

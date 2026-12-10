@@ -47,6 +47,12 @@ internal static class Program
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         }
         catch { /* 已在 app.manifest 中声明，这里失败也无所谓 */ }
+        // 跟随 Windows 系统浅色 / 深色主题（.NET 10 WinForms 原生支持），让标准控件与设置页自绘 Fluent 色板保持一致。
+        try
+        {
+            Application.SetColorMode(SystemColorMode.System);
+        }
+        catch { /* 旧环境或受限宿主下回退默认浅色 */ }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 

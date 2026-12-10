@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 using VoiceTyper.Asr.Hotword;
 using VoiceTyper.Core;
@@ -16,15 +18,17 @@ internal sealed partial class SetupForm
     /// <summary>「从最近结果添加」读取最近的识别文本，新到旧（只在内存）。</summary>
     public Func<IReadOnlyList<RecognitionHistory.Entry>>? OnLoadRecentResults;
 
-    private readonly ComboBox _vocabularyBiasCombo = new();
+    private readonly FluentComboBox _vocabularyBiasCombo = new();
     private readonly DataGridView _vocabularyGrid = new();
-    private readonly Button _vocabularyAddButton = new();
-    private readonly Button _vocabularyRemoveButton = new();
-    private readonly Button _vocabularyFromHistoryButton = new();
-    private readonly Label _vocabularyCountLabel = new();
-    private readonly Label _vocabularyMessage = new();
+    private readonly Panel _vocabularyGridFrame = new();
+    private readonly SettingsStack _vocabularyEmptyPanel = Stack();
+    private readonly FluentButton _vocabularyAddButton = new();
+    private readonly FluentButton _vocabularyRemoveButton = new();
+    private readonly FluentButton _vocabularyFromHistoryButton = new();
+    private readonly WrapLabel _vocabularyCountLabel = new();
+    private readonly WrapLabel _vocabularyMessage = new();
     private readonly TextBox _vocabularyTrialInput = new();
-    private readonly Label _vocabularyTrialOutput = new();
+    private readonly WrapLabel _vocabularyTrialOutput = new();
     /// <summary>引擎的编译报告；模型从未加载过为 null，状态列显示「—」。</summary>
     private HotwordCompileReport? _vocabularyReport;
     /// <summary>表格的编辑框是复用的同一个 TextBox，只挂一次 TextChanged。</summary>
@@ -46,65 +50,99 @@ internal sealed partial class SetupForm
             _vocabularyBiasCombo);
 
         var table = Card(page, L10n.T("词汇表"));
+        table.DrawRowDividers = false;
         Add(table, TextLabel(
             L10n.T("「听起来像」可选，写常被识别成的样子，多个用逗号分隔；英文的大小写、空格和连字符变体无需另写。"),
-            9, false, Muted));
+            8.75f, false, MessageTone.Muted));
+
         ConfigureVocabularyGrid();
-        Add(table, _vocabularyGrid);
-        StyleButton(_vocabularyAddButton, L10n.T("添加词汇"));
+        _vocabularyGridFrame.Dock = DockStyle.Top;
+        _vocabularyGridFrame.Padding = new Padding(1);
+        _vocabularyGridFrame.Margin = new Padding(0, 6, 0, 6);
+        _vocabularyGridFrame.Height = 224;
+        _vocabularyGrid.Dock = DockStyle.Fill;
+        _vocabularyGridFrame.Controls.Add(_vocabularyGrid);
+        Add(table, _vocabularyGridFrame);
+
+        // 空状态引导面板（0 条词汇时替代空网格，更友好清爽）
+        _vocabularyEmptyPanel.Padding = new Padding(14, 16, 14, 16);
+        _vocabularyEmptyPanel.Margin = new Padding(0, 6, 0, 6);
+        var emptyTitle = TextLabel(L10n.T("还没有自定义词汇"), 9.5f, bold: true, MessageTone.Primary);
+        emptyTitle.Margin = new Padding(0, 0, 0, 4);
+        Add(_vocabularyEmptyPanel, emptyTitle);
+        var emptyHint = TextLabel(L10n.T("添加专有名词或人名后，离线识别与后处理会优先匹配你的写法。"), 8.75f, false, MessageTone.Muted);
+        emptyHint.Margin = new Padding(0, 0, 0, 0);
+        Add(_vocabularyEmptyPanel, emptyHint);
+        Add(table, _vocabularyEmptyPanel);
+
+        StyleButton(_vocabularyAddButton, L10n.T("添加词汇"), primary: true);
         _vocabularyAddButton.Click += (_, _) => AddVocabularyRow();
         StyleButton(_vocabularyRemoveButton, L10n.T("删除选中的词汇"));
         _vocabularyRemoveButton.Click += (_, _) => RemoveSelectedVocabularyRows();
         StyleButton(_vocabularyFromHistoryButton, L10n.T("从最近结果添加…"));
         _vocabularyFromHistoryButton.Click += (_, _) => AddVocabularyFromHistory();
         Add(table, ButtonRow(_vocabularyAddButton, _vocabularyRemoveButton, _vocabularyFromHistoryButton));
-        StyleLabel(_vocabularyCountLabel, Muted);
+        StyleLabel(_vocabularyCountLabel, MessageTone.Muted, 8.75f);
         Add(table, _vocabularyCountLabel);
-        StyleLabel(_vocabularyMessage, Muted);
+        StyleLabel(_vocabularyMessage, MessageTone.Muted, 8.75f);
         _vocabularyMessage.Visible = false;
         Add(table, _vocabularyMessage);
 
         var trial = Card(page, L10n.T("试一试替换"));
+        trial.DrawRowDividers = false;
         _vocabularyTrialInput.PlaceholderText = L10n.T("输入一句识别结果，例如：用克劳德写一个voice typer的插件");
         _vocabularyTrialInput.AccessibleName = L10n.T("试一试替换");
         _vocabularyTrialInput.Dock = DockStyle.Top;
+        _vocabularyTrialInput.Margin = new Padding(0, 4, 0, 6);
         _vocabularyTrialInput.TextChanged += (_, _) => RefreshVocabularyTrial();
         Add(trial, _vocabularyTrialInput);
-        StyleLabel(_vocabularyTrialOutput, Color.FromArgb(34, 43, 58));
+        StyleLabel(_vocabularyTrialOutput, MessageTone.Primary, 9.5f, bold: true);
+        _vocabularyTrialOutput.Visible = false;
         Add(trial, _vocabularyTrialOutput);
-        Add(trial, TextLabel(L10n.T("这里只演示替换，用的是表格里尚未保存的内容；识别偏向的效果请保存后直接听写体验。"), 9, false, Muted));
+        Add(trial, TextLabel(L10n.T("这里只演示替换，用的是表格里尚未保存的内容；识别偏向的效果请保存后直接听写体验。"), 8.75f, false, MessageTone.Muted));
     }
 
     private void ConfigureVocabularyGrid()
     {
         var grid = _vocabularyGrid;
-        grid.Dock = DockStyle.Top;
-        grid.Height = 260;
         grid.AllowUserToAddRows = false; // 用「添加词汇」按钮，避免末尾「新行」半提交的语义
         grid.AllowUserToDeleteRows = true; // 选中整行按 Delete 删除
         grid.AllowUserToResizeRows = false;
         grid.RowHeadersVisible = false;
+        grid.EnableHeadersVisualStyles = false; // 禁用 Win7 复古渐变表头，采用现代扁平 Fluent 表头
+        grid.BorderStyle = BorderStyle.None;
+        grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+        grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
         grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         grid.EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2;
         grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-        grid.BackgroundColor = Color.White;
-        grid.BorderStyle = BorderStyle.FixedSingle;
+        grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
         grid.ShowCellToolTips = true;
         grid.AccessibleName = L10n.T("词汇表");
+        grid.ColumnHeadersDefaultCellStyle.Font = UiFonts.Get(9f, bold: true);
+        grid.ColumnHeadersDefaultCellStyle.Padding = new Padding(6, 0, 6, 0);
+        grid.DefaultCellStyle.Font = UiFonts.Get(9.5f);
+        grid.DefaultCellStyle.Padding = new Padding(6, 0, 6, 0);
+
         grid.Columns.Add(new DataGridViewTextBoxColumn
         {
-            HeaderText = L10n.T("写法"), FillWeight = 38, MaxInputLength = VocabularyConfig.MaxSurfaceLength,
+            HeaderText = L10n.T("写法"),
+            FillWeight = 38,
+            MaxInputLength = VocabularyConfig.MaxSurfaceLength,
             SortMode = DataGridViewColumnSortMode.NotSortable,
         });
         grid.Columns.Add(new DataGridViewTextBoxColumn
         {
-            HeaderText = L10n.T("听起来像（可选，逗号分隔）"), FillWeight = 52,
+            HeaderText = L10n.T("听起来像（可选，逗号分隔）"),
+            FillWeight = 50,
             SortMode = DataGridViewColumnSortMode.NotSortable,
         });
         grid.Columns.Add(new DataGridViewTextBoxColumn
         {
-            HeaderText = L10n.T("状态"), FillWeight = 10, MinimumWidth = 56, ReadOnly = true,
+            HeaderText = L10n.T("状态"),
+            FillWeight = 12,
+            MinimumWidth = 64,
+            ReadOnly = true,
             SortMode = DataGridViewColumnSortMode.NotSortable,
             DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleCenter },
         });
@@ -113,6 +151,11 @@ internal sealed partial class SetupForm
         // 草稿读取时用编辑框里的文字代替尚未提交的单元格值（见 ReadVocabularyRows）。
         grid.EditingControlShowing += (_, e) =>
         {
+            if (e.Control is TextBox tb)
+            {
+                tb.BackColor = _theme.InputBack;
+                tb.ForeColor = _theme.InputText;
+            }
             if (ReferenceEquals(_vocabularyEditingControl, e.Control)) return;
             _vocabularyEditingControl = e.Control;
             e.Control.TextChanged += (_, _) => { if (grid.IsCurrentCellInEditMode) OnVocabularyEdited(); };
@@ -123,6 +166,44 @@ internal sealed partial class SetupForm
         };
         grid.RowsRemoved += (_, _) => OnVocabularyEdited();
         grid.SelectionChanged += (_, _) => _vocabularyRemoveButton.Enabled = grid.SelectedRows.Count > 0;
+        ApplyVocabularyGridMetrics();
+    }
+
+    /// <summary>按当前 DeviceDpi 同步词汇表行高、表头高度与列最小宽，根治 150%/200%/250% 切字。</summary>
+    private void ApplyVocabularyGridMetrics()
+    {
+        var rowHeight = LogicalToDeviceUnits(34);
+        var headerHeight = LogicalToDeviceUnits(34);
+        _vocabularyGrid.RowTemplate.Height = rowHeight;
+        _vocabularyGrid.ColumnHeadersHeight = headerHeight;
+        foreach (DataGridViewRow row in _vocabularyGrid.Rows)
+        {
+            if (row.Height != rowHeight) row.Height = rowHeight;
+        }
+        if (_vocabularyGrid.Columns.Count > VocabularyStatusColumn)
+        {
+            _vocabularyGrid.Columns[VocabularyStatusColumn].MinimumWidth = LogicalToDeviceUnits(64);
+        }
+        _vocabularyGridFrame.Height = LogicalToDeviceUnits(224);
+    }
+
+    private void ApplyVocabularyTheme(FluentSettingsPalette palette)
+    {
+        _vocabularyGridFrame.BackColor = palette.CardBorder;
+        _vocabularyEmptyPanel.BackColor = palette.WindowBack;
+
+        var grid = _vocabularyGrid;
+        grid.BackgroundColor = palette.InputBack;
+        grid.GridColor = palette.GridLine;
+        grid.ColumnHeadersDefaultCellStyle.BackColor = palette.GridHeaderBack;
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = palette.GridHeaderText;
+        grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = palette.GridHeaderBack;
+        grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = palette.GridHeaderText;
+        grid.DefaultCellStyle.BackColor = palette.InputBack;
+        grid.DefaultCellStyle.ForeColor = palette.InputText;
+        grid.DefaultCellStyle.SelectionBackColor = palette.GridSelectedBack;
+        grid.DefaultCellStyle.SelectionForeColor = palette.GridSelectedText;
+        RefreshVocabularyStatuses();
     }
 
     /// <summary>载入已保存的词汇（<see cref="LoadEditableContent"/> 调用，_loading 期间不触发脏检查）。</summary>
@@ -133,12 +214,14 @@ internal sealed partial class SetupForm
         _vocabularyGrid.CancelEdit();
         _vocabularyGrid.EndEdit();
         _vocabularyGrid.Rows.Clear();
+        var rowHeight = LogicalToDeviceUnits(34);
         foreach (var row in VocabularyRows.FromConfig(vocabulary))
         {
-            _vocabularyGrid.Rows.Add(row.Term, row.AliasesText, "");
+            var idx = _vocabularyGrid.Rows.Add(row.Term, row.AliasesText, "");
+            _vocabularyGrid.Rows[idx].Height = rowHeight;
         }
         _vocabularyGrid.ClearSelection();
-        SetMessage(_vocabularyMessage, "", Muted);
+        SetMessage(_vocabularyMessage, "", MessageTone.Muted);
         RefreshVocabularyDecorations();
     }
 
@@ -180,6 +263,9 @@ internal sealed partial class SetupForm
     private void RefreshVocabularyDecorations()
     {
         var count = _vocabularyGrid.Rows.Count;
+        var hasRows = count > 0;
+        _vocabularyGridFrame.Visible = hasRows;
+        _vocabularyEmptyPanel.Visible = !hasRows;
         _vocabularyCountLabel.Text = L10n.F("{0} / {1} 条", count, VocabularyConfig.MaxEntries);
         _vocabularyAddButton.Enabled = count < VocabularyConfig.MaxEntries;
         _vocabularyRemoveButton.Enabled = _vocabularyGrid.SelectedRows.Count > 0;
@@ -199,9 +285,9 @@ internal sealed partial class SetupForm
             cell.ToolTipText = status.Reason;
             cell.Style.ForeColor = status.Status switch
             {
-                VocabularyRowStatus.Kind.Active => Color.SeaGreen,
-                VocabularyRowStatus.Kind.Warning => Color.DarkOrange,
-                _ => Muted,
+                VocabularyRowStatus.Kind.Active => _theme.Success,
+                VocabularyRowStatus.Kind.Warning => _theme.Warning,
+                _ => _theme.TextSecondary,
             };
         }
     }
@@ -219,11 +305,14 @@ internal sealed partial class SetupForm
     {
         if (_vocabularyGrid.Rows.Count >= VocabularyConfig.MaxEntries)
         {
-            SetMessage(_vocabularyMessage, L10n.F("最多 {0} 条词汇。", VocabularyConfig.MaxEntries), Color.Firebrick);
+            SetMessage(_vocabularyMessage, L10n.F("最多 {0} 条词汇。", VocabularyConfig.MaxEntries), MessageTone.Danger);
             return;
         }
         _vocabularyGrid.EndEdit();
         var index = _vocabularyGrid.Rows.Add("", "", "");
+        _vocabularyGrid.Rows[index].Height = LogicalToDeviceUnits(34);
+        _vocabularyGridFrame.Visible = true;
+        _vocabularyEmptyPanel.Visible = false;
         FocusVocabularyCell(index, VocabularyTermColumn, beginEdit: true);
         OnVocabularyEdited();
     }
@@ -247,15 +336,21 @@ internal sealed partial class SetupForm
         var rows = ReadVocabularyRows();
         if (VocabularyRows.AddFromHistory(rows, dialog.Term, dialog.Heard) is not { } index)
         {
-            SetMessage(_vocabularyMessage, L10n.F("最多 {0} 条词汇。", VocabularyConfig.MaxEntries), Color.Firebrick);
+            SetMessage(_vocabularyMessage, L10n.F("最多 {0} 条词汇。", VocabularyConfig.MaxEntries), MessageTone.Danger);
             return;
         }
-        if (index == _vocabularyGrid.Rows.Count) _vocabularyGrid.Rows.Add("", "", "");
+        if (index == _vocabularyGrid.Rows.Count)
+        {
+            var added = _vocabularyGrid.Rows.Add("", "", "");
+            _vocabularyGrid.Rows[added].Height = LogicalToDeviceUnits(34);
+        }
         var gridRow = _vocabularyGrid.Rows[index];
         gridRow.Cells[VocabularyTermColumn].Value = rows[index].Term;
         gridRow.Cells[VocabularyAliasesColumn].Value = rows[index].AliasesText;
+        _vocabularyGridFrame.Visible = true;
+        _vocabularyEmptyPanel.Visible = false;
         FocusVocabularyCell(index, VocabularyTermColumn, beginEdit: false);
-        SetMessage(_vocabularyMessage, L10n.T("已加入词汇表，点「保存并应用」生效。"), Color.SeaGreen);
+        SetMessage(_vocabularyMessage, L10n.T("已加入词汇表，点「保存并应用」生效。"), MessageTone.Success);
         OnVocabularyEdited();
     }
 

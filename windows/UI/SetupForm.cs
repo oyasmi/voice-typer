@@ -42,11 +42,17 @@ internal sealed record MicChoice(string Value, string Label)
 }
 
 /// <summary>
-/// 设置窗口：侧栏导航、跨页草稿和统一保存。
+/// 设置窗口：Win11 Fluent 2 侧栏导航、跨页草稿和统一保存。
 /// 所有方法必须在 UI 线程调用。
 /// </summary>
 internal sealed partial class SetupForm : Form
 {
+    internal const int DefaultClientWidthDip = 860;
+    internal const int DefaultClientHeightDip = 600;
+    internal const int MinimumWidthDip = 680;
+    internal const int MinimumHeightDip = 460;
+    internal const int SidebarWidthDip = 188;
+
     /// <summary>统一保存：draft + 新 API Key（null = 密钥未改动）。由协调器作为单一事务处理
     /// —— 先校验、先判断是否允许应用，通过之后再依次写密钥与配置，任一步失败给出分状态提示，
     /// 不出现"密钥已落盘但提示保存失败"（R2-4）。</summary>
@@ -96,6 +102,7 @@ internal sealed partial class SetupForm : Form
         _loadedConfig = config;
         _loadedConfigJson = null;
     }
+
     private AsrState _lastAsrState = AsrState.Unloaded;
     private bool _lastIsDownloading;
     private MicProbeResult _lastMicProbe = MicProbeResult.Unknown;
@@ -104,34 +111,34 @@ internal sealed partial class SetupForm : Form
     private readonly System.Windows.Forms.Timer _permissionPollTimer = new() { Interval = 4000 };
 
     // ─ 顶部横幅 ────────────────────────────────────────────────
-    private readonly Panel _bannerPanel = new();
-    private readonly Label _bannerLabel = new();
-    private readonly Button _bannerOpenMicSettings = new();
+    private readonly FluentBannerPanel _bannerPanel = new();
+    private readonly WrapLabel _bannerLabel = new();
+    private readonly FluentButton _bannerOpenMicSettings = new();
 
     // ─ Tab 1：识别 ────────────────────────────────────────────
-    private readonly Label _modelStatusLabel = new();
-    private readonly Label _modelPathLabel = new();
-    private readonly Label _modelErrorLabel = new();
-    private readonly ProgressBar _modelProgressBar = new();
-    private readonly Button _modelActionButton = new();
-    private readonly ComboBox _languageCombo = new();
-    private readonly CheckBox _llmEnabledCheck = new();
+    private readonly WrapLabel _modelStatusLabel = new();
+    private readonly WrapLabel _modelPathLabel = new();
+    private readonly WrapLabel _modelErrorLabel = new();
+    private readonly FluentProgressBar _modelProgressBar = new();
+    private readonly FluentButton _modelActionButton = new();
+    private readonly FluentComboBox _languageCombo = new();
+    private readonly FluentToggleSwitch _llmEnabledCheck = new();
     private readonly TextBox _llmBaseUrlField = new();
     private readonly TextBox _llmApiKeyField = new();
     /// <summary>LoadEditableContent 时载入的 API Key 原值，用于判断用户是否改动了密钥。</summary>
     private string _loadedApiKey = "";
     private readonly TextBox _llmModelField = new();
-    private readonly NumericUpDown _llmTemperatureField = new();
-    private readonly NumericUpDown _llmMaxTokensField = new();
-    private readonly NumericUpDown _llmTimeoutField = new();
-    private readonly CheckBox _llmStreamCheck = new();
-    private readonly CheckBox _llmTraceLogCheck = new();
+    private readonly FluentSlider _llmTemperatureField = new();
+    private readonly FluentNumericUpDown _llmMaxTokensField = new();
+    private readonly FluentNumericUpDown _llmTimeoutField = new();
+    private readonly FluentToggleSwitch _llmStreamCheck = new();
+    private readonly FluentToggleSwitch _llmTraceLogCheck = new();
     private readonly TextBox _llmTraceLogPathField = new();
-    private readonly Button _revealTraceLogButton = new();
-    private readonly Button _clearTraceLogButton = new();
-    private readonly Button _llmTestButton = new();
-    private readonly Label _recognitionMessage = new();
-    private readonly Button _saveRecognitionButton = new();
+    private readonly FluentButton _revealTraceLogButton = new();
+    private readonly FluentButton _clearTraceLogButton = new();
+    private readonly FluentButton _llmTestButton = new();
+    private readonly WrapLabel _recognitionMessage = new();
+    private readonly FluentButton _saveRecognitionButton = new();
 
     // ─ Tab 2：热键 ────────────────────────────────────────────
     private readonly CheckBox _modCtrl = new();
@@ -139,53 +146,60 @@ internal sealed partial class SetupForm : Form
     private readonly CheckBox _modShift = new();
     private readonly CheckBox _modWin = new();
     private readonly TextBox _hotkeyKey = new();
-    private readonly Label _hotkeyPreview = new();
-    private readonly ComboBox _hotkeyModeCombo = new();
-    private readonly Button _useRightCtrlButton = new();
-    private readonly Button _useCtrlTabButton = new();
-    private readonly Button _recordHotkeyButton = new();
+    private readonly WrapLabel _hotkeyPreview = new();
+    private readonly FluentComboBox _hotkeyModeCombo = new();
+    private readonly FluentButton _useRightCtrlButton = new();
+    private readonly FluentButton _useCtrlTabButton = new();
+    private readonly FluentButton _recordHotkeyButton = new();
     private bool _isRecordingHotkey;
     private bool _recordingRewriteHotkey;
 
-    private readonly Label _hotkeyMessage = new();
+    private readonly WrapLabel _hotkeyMessage = new();
 
     // ─ Tab 3：权限 ────────────────────────────────────────────
-    private readonly Label _micStatusLabel = new();
-    private readonly Button _micRetryButton = new();
-    private readonly Button _micOpenSettingsButton = new();
+    private readonly WrapLabel _micStatusLabel = new();
+    private readonly FluentButton _micRetryButton = new();
+    private readonly FluentButton _micOpenSettingsButton = new();
 
     // ─ Tab 4：通用 ────────────────────────────────────────────
-    private readonly CheckBox _startupCheck = new();
-    private readonly ComboBox _interfaceLanguageCombo = new();
-    private readonly NumericUpDown _opacityField = new();
-    private readonly NumericUpDown _idleUnloadField = new();
-    private readonly NumericUpDown _previewWindowField = new();
-    private readonly ComboBox _micDeviceCombo = new();
-    private readonly ComboBox _hudPositionCombo = new();
-    private readonly CheckBox _preloadCheck = new();
+    private readonly FluentToggleSwitch _startupCheck = new();
+    private readonly FluentComboBox _interfaceLanguageCombo = new();
+    private readonly FluentSlider _opacityField = new();
+    private readonly FluentNumericUpDown _idleUnloadField = new();
+    private readonly FluentNumericUpDown _previewWindowField = new();
+    private readonly FluentComboBox _micDeviceCombo = new();
+    private readonly FluentComboBox _hudPositionCombo = new();
+    private readonly FluentToggleSwitch _preloadCheck = new();
 
-    private readonly Label _generalMessage = new();
+    private readonly WrapLabel _generalMessage = new();
 
     private SetupTab _selectedTab = SetupTab.Hotkey;
-    private readonly Label _versionLabel = new();
+    private readonly WrapLabel _versionLabel = new();
     private readonly TableLayoutPanel _windowLayout = new();
+    private FluentSettingsPalette _theme = FluentSettingsTheme.Current;
     private bool _fittingWindow;
     private bool _windowFitPending;
+    private bool _themeRefreshPending;
+    private bool _hasFittedOnce;
     private FormWindowState _lastWindowState;
 
     public SetupForm()
     {
         SuspendLayout();
+        DoubleBuffered = true;
         Text = L10n.F("{0} 设置", "VoiceTyper");
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
-        ClientSize = new Size(1000, 660);
-        MinimumSize = new Size(720, 480);
+        ClientSize = new Size(DefaultClientWidthDip, DefaultClientHeightDip);
+        MinimumSize = new Size(MinimumWidthDip, MinimumHeightDip);
         StartPosition = FormStartPosition.CenterScreen;
-        Font = UiFonts.Get(9f);
-        BackColor = Color.FromArgb(247, 248, 250);
+        Font = UiFonts.Get(9.5f);
+        BackColor = _theme.WindowBack;
+        ForeColor = _theme.TextPrimary;
         BuildSettingsLayout();
+        ApplyTheme(_theme);
         WireDraftEvents(this);
+        HandleCreated += (_, _) => FluentSettingsTheme.ApplyTitleBar(this, _theme);
         VisibleChanged += (_, _) =>
         {
             RefreshPermissionPolling();
@@ -201,15 +215,18 @@ internal sealed partial class SetupForm : Form
         _permissionPollTimer.Tick += (_, _) => OnPollMicProbe?.Invoke();
         ResumeLayout(true);
     }
-    /// <summary>首次显示前按所在屏幕的可用区域收紧窗口：设计尺寸按逻辑像素写死，
-    /// 缩放后在常见笔记本屏幕上会超出可用区域（标题栏或保存按钮落到屏幕外）。</summary>
+
+    /// <summary>首次显示前按所在屏幕的可用区域收紧窗口：在高 DPI 小屏上若发生压缩则重新居中，
+    /// 避免窗口标题栏或底部保存按钮落到屏幕外或偏置左上角。</summary>
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
-        FitToWorkingArea();
+        ApplyDpiDependentMetrics();
+        FitToWorkingArea(centerIfShrunk: !_hasFittedOnce);
+        _hasFittedOnce = true;
     }
 
-    private void FitToWorkingArea()
+    private void FitToWorkingArea(bool centerIfShrunk = false)
     {
         if (_fittingWindow || IsDisposed || WindowState != FormWindowState.Normal) return;
         _fittingWindow = true;
@@ -217,13 +234,15 @@ internal sealed partial class SetupForm : Form
         {
             var workingArea = Screen.FromControl(this).WorkingArea;
             // 每次从 96 DPI 基准重算最小值，避免在小屏降低后永久丢失下限。
-            // 控件缩放仍完全交给 WinForms，这里只约束顶层窗口的物理像素边界。
-            var desiredMinimum = LogicalToDeviceUnits(new Size(720, 480));
+            var desiredMinimum = LogicalToDeviceUnits(new Size(MinimumWidthDip, MinimumHeightDip));
             var desired = new Size(Math.Max(Width, desiredMinimum.Width), Math.Max(Height, desiredMinimum.Height));
             var (size, minimum) = WindowFit.Fit(desired, desiredMinimum, workingArea);
             MinimumSize = minimum;
-            var bounds = new Rectangle(Location, size);
-            Bounds = new Rectangle(WindowFit.ClampLocation(bounds, workingArea), size);
+            var shrunk = size.Width < Width || size.Height < Height;
+            var location = centerIfShrunk && shrunk
+                ? WindowFit.Center(size, workingArea)
+                : WindowFit.ClampLocation(new Rectangle(Location, size), workingArea);
+            Bounds = new Rectangle(location, size);
         }
         finally { _fittingWindow = false; }
     }
@@ -235,14 +254,44 @@ internal sealed partial class SetupForm : Form
         BeginInvoke((Action)(() =>
         {
             _windowFitPending = false;
-            if (Visible && !IsDisposed) FitToWorkingArea();
+            if (Visible && !IsDisposed)
+            {
+                ApplyDpiDependentMetrics();
+                FitToWorkingArea();
+            }
         }));
+    }
+
+    private void QueueThemeRefresh()
+    {
+        if (_themeRefreshPending || !IsHandleCreated || IsDisposed || Disposing) return;
+        _themeRefreshPending = true;
+        BeginInvoke((Action)(() =>
+        {
+            _themeRefreshPending = false;
+            if (IsDisposed) return;
+            var latest = FluentSettingsTheme.Current;
+            if (latest != _theme)
+            {
+                ApplyTheme(latest);
+            }
+        }));
+    }
+
+    private void ApplyDpiDependentMetrics()
+    {
+        if (_windowLayout.ColumnStyles.Count > 0)
+        {
+            _windowLayout.ColumnStyles[0].Width = LogicalToDeviceUnits(SidebarWidthDip);
+        }
+        _recentDictationsBox.Height = LogicalToDeviceUnits(150);
+        ApplyVocabularyGridMetrics();
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        // 等框架应用建议矩形和子控件缩放后再收紧，避免被后续 DPI 处理覆盖。
+        // 等框架应用建议矩形和子控件缩放后再同步网格/侧栏度量并收紧窗口。
         QueueWindowFit();
     }
 
@@ -264,9 +313,11 @@ internal sealed partial class SetupForm : Form
     {
         const int WmDisplayChange = 0x007E;
         const int WmSettingChange = 0x001A;
+        const int WmThemeChanged = 0x031A;
         base.WndProc(ref m);
-        // 分辨率、显示器连接、任务栏工作区变化；不订阅全局静态事件。
+        // 分辨率、显示器连接、任务栏工作区变化与系统浅/深色或高对比度切换；不订阅全局静态事件。
         if (m.Msg is WmDisplayChange or WmSettingChange) QueueWindowFit();
+        if (m.Msg is WmSettingChange or WmThemeChanged) QueueThemeRefresh();
     }
 
     /// <summary>
@@ -309,7 +360,7 @@ internal sealed partial class SetupForm : Form
         _llmApiKeyField.Text = apiKey;
         _loadedApiKey = apiKey;
         _llmModelField.Text = config.Llm.Model;
-        SetNumberValue(_llmTemperatureField, config.Llm.Temperature);
+        SetSliderValue(_llmTemperatureField, config.Llm.Temperature);
         _llmMaxTokensField.Value = Math.Clamp(config.Llm.MaxTokens, ConfigLimits.MaxTokensMin, ConfigLimits.MaxTokensMax);
         SetNumberValue(_llmTimeoutField, config.Llm.Timeout);
         _llmStreamCheck.Checked = config.Llm.Stream;
@@ -327,11 +378,12 @@ internal sealed partial class SetupForm : Form
 
         _startupCheck.Checked = StartupRegistration.IsEnabled;
         _interfaceLanguageCombo.SelectedItem = config.UI.InterfaceLanguageValue;
-        SetNumberValue(_opacityField, config.UI.Opacity);
+        SetSliderValue(_opacityField, config.UI.Opacity);
         _idleUnloadField.Value = Math.Clamp(config.Asr.IdleUnloadMinutes, ConfigLimits.IdleUnloadMinutesMin, ConfigLimits.IdleUnloadMinutesMax);
         _previewWindowField.Value = Math.Clamp(config.Asr.PreviewWindowSeconds, ConfigLimits.PreviewWindowSecondsMin, ConfigLimits.PreviewWindowSecondsMax);
         _preloadCheck.Checked = config.Asr.PreloadOnLaunch;
         _hudPositionCombo.SelectedItem = config.UI.HudPositionValue;
+        _opacityField.Enabled = config.UI.HudPositionValue != HudPlacement.Hidden;
         LoadVocabulary(config.Vocabulary);
         LoadRewriteSettings(config.Rewrite);
         if (refreshDevices) RefreshMicChoices(config.Audio.InputDevice);
@@ -344,14 +396,13 @@ internal sealed partial class SetupForm : Form
 
         if (apiKeyStatus == SecretReadStatus.Failed)
         {
-            SetMessage(_recognitionMessage, L10n.T("无法读取已保存的 API Key，请重新填写并保存。"), Color.Firebrick);
+            SetMessage(_recognitionMessage, L10n.T("无法读取已保存的 API Key，请重新填写并保存。"), MessageTone.Danger);
         }
         else
         {
-            _recognitionMessage.Text = "";
+            SetMessage(_recognitionMessage, "", MessageTone.Muted);
         }
-        _hotkeyMessage.Text = "";
-        _hotkeyMessage.Visible = false;
+        SetMessage(_hotkeyMessage, "", MessageTone.Muted);
         _generalMessage.Text = "";
         _loadedStartup = _startupCheck.Checked;
         _loading = false;
@@ -387,9 +438,9 @@ internal sealed partial class SetupForm : Form
             if (micProbe == MicProbeResult.DeviceFailure && !string.IsNullOrWhiteSpace(micProbeDetail))
                 micBanner += $"（{micProbeDetail}）";
             _bannerPanel.Visible = true;
-            _bannerPanel.BackColor = Color.FromArgb(255, 245, 220);
+            _bannerPanel.BackColor = _theme.BannerBack;
             _bannerLabel.Text = micBanner;
-            _bannerLabel.ForeColor = Color.FromArgb(120, 70, 0);
+            _bannerLabel.ForeColor = _theme.BannerText;
         }
         else
         {
@@ -398,48 +449,66 @@ internal sealed partial class SetupForm : Form
 
         _lastAsrState = asrState;
         _lastIsDownloading = isDownloading;
-        _modelStatusLabel.Text = ModelStatusText(asrState, isDownloading, asrFailureMessage);
+        var modelStatusText = ModelStatusText(asrState, isDownloading, asrFailureMessage);
+        if (_modelStatusLabel.Text != modelStatusText) _modelStatusLabel.Text = modelStatusText;
+        var modelTone = asrState switch
+        {
+            AsrState.Ready => MessageTone.Success,
+            AsrState.Failed => MessageTone.Danger,
+            _ => MessageTone.Primary,
+        };
+        SetLabelTone(_modelStatusLabel, modelTone);
+
         // 显示模型实际所在的目录（可能来自 ModelScope 缓存或手动指定的 model_dir），而不是一律显示下载目录。
-        _modelPathLabel.Text = (asrState is AsrState.Ready or AsrState.SuspendedForIdle) && !string.IsNullOrEmpty(modelDirectory)
+        var pathText = (asrState is AsrState.Ready or AsrState.SuspendedForIdle) && !string.IsNullOrEmpty(modelDirectory)
             ? L10n.F("模型目录：{0}", modelDirectory)
             : "";
-        _modelErrorLabel.Text = downloadError ?? "";
+        if (_modelPathLabel.Text != pathText) _modelPathLabel.Text = pathText;
+        _modelPathLabel.Visible = !string.IsNullOrEmpty(pathText);
+
+        var errText = downloadError ?? "";
+        if (_modelErrorLabel.Text != errText) _modelErrorLabel.Text = errText;
+        SetLabelTone(_modelErrorLabel, MessageTone.Danger);
+        _modelErrorLabel.Visible = !string.IsNullOrEmpty(errText);
+
         _downloadDetails = downloadDetails ?? "";
         _modelDetailsButton.Visible = !string.IsNullOrEmpty(_downloadDetails);
-        _modelStatusLabel.ForeColor = asrState == AsrState.Ready ? Color.SeaGreen : ForeColor;
-        _modelErrorLabel.Visible = !string.IsNullOrEmpty(downloadError);
 
         var progress = downloadProgress ?? 0;
         _modelProgressBar.Visible = isDownloading;
         _modelProgressBar.Value = Math.Clamp((int)(progress * 100), 0, 100);
         _modelProgressText.Visible = isDownloading;
-        _modelProgressText.Text = downloadStatus ?? DownloadStatusText.Format(progress, ModelDownloader.TotalBytes, null);
+        var progressText = downloadStatus ?? DownloadStatusText.Format(progress, ModelDownloader.TotalBytes, null);
+        if (_modelProgressText.Text != progressText) _modelProgressText.Text = progressText;
 
-        var (actionText, actionEnabled) = isDownloading
-            ? (L10n.T("取消下载"), true)
+        var (actionText, actionEnabled, isPrimary) = isDownloading
+            ? (L10n.T("取消下载"), true, false)
             : asrState switch
             {
-                AsrState.ModelMissing => (string.IsNullOrEmpty(downloadError) ? L10n.T("开始下载模型") : L10n.T("重试下载"), true),
-                AsrState.Loading => (L10n.T("加载中..."), false),
-                AsrState.Ready => (L10n.T("重新加载模型"), true),
-                AsrState.SuspendedForIdle => (L10n.T("重新加载模型"), true),
-                AsrState.Failed => (L10n.T("重试加载"), true),
-                AsrState.Unloaded => (L10n.T("重新加载模型"), true),
-                _ => (L10n.T("重新加载模型"), true),
+                AsrState.ModelMissing => (string.IsNullOrEmpty(downloadError) ? L10n.T("开始下载模型") : L10n.T("重试下载"), true, true),
+                AsrState.Loading => (L10n.T("加载中..."), false, false),
+                AsrState.Ready => (L10n.T("重新加载模型"), true, false),
+                AsrState.SuspendedForIdle => (L10n.T("重新加载模型"), true, false),
+                AsrState.Failed => (L10n.T("重试加载"), true, true),
+                AsrState.Unloaded => (L10n.T("重新加载模型"), true, false),
+                _ => (L10n.T("重新加载模型"), true, false),
             };
         // 下载期间本方法每 200ms 来一次；AutoSize 按钮的 Text 赋值会触发布局，值没变就别动它。
         if (_modelActionButton.Text != actionText) _modelActionButton.Text = actionText;
         if (_modelActionButton.Enabled != actionEnabled) _modelActionButton.Enabled = actionEnabled;
+        _modelActionButton.Kind = isPrimary ? FluentButtonKind.Primary : FluentButtonKind.Secondary;
 
-        (_micStatusLabel.Text, _micStatusLabel.ForeColor) = micProbe switch
+        var (micText, micTone) = micProbe switch
         {
-            MicProbeResult.Available => (L10n.T("麦克风可用"), Color.SeaGreen),
-            MicProbeResult.Silent => (L10n.T("麦克风已打开，但只收到静音"), Color.DarkGoldenrod),
-            MicProbeResult.AccessDenied => (L10n.T("麦克风不可用：被系统隐私设置阻止"), Color.Firebrick),
-            MicProbeResult.NoDevice => (L10n.T("未检测到麦克风设备"), Color.Firebrick),
-            MicProbeResult.DeviceFailure => (L10n.T("麦克风打开失败：可能被其他应用占用"), Color.Firebrick),
-            _ => (L10n.T("麦克风状态未知"), Color.DarkGoldenrod),
+            MicProbeResult.Available => (L10n.T("麦克风可用"), MessageTone.Success),
+            MicProbeResult.Silent => (L10n.T("麦克风已打开，但只收到静音"), MessageTone.Warning),
+            MicProbeResult.AccessDenied => (L10n.T("麦克风不可用：被系统隐私设置阻止"), MessageTone.Danger),
+            MicProbeResult.NoDevice => (L10n.T("未检测到麦克风设备"), MessageTone.Danger),
+            MicProbeResult.DeviceFailure => (L10n.T("麦克风打开失败：可能被其他应用占用"), MessageTone.Danger),
+            _ => (L10n.T("麦克风状态未知"), MessageTone.Warning),
         };
+        if (_micStatusLabel.Text != micText) _micStatusLabel.Text = micText;
+        SetLabelTone(_micStatusLabel, micTone);
 
         _lastMicProbe = micProbe;
         RefreshPermissionPolling();
@@ -449,10 +518,14 @@ internal sealed partial class SetupForm : Form
     {
         ShowSettingsPage(tab);
     }
+
     public void Present()
     {
+        var latest = FluentSettingsTheme.Current;
+        if (latest != _theme) ApplyTheme(latest);
         if (!Visible) Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        ApplyDpiDependentMetrics();
         FitToWorkingArea();
         BringToFront();
         Activate();
@@ -475,7 +548,7 @@ internal sealed partial class SetupForm : Form
     }
 
     // ─────────────────────────────────────────────────────────
-    // UI 构建
+    // UI 动作
     // ─────────────────────────────────────────────────────────
 
     private static void OpenMicrophonePrivacySettings()
@@ -501,7 +574,6 @@ internal sealed partial class SetupForm : Form
         switch (_lastAsrState)
         {
             case AsrState.ModelMissing:
-
                 OnStartModelDownload?.Invoke();
                 break;
             default:
@@ -514,7 +586,7 @@ internal sealed partial class SetupForm : Form
     internal void ShowModelActionMessage(string message)
     {
         _modelStatusLabel.Text = message;
-        _modelStatusLabel.ForeColor = Color.FromArgb(180, 100, 0);
+        SetLabelTone(_modelStatusLabel, MessageTone.Warning);
     }
 
     private void UpdateHotkeyPreview()
@@ -535,7 +607,7 @@ internal sealed partial class SetupForm : Form
         if (_modShift.Checked) parts.Add("Shift");
         if (_modWin.Checked) parts.Add("Win");
         if (!string.IsNullOrEmpty(key)) parts.Add(key.ToUpperInvariant());
-        _hotkeyPreview.Text = parts.Count == 0 ? "—" : string.Join("+", parts);
+        _hotkeyPreview.Text = parts.Count == 0 ? "—" : string.Join(" + ", parts);
     }
 
     private async Task HandleTestLlmCorrection()
@@ -554,15 +626,15 @@ internal sealed partial class SetupForm : Form
         };
 
         _llmTestButton.Enabled = false;
-        SetMessage(_recognitionMessage, L10n.T("正在测试纠错..."), Color.Gray);
+        SetMessage(_recognitionMessage, L10n.T("正在测试纠错..."), MessageTone.Muted);
         try
         {
             var result = await OnTestLlmCorrection(llmConfig, _llmApiKeyField.Text).ConfigureAwait(true);
-            SetMessage(_recognitionMessage, result.Message, result.Ok ? Color.SeaGreen : Color.Firebrick);
+            SetMessage(_recognitionMessage, result.Message, result.Ok ? MessageTone.Success : MessageTone.Danger);
         }
         catch (Exception ex)
         {
-            SetMessage(_recognitionMessage, L10n.F("纠错测试失败：{0}", ex.Message), Color.Firebrick);
+            SetMessage(_recognitionMessage, L10n.F("纠错测试失败：{0}", ex.Message), MessageTone.Danger);
         }
         finally
         {
@@ -584,13 +656,13 @@ internal sealed partial class SetupForm : Form
         var targetBtn = forRewrite ? _recordRewriteHotkeyButton : _recordHotkeyButton;
         if (OnBeginHotkeyRecording?.Invoke() == false)
         {
-            SetMessage(targetMsg, L10n.T("正在听写，请等这一段结束后再录制热键。"), Color.Firebrick);
+            SetMessage(targetMsg, L10n.T("正在听写，请等这一段结束后再录制热键。"), MessageTone.Danger);
             return;
         }
         _isRecordingHotkey = true;
         _recordingRewriteHotkey = forRewrite;
         targetBtn.Text = L10n.T("停止录制");
-        SetMessage(targetMsg, L10n.T("请按下要使用的快捷键（Esc 取消）……"), Color.RoyalBlue);
+        SetMessage(targetMsg, L10n.T("请按下要使用的快捷键（Esc 取消）……"), MessageTone.Accent);
         ActiveControl = null; // 焦点离开输入框，按键才会走到 ProcessCmdKey
     }
 
@@ -619,14 +691,14 @@ internal sealed partial class SetupForm : Form
             case HotkeyRecording.Kind.WaitForMore:
                 break;
             case HotkeyRecording.Kind.Cancel:
-                SetMessage(targetMsg, L10n.T("已取消录制。"), Color.Gray);
+                SetMessage(targetMsg, L10n.T("已取消录制。"), MessageTone.Muted);
                 StopHotkeyRecording();
                 break;
             case HotkeyRecording.Kind.NeedModifier:
-                SetMessage(targetMsg, L10n.T("至少选择一个修饰键（Ctrl/Alt/Shift/Win），否则会拦截普通输入。"), Color.Firebrick);
+                SetMessage(targetMsg, L10n.T("至少选择一个修饰键（Ctrl/Alt/Shift/Win），否则会拦截普通输入。"), MessageTone.Danger);
                 break;
             case HotkeyRecording.Kind.Unsupported:
-                SetMessage(targetMsg, L10n.T("这个键不能用作热键，请换一个（字母、数字、F1–F12、方向键等）。"), Color.Firebrick);
+                SetMessage(targetMsg, L10n.T("这个键不能用作热键，请换一个（字母、数字、F1–F12、方向键等）。"), MessageTone.Danger);
                 break;
             default:
                 if (forRewrite)
@@ -638,7 +710,7 @@ internal sealed partial class SetupForm : Form
                     _rwHotkeyKey.Text = result.Key!;
                     UpdateRewriteHotkeyPreview();
                     var recorded = L10n.F("已录制：{0}，点「保存并应用」生效。", _rwHotkeyPreview.Text);
-                    SetMessage(_rewriteMessage, recorded, Color.SeaGreen);
+                    SetMessage(_rewriteMessage, recorded, MessageTone.Success);
                 }
                 else
                 {
@@ -650,9 +722,9 @@ internal sealed partial class SetupForm : Form
                     UpdateHotkeyPreview();
                     var recorded = L10n.F("已录制：{0}，点「保存并应用」生效。", _hotkeyPreview.Text);
                     if (HotkeyRecording.ConflictNote(result.Key!, result.Modifiers!) is { } conflict)
-                        SetMessage(_hotkeyMessage, recorded + "\n" + conflict, Color.DarkOrange);
+                        SetMessage(_hotkeyMessage, recorded + "\n" + conflict, MessageTone.Warning);
                     else
-                        SetMessage(_hotkeyMessage, recorded, Color.SeaGreen);
+                        SetMessage(_hotkeyMessage, recorded, MessageTone.Success);
                 }
                 StopHotkeyRecording();
                 break;
@@ -696,21 +768,14 @@ internal sealed partial class SetupForm : Form
         try
         {
             Clipboard.SetText(report);
-            SetMessage(_generalMessage, L10n.T("诊断信息已复制到剪贴板。"), Color.SeaGreen);
+            SetMessage(_generalMessage, L10n.T("诊断信息已复制到剪贴板。"), MessageTone.Success);
         }
         catch (Exception error)
         {
             // 剪贴板被别的进程占着：让用户重试，不吞异常。
             AppLog.Warn("ui", $"复制诊断信息失败：{error.GetType().Name}");
-            SetMessage(_generalMessage, L10n.T("复制失败，请重试。"), Color.Firebrick);
+            SetMessage(_generalMessage, L10n.T("复制失败，请重试。"), MessageTone.Danger);
         }
-    }
-
-    private static void SetMessage(Label label, string text, Color color)
-    {
-        label.Text = text;
-        label.Visible = !string.IsNullOrEmpty(text);
-        label.ForeColor = color;
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -732,6 +797,8 @@ internal sealed partial class SetupForm : Form
             _permissionPollTimer.Stop();
             _permissionPollTimer.Dispose();
             _monoFont?.Dispose();
+            foreach (var menu in _disposableMenus) menu.Dispose();
+            _disposableMenus.Clear();
         }
         base.Dispose(disposing);
     }

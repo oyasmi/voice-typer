@@ -90,7 +90,7 @@ internal static partial class L10n
         ["下载连接中断，请检查网络后重试。"] = "The download connection was interrupted. Check the network and retry.",
         ["下载诊断详情"] = "Download diagnostics",
         ["限制纠错回复的长度。"] = "Limit the length of the correction response.",
-        ["修改时立即预览并弹出示例；撤销后恢复。"] = "Preview changes immediately with a sample overlay; discard to restore the saved value.",
+        ["拖动时立即预览并弹出示例；撤销后恢复。"] = "Drag to preview immediately with a sample overlay; discard to restore the saved value.",
         ["选择输入方式，按下快捷键即可开始说话。"] = "Choose your input preferences and press the shortcut to start speaking.",
         ["选择听写反馈在屏幕上的位置；修改时会弹出示例。"] = "Choose where dictation feedback appears on screen; a sample overlay appears when you change it.",
         ["已下载 {0:F1} / {1:F1} MB · {2}%"] = "Downloaded {0:F1} / {1:F1} MB · {2}%",
@@ -652,5 +652,23 @@ internal static partial class L10n
         ["解读输出过长被截断"] = "Interpretation output was truncated",
         ["解读请求过于频繁，请稍后重试"] = "Too many interpretation requests. Please try again.",
         ["解读失败，未修改剪贴板"] = "Interpretation failed; clipboard unchanged",
+
+        // ── 设置页 Fluent 2 视觉升级与服务商预设 ─────────────────
+        ["通义千问（DashScope）"] = "Qwen (DashScope)",
+        ["硅基流动（SiliconFlow）"] = "SiliconFlow",
+        ["Ollama（本机）"] = "Ollama (Local)",
+        ["常用服务商预设"] = "Provider presets",
+        ["快速填充 ▾"] = "Quick fill ▾",
+        ["一键填入服务地址与推荐模型；API Key 需自行填写。"] = "Fill Base URL and recommended model in one click; enter your API key separately.",
+        ["一键填入服务地址与推荐模型；独立 API Key 需自行填写。"] = "Fill Base URL and recommended model in one click; enter your independent API key separately.",
+        ["已填入 {0} 预设，请补充 API Key 后保存。"] = "Filled {0} preset. Enter your API key and save to apply.",
+        ["已填入 {0} 预设，请补充独立 API Key 后保存。"] = "Filled {0} preset. Enter your independent API key and save to apply.",
+        ["显示"] = "Show",
+        ["隐藏"] = "Hide",
+        ["用兼容 OpenAI 的接口修正同音错字与口语填充词。"] = "Use an OpenAI-compatible API to fix homophones and filler words.",
+        ["留空则自动保存到系统临时目录，重启后可随时清理。"] = "Leave blank to save in the system temp folder, which can be cleared anytime.",
+        ["登录 Windows 时自动启动到系统托盘。"] = "Start automatically in the system tray when signing in to Windows.",
+        ["还没有自定义词汇"] = "No custom vocabulary yet",
+        ["添加专有名词或人名后，离线识别与后处理会优先匹配你的写法。"] = "Add names or terminology so offline recognition and replacement prefer your spelling.",
     };
 }

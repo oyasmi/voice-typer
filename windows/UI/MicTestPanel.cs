@@ -13,14 +13,21 @@ namespace VoiceTyper.UI;
 /// 上升立即、回落平滑，每次收到电平时重绘，没有自己的定时器。</summary>
 internal sealed class LevelMeter : Control
 {
+    private FluentSettingsPalette _palette = FluentSettingsTheme.Current;
     private float _value;
 
     public LevelMeter()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
             | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        Size = new Size(200, 14);
+        Size = new Size(200, 10);
         TabStop = false;
+    }
+
+    public void ApplyTheme(FluentSettingsPalette palette)
+    {
+        _palette = palette;
+        Invalidate();
     }
 
     public void SetLevel(float rms)
@@ -39,17 +46,20 @@ internal sealed class LevelMeter : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Parent?.BackColor ?? _palette.CardBack);
+        if (Width <= 2 || Height <= 2) return;
+
         var area = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
         using (var trough = RoundedPath(area))
-        using (var troughBrush = new SolidBrush(Color.FromArgb(226, 231, 238)))
+        using (var troughBrush = new SolidBrush(_palette.MeterTrough))
         {
             g.FillPath(troughBrush, trough);
         }
         if (_value <= 0.01f) return;
-        var fill = new RectangleF(area.X, area.Y, Math.Max(area.Height, area.Width * _value), area.Height);
+        var fill = new RectangleF(area.X, area.Y, Math.Min(area.Width, Math.Max(area.Height, area.Width * _value)), area.Height);
         using var fillPath = RoundedPath(fill);
         // 接近满格时转橙色：提示音量过大、可能削波。
-        using var fillBrush = new SolidBrush(_value > 0.9f ? Color.FromArgb(240, 150, 40) : Color.FromArgb(60, 190, 90));
+        using var fillBrush = new SolidBrush(_value > 0.9f ? _palette.MeterHot : _palette.MeterNormal);
         g.FillPath(fillBrush, fillPath);
     }
 
@@ -77,15 +87,19 @@ internal sealed class MicTestPanel : FlowLayoutPanel
     /// <summary>开始后这么久还没听到声音，就提示检查静音与设备。</summary>
     internal const int SilenceHintSeconds = 3;
 
-    private readonly Button _button = new();
+    private FluentSettingsPalette _palette = FluentSettingsTheme.Current;
+    private readonly FluentButton _button = new();
     private readonly LevelMeter _meter = new();
-    private readonly Label _status = new();
+    private readonly WrapLabel _status = new();
     private readonly FlowLayoutPanel _row;
     private bool _layingOut;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 500 };
     private bool _running;
     private bool _heardSound;
     private long _startedAt;
+    private StatusTone _statusTone = StatusTone.Muted;
+
+    private enum StatusTone { Muted, Success, Warning }
 
     /// <summary>宿主提供当前选中的输入设备（配置值）。</summary>
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -105,32 +119,54 @@ internal sealed class MicTestPanel : FlowLayoutPanel
 
     public MicTestPanel()
     {
+        DoubleBuffered = true;
         // 两行：第一行按钮 + 电平条，第二行状态文字（可换行，不会把面板撑出页面）。
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         WrapContents = false;
         FlowDirection = FlowDirection.TopDown;
-        Margin = new Padding(0, 4, 0, 4);
+        Margin = new Padding(0, 6, 0, 6);
 
         _button.Text = L10n.T("测试麦克风");
-        _button.AutoSize = true;
         _button.Click += (_, _) => Toggle();
-        _meter.Margin = new Padding(8, 12, 0, 0);
+        _meter.Margin = new Padding(10, 0, 0, 0);
         _row = new FlowLayoutPanel
         {
-            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false,
-            FlowDirection = FlowDirection.LeftToRight, Margin = Padding.Empty,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = false,
+            FlowDirection = FlowDirection.LeftToRight,
+            Margin = Padding.Empty,
         };
         _row.Controls.AddRange(new Control[] { _button, _meter });
+        _status.Dock = DockStyle.None;
         _status.AutoSize = true;
         _status.MaximumSize = new Size(520, 0);
-        _status.Margin = new Padding(0, 2, 0, 0);
-        _status.ForeColor = Color.FromArgb(99, 110, 128);
+        _status.Margin = new Padding(0, 4, 0, 0);
+        _status.Font = UiFonts.Get(8.75f);
+        _status.ForeColor = _palette.TextSecondary;
         Controls.AddRange(new Control[] { _row, _status });
 
         _timer.Tick += (_, _) => OnTimer();
         Disposed += (_, _) => _timer.Dispose();
     }
+
+    public void ApplyTheme(FluentSettingsPalette palette)
+    {
+        _palette = palette;
+        BackColor = palette.CardBack;
+        _row.BackColor = palette.CardBack;
+        _button.ApplyTheme(palette);
+        _meter.ApplyTheme(palette);
+        _status.ForeColor = ResolveStatusColor(_statusTone);
+    }
+
+    private Color ResolveStatusColor(StatusTone tone) => tone switch
+    {
+        StatusTone.Success => _palette.Success,
+        StatusTone.Warning => _palette.Warning,
+        _ => _palette.TextSecondary,
+    };
 
     protected override void OnLayout(LayoutEventArgs e)
     {
@@ -143,13 +179,26 @@ internal sealed class MicTestPanel : FlowLayoutPanel
                 _row.WrapContents = true;
                 _row.MaximumSize = new Size(width, 0);
                 _status.MaximumSize = new Size(Math.Max(1, width - _status.Margin.Horizontal), 0);
-                var remaining = width - _button.GetPreferredSize(Size.Empty).Width
-                    - _button.Margin.Horizontal - _meter.Margin.Horizontal;
-                _meter.Width = Math.Min(LogicalToDeviceUnits(200), Math.Max(LogicalToDeviceUnits(60), remaining));
+
+                var btnSize = _button.GetPreferredSize(Size.Empty);
+                var meterHeight = LogicalToDeviceUnits(10);
+                var meterGap = LogicalToDeviceUnits(10);
+                var remaining = width - btnSize.Width - _button.Margin.Horizontal - meterGap;
+                var meterWidth = Math.Min(LogicalToDeviceUnits(220), Math.Max(LogicalToDeviceUnits(72), remaining));
+                _meter.Size = new Size(meterWidth, meterHeight);
+                // 按按钮真实高度动态计算顶边距，彻底消除不同 DPI / 字号下的垂直错位。
+                var topOffset = _button.Margin.Top + Math.Max(0, (btnSize.Height - meterHeight) / 2);
+                _meter.Margin = new Padding(meterGap, topOffset, 0, 0);
             }
             finally { _layingOut = false; }
         }
         base.OnLayout(e);
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        PerformLayout();
     }
 
     /// <summary>
@@ -158,6 +207,9 @@ internal sealed class MicTestPanel : FlowLayoutPanel
     /// </summary>
     public void ApplyScale(int meterWidth, int meterHeight, int statusMaxWidth)
     {
+        var btnH = _button.GetPreferredSize(Size.Empty).Height;
+        var topOffset = _button.Margin.Top + Math.Max(0, (btnH - meterHeight) / 2);
+        _meter.Margin = new Padding(LogicalToDeviceUnits(10), topOffset, 0, 0);
         _meter.Size = new Size(meterWidth, meterHeight);
         _status.MaximumSize = new Size(statusMaxWidth, 0);
     }
@@ -173,7 +225,7 @@ internal sealed class MicTestPanel : FlowLayoutPanel
         _heardSound = false;
         _startedAt = Stopwatch.GetTimestamp();
         _button.Text = L10n.T("停止测试");
-        SetStatus(L10n.T("请对着麦克风说话，条形应随声音跳动。"), Color.FromArgb(99, 110, 128));
+        SetStatus(L10n.T("请对着麦克风说话，条形应随声音跳动。"), StatusTone.Muted);
         _timer.Start();
         StartRequested?.Invoke(DeviceValue?.Invoke() ?? AudioConfig.Auto);
     }
@@ -182,7 +234,7 @@ internal sealed class MicTestPanel : FlowLayoutPanel
     public void Stop()
     {
         if (!_running) return;
-        Reset(L10n.T("测试已停止。"), Color.FromArgb(99, 110, 128));
+        Reset(L10n.T("测试已停止。"), StatusTone.Muted);
         StopRequested?.Invoke();
     }
 
@@ -193,7 +245,7 @@ internal sealed class MicTestPanel : FlowLayoutPanel
         if (!_heardSound && rms >= AppConstants.SilenceRmsThreshold)
         {
             _heardSound = true;
-            SetStatus(L10n.T("能听到声音了，这支麦克风可以用。"), Color.SeaGreen);
+            SetStatus(L10n.T("能听到声音了，这支麦克风可以用。"), StatusTone.Success);
         }
     }
 
@@ -205,10 +257,10 @@ internal sealed class MicTestPanel : FlowLayoutPanel
         if (!_running && reason is null) return;
         if (reason is null)
         {
-            Reset(L10n.T("测试已停止。"), Color.FromArgb(99, 110, 128));
+            Reset(L10n.T("测试已停止。"), StatusTone.Muted);
             return;
         }
-        Reset(reason, Color.DarkGoldenrod);
+        Reset(reason, StatusTone.Warning);
     }
 
     private void OnTimer()
@@ -217,26 +269,29 @@ internal sealed class MicTestPanel : FlowLayoutPanel
         if (seconds >= AutoStopSeconds)
         {
             Stop();
-            SetStatus(L10n.T("测试已自动停止。"), Color.FromArgb(99, 110, 128));
+            SetStatus(L10n.T("测试已自动停止。"), StatusTone.Muted);
         }
         else if (!_heardSound && seconds >= SilenceHintSeconds)
         {
-            SetStatus(L10n.T("没有检测到声音。请确认麦克风未静音、选中的设备正确，再对着它说话。"), Color.DarkGoldenrod);
+            SetStatus(L10n.T("没有检测到声音。请确认麦克风未静音、选中的设备正确，再对着它说话。"), StatusTone.Warning);
         }
     }
 
-    private void Reset(string status, Color color)
+    private void Reset(string status, StatusTone tone)
     {
         _running = false;
         _timer.Stop();
         _meter.Clear();
         _button.Text = L10n.T("测试麦克风");
-        SetStatus(status, color);
+        SetStatus(status, tone);
     }
 
-    private void SetStatus(string text, Color color)
+    private void SetStatus(string text, StatusTone tone)
     {
+        _statusTone = tone;
         _status.Text = text;
-        _status.ForeColor = color;
+        _status.ForeColor = ResolveStatusColor(tone);
+        PerformLayout();
+        Parent?.PerformLayout();
     }
 }
