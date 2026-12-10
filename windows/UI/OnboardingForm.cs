@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 using VoiceTyper.Asr;
@@ -12,12 +14,19 @@ namespace VoiceTyper.UI;
 /// <summary>
 /// 首启引导：欢迎 → 麦克风 → 语音模型 → 试一试。对应 macOS 的 <c>OnboardingView</c>。
 ///
+/// 首页采用与 macOS 对齐的「一键三用」卡片（无选区听写 / 可编辑选区改写 / 只读选区解读与回复），
+/// 并统一接入 Win11 Fluent 2 浅/深/高对比度色板、滚动视口与 <see cref="WindowFit"/> 高 DPI 适配。
 /// 最后一步会让用户在窗口自己的输入框里跑一次<b>真实</b>听写（热键 → 麦克风 → 识别 → 文本插入），
 /// 哪一环出问题当场指出。窗口本身只负责呈现 <see cref="OnboardingModel"/> 的状态，不驱动听写：
 /// 听写事件由协调器推送进模型，避免出现第二条驱动听写的路径。所有方法必须在 UI 线程调用。
 /// </summary>
 internal sealed class OnboardingForm : Form
 {
+    internal const int LogicalDefaultWidth = 660;
+    internal const int LogicalDefaultHeight = 540;
+    internal const int LogicalMinWidth = 560;
+    internal const int LogicalMinHeight = 440;
+
     public Action? OnRetryMicProbe;
     public Action? OnStartModelDownload;
     public Action? OnCancelModelDownload;
@@ -28,28 +37,39 @@ internal sealed class OnboardingForm : Form
     public Action? OnStopMicTest;
 
     private readonly OnboardingModel _model;
+    private FluentSettingsPalette _theme = FluentSettingsTheme.Current;
 
+    private readonly Panel _headerPanel = new();
+    private readonly Label _headerTitleLabel = new();
     private readonly Label _stepLabel = new();
-    private readonly Label _titleLabel = new();
-    private readonly Panel _content = new();
-    private readonly Button _backButton = new();
-    private readonly Button _primaryButton = new();
+    private readonly DoubleBufferedPanel _content = new();
+    private readonly Panel _footerPanel = new();
+    private readonly FluentButton _backButton = new();
+    private readonly FluentButton _primaryButton = new();
 
     // 内容区控件（按步骤显示 / 隐藏）
+    private readonly Label _heroTitleLabel = new();
     private readonly Label _bodyLabel = new();
+    private readonly Label _welcomeSectionLabel = new();
+    private readonly OnboardingModesCard _welcomeModesCard = new();
     private readonly Label _statusLabel = new();
     private readonly Label _detailLabel = new();
-    private readonly ProgressBar _progress = new();
-    private readonly Button _actionButton = new();
-    private readonly Button _secondaryButton = new();
+    private readonly FluentProgressBar _progress = new();
+    private readonly FluentButton _actionButton = new();
+    private readonly FluentButton _secondaryButton = new();
     private readonly TextBox _trialBox = new();
     private readonly Label _deviceCaption = new();
     private readonly ComboBox _deviceCombo = new();
     private readonly MicTestPanel _micTest = new();
+
     /// <summary>设备下拉框已为本次进入麦克风步骤填充过。填充一次后不再随每次刷新重置，免得打断用户的选择。</summary>
     private bool _deviceListLoaded;
     private bool _populatingDevices;
+    private bool _themeRefreshQueued;
+    private bool _fittedOnce;
     private float _layoutScale = 1f;
+    private int _contentPadX = 28;
+    private int _contentInnerWidth = 604;
     /// <summary>本次重排要显示的控件集合（<see cref="Place"/> 系列填入）。重排结束统一做可见性 diff：
     /// 先全部隐藏再逐个显示会在下载进度每 200ms 刷一次时产生可见的闪烁（REVIEW_UX U-01）。</summary>
     private readonly HashSet<Control> _shown = new();
@@ -64,51 +84,69 @@ internal sealed class OnboardingForm : Form
         MinimizeBox = false;
         ShowInTaskbar = true;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(600, 440);
+        ClientSize = new Size(LogicalDefaultWidth, LogicalDefaultHeight);
         Font = UiFonts.Get(9.5f);
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
+        DoubleBuffered = true;
 
-        _stepLabel.SetBounds(28, 20, 544, 20);
+        _headerPanel.Paint += PaintHeaderChrome;
+        _footerPanel.Paint += PaintFooterChrome;
+
+        _headerTitleLabel.AutoSize = false;
+        _headerTitleLabel.TextAlign = ContentAlignment.MiddleLeft;
+        _headerTitleLabel.Font = UiFonts.Get(11.5f, bold: true);
+
         _stepLabel.AutoSize = false;
         _stepLabel.TextAlign = ContentAlignment.MiddleLeft;
-        _stepLabel.ForeColor = Color.Gray;
+        _stepLabel.Font = UiFonts.Get(8.5f);
 
-        _titleLabel.SetBounds(28, 42, 544, 36);
-        _titleLabel.AutoSize = false;
-        _titleLabel.TextAlign = ContentAlignment.MiddleLeft;
-        _titleLabel.Font = UiFonts.Get(16f, bold: true);
+        _headerPanel.Controls.AddRange(new Control[] { _headerTitleLabel, _stepLabel });
 
-        _content.SetBounds(28, 90, 544, 270);
+        _content.AutoScroll = true;
 
         _backButton.Text = L10n.T("上一步");
-        _backButton.SetBounds(28, 384, 96, 32);
+        _backButton.Kind = FluentButtonKind.Secondary;
+        _backButton.AutoSize = false;
         _backButton.Click += (_, _) => _model.GoBack();
 
-        _primaryButton.SetBounds(444, 384, 128, 32);
+        _primaryButton.Kind = FluentButtonKind.Primary;
+        _primaryButton.AutoSize = false;
         _primaryButton.Click += (_, _) => _model.GoForward();
 
-        _bodyLabel.SetBounds(0, 0, 544, 150);
+        _footerPanel.Controls.AddRange(new Control[] { _backButton, _primaryButton });
+
+        _heroTitleLabel.AutoSize = false;
+        _heroTitleLabel.TextAlign = ContentAlignment.TopLeft;
+        _heroTitleLabel.Font = UiFonts.Get(14.5f, bold: true);
+
         _bodyLabel.AutoSize = false;
         _bodyLabel.TextAlign = ContentAlignment.TopLeft;
-        _statusLabel.SetBounds(0, 0, 544, 26);
+
+        _welcomeSectionLabel.AutoSize = false;
+        _welcomeSectionLabel.TextAlign = ContentAlignment.MiddleLeft;
+        _welcomeSectionLabel.Font = UiFonts.Get(9f, bold: true);
+
         _statusLabel.AutoSize = false;
         _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
         _statusLabel.Font = UiFonts.Get(11f, bold: true);
-        _detailLabel.SetBounds(0, 0, 544, 90);
+
         _detailLabel.AutoSize = false;
         _detailLabel.TextAlign = ContentAlignment.TopLeft;
-        _detailLabel.ForeColor = Color.DimGray;
-        _progress.SetBounds(0, 0, 400, 18);
-        _actionButton.AutoSize = true;
-        _actionButton.Padding = new Padding(10, 3, 10, 3);
+        _detailLabel.Font = UiFonts.Get(8.75f);
+
+        _progress.Dock = DockStyle.None;
+        _progress.Margin = Padding.Empty;
+
+        _actionButton.Kind = FluentButtonKind.Primary;
         _actionButton.Click += (_, _) => HandleAction();
-        _secondaryButton.AutoSize = true;
-        _secondaryButton.Padding = new Padding(10, 3, 10, 3);
+
+        _secondaryButton.Kind = FluentButtonKind.Secondary;
         _secondaryButton.Click += (_, _) => HandleSecondaryAction();
+
         _trialBox.Multiline = true;
-        _trialBox.SetBounds(0, 0, 544, 90);
         _trialBox.ScrollBars = ScrollBars.Vertical;
+        _trialBox.BorderStyle = BorderStyle.FixedSingle;
 
         _deviceCaption.AutoSize = true;
         _deviceCaption.Text = L10n.T("麦克风设备：");
@@ -122,63 +160,210 @@ internal sealed class OnboardingForm : Form
         _micTest.DeviceValue = () => (_deviceCombo.SelectedItem as MicChoice)?.Value ?? _model.InputDevice;
         _micTest.StartRequested = value => OnStartMicTest?.Invoke(value);
         _micTest.StopRequested = () => OnStopMicTest?.Invoke();
+
         VisibleChanged += (_, _) =>
         {
             if (!Visible) _micTest.Stop();
         };
+        HandleCreated += (_, _) => FluentSettingsTheme.ApplyTitleBar(this, _theme);
 
-        _content.Controls.AddRange(new Control[] { _bodyLabel, _statusLabel, _detailLabel, _progress, _actionButton, _secondaryButton, _trialBox,
-            _deviceCaption, _deviceCombo, _micTest });
-        Controls.AddRange(new Control[] { _stepLabel, _titleLabel, _content, _backButton, _primaryButton });
+        _content.Controls.AddRange(new Control[]
+        {
+            _heroTitleLabel, _bodyLabel, _welcomeSectionLabel, _welcomeModesCard,
+            _statusLabel, _detailLabel, _progress, _actionButton, _secondaryButton,
+            _trialBox, _deviceCaption, _deviceCombo, _micTest,
+        });
+        Controls.AddRange(new Control[] { _headerPanel, _content, _footerPanel });
 
         // 引导本身可被随时关掉（右上角 ×）：不算"完成"，下次启动还会出现。
         _model.OnStepChanged = RefreshFromModel;
-        RefreshFromModel();
+        ApplyTheme(_theme);
+        ApplyDpiLayout(96, fitToScreen: false);
     }
 
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
-        ApplyDpiLayout(DeviceDpi);
+        ApplyTheme(FluentSettingsTheme.Current);
+        ApplyDpiLayout(DeviceDpi, fitToScreen: true);
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        ApplyDpiLayout(e.DeviceDpiNew);
+        ApplyDpiLayout(e.DeviceDpiNew, fitToScreen: true);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int WmSettingChange = 0x001A;
+        const int WmThemeChanged = 0x031A;
+        base.WndProc(ref m);
+        if (m.Msg is WmSettingChange or WmThemeChanged)
+        {
+            QueueThemeRefresh();
+        }
+    }
+
+    private void QueueThemeRefresh()
+    {
+        if (_themeRefreshQueued || !IsHandleCreated || IsDisposed) return;
+        _themeRefreshQueued = true;
+        BeginInvoke(() =>
+        {
+            _themeRefreshQueued = false;
+            if (IsDisposed) return;
+            var latest = FluentSettingsTheme.Current;
+            if (!Equals(latest, _theme))
+            {
+                ApplyTheme(latest);
+                RefreshFromModel();
+            }
+        });
+    }
+
+    private void ApplyTheme(FluentSettingsPalette palette)
+    {
+        _theme = palette;
+        BackColor = palette.WindowBack;
+        ForeColor = palette.TextPrimary;
+        _headerPanel.BackColor = palette.WindowBack;
+        _content.BackColor = palette.WindowBack;
+        _footerPanel.BackColor = palette.FooterBack;
+
+        _headerTitleLabel.ForeColor = palette.TextPrimary;
+        _stepLabel.ForeColor = palette.TextSecondary;
+        _heroTitleLabel.ForeColor = palette.TextPrimary;
+        _bodyLabel.ForeColor = palette.TextSecondary;
+        _welcomeSectionLabel.ForeColor = palette.TextSecondary;
+        _detailLabel.ForeColor = palette.TextSecondary;
+        _deviceCaption.ForeColor = palette.TextPrimary;
+
+        _trialBox.BackColor = palette.InputBack;
+        _trialBox.ForeColor = palette.InputText;
+        _deviceCombo.BackColor = palette.InputBack;
+        _deviceCombo.ForeColor = palette.InputText;
+
+        _backButton.ApplyTheme(palette);
+        _primaryButton.ApplyTheme(palette);
+        _actionButton.ApplyTheme(palette);
+        _secondaryButton.ApplyTheme(palette);
+        _progress.ApplyTheme(palette);
+        _micTest.ApplyTheme(palette);
+        _welcomeModesCard.ApplyTheme(palette);
+
+        FluentSettingsTheme.ApplyTitleBar(this, palette);
+        _headerPanel.Invalidate();
+        _footerPanel.Invalidate();
     }
 
     private int S(int value) => (int)Math.Round(value * _layoutScale);
 
-    private void ApplyDpiLayout(int dpi)
+    private void ApplyDpiLayout(int dpi, bool fitToScreen)
     {
         _layoutScale = Math.Max(1f, dpi / 96f);
         SuspendLayout();
         try
         {
-            ClientSize = new Size(S(600), S(440));
+            var desiredClient = new Size(S(LogicalDefaultWidth), S(LogicalDefaultHeight));
+            if (fitToScreen && IsHandleCreated)
+            {
+                var chrome = Size - ClientSize;
+                var desiredOuter = desiredClient + chrome;
+                var minOuter = new Size(S(LogicalMinWidth), S(LogicalMinHeight)) + chrome;
+                var area = Screen.FromControl(this).WorkingArea;
+                var (fittedOuter, _) = WindowFit.Fit(desiredOuter, minOuter, area);
+                ClientSize = new Size(
+                    Math.Max(S(360), fittedOuter.Width - chrome.Width),
+                    Math.Max(S(320), fittedOuter.Height - chrome.Height));
+                if (!_fittedOnce)
+                {
+                    _fittedOnce = true;
+                    Location = WindowFit.Center(Size, area);
+                }
+                else
+                {
+                    Location = WindowFit.ClampLocation(Bounds, area);
+                }
+            }
+            else
+            {
+                ClientSize = desiredClient;
+            }
 
-            _stepLabel.SetBounds(S(28), S(20), S(544), S(24));
-            _titleLabel.SetBounds(S(28), S(42), S(544), S(36));
-            _content.SetBounds(S(28), S(90), S(544), S(270));
-            _backButton.SetBounds(S(28), S(384), S(96), S(32));
-            _primaryButton.SetBounds(S(444), S(384), S(128), S(32));
-
-            _bodyLabel.SetBounds(0, 0, S(544), S(150));
-            _statusLabel.SetBounds(0, 0, S(544), S(26));
-            _detailLabel.SetBounds(0, 0, S(544), S(90));
-            _progress.SetBounds(0, 0, S(400), S(18));
-            _trialBox.SetBounds(0, 0, S(544), S(90));
-            _micTest.ApplyScale(S(200), S(14), S(520));
-            _actionButton.Padding = new Padding(S(10), S(3), S(10), S(3));
-            _secondaryButton.Padding = new Padding(S(10), S(3), S(10), S(3));
-
+            LayoutChrome();
             RefreshFromModel();
         }
         finally
         {
             ResumeLayout(performLayout: true);
         }
+    }
+
+    private void LayoutChrome()
+    {
+        var w = ClientSize.Width;
+        var h = ClientSize.Height;
+        _contentPadX = S(28);
+        var headerH = S(62);
+        var footerH = S(58);
+
+        _headerPanel.SetBounds(0, 0, w, headerH);
+        _headerTitleLabel.SetBounds(_contentPadX, S(12), Math.Max(S(200), w - _contentPadX * 2 - S(72)), S(24));
+        _stepLabel.SetBounds(_contentPadX, S(36), Math.Max(S(200), w - _contentPadX * 2 - S(72)), S(18));
+
+        _footerPanel.SetBounds(0, h - footerH, w, footerH);
+        _content.SetBounds(0, headerH, w, Math.Max(S(120), h - headerH - footerH));
+
+        LayoutFooterButtons();
+        _micTest.ApplyScale(S(220), S(12), Math.Max(S(320), w - _contentPadX * 2));
+        _headerPanel.Invalidate();
+        _footerPanel.Invalidate();
+    }
+
+    private void LayoutFooterButtons()
+    {
+        var footerW = _footerPanel.ClientSize.Width;
+        var footerH = _footerPanel.ClientSize.Height;
+        var btnH = S(32);
+        var btnY = Math.Max(S(8), (footerH - btnH) / 2);
+
+        var backW = Math.Max(S(96), _backButton.GetPreferredSize(Size.Empty).Width);
+        var primaryW = Math.Max(S(116), _primaryButton.GetPreferredSize(Size.Empty).Width);
+
+        _backButton.SetBounds(_contentPadX, btnY, backW, btnH);
+        _primaryButton.SetBounds(Math.Max(_contentPadX + backW + S(12), footerW - _contentPadX - primaryW), btnY, primaryW, btnH);
+    }
+
+    private void PaintHeaderChrome(object? sender, PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var divider = new Pen(_theme.Divider, 1f);
+        g.DrawLine(divider, 0, _headerPanel.Height - 1, _headerPanel.Width, _headerPanel.Height - 1);
+
+        // 右上角 4 枚步骤进度点（与 macOS OnboardingView 对齐）
+        var dot = S(7);
+        var gap = S(6);
+        var totalW = dot * 4 + gap * 3;
+        var startX = _headerPanel.Width - _contentPadX - totalW;
+        var y = (_headerPanel.Height - dot) / 2;
+        var activeIdx = (int)_model.Step;
+        var inactiveColor = _theme.IsHighContrast
+            ? _theme.TextSecondary
+            : Color.FromArgb(90, _theme.TextSecondary);
+
+        for (int i = 0; i < 4; i++)
+        {
+            using var brush = new SolidBrush(i <= activeIdx ? _theme.Accent : inactiveColor);
+            g.FillEllipse(brush, startX + i * (dot + gap), y, dot, dot);
+        }
+    }
+
+    private void PaintFooterChrome(object? sender, PaintEventArgs e)
+    {
+        using var border = new Pen(_theme.FooterBorder, 1f);
+        e.Graphics.DrawLine(border, 0, 0, _footerPanel.Width, 0);
     }
 
     public void Present()
@@ -202,16 +387,24 @@ internal sealed class OnboardingForm : Form
         if (IsDisposed) return;
 
         var step = _model.Step;
-        _stepLabel.Text = L10n.F("第 {0} 步，共 {1} 步", (int)step + 1, 4);
-        _titleLabel.Text = step switch
+        var stepName = step switch
         {
             OnboardingStep.Welcome => L10n.T("欢迎"),
             OnboardingStep.Microphone => L10n.T("麦克风"),
             OnboardingStep.Model => L10n.T("语音模型"),
             _ => L10n.T("试一试"),
         };
+        _headerTitleLabel.Text = $"VoiceTyper · {stepName}";
+        _stepLabel.Text = L10n.F("第 {0} 步，共 {1} 步", (int)step + 1, 4);
+        _headerPanel.Invalidate();
+
         _backButton.Enabled = _model.CanGoBack;
+        _backButton.Visible = _model.CanGoBack;
         _primaryButton.Text = _model.PrimaryActionTitle;
+        _primaryButton.Kind = step == OnboardingStep.Trial && _model.Trial.Kind != OnboardingTrialKind.Succeeded
+            ? FluentButtonKind.Secondary
+            : FluentButtonKind.Primary;
+        LayoutFooterButtons();
 
         _shown.Clear();
         if (step != OnboardingStep.Microphone)
@@ -221,16 +414,31 @@ internal sealed class OnboardingForm : Form
             _deviceListLoaded = false;
         }
 
+        // 重排前重置滚动偏移，避免跨步骤残留上一步的滚动位置。
+        _content.AutoScrollPosition = Point.Empty;
+
         SuspendLayout();
         _content.SuspendLayout();
         try
         {
-            switch (step)
+            // 若在 200% DPI 矮屏上触发滚动，先以当前视口宽度排一次；溢出时预留滚动条宽度复排一次，彻底杜绝横向滚动条。
+            var baseWidth = Math.Max(S(320), _content.ClientSize.Width - _contentPadX * 2);
+            var bottomY = LayoutStepContent(step, baseWidth);
+            var padBottom = S(18);
+            if (bottomY + padBottom > _content.ClientSize.Height)
             {
-                case OnboardingStep.Welcome: LayoutWelcome(); break;
-                case OnboardingStep.Microphone: LayoutMicrophone(); break;
-                case OnboardingStep.Model: LayoutModel(); break;
-                default: LayoutTrial(); break;
+                var scrollW = SystemInformation.VerticalScrollBarWidth;
+                var narrowed = Math.Max(S(300), _content.Width - _contentPadX * 2 - scrollW);
+                if (narrowed < baseWidth)
+                {
+                    _shown.Clear();
+                    bottomY = LayoutStepContent(step, narrowed);
+                }
+                _content.AutoScrollMinSize = new Size(0, bottomY + padBottom);
+            }
+            else
+            {
+                _content.AutoScrollMinSize = Size.Empty;
             }
         }
         finally
@@ -246,19 +454,37 @@ internal sealed class OnboardingForm : Form
         }
     }
 
-    private void Place(Control control, int y)
+    private int LayoutStepContent(OnboardingStep step, int innerWidth)
     {
-        control.Location = new Point(0, S(y));
+        _contentInnerWidth = innerWidth;
+        return step switch
+        {
+            OnboardingStep.Welcome => LayoutWelcome(),
+            OnboardingStep.Microphone => LayoutMicrophone(),
+            OnboardingStep.Model => LayoutModel(),
+            _ => LayoutTrial(),
+        };
+    }
+
+    private void Place(Control control, int yPixels)
+    {
+        control.Location = new Point(_contentPadX, yPixels);
+        _shown.Add(control);
+    }
+
+    private void PlaceBelow(Control control, Control above, int gapDip)
+    {
+        control.Location = new Point(_contentPadX, above.Bottom + S(gapDip));
         _shown.Add(control);
     }
 
     /// <summary>
-    /// 按当前文本把标签撑到刚好放得下（宽度不变）。引导页是绝对坐标布局，写死的高度只够中文文案，
-    /// 英文通常长出一到两行，会被截断；文本为空时高度为 0。返回新高度，调用方据此排下面的控件。
-    /// <paramref name="maxHeight"/> 是内容区剩余的像素高度，超出时截到它（宁可截尾也不让控件落出内容区）。
+    /// 按当前文本把标签撑到刚好放得下（宽度统一对齐 <see cref="_contentInnerWidth"/>）。
+    /// 英文通常比中文长出一到两行，动态测高可避免截断与重叠。
     /// </summary>
     private int FitHeight(Label label, int maxHeight = int.MaxValue)
     {
+        label.Width = _contentInnerWidth;
         if (string.IsNullOrEmpty(label.Text))
         {
             label.Height = 0;
@@ -270,44 +496,79 @@ internal sealed class OnboardingForm : Form
         return label.Height;
     }
 
-    /// <summary>放在 <paramref name="above"/> 下方 <paramref name="gap"/>（逻辑像素）处。</summary>
-    private void PlaceBelow(Control control, Control above, int gap)
-    {
-        control.Location = new Point(0, above.Bottom + S(gap));
-        _shown.Add(control);
-    }
-
     private string HotkeyInstruction() => _model.HotkeyMode == HotkeyMode.Hold
         ? L10n.F("按住 {0} 说话，松开后识别结果会出现在光标所在的位置。", _model.HotkeyDisplay)
         : L10n.F("按一次 {0} 开始说话，再按一次结束，识别结果会出现在光标所在的位置。", _model.HotkeyDisplay);
 
-    private void LayoutWelcome()
+    private int LayoutWelcome()
     {
-        var body =
-            L10n.T("VoiceTyper 是一个离线语音输入工具：识别完全在这台电脑上完成，音频不会上传。")
-            + "\n\n" + HotkeyInstruction()
-            + "\n\n" + L10n.T("接下来用两分钟确认麦克风、语音模型都准备好，并亲自试说一句话。")
-            + "\n" + L10n.T("引导之后也可以从托盘菜单的「使用引导...」再次打开。");
+        var topY = S(18);
+
+        _heroTitleLabel.Text = _model.HotkeyMode == HotkeyMode.Hold
+            ? L10n.F("按住 {0} 说话，松开就上屏", _model.HotkeyDisplay)
+            : L10n.F("按一下 {0} 说话，再按一下上屏", _model.HotkeyDisplay);
+        Place(_heroTitleLabel, topY);
+        FitHeight(_heroTitleLabel);
+
+        _bodyLabel.Text = L10n.T("语音识别完全在这台电脑上完成，音频不会离开设备，也不需要联网。");
+        _bodyLabel.ForeColor = _theme.TextSecondary;
+        PlaceBelow(_bodyLabel, _heroTitleLabel, 4);
+        FitHeight(_bodyLabel);
+
+        _welcomeSectionLabel.Text = L10n.T("同一个热键，三种用法");
+        PlaceBelow(_welcomeSectionLabel, _bodyLabel, 14);
+        FitHeight(_welcomeSectionLabel);
+
+        var dictateDetail = _model.HotkeyMode == HotkeyMode.Hold
+            ? L10n.F("按住 {0}，看到浮窗再开口（避免吞掉开头），松开直接写入光标处；说错了随时按 Esc 取消。", _model.HotkeyDisplay)
+            : L10n.F("按一下 {0}，看到浮窗再开口（避免吞掉开头），说完再按一下写入光标处；随时按 Esc 取消。", _model.HotkeyDisplay);
+
+        _welcomeModesCard.Configure(
+            _contentInnerWidth,
+            _layoutScale,
+            new OnboardingModeItem(
+                OnboardingModeIcon.Mic,
+                L10n.T("无选区 · 听写上屏"),
+                L10n.T("默认离线"),
+                dictateDetail,
+                OnboardingModeTone.Dictate),
+            new OnboardingModeItem(
+                OnboardingModeIcon.Wand,
+                L10n.T("选中可编辑文本 · 原地改写"),
+                L10n.T("可选 AI"),
+                L10n.T("在文档、输入框或代码里选中文字，按同一热键说出指令（翻译、润色、总结）或直接口述新内容，原地替换并支持 Ctrl+Z 一步撤销。"),
+                OnboardingModeTone.Rewrite),
+            new OnboardingModeItem(
+                OnboardingModeIcon.ReadCard,
+                L10n.T("选中只读文本 · 浮卡解读与回复"),
+                L10n.T("可选 AI"),
+                L10n.T("在网页、PDF、聊天或邮件里选中只读文字，按同一热键提问解读或口述回复意图。绝不覆盖原文，弹出结果浮卡并暂存剪贴板，按 Ctrl+V 粘贴即可。"),
+                OnboardingModeTone.Interpret));
+        PlaceBelow(_welcomeModesCard, _welcomeSectionLabel, 6);
+
+        var footnote = L10n.T("选区改写与解读默认关闭，可在「设置 → 语音改写」开启；热键与触发方式可在「设置 → 听写」调整。之后随时可从托盘菜单的「使用引导...」再次打开。");
         // 模型在首次启动时就已经开始在后台下载：欢迎页就告诉用户，别让他以为还没开始。
         if (_model.DownloadProgress is { } background)
         {
-            body += "\n\n" + L10n.F("语音模型正在后台下载：{0}%", (int)(background * 100));
+            footnote += "\n" + L10n.F("语音模型正在后台下载：{0}%", (int)(background * 100));
         }
-        _bodyLabel.Text = body;
-        Place(_bodyLabel, 0);
-        FitHeight(_bodyLabel, _content.Height);
+        _detailLabel.Text = footnote;
+        _detailLabel.ForeColor = _theme.TextSecondary;
+        PlaceBelow(_detailLabel, _welcomeModesCard, 10);
+        FitHeight(_detailLabel);
+        return _detailLabel.Bottom;
     }
 
-    private void LayoutMicrophone()
+    private int LayoutMicrophone()
     {
         var (text, color) = _model.Mic switch
         {
-            MicProbeResult.Available => (L10n.T("麦克风可用"), Color.SeaGreen),
-            MicProbeResult.Silent => (L10n.T("麦克风已打开，但只收到静音"), Color.DarkGoldenrod),
-            MicProbeResult.AccessDenied => (L10n.T("麦克风不可用：被系统隐私设置阻止"), Color.Firebrick),
-            MicProbeResult.NoDevice => (L10n.T("未检测到麦克风设备"), Color.Firebrick),
-            MicProbeResult.DeviceFailure => (L10n.T("麦克风打开失败：可能被其他应用占用"), Color.Firebrick),
-            _ => (L10n.T("正在检测麦克风..."), Color.DimGray),
+            MicProbeResult.Available => (L10n.T("麦克风可用"), _theme.Success),
+            MicProbeResult.Silent => (L10n.T("麦克风已打开，但只收到静音"), _theme.Warning),
+            MicProbeResult.AccessDenied => (L10n.T("麦克风不可用：被系统隐私设置阻止"), _theme.Danger),
+            MicProbeResult.NoDevice => (L10n.T("未检测到麦克风设备"), _theme.Danger),
+            MicProbeResult.DeviceFailure => (L10n.T("麦克风打开失败：可能被其他应用占用"), _theme.Danger),
+            _ => (L10n.T("正在检测麦克风..."), _theme.TextSecondary),
         };
         _statusLabel.Text = text;
         _statusLabel.ForeColor = color;
@@ -320,23 +581,35 @@ internal sealed class OnboardingForm : Form
             MicProbeResult.DeviceFailure => AppendMicDetail(L10n.T("请关闭正在独占麦克风的应用（会议软件、录音软件等），然后点「重新检测」。"), _model.MicDetail),
             _ => "",
         };
+        _detailLabel.ForeColor = _theme.TextSecondary;
         _actionButton.Text = L10n.T("重新检测");
+        _actionButton.Kind = FluentButtonKind.Secondary;
         _secondaryButton.Text = L10n.T("打开麦克风设置");
-        Place(_statusLabel, 0);
-        Place(_detailLabel, 34);
-        // 下半部分留给设备选择与测试，说明文字最多占 84：宁可截尾，也不让控件互相压住。
-        FitHeight(_detailLabel, S(84));
-        PlaceBelow(_actionButton, _detailLabel, 8);
-        _secondaryButton.Location = new Point(_actionButton.Right + S(12), _actionButton.Top);
+
+        Place(_statusLabel, S(20));
+        _statusLabel.Size = new Size(_contentInnerWidth, S(26));
+        PlaceBelow(_detailLabel, _statusLabel, 6);
+        FitHeight(_detailLabel);
+
+        _actionButton.Size = _actionButton.GetPreferredSize(Size.Empty);
+        _secondaryButton.Size = _secondaryButton.GetPreferredSize(Size.Empty);
+        PlaceBelow(_actionButton, _detailLabel, 10);
+        _secondaryButton.Location = new Point(_actionButton.Right + S(10), _actionButton.Top);
         _shown.Add(_secondaryButton);
 
         PopulateDevicesIfNeeded();
-        _deviceCaption.Location = new Point(0, S(174));
+        var deviceRowY = _actionButton.Bottom + S(22);
+        _deviceCaption.Location = new Point(_contentPadX, deviceRowY + S(4));
         _shown.Add(_deviceCaption);
-        _deviceCombo.SetBounds(S(110), S(170), S(434), S(28));
+        var comboX = _contentPadX + _deviceCaption.PreferredWidth + S(8);
+        var comboW = Math.Max(S(200), _contentPadX + _contentInnerWidth - comboX);
+        _deviceCombo.SetBounds(comboX, deviceRowY, comboW, S(28));
         _shown.Add(_deviceCombo);
-        _micTest.Location = new Point(0, S(204));
+
+        _micTest.ApplyScale(S(220), S(12), _contentInnerWidth);
+        _micTest.Location = new Point(_contentPadX, _deviceCombo.Bottom + S(14));
         _shown.Add(_micTest);
+        return _micTest.Bottom;
     }
 
     /// <summary>进入麦克风步骤（或点「重新检测」）时列一次输入设备，选中当前保存的那个。</summary>
@@ -368,7 +641,7 @@ internal sealed class OnboardingForm : Form
     private static string AppendMicDetail(string message, string? detail) =>
         string.IsNullOrWhiteSpace(detail) ? message : $"{message}\n{detail}";
 
-    private void LayoutModel()
+    private int LayoutModel()
     {
         string status;
         Color color;
@@ -378,12 +651,11 @@ internal sealed class OnboardingForm : Form
         if (downloading)
         {
             status = L10n.F("正在下载模型 {0}%", (int)((_model.DownloadProgress ?? 0) * 100));
-            color = Color.DimGray;
+            color = _theme.TextPrimary;
             // 第一行是已下载 / 速度 / 剩余时间，让用户知道在动、还要等多久；其后是固定说明。
             detail = (string.IsNullOrEmpty(_model.DownloadStatus) ? "" : _model.DownloadStatus + "\n")
                 + L10n.T("模型约 230 MB，只需下载一次，之后完全离线使用。可以先点「下一步」，下载在后台继续。");
             _progress.Value = Math.Clamp((int)((_model.DownloadProgress ?? 0) * 100), 0, 100);
-            Place(_progress, 34);
         }
         else
         {
@@ -392,21 +664,21 @@ internal sealed class OnboardingForm : Form
                 case AsrState.Ready:
                 case AsrState.SuspendedForIdle:
                     status = L10n.T("语音模型已就绪");
-                    color = Color.SeaGreen;
+                    color = _theme.Success;
                     break;
                 case AsrState.Loading:
                 case AsrState.Unloaded:
                     status = L10n.T("模型加载中...");
-                    color = Color.DimGray;
+                    color = _theme.TextSecondary;
                     break;
                 case AsrState.Failed:
                     status = L10n.T("模型加载失败");
-                    color = Color.Firebrick;
+                    color = _theme.Danger;
                     detail = L10n.T("可以到设置 → 语音模型中重新加载，或重新下载模型。");
                     break;
                 default:
                     status = L10n.T("需要下载语音模型（约 230 MB）");
-                    color = Color.DarkGoldenrod;
+                    color = _theme.Warning;
                     break;
             }
             if (!string.IsNullOrEmpty(_model.DownloadError)) detail = _model.DownloadError!;
@@ -415,50 +687,79 @@ internal sealed class OnboardingForm : Form
         _statusLabel.Text = status;
         _statusLabel.ForeColor = color;
         _detailLabel.Text = detail;
-        Place(_statusLabel, 0);
-        Place(_detailLabel, downloading ? 62 : 34);
-        FitHeight(_detailLabel, _content.Height - _detailLabel.Top - _actionButton.Height - S(12));
+        _detailLabel.ForeColor = _theme.TextSecondary;
+
+        Place(_statusLabel, S(20));
+        _statusLabel.Size = new Size(_contentInnerWidth, S(26));
+
+        Control anchor = _statusLabel;
+        if (downloading)
+        {
+            _progress.Size = new Size(Math.Min(_contentInnerWidth, S(460)), S(6));
+            PlaceBelow(_progress, _statusLabel, 12);
+            anchor = _progress;
+        }
+
+        PlaceBelow(_detailLabel, anchor, 10);
+        FitHeight(_detailLabel);
+        var bottomY = _detailLabel.Bottom;
 
         if (downloading)
         {
             _actionButton.Text = L10n.T("取消下载");
+            _actionButton.Kind = FluentButtonKind.Secondary;
+            _actionButton.Size = _actionButton.GetPreferredSize(Size.Empty);
             PlaceBelow(_actionButton, _detailLabel, 12);
+            bottomY = _actionButton.Bottom;
         }
         else if (_model.AsrState is AsrState.ModelMissing or AsrState.Failed)
         {
             _actionButton.Text = !string.IsNullOrEmpty(_model.DownloadError) ? L10n.T("重试下载") : L10n.T("开始下载模型");
+            _actionButton.Kind = FluentButtonKind.Primary;
+            _actionButton.Size = _actionButton.GetPreferredSize(Size.Empty);
             PlaceBelow(_actionButton, _detailLabel, 12);
+            bottomY = _actionButton.Bottom;
         }
+
+        return bottomY;
     }
 
-    private void LayoutTrial()
+    private int LayoutTrial()
     {
         _bodyLabel.Text = _model.CanRunTrial
             ? L10n.T("点一下下面的输入框，然后试说一句话：") + "\n" + HotkeyInstruction()
             : (_model.TrialBlockingHint ?? "");
-        Place(_bodyLabel, 0);
-        FitHeight(_bodyLabel, S(110));
+        _bodyLabel.ForeColor = _model.CanRunTrial ? _theme.TextPrimary : _theme.Warning;
+        Place(_bodyLabel, S(20));
+        FitHeight(_bodyLabel);
 
         _trialBox.Enabled = _model.CanRunTrial;
-        PlaceBelow(_trialBox, _bodyLabel, 6);
+        _trialBox.Size = new Size(_contentInnerWidth, S(104));
+        PlaceBelow(_trialBox, _bodyLabel, 10);
+        var bottomY = _trialBox.Bottom;
 
         if (_model.TrialSummary is { } summary)
         {
             _statusLabel.Text = summary.Title;
             _statusLabel.ForeColor = _model.Trial.Kind switch
             {
-                OnboardingTrialKind.Succeeded => Color.SeaGreen,
-                OnboardingTrialKind.Recording => Color.Firebrick,
-                OnboardingTrialKind.Recognizing or OnboardingTrialKind.NoSpeech or OnboardingTrialKind.Blocked => Color.DarkGoldenrod,
-                OnboardingTrialKind.Failed => Color.Firebrick,
-                _ => Color.DimGray,
+                OnboardingTrialKind.Succeeded => _theme.Success,
+                OnboardingTrialKind.Recording => _theme.Danger,
+                OnboardingTrialKind.Recognizing or OnboardingTrialKind.NoSpeech or OnboardingTrialKind.Blocked => _theme.Warning,
+                OnboardingTrialKind.Failed => _theme.Danger,
+                _ => _theme.TextSecondary,
             };
             _detailLabel.Text = summary.Detail;
-            PlaceBelow(_statusLabel, _trialBox, 8);
-            PlaceBelow(_detailLabel, _statusLabel, 2);
-            FitHeight(_detailLabel, _content.Height - _detailLabel.Top);
+            _detailLabel.ForeColor = _theme.TextSecondary;
+
+            PlaceBelow(_statusLabel, _trialBox, 12);
+            _statusLabel.Size = new Size(_contentInnerWidth, S(24));
+            PlaceBelow(_detailLabel, _statusLabel, 4);
+            FitHeight(_detailLabel);
+            bottomY = _detailLabel.Bottom;
         }
         if (_model.CanRunTrial && _trialBox.CanFocus && !_trialBox.Focused) _trialBox.Focus();
+        return bottomY;
     }
 
     private void HandleAction()
@@ -486,6 +787,273 @@ internal sealed class OnboardingForm : Form
         catch (Exception ex)
         {
             AppLog.Warn("ui", $"打开麦克风设置失败: {ex.Message}");
+        }
+    }
+
+    private enum OnboardingModeIcon { Mic, Wand, ReadCard }
+    private enum OnboardingModeTone { Dictate, Rewrite, Interpret }
+    private readonly record struct OnboardingModeItem(
+        OnboardingModeIcon Icon,
+        string Title,
+        string Badge,
+        string Detail,
+        OnboardingModeTone Tone);
+
+    private sealed class DoubleBufferedPanel : Panel
+    {
+        public DoubleBufferedPanel()
+        {
+            DoubleBuffered = true;
+        }
+    }
+
+    /// <summary>
+    /// 引导首页的「一键三用」Fluent 圆角说明卡：绘制圆角描边、行间分割线、矢量图标徽章与胶囊标签，
+    /// 文字主体使用原生 <see cref="Label"/> 呈现以保留 UIA 无障碍与精确换行测高。
+    /// </summary>
+    private sealed class OnboardingModesCard : Panel
+    {
+        private FluentSettingsPalette _palette = FluentSettingsTheme.Current;
+        private readonly List<(Label Title, Label Detail, OnboardingModeItem Item, Rectangle IconRect, Rectangle BadgeRect, int DividerY)> _rows = new();
+        private float _scale = 1f;
+
+        public OnboardingModesCard()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            TabStop = false;
+        }
+
+        public void ApplyTheme(FluentSettingsPalette palette)
+        {
+            _palette = palette;
+            BackColor = palette.CardBack;
+            foreach (var row in _rows)
+            {
+                row.Title.BackColor = palette.CardBack;
+                row.Title.ForeColor = palette.TextPrimary;
+                row.Detail.BackColor = palette.CardBack;
+                row.Detail.ForeColor = palette.TextSecondary;
+            }
+            Invalidate();
+        }
+
+        public void Configure(int width, float scale, params OnboardingModeItem[] items)
+        {
+            _scale = Math.Max(1f, scale);
+            int Sc(int v) => (int)Math.Round(v * _scale);
+
+            SuspendLayout();
+            try
+            {
+                while (_rows.Count < items.Length)
+                {
+                    var title = new Label
+                    {
+                        AutoSize = false,
+                        Font = UiFonts.Get(9.5f, bold: true),
+                        BackColor = _palette.CardBack,
+                        ForeColor = _palette.TextPrimary,
+                        TextAlign = ContentAlignment.MiddleLeft,
+                    };
+                    var detail = new Label
+                    {
+                        AutoSize = false,
+                        Font = UiFonts.Get(8.75f),
+                        BackColor = _palette.CardBack,
+                        ForeColor = _palette.TextSecondary,
+                        TextAlign = ContentAlignment.TopLeft,
+                    };
+                    Controls.Add(title);
+                    Controls.Add(detail);
+                    _rows.Add((title, detail, default, Rectangle.Empty, Rectangle.Empty, -1));
+                }
+
+                var padX = Sc(14);
+                var padY = Sc(12);
+                var iconSize = Sc(28);
+                var iconGap = Sc(12);
+                var textX = padX + iconSize + iconGap;
+                var textW = Math.Max(Sc(180), width - textX - padX);
+                var rowGap = Sc(11);
+                var badgeFont = UiFonts.Get(8f, bold: true);
+
+                var y = padY;
+                for (int i = 0; i < items.Length; i++)
+                {
+                    var item = items[i];
+                    var existing = _rows[i];
+                    existing.Title.Text = item.Title;
+                    existing.Detail.Text = item.Detail;
+                    existing.Title.BackColor = _palette.CardBack;
+                    existing.Title.ForeColor = _palette.TextPrimary;
+                    existing.Detail.BackColor = _palette.CardBack;
+                    existing.Detail.ForeColor = _palette.TextSecondary;
+
+                    var badgeTextSize = TextRenderer.MeasureText(item.Badge, badgeFont, Size.Empty,
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                    var badgeW = badgeTextSize.Width + Sc(12);
+                    var badgeH = Math.Max(Sc(18), badgeTextSize.Height + Sc(3));
+
+                    var titleTextSize = TextRenderer.MeasureText(item.Title, existing.Title.Font, Size.Empty,
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                    var titleW = Math.Min(titleTextSize.Width + Sc(4), Math.Max(Sc(100), textW - badgeW - Sc(8)));
+                    var titleH = Math.Max(Sc(20), titleTextSize.Height + Sc(2));
+
+                    existing.Title.SetBounds(textX, y, titleW, titleH);
+                    var badgeRect = new Rectangle(
+                        textX + titleW + Sc(6),
+                        y + Math.Max(0, (titleH - badgeH) / 2),
+                        badgeW,
+                        badgeH);
+
+                    var detailY = y + titleH + Sc(2);
+                    var detailH = TextRenderer.MeasureText(item.Detail, existing.Detail.Font, new Size(textW, int.MaxValue),
+                        TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Sc(3);
+                    existing.Detail.SetBounds(textX, detailY, textW, detailH);
+
+                    var rowBottom = Math.Max(y + iconSize, existing.Detail.Bottom);
+                    var iconRect = new Rectangle(padX, y + Sc(2), iconSize, iconSize);
+                    var dividerY = i < items.Length - 1 ? rowBottom + rowGap / 2 : -1;
+
+                    _rows[i] = (existing.Title, existing.Detail, item, iconRect, badgeRect, dividerY);
+                    y = rowBottom + (i < items.Length - 1 ? rowGap : 0);
+                }
+
+                Size = new Size(width, y + padY);
+            }
+            finally
+            {
+                ResumeLayout(performLayout: true);
+            }
+            Invalidate();
+        }
+
+        private Color ResolveToneColor(OnboardingModeTone tone) => tone switch
+        {
+            OnboardingModeTone.Dictate => _palette.Success,
+            OnboardingModeTone.Rewrite => _palette.IsHighContrast
+                ? _palette.Accent
+                : (_palette.IsDark ? Color.FromArgb(184, 134, 255) : Color.FromArgb(139, 92, 246)),
+            _ => _palette.IsHighContrast
+                ? _palette.Accent
+                : (_palette.IsDark ? Color.FromArgb(129, 140, 248) : Color.FromArgb(79, 70, 229)),
+        };
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent?.BackColor ?? _palette.WindowBack);
+
+            var cardBounds = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            var radius = 8f * _scale;
+            using (var cardPath = FluentSettingsTheme.CreateRoundedRect(cardBounds, radius))
+            using (var fill = new SolidBrush(_palette.CardBack))
+            using (var border = new Pen(_palette.CardBorder, 1f))
+            {
+                g.FillPath(fill, cardPath);
+                g.DrawPath(border, cardPath);
+            }
+
+            var badgeFont = UiFonts.Get(8f, bold: true);
+            var strokeW = Math.Max(1.3f, 1.5f * _scale);
+            var dividerInset = (int)Math.Round(14 * _scale);
+
+            foreach (var row in _rows)
+            {
+                var toneColor = ResolveToneColor(row.Item.Tone);
+                var softAlpha = _palette.IsHighContrast ? 0 : (_palette.IsDark ? 44 : 30);
+
+                // 图标圆角底块 + 矢量图标
+                var iconBounds = new RectangleF(row.IconRect.X, row.IconRect.Y, row.IconRect.Width, row.IconRect.Height);
+                using (var tilePath = FluentSettingsTheme.CreateRoundedRect(iconBounds, 7f * _scale))
+                {
+                    if (softAlpha > 0)
+                    {
+                        using var tileFill = new SolidBrush(Color.FromArgb(softAlpha, toneColor));
+                        g.FillPath(tileFill, tilePath);
+                    }
+                    else
+                    {
+                        using var tileBorder = new Pen(toneColor, 1f);
+                        g.DrawPath(tileBorder, tilePath);
+                    }
+                }
+                var glyphPad = 6f * _scale;
+                var glyphRect = RectangleF.Inflate(iconBounds, -glyphPad, -glyphPad);
+                DrawModeGlyph(g, row.Item.Icon, glyphRect, toneColor, strokeW);
+
+                // 胶囊徽章
+                var badgeBounds = new RectangleF(row.BadgeRect.X, row.BadgeRect.Y, row.BadgeRect.Width, row.BadgeRect.Height);
+                using (var badgePath = FluentSettingsTheme.CreateRoundedRect(badgeBounds, badgeBounds.Height / 2f))
+                {
+                    if (softAlpha > 0)
+                    {
+                        using var badgeFill = new SolidBrush(Color.FromArgb(softAlpha, toneColor));
+                        g.FillPath(badgeFill, badgePath);
+                    }
+                    else
+                    {
+                        using var badgeBorder = new Pen(toneColor, 1f);
+                        g.DrawPath(badgeBorder, badgePath);
+                    }
+                }
+                TextRenderer.DrawText(g, row.Item.Badge, badgeFont, row.BadgeRect, toneColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+                // 分割线
+                if (row.DividerY > 0)
+                {
+                    using var divPen = new Pen(_palette.Divider, 1f);
+                    g.DrawLine(divPen, dividerInset, row.DividerY, Width - dividerInset, row.DividerY);
+                }
+            }
+        }
+
+        private static void DrawModeGlyph(Graphics g, OnboardingModeIcon icon, RectangleF rect, Color color, float strokeWidth)
+        {
+            using var pen = new Pen(color, strokeWidth)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round,
+            };
+            var x = rect.X;
+            var y = rect.Y;
+            var w = rect.Width;
+            var h = rect.Height;
+
+            switch (icon)
+            {
+                case OnboardingModeIcon.Mic:
+                    using (var body = FluentSettingsTheme.CreateRoundedRect(
+                        new RectangleF(x + w * 0.34f, y + h * 0.10f, w * 0.32f, h * 0.48f), w * 0.16f))
+                    {
+                        g.DrawPath(pen, body);
+                    }
+                    g.DrawArc(pen, x + w * 0.20f, y + h * 0.28f, w * 0.60f, h * 0.44f, 0, 180);
+                    g.DrawLine(pen, x + w * 0.50f, y + h * 0.72f, x + w * 0.50f, y + h * 0.90f);
+                    g.DrawLine(pen, x + w * 0.32f, y + h * 0.90f, x + w * 0.68f, y + h * 0.90f);
+                    break;
+
+                case OnboardingModeIcon.Wand:
+                    g.DrawLine(pen, x + w * 0.16f, y + h * 0.84f, x + w * 0.68f, y + h * 0.32f);
+                    var sx = x + w * 0.74f;
+                    var sy = y + h * 0.24f;
+                    var sr = w * 0.15f;
+                    g.DrawLine(pen, sx, sy - sr, sx, sy + sr);
+                    g.DrawLine(pen, sx - sr, sy, sx + sr, sy);
+                    g.DrawLine(pen, x + w * 0.34f, y + h * 0.22f, x + w * 0.34f, y + h * 0.36f);
+                    g.DrawLine(pen, x + w * 0.27f, y + h * 0.29f, x + w * 0.41f, y + h * 0.29f);
+                    break;
+
+                case OnboardingModeIcon.ReadCard:
+                    var r = w * 0.30f;
+                    g.DrawEllipse(pen, x + w * 0.14f, y + h * 0.14f, r * 2f, r * 2f);
+                    g.DrawLine(pen, x + w * 0.65f, y + h * 0.65f, x + w * 0.88f, y + h * 0.88f);
+                    break;
+            }
         }
     }
 }

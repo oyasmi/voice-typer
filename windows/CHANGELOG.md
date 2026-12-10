@@ -24,6 +24,7 @@ Windows 应用（`windows/`）的版本变更，按版本倒序排列，只记�
   - 保留 7 项侧栏结构并升级为 Win11 Fluent 2 视觉：纯矢量线框图标 + 左侧圆角选中指示条 + 核心/系统分组线；卡片升级为 8 DIP 圆角描边与行间极细分割线；散落复选框升级为右对齐 Fluent 圆角开关；浮窗不透明度与 LLM 温度升级为 Fluent 滑块 + 实时百分比/数值读数；热键改为圆角键帽预览徽章；底部操作栏升级为带状态圆点与顶部分割线的单行响应式紧凑栏。
   - 新增自动跟随 Windows 系统浅色 / 深色主题（接入 `.NET 10 Application.SetColorMode(SystemColorMode.System)`、Win11 `DWMWA_CAPTION_COLOR` / `DWMWA_USE_IMMERSIVE_DARK_MODE` 标题栏融色，并完整保留 Windows 高对比度回退）；「智能纠错」与「语音改写」新增常用服务商预设一键填充（OpenAI / DeepSeek / 通义千问 DashScope / 硅基流动 / Ollama 本机）与 API Key 显隐切换；「词汇」页新增空状态引导与现代扁平表格样式。
   - 根治高 DPI 与交互毛刺：修复词汇表 `DataGridView` 在 150%–250% 缩放下行高固定 22px 切字与状态列最小宽未缩放问题；修复「下载诊断详情」弹窗漏设 DPI 缩放问题；修复「测试麦克风」电平条在高 DPI 下与按钮垂直错位问题；为非聚焦下拉框/数字框屏蔽滚轮误改值并开启全页双缓冲防闪烁。
+- **使用引导首页升级为「一键三用」并同步 Fluent 2 主题（与 macOS 对齐）**：引导欢迎页新增「同一个热键，三种用法」圆角卡片，对比无选区听写（默认离线）、可编辑选区原地改写（支持 `Ctrl+Z` 撤销）与只读选区浮卡解读/起草回复（支持 `Ctrl+V` 粘贴）；同步升级引导窗口接入 Fluent 2 浅/深/高对比度主题、顶部步骤进度点、`FluentButton`/`FluentProgressBar` 与 `WindowFit` 高 DPI 自动滚动适配。
 
 ### 修复
 

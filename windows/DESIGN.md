@@ -2553,6 +2553,11 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 | Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 GitHub Actions Windows runner 执行全量 Fast 套件（含 `SetupFormTests` STA 布局与词汇表行高断言，并产出浅色 + 深色中英文预览 PNG） |
 | Windows x64 / arm64 真机（100% / 150% / 200% / 250% DPI） | **待真机实测** | 需实机核验 100%/150%/200%/250% 与跨屏拖拽表现、词汇表无切字、系统浅/深色自动切换与标题栏融色、高对比度回退、滚轮经过下拉框不误改、服务商预设填充与热键录制交互 |
 
+### 43.3 使用引导「一键三用」与 Fluent 2 主题同步（2026-12-10，与 macOS 对齐）
+
+- **改动**：`UI/OnboardingForm.cs` 欢迎页新增与 macOS 对齐的「同一个热键，三种用法」圆角 Fluent 卡片（`OnboardingModesCard`：抗锯齿矢量图标 + 胶囊徽章 + 原生 `Label` 折行测高），同时将整个四步引导窗接入 `FluentSettingsTheme` 浅/深/高对比度三色板、`ApplyTitleBar`、`FluentButton`、`FluentProgressBar`、顶部 4 枚步骤进度点、可滚动内容区与 `WindowFit` 高 DPI 适配（默认逻辑客户区 `660×540`，保留全部既有步骤逻辑与后台下载进度提示；未提升 `OnboardingRecord.CurrentFlowVersion`）。同步更新 `Strings.en.cs` 并在 `UiFitAndInputTests` 新增 `OnboardingWindowDefaultSize_FitsMainstreamHighDpiScreens`。
+- **验证口径（Linux `.NET 10` 主机）**：`make windows-check`（Release `win-x64`）与测试工程构建均为 **0 警告 / 0 错误**；`LocalizationTests`、`OnboardingModelTests`、`UiFitAndInputTests` **35/35 全部通过**。**Windows 原生 CI 与 Windows 真机（100%/150%/200% DPI、浅/深/高对比度、中英文四步观感）待实测验收**。
+
 
 
 

@@ -82,6 +82,26 @@ public class UiFitAndInputTests
         Assert.Equal(outerW, size.Width);
     }
 
+    [Theory]
+    [InlineData(96, 1920, 1040)]  // 1080p @ 100%
+    [InlineData(144, 1920, 1032)] // 1080p @ 150%
+    [InlineData(192, 2560, 1392)] // 1440p @ 200%
+    [InlineData(240, 2880, 1680)] // 2.8K @ 250%
+    public void OnboardingWindowDefaultSize_FitsMainstreamHighDpiScreens(int dpi, int workW, int workH)
+    {
+        var outerW = (OnboardingForm.LogicalDefaultWidth + 16) * dpi / 96;
+        var outerH = (OnboardingForm.LogicalDefaultHeight + 39) * dpi / 96;
+        var minW = (OnboardingForm.LogicalMinWidth + 16) * dpi / 96;
+        var minH = (OnboardingForm.LogicalMinHeight + 39) * dpi / 96;
+        var area = new Rectangle(0, 0, workW, workH);
+
+        var (size, min) = WindowFit.Fit(new Size(outerW, outerH), new Size(minW, minH), area);
+        Assert.True(size.Width <= area.Width && size.Height <= area.Height);
+        Assert.True(min.Width <= size.Width && min.Height <= size.Height);
+        Assert.Equal(outerW, size.Width);
+        Assert.Equal(outerH, size.Height);
+    }
+
     [Fact]
     public void LlmProviderPresets_CoverAllFiveStandardProvidersWithValidUrls()
     {

@@ -1839,6 +1839,9 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
         - **关卡后 30 秒暂存倒计时**：`TextInsertionService.copyTemporarilyToClipboard` 新增 `deferRestoreUntilDismiss` 与 `scheduleDeferredClipboardRestore`，浮卡显示期间暂停还原倒计时，关闭卡片后再启动 30 秒倒计时（保留 `PendingRestore` 原始快照继承与 `changeCount` 变更守卫）。
         - **写前复核、信封还原与探测收敛**：`LLMRewriter.restoreSelectionEnvelope`（共享夹具 `rewrite_cases.json` `envelope_restore_cases` 9 条用例锁定）在可编辑直替前还原原选区前导空行/缺失缩进与尾部空白/换行并按原文归一 `\r\n`；`isSelectionStillPresent` 升级为基于可读 Range（`location`/`length`）与可读选中文本（含网页 TextMarker）的内容复核（不做 `CFEqual` 元素身份比对，不可读保守放行）；补齐整行复制编辑器保护（JetBrains / Sublime / Zed / VS Code / Cursor / Windsurf / Obsidian）、放宽文本输入角色显式空串的 `confirmedEmptyByAX`、按 PID 缓存探测应用包内 Electron/CEF 框架自动激活 `AXManualAccessibility`；HUD 录音态展示选区前 12 字摘要（纯瞬态 UI，零日志）；`selection` 日志追加 `conf=`/`basis=`，`DictationMetrics` 末尾追加 `sel_conf=`（零 `String` 枚举）。
         - **验证口径（Linux 主机）**：Swift 修改文件括号配对 0 误、`Strings+en.swift` 546/546 零缺失/零冗余/零占位符错配、`DictationMetrics` 0 `String` 存储属性、`rewrite_cases.json` 6 组 74 条用例合法；**macOS 原生 `xcodebuild test` 与 Apple Silicon 真机验收待在 macOS 环境执行**。
+      - **使用引导首页「一键三用」升级（2026-12-10，双端同步）**：
+        - `UI/Onboarding/OnboardingView.swift` 欢迎页升级为「同一个热键，三种用法」三行圆角卡片（无选区听写「默认离线」/ 可编辑选区原地改写「可选 AI」/ 只读选区浮卡解读与回复「可选 AI」），并按 `vm.hotkeyMode`（`hold`/`toggle`）动态切换标题与听写说明；同步更新 `Strings+en.swift`（552/552 零缺失、零冗余、零占位符错配）；未改动 `OnboardingRecord.currentFlowVersion`（不打扰老用户，随时可从菜单栏「使用引导…」打开）。
+        - **验证口径（Linux 主机）**：已完成静态双语键校验（552/552）与 Swift 括号/字符串配对检查；**macOS 原生 `xcodebuild test` 及中英文引导窗口观感待在 macOS 环境验收**。
     - **Windows 同步评估**：`<output_limit>` 协议、双端 `rewrite.md`/`generate.md`、`LlmRewriter.cs` 只读截断降级、`RW-D18`/`RW-D19` 三档置信度/信封还原/写前内容复核/关卡后 30s 恢复/`Ctrl+V` 自动关卡与 `rewrite_cases.json` 共享夹具均已同步落地并在 Linux `.NET 10` 完成交叉编译与非 STA 自动化测试（见 `windows/DESIGN.md` §42.7）。
 
 #### 二、验证状态（诚实口径）

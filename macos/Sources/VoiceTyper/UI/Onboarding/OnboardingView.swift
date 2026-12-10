@@ -108,7 +108,7 @@ struct OnboardingView: View {
     // MARK: - ① 欢迎
 
     private var welcomeStep: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center, spacing: 14) {
                 if let icon = NSApp?.applicationIconImage {
                     Image(nsImage: icon)
@@ -118,29 +118,59 @@ struct OnboardingView: View {
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(LF("按住 %@ 说话，松开就上屏", vm.hotkeyDisplay))
+                    Text(vm.hotkeyMode == .hold
+                         ? LF("按住 %@ 说话，松开就上屏", vm.hotkeyDisplay)
+                         : LF("按一下 %@ 说话，再按一下上屏", vm.hotkeyDisplay))
                         .font(.title2.weight(.semibold))
                     Text(L("识别完全在这台 Mac 上完成，音频不会离开设备，也不需要联网。"))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                bullet(
-                    "keyboard",
-                    L("按住热键"),
-                    LF("默认是 %@。之后可以在「设置 → 通用」里换成组合键，或改成「按一次开始、再按一次结束」，方便长段口述。", vm.hotkeyDisplay)
-                )
-                bullet(
-                    "waveform.circle",
-                    L("看到浮窗再开口"),
-                    L("按下热键后麦克风还需要约 0.2 秒才真正开始出声。等屏幕下方的浮窗出现再说话，开头的字就不会被吞掉。")
-                )
-                bullet(
-                    "escape",
-                    L("说错了就按 Esc"),
-                    L("录音中和识别中都可以按 Esc 取消，这次的结果不会被插入到任何地方。")
-                )
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L("同一个热键，三种用法"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    welcomeModeRow(
+                        symbol: "mic.fill",
+                        tint: .accentColor,
+                        title: L("无选区 · 听写上屏"),
+                        badge: L("默认离线"),
+                        badgeTint: .green,
+                        detail: vm.hotkeyMode == .hold
+                            ? LF("按住 %@，看到浮窗再开口（避免吞掉开头），松开直接写入光标处；说错了随时按 Esc 取消。", vm.hotkeyDisplay)
+                            : LF("按一下 %@，看到浮窗再开口（避免吞掉开头），说完再按一下写入光标处；随时按 Esc 取消。", vm.hotkeyDisplay)
+                    )
+                    Divider()
+                    welcomeModeRow(
+                        symbol: "wand.and.stars",
+                        tint: .purple,
+                        title: L("选中可编辑文本 · 原地改写"),
+                        badge: L("可选 AI"),
+                        badgeTint: .purple,
+                        detail: L("在文档、输入框或代码里选中文字，按同一热键说出指令（翻译、润色、总结）或直接口述新内容，原地替换并支持 ⌘Z 一步撤销。")
+                    )
+                    Divider()
+                    welcomeModeRow(
+                        symbol: "text.magnifyingglass",
+                        tint: .indigo,
+                        title: L("选中只读文本 · 浮卡解读与回复"),
+                        badge: L("可选 AI"),
+                        badgeTint: .indigo,
+                        detail: L("在网页、PDF、聊天或邮件里选中只读文字，按同一热键提问解读或口述回复意图。绝不覆盖原文，弹出结果浮卡并暂存剪贴板，按 ⌘V 粘贴即可。")
+                    )
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+
+                Text(L("选区改写与解读默认关闭，可在「设置 → 改写」开启；热键与触发方式可在「设置 → 通用」自定义。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
             }
 
             if let warning = vm.fnConflictWarning {
@@ -378,14 +408,32 @@ struct OnboardingView: View {
 
     // MARK: - 小组件
 
-    private func bullet(_ symbol: String, _ title: String, _ detail: String) -> some View {
+    private func welcomeModeRow(
+        symbol: String,
+        tint: Color,
+        title: String,
+        badge: String,
+        badgeTint: Color,
+        detail: String
+    ) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 16))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 22)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(badge)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(badgeTint)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(badgeTint.opacity(0.14), in: Capsule())
+                }
                 Text(detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)

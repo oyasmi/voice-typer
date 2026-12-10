@@ -296,12 +296,26 @@ internal static partial class L10n
             "Hold {0} and speak; when you let go, the recognized text appears at the cursor.",
         ["按一次 {0} 开始说话，再按一次结束，识别结果会出现在光标所在的位置。"] =
             "Press {0} once to start speaking and again to stop; the recognized text appears at the cursor.",
-        ["VoiceTyper 是一个离线语音输入工具：识别完全在这台电脑上完成，音频不会上传。"] =
-            "VoiceTyper is an offline voice input tool: recognition happens entirely on this computer and audio is never uploaded.",
-        ["接下来用两分钟确认麦克风、语音模型都准备好，并亲自试说一句话。"] =
-            "Next, take two minutes to confirm the microphone and speech model are ready, and try speaking a sentence yourself.",
-        ["引导之后也可以从托盘菜单的「使用引导...」再次打开。"] =
-            "You can reopen this guide later from \"Setup Guide...\" in the tray menu.",
+        ["按住 {0} 说话，松开就上屏"] = "Hold {0} to speak; release and the text appears",
+        ["按一下 {0} 说话，再按一下上屏"] = "Press {0} once to speak; press again and the text appears",
+        ["语音识别完全在这台电脑上完成，音频不会离开设备，也不需要联网。"] =
+            "Recognition happens entirely on this PC. Audio never leaves the device, and no internet connection is required.",
+        ["同一个热键，三种用法"] = "One hotkey, three workflows",
+        ["无选区 · 听写上屏"] = "No selection · Dictate at cursor",
+        ["默认离线"] = "Offline default",
+        ["按住 {0}，看到浮窗再开口（避免吞掉开头），松开直接写入光标处；说错了随时按 Esc 取消。"] =
+            "Hold {0}, wait for the overlay before speaking so your first words aren't cut off, and release to insert at your cursor. Press Esc anytime to cancel.",
+        ["按一下 {0}，看到浮窗再开口（避免吞掉开头），说完再按一下写入光标处；随时按 Esc 取消。"] =
+            "Press {0} once, wait for the overlay before speaking so your first words aren't cut off, and press again to insert. Press Esc anytime to cancel.",
+        ["选中可编辑文本 · 原地改写"] = "Editable selection · Rewrite in place",
+        ["可选 AI"] = "Optional AI",
+        ["在文档、输入框或代码里选中文字，按同一热键说出指令（翻译、润色、总结）或直接口述新内容，原地替换并支持 Ctrl+Z 一步撤销。"] =
+            "Highlight text in docs, inputs, or code and press the same hotkey to speak an instruction (translate, polish, summarize) or dictate replacement text directly. Replaces in place with single-step Ctrl+Z undo.",
+        ["选中只读文本 · 浮卡解读与回复"] = "Read-only selection · Reading card & replies",
+        ["在网页、PDF、聊天或邮件里选中只读文字，按同一热键提问解读或口述回复意图。绝不覆盖原文，弹出结果浮卡并暂存剪贴板，按 Ctrl+V 粘贴即可。"] =
+            "Highlight read-only text in web pages, PDFs, chats, or emails and press the same hotkey to ask questions or dictate a reply intent. Never overwrites the page; shows a reading card staged to your clipboard ready to paste with Ctrl+V.",
+        ["选区改写与解读默认关闭，可在「设置 → 语音改写」开启；热键与触发方式可在「设置 → 听写」调整。之后随时可从托盘菜单的「使用引导...」再次打开。"] =
+            "Selection rewrite & interpretation are off by default — enable them in Settings → Voice Rewrite. Customize your hotkey and trigger mode in Settings → Dictation. Reopen this guide anytime from \"Setup Guide...\" in the tray menu.",
         ["麦克风已打开，但只收到静音"] = "The microphone opened, but only silence was received",
         ["请确认 Windows 设置 → 隐私和安全性 → 麦克风中「让桌面应用访问你的麦克风」已打开，并且麦克风没有被静音（包括键盘 / 耳机上的静音键）。也可能只是当前环境太安静——可以直接进入下一步试说一句话。"] =
             "Make sure \"Let desktop apps access your microphone\" is on under Windows Settings → Privacy & security → Microphone, and that the microphone is not muted (including mute keys on the keyboard or headset). It may also just be very quiet here — you can continue and try speaking.",
