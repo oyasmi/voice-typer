@@ -1,7 +1,7 @@
 # Fixtures
 
 本目录下的文件用于 `FbankParityTests` 与 `EndToEndRecognitionTests` 的金标准比对，以及与 Windows 共享的规则用例
-（`text_format_cases.json`、`vocabulary_cases.json`、`ctc_hotword_cases.json`、`asr_hints_cases.json`、`rewrite_cases.json`）。
+（`text_format_cases.json`、`vocabulary_cases.json`、`ctc_hotword_cases.json`、`asr_hints_cases.json`、`assist_cases.json`）。
 
 ## speech_zh_en_mixed.wav
 
@@ -79,17 +79,20 @@ Windows 侧同规则的 C# 实现应在 `VoiceTyper.Tests.csproj` 里 `Link` 同
 以及贪心多帧发射峰值核心帧选择共 11 例。规则见 `macos/docs/ASR_HINTS_SPEC.md`。Windows 的
 `VoiceTyper.Tests.csproj` 以 `Link` 引用同一份文件。
 
-## rewrite_cases.json
+## assist_cases.json
 
-选中文本语音改写与只读解读模式（`RW-1`–`RW-8`、`RW-D15`–`RW-D19`）的跨平台共享用例（macOS `RewriteConfigTests` /
-`LLMRewriterTests` 与 Windows `RewriteConfigTests` / `LlmRewriterTests` 逐组读取），共 6 组 74 条用例：
+改写与回复模式（`AS-1`–`AS-8`、`AS-D1`–`AS-D29`、`INV-1`–`INV-6`）的跨平台共享用例（macOS `AssistConfigTests` /
+`LLMAssistantTests` 与 Windows `AssistConfigTests` / `LlmAssistantTests` 逐组读取），共 9 组用例：
 
-- `routing_cases`（21 例）：`RewriteTriggerRouter` 路由真值表（含关闭态、主热键/专属热键、密码框、超限拒止、未配置与空选区生成）；
-- `resolver_cases`（7 例）：`RewriteLLMResolver` 三档模型配置解析与独立于 `llm.enabled` 的行为；
-- `prompt_assembly_cases`（6 例）：XML 协议组装、`<selection_mode>readonly</selection_mode>`、`<output_limit>` 与防标签逃逸转义；
-- `output_validation_cases`（24 例）：`<think>` 剥离、外层包装标签剥离、行内代码豁免、协议标签泄漏/截断/只读部分保留与死循环熔断；
+- `routing_cases`（21 例）：`AssistTriggerRouter` 路由真值表（含关闭态、共享/独立热键、密码框、超限拒止、未配置与无选区生成）；
+- `resolver_cases`（7 例）：`AssistLLMResolver` 三档模型配置解析与独立于 `llm.enabled` 的行为；
+- `prompt_assembly_cases`（6+ 例）：XML 协议组装、`<editability>readonly</editability>`、`<output_limit>` 与 `<mode>`/`<editability>` 防逃逸转义；
+- `output_validation_cases`（24+ 例）：`<think>` 剥离、首行 `<mode>` 剥离、外层包装标签剥离、行内代码与原选区豁免、协议标签泄漏/截断与死循环熔断、代码块首行缩进保真；
 - `budget_cases`（7 例）：按选区长度与 `allow_thinking` 动态放大 `max_tokens` 与 `timeout`；
-- `envelope_restore_cases`（9 例）：`restoreSelectionEnvelope` 还原原选区首尾空白、缩进与 `\r\n` 换行风格。
+- `envelope_restore_cases`（9 例）：`restoreSelectionEnvelope` 还原原选区首尾空白、缩进与 `\r\n` 换行风格；
+- `assist_mode_parse_cases`：`AssistModeParser` 终稿解析与 `AssistStreamParser` 流式前缀触发（首字符非 `<` 零缓冲、分块边界、48 UTF-16 单元上限、遇换行终止）；
+- `disposition_cases`：`ResultDisposition.decide` 正常 8 行判定表与截断组合（含 `enterArmed`、卡片标题与键帽）；
+- `mode_fallback_cases`：`AssistModeFallback.infer` 中英文正反例、标点边界与明确改写动词优先让位。
 
-规则见 `macos/docs/REWRITE_MODE_SPEC.md`。Windows 的 `VoiceTyper.Tests.csproj` 以无条件 `Link` 引用同一份文件；
+规则见 `macos/docs/ASSIST_SPEC.md`。Windows 的 `VoiceTyper.Tests.csproj` 以无条件 `Link` 引用同一份文件；
 规则变更须先改规格，既有用例期望值不得擅自删改，新增用例须在两平台同时通过。

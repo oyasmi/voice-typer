@@ -6,7 +6,7 @@
 
 **Hold a hotkey, speak, release — text lands right at your cursor.**
 
-Local, offline voice typing & selection assistant for macOS & Windows · Audio never leaves your device · Dictate, rewrite, or interpret with one hotkey
+Local, offline desktop voice assistant for macOS & Windows · Audio never leaves your device · One hotkey, three ways: Dictate · Rewrite · Reply
 
 [![Release](https://img.shields.io/github/v/release/oyasmi/voice-typer)](https://github.com/oyasmi/voice-typer/releases)
 [![License](https://img.shields.io/github/license/oyasmi/voice-typer)](LICENSE)
@@ -21,7 +21,7 @@ Local, offline voice typing & selection assistant for macOS & Windows · Audio n
 
 ---
 
-VoiceTyper lives quietly in your macOS menu bar or Windows system tray, built around one simple idea: **spoken words turn straight into clean, punctuated text**. Speak anywhere to dictate directly at your cursor; turn on optional **Selection Rewrite & Interpretation** and the **same hotkey** works on whatever text you highlight across any app — rewriting or replacing in place inside editable fields, or opening a clean reading card to explain, summarize, or draft replies for read-only text on web pages, PDFs, chats, and emails. No web page to open, no audio to upload, and no replacing your system input method; **anywhere you can type or highlight text, you can speak**.
+VoiceTyper lives quietly in your macOS menu bar or Windows system tray, built around one simple idea: **spoken words turn straight into clean, punctuated text**. With nothing selected, hold the hotkey and speak to dictate right at your cursor; turn on optional **Rewrite & Reply** and the **same hotkey** handles any text you highlight across any app — ask for a new version to **Rewrite** (translate, polish, change tone, continue, or just say the new content), or ask a question or state how to respond to **Reply** (answers your question, or replies for you). No web page to open, no audio to upload, and no replacing your system input method; **anywhere you can type or highlight text, you can speak**.
 
 ## Download
 
@@ -47,26 +47,27 @@ VoiceTyper lives quietly in your macOS menu bar or Windows system tray, built ar
   - Uses your built-in microphone automatically when Bluetooth headphones are connected so music won't pause or drop into low-bitrate call audio;
   - Automatically skips password fields on macOS. Transcripts from cancelled or unsuccessful dictation can be recovered from recent history.
   - Supports both **hold-to-talk** and **press-to-toggle** for longer passages.
-- **Optional AI proofreading, selection rewrite & read-only interpretation**: Both off by default. Connect any OpenAI-compatible endpoint (built-in presets for OpenAI, DeepSeek, Qwen/DashScope, SiliconFlow, and local Ollama — point at a local model to stay 100% offline):
+- **Optional AI proofreading and Rewrite & Reply**: Both off by default. Connect any OpenAI-compatible endpoint (built-in presets for OpenAI, DeepSeek, Qwen/DashScope, SiliconFlow, and local Ollama — point at a local model to stay 100% offline):
   - **Daily AI proofreading**: Cleans up homophones, stutters, and punctuation using your custom vocabulary and low-confidence acoustic alternatives without altering your meaning, with optional streaming progress preview.
-  - **Selection rewrite & read-only interpretation** (works even when daily proofreading is off; shares your primary hotkey by default, or uses a dedicated hotkey):
-    - **Editable selection → Rewrite in place / direct spoken replacement**: Highlight text in a document, input box, or IDE and speak an instruction (translate, polish, summarize, adjust tone, refactor code) — or simply speak the replacement text directly. Replaces atomically while preserving original indentation and line breaks, supports single-step undo (<kbd>⌘</kbd><kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Z</kbd>), and never touches your selection on failure.
-    - **Read-only selection → Result card & reply drafting**: Highlight text on a webpage, PDF, incoming chat message, email, or terminal error and press the same hotkey to ask questions, summarize, or draft a reply (replies automatically match the sender's language). Never overwrites the page; displays the result in a comfortable dark reading card and stages it on your clipboard (auto-restoring your previous clipboard 30s after the card closes). Pressing <kbd>⌘</kbd><kbd>V</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> pastes and dismisses the card automatically. Controls whose editability cannot be verified also safely use the result card instead of risking a failed overwrite.
+  - **Rewrite & Reply** (works even when daily proofreading is off; shares your primary hotkey by default, or uses a dedicated hotkey; streaming preview is on by default):
+    - **Rewrite**: Select text and say what you want to produce a new version — translate, polish, change tone, continue, reformat, edit code, or just say the new content — while preserving original indentation and line breaks.
+    - **Reply**: Select text and ask or say how to respond — answers your question (explain code, spot issues, summarize) or replies for you (draft emails, chats, and comments, matching the sender's language by default); original text stays untouched even inside editable documents.
+    - **Result delivery & safety**: Editable text being rewritten is replaced in place (with single-step <kbd>⌘</kbd><kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo); read-only or unconfirmed text, and all replies, appear in a **result card** and are staged on your clipboard (auto-restoring your previous clipboard 30s after the card closes; pressing <kbd>⌘</kbd><kbd>V</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> pastes and dismisses the card automatically). If output is truncated for length, your original text is never overwritten — the generated text is preserved in a result card and staged on your clipboard; errors leave original text unchanged.
 
-### One Hotkey, Three Workflows
+### One Hotkey, Three Ways: Dictate · Rewrite · Reply
 
-| Mode | How to trigger | Outcome & safety |
+| Mode | How to use | Result & delivery |
 | --- | --- | --- |
-| **Voice Dictation** (ready out of the box, 100% local) | No text selected; hold hotkey and speak | Streams live preview with self-correction, auto punctuation & CJK–English spacing, typed at your cursor |
-| **Selection Rewrite** (optional, requires LLM) | Highlight **editable** text; press the same hotkey and speak an instruction or replacement | Atomic in-place replacement preserving indentation/newlines, single-step `⌘Z` / `Ctrl+Z` undo; errors never alter your text |
-| **Read-Only Interpretation & Reply** (optional, requires LLM) | Highlight **read-only** text (web / PDF / chat / email / error log); press the same hotkey to ask or dictate a reply intent | Opens a scrollable, selectable result card + stages on clipboard (auto-restores 30s after dismiss); `⌘V` / `Ctrl+V` pastes & closes card |
+| **Dictate** (offline by default) | With nothing selected, hold the hotkey and speak | Streams live preview with self-correction, auto punctuation & CJK–English spacing; text goes to the cursor |
+| **Rewrite** (optional AI) | Select text and say what you want: translate, polish, change tone, continue, or just say the new content | Editable text is replaced in place (`⌘Z` / `Ctrl+Z` one-step undo); read-only or unconfirmed text appears in a result card and is copied |
+| **Reply** (optional AI) | Select text and ask or say how to respond: answers your question, or replies for you | Original text stays unchanged; result appears in a result card and is copied (clipboard auto-restores 30s after close; `⌘V` / `Ctrl+V` pastes & closes card) |
 
 ## Quick Start
 
 1. **One-time setup**: Launch VoiceTyper and follow the four-step setup guide — grant permissions (Microphone, Input Monitoring, and Accessibility on macOS; Microphone check on Windows), let the ~240 MB speech model download automatically in the background, and run a live test dictation right inside the guide.
 2. **Hold and speak**: Click where you want text to appear, **hold your hotkey, and speak** while watching live feedback in the overlay.
 3. **Release to insert**: Let go of the hotkey and punctuated text is typed at your cursor (taps shorter than 0.3s are ignored as accidental presses).
-4. **Go further · Rewrite or interpret selections (optional)**: Configure a model and enable **Voice Rewrite** in Settings, then highlight text anywhere and press the same hotkey — editable text is rewritten in place, while read-only text opens a reading card staged to your clipboard (see [macOS Rewrite & Interpretation](macos/README.en.md#voice-rewrite--interpretation-optional-off-by-default) and [Windows Rewrite & Interpretation](windows/README.en.md#voice-rewrite--interpretation-optional-off-by-default)).
+4. **Go further · Rewrite & Reply (optional)**: Configure a model and enable **Rewrite & Reply** in Settings, then select text anywhere and press the same hotkey — what you say decides between Rewrite and Reply; editable text is replaced in place when rewriting, while read-only or unconfirmed text and all replies appear in a result card staged to your clipboard (see [macOS Rewrite & Reply](macos/README.en.md#rewrite--reply-optional-off-by-default) and [Windows Rewrite & Reply](windows/README.en.md#rewrite--reply-optional-off-by-default)).
 
 > For platform-specific hotkey presets, recent transcription history, and menu bar / tray shortcuts, check the [macOS User Guide](macos/README.en.md#everyday-use) and [Windows User Guide](windows/README.en.md#everyday-use).
 
@@ -77,10 +78,10 @@ Spoken audio carries far more personal context than final written text. **On-dev
 - **Audio never leaves your computer**: Recordings are processed strictly in memory — never written to disk and never uploaded anywhere.
 - **Works completely offline**: Once the speech model is downloaded on first launch, no internet connection is needed. Update checks happen only when you click them manually.
 - **Zero transcript logging by default**: Standard diagnostic logs never contain recognized text or custom vocabulary entries; optional proofreading trace logs (off by default, for local quality evaluation) are saved only locally and never uploaded. Recent history lives in RAM only and vanishes when you quit.
-- **Clear boundaries for AI proofreading & rewrite**: Both features are off by default, and **audio is never transmitted**.
+- **Clear boundaries for AI proofreading & Rewrite & Reply**: Both features are off by default, and **audio is never transmitted**.
   - When daily proofreading is enabled, only the recognized text (along with your custom vocabulary and candidate alternatives for low-confidence segments) is sent to your configured endpoint.
-  - When selection rewrite & interpretation is enabled, VoiceTyper reads the active selection **strictly on hotkey press** (never polling or reading the screen in the background), sends only the selected text and your spoken instruction (personal custom vocabulary is not forwarded), blocks macOS password fields, protected clipboards, and Windows terminals, and never writes selected text or rewrite results into diagnostic or trace logs.
-  - API keys (including an optional separate rewrite key slot) are stored encrypted in the macOS Keychain or Windows DPAPI. Point at a local LLM (Ollama / LM Studio) to keep the entire pipeline 100% offline.
+  - When Rewrite & Reply is enabled, VoiceTyper reads the active selection **strictly on hotkey press** (never polling or reading the screen in the background), sends only the selected text and your spoken instruction (personal custom vocabulary is not forwarded), blocks macOS password fields, protected clipboards, and Windows terminals, and never writes selected text or Rewrite & Reply outputs into diagnostic or trace logs.
+  - API keys (including an optional separate key slot for Rewrite & Reply) are stored encrypted in the macOS Keychain or Windows DPAPI. Point at a local LLM (Ollama / LM Studio) to keep the entire pipeline 100% offline.
 
 ## FAQ
 
@@ -101,13 +102,19 @@ Almost anywhere you can paste works seamlessly. Password fields, certain fullscr
 **Hotwords — yes**: Add frequently misrecognized names and terms in **Settings → Vocabulary**, processed entirely on-device (see the [macOS guide](macos/README.en.md#custom-vocabulary) and [Windows guide](windows/README.en.md#custom-vocabulary)).  
 **Model switching — no**: The standalone desktop apps focus on making SenseVoice-Small fast and dependable out of the box rather than exposing uncalibrated model choices. If you need alternative models or remote GPU inference, use the [client–server edition](client-server/README.md).
 
-### With Voice Rewrite enabled, how does VoiceTyper choose between dictating, rewriting, and interpreting?
+### With Rewrite & Reply enabled, how does VoiceTyper decide between Dictate, Rewrite, and Reply?
 
-In the default **Share primary hotkey** mode, you only need one hotkey: the moment you press it, VoiceTyper inspects the active selection. With **no selection**, it dictates normally. With an **editable selection** (documents, text inputs, code editors), it rewrites or replaces your selection in place. With a **read-only selection** (web articles, PDFs, incoming chat messages/emails, terminal output) or a control whose editability cannot be verified, it opens a reading card and stages the result on your clipboard without touching the original content. You can also switch to a **dedicated rewrite hotkey** in Settings (with an optional toggle to generate content from scratch when nothing is selected).
+In the default **Share primary hotkey** mode, you only need one hotkey — the decision follows three layers:
+
+1. **Selection decides Dictate vs. selection task**: With nothing selected, pressing the hotkey dictates normally; when text is selected, VoiceTyper handles your selection.
+2. **What you say decides Rewrite vs. Reply**: Asking for a new version of the selected text (translate, polish, change tone, continue, or just say the new content) triggers **Rewrite**; asking a question or stating how to respond (explain, summarize, or draft a reply) triggers **Reply**, leaving the original text untouched.
+3. **Editability acts as a hard ceiling for result delivery**: Only confirmed **editable** text being **rewritten** is replaced in place (with one-step undo). **Read-only** or **unconfirmed** text — and **all replies** — always appear in a result card and are staged on your clipboard, never risking an unwanted overwrite.
+
+If you prefer keeping dictation separate, switch to a **dedicated hotkey** in Settings (with an optional advanced toggle to **Generate** content when nothing is selected).
 
 ### How mature is the Windows version?
 
-**The Windows version is ready for everyday dictation, selection rewrite, and read-only interpretation.** Built with a native system tray and a Win11 Fluent 2 Settings UI (automatically following Windows light/dark mode), it stays in feature parity with macOS across core capabilities (local offline recognition, live preview with self-correction, custom vocabulary, AI proofreading, selection rewrite & read-only result card, tray quick toggles, and recent history recovery), and is distributed as both an installer and a portable ZIP.
+**The Windows version is ready for everyday dictation and Rewrite & Reply.** Built with a native system tray and a Win11 Fluent 2 Settings UI (automatically following Windows light/dark mode), it stays in feature parity with macOS across core capabilities (local offline recognition, live preview with self-correction, custom vocabulary, AI proofreading, Rewrite & Reply with result cards, tray quick toggles, and recent history recovery), and is distributed as both an installer and a portable ZIP.
 
 Inference currently runs on CPU only, and a few system behaviors differ slightly from macOS (for example, Windows does not automatically skip password fields; see [Known Limitations](windows/README.en.md#known-limitations)). Feedback on arm64 devices and multi-monitor high-DPI scaling is always welcome — please [open an issue](https://github.com/oyasmi/voice-typer/issues) if anything behaves unexpectedly.
 

@@ -1,6 +1,9 @@
-# VoiceTyper ·「选中文本 + 语音指令改写」实施计划（Phase 1–3 双端同步）
+# VoiceTyper ·「选中文本 + 语音指令改写」历史实施计划归档（3.6.8 Phase 1–3）
 
-[← 权威规格 REWRITE_MODE_SPEC.md](REWRITE_MODE_SPEC.md) · [仓库根约定 AGENTS.md](../../AGENTS.md) · [macOS 架构设计](../DESIGN.md) · [Windows 架构设计](../../windows/DESIGN.md)
+> [!NOTE]
+> 本文为 3.6.8 早期 Phase 1–3 实施计划的历史归档（原 `REWRITE_MODE_PLAN.md`）。最新权威规格请看 [`ASSIST_SPEC.md`](ASSIST_SPEC.md)，「听写 · 改写 · 回复」实施计划请看 [`ASSIST_MODES_PLAN.md`](ASSIST_MODES_PLAN.md)。
+
+[← 权威规格 ASSIST_SPEC.md](ASSIST_SPEC.md) · [最新实施计划 ASSIST_MODES_PLAN.md](ASSIST_MODES_PLAN.md) · [仓库根约定 AGENTS.md](../../AGENTS.md) · [macOS 架构设计](../DESIGN.md) · [Windows 架构设计](../../windows/DESIGN.md)
 
 | 项 | 内容 |
 | --- | --- |
