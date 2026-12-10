@@ -71,7 +71,7 @@ public class DictationMetricsTests
             "hud_shown=16", "hud_ready=190",
             "release_to_finalize=10", "engine_wait=0", "asr=400", "llm=150", "llm_result=corrected", "llm_retry=1",
             "insert=45", "release_to_done=600", "previews=4", "previews_skipped=2", "preview_max=310", "cold=1",
-            "intent=dictate", "sel_src=-", "sel_chars=-", "sel_ms=-", "rw_source=-", "rw_fail=-", "sel_ro=-", "sel_conf=-",
+            "intent=dictate", "sel_src=-", "sel_chars=-", "sel_ms=-", "as_source=-", "as_fail=-", "sel_conf=-", "as_mode=-", "as_disp=-", "as_disp_by=-",
         })
         {
             Assert.Contains(expected, line);
@@ -79,7 +79,7 @@ public class DictationMetricsTests
     }
 
     [Fact]
-    public void SummaryLine_IncludesRewriteFieldsAndOutcomes()
+    public void SummaryLine_IncludesAssistFieldsAndOutcomes()
     {
         var metrics = new DictationMetrics
         {
@@ -91,25 +91,45 @@ public class DictationMetricsTests
             SelectionProbeTicks = Ms(3),
             AssistSource = AssistSourceTag.Model,
             AssistFailure = AssistFailureReason.Timeout,
-            SelectionReadOnly = false,
             SelectionConfidence = EditabilityConfidence.Editable,
+            AssistMode = AssistModeTag.Rewrite,
+            AssistDisposition = ResultDestination.ReplaceInPlace,
+            AssistDispositionBy = AssistDispositionReason.Mode,
         };
         var line = metrics.SummaryLine();
-        Assert.Contains("outcome=rewrite_failed", line);
-        Assert.EndsWith("intent=rewrite sel_src=uia sel_chars=128 sel_ms=3 rw_source=model rw_fail=timeout sel_ro=0 sel_conf=edit", line, StringComparison.Ordinal);
+        Assert.Contains("outcome=assist_failed", line);
+        Assert.DoesNotContain("sel_ro=", line);
+        Assert.EndsWith("intent=selection sel_src=uia sel_chars=128 sel_ms=3 as_source=model as_fail=timeout sel_conf=edit as_mode=rewrite as_disp=replace as_disp_by=mode", line, StringComparison.Ordinal);
 
         metrics.Outcome = DictationOutcome.ResultCard;
         metrics.AssistFailure = null;
-        metrics.SelectionReadOnly = true;
         metrics.SelectionConfidence = EditabilityConfidence.ReadOnly;
+        metrics.AssistMode = AssistModeTag.Reply;
+        metrics.AssistDisposition = ResultDestination.ResultCard;
+        metrics.AssistDispositionBy = AssistDispositionReason.Editability;
         var roLine = metrics.SummaryLine();
-        Assert.Contains("outcome=read_only_card", roLine);
-        Assert.EndsWith("intent=rewrite sel_src=uia sel_chars=128 sel_ms=3 rw_source=model rw_fail=- sel_ro=1 sel_conf=ro", roLine, StringComparison.Ordinal);
+        Assert.Contains("outcome=result_card", roLine);
+        Assert.EndsWith("intent=selection sel_src=uia sel_chars=128 sel_ms=3 as_source=model as_fail=- sel_conf=ro as_mode=reply as_disp=card as_disp_by=editability", roLine, StringComparison.Ordinal);
 
-        metrics.SelectionReadOnly = false;
         metrics.SelectionConfidence = EditabilityConfidence.Uncertain;
+        metrics.AssistMode = AssistModeTag.Missing;
+        metrics.AssistDispositionBy = AssistDispositionReason.Fallback;
         var unkLine = metrics.SummaryLine();
-        Assert.EndsWith("intent=rewrite sel_src=uia sel_chars=128 sel_ms=3 rw_source=model rw_fail=- sel_ro=0 sel_conf=unk", unkLine, StringComparison.Ordinal);
+        Assert.EndsWith("intent=selection sel_src=uia sel_chars=128 sel_ms=3 as_source=model as_fail=- sel_conf=unk as_mode=missing as_disp=card as_disp_by=fallback", unkLine, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ResultCardTelemetry_FormatsZeroTextDismissedLine()
+    {
+        var start = Ms(1000);
+        var telemetry = new ResultCardTelemetry(
+            SessionId: 0x00ab,
+            ShownAtTicks: start,
+            ModeTag: AssistModeTag.Reply,
+            Confidence: EditabilityConfidence.Editable,
+            IsTruncated: true);
+        var line = telemetry.FormatDismissedLine(ResultCardDismissReason.Paste, start + Ms(3420));
+        Assert.Equal("result_card_dismissed session=00ab reason=paste dwell_ms=3420 as_mode=reply sel_conf=edit trunc=1", line);
     }
 
 }

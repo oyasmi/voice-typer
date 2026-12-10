@@ -115,6 +115,96 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.assist, config.assist)
     }
 
+    func testLegacyRewriteSectionMigratesAtomicallyToAssistAndPreservesStream() throws {
+        try FileManager.default.createDirectory(at: store.configDirectoryURL, withIntermediateDirectories: true)
+        let legacyYAML = """
+        rewrite:
+          enabled: true
+          trigger: dedicated_hotkey
+          allow_without_selection: true
+          max_selection_chars: 12000
+          llm_source: custom
+          llm:
+            base_url: "https://legacy.example.com/v1"
+            model: "gpt-4.1"
+            stream: false
+            allow_thinking: true
+        """
+        try legacyYAML.write(to: store.configURL, atomically: true, encoding: .utf8)
+
+        let migrated = try store.loadOrCreate()
+        XCTAssertTrue(migrated.assist.enabled)
+        XCTAssertEqual(migrated.assist.trigger, .dedicatedHotkey)
+        XCTAssertTrue(migrated.assist.generateWithoutSelection)
+        XCTAssertEqual(migrated.assist.maxSelectionChars, 12_000)
+        XCTAssertEqual(migrated.assist.llmSource, .custom)
+        XCTAssertEqual(migrated.assist.llm.baseURL, "https://legacy.example.com/v1")
+        XCTAssertEqual(migrated.assist.llm.model, "gpt-4.1")
+        XCTAssertFalse(migrated.assist.llm.stream)
+        XCTAssertTrue(migrated.assist.llm.allowThinking)
+
+        let rewritten = try String(contentsOf: store.configURL, encoding: .utf8)
+        XCTAssertTrue(rewritten.contains("assist:"))
+        XCTAssertTrue(rewritten.contains("generate_without_selection: true"))
+        XCTAssertFalse(rewritten.contains("\nrewrite:"))
+        XCTAssertFalse(rewritten.hasPrefix("rewrite:"))
+
+        // 两段共存时以 assist: 为准并清理 rewrite:
+        let bothYAML = """
+        assist:
+          enabled: false
+          max_selection_chars: 6000
+        rewrite:
+          enabled: true
+          max_selection_chars: 15000
+        """
+        try bothYAML.write(to: store.configURL, atomically: true, encoding: .utf8)
+        let merged = try store.loadOrCreate()
+        XCTAssertFalse(merged.assist.enabled)
+        XCTAssertEqual(merged.assist.maxSelectionChars, 6_000)
+        XCTAssertTrue(merged.assist.llm.stream)
+        let cleaned = try String(contentsOf: store.configURL, encoding: .utf8)
+        XCTAssertFalse(cleaned.contains("rewrite:"))
+    }
+
+    func testKeychainMigrateSecretIsIdempotentAndSafeOnFailure() {
+        var newSlot = ""
+        var legacySlot = "sk-legacy-123"
+        var deletedLegacy = false
+        let res1 = KeychainStore.migrateSecret(
+            readNew: { .success(newSlot) },
+            readLegacy: { .success(legacySlot) },
+            writeNew: { value in newSlot = value; return .success(()) },
+            deleteLegacy: { deletedLegacy = true; legacySlot = "" }
+        )
+        XCTAssertEqual(try? res1.get(), "sk-legacy-123")
+        XCTAssertEqual(newSlot, "sk-legacy-123")
+        XCTAssertTrue(deletedLegacy)
+        XCTAssertEqual(legacySlot, "")
+
+        // 写入新槽失败时不删旧槽
+        var deletedOnFail = false
+        let res2 = KeychainStore.migrateSecret(
+            readNew: { .success("") },
+            readLegacy: { .success("sk-keep") },
+            writeNew: { _ in .failure(.aclConflictDuplicate) },
+            deleteLegacy: { deletedOnFail = true }
+        )
+        XCTAssertEqual(try? res2.get(), "sk-keep")
+        XCTAssertFalse(deletedOnFail)
+
+        // 回读不一致时不删旧槽
+        var readCount = 0
+        let res3 = KeychainStore.migrateSecret(
+            readNew: { readCount += 1; return .success(readCount == 1 ? "" : "sk-wrong") },
+            readLegacy: { .success("sk-keep") },
+            writeNew: { _ in .success(()) },
+            deleteLegacy: { deletedOnFail = true }
+        )
+        XCTAssertEqual(try? res3.get(), "sk-keep")
+        XCTAssertFalse(deletedOnFail)
+    }
+
     func testAudioInputDeviceDefaultsToAutoWhenSectionOrValueIsMissing() throws {
         XCTAssertEqual(AppConfig().audio.inputDevice, "auto")
 

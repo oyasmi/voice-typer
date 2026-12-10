@@ -14,7 +14,7 @@ internal sealed class AppConfig
     [YamlMember(Alias = "llm")]
     public LlmConfig Llm { get; set; } = new();
 
-    [YamlMember(Alias = "rewrite")]
+    [YamlMember(Alias = "assist")]
     public AssistConfig Assist { get; set; } = new();
 
     [YamlMember(Alias = "hotkey")]

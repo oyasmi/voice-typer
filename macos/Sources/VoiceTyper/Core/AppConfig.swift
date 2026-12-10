@@ -31,21 +31,52 @@ struct AppConfig: Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.asr = decodeLossy(container, ASRConfig.self, forKey: .asr, default: .init(), field: "asr")
         self.llm = decodeLossy(container, LLMConfig.self, forKey: .llm, default: .init(), field: "llm")
-        self.assist = decodeLossy(container, AssistConfig.self, forKey: .assist, default: .init(), field: "rewrite")
+        if container.contains(.assist) {
+            self.assist = decodeLossy(container, AssistConfig.self, forKey: .assist, default: .init(), field: "assist")
+        } else if container.contains(.legacyRewrite) {
+            let legacy = decodeLossy(container, LegacyRewriteConfig?.self, forKey: .legacyRewrite, default: nil, field: "rewrite")
+            self.assist = legacy?.toAssistConfig() ?? .init()
+        } else {
+            self.assist = .init()
+        }
         self.hotkey = decodeLossy(container, HotkeyConfig.self, forKey: .hotkey, default: .init(), field: "hotkey")
         self.audio = decodeLossy(container, AudioConfig.self, forKey: .audio, default: .init(), field: "audio")
         self.ui = decodeLossy(container, UIConfig.self, forKey: .ui, default: .init(), field: "ui")
         self.vocabulary = decodeLossy(container, VocabularyConfig.self, forKey: .vocabulary, default: .init(), field: "vocabulary")
     }
 
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(asr, forKey: .asr)
+        try container.encode(llm, forKey: .llm)
+        try container.encode(assist, forKey: .assist)
+        try container.encode(hotkey, forKey: .hotkey)
+        try container.encode(audio, forKey: .audio)
+        try container.encode(ui, forKey: .ui)
+        try container.encode(vocabulary, forKey: .vocabulary)
+    }
+
     enum CodingKeys: String, CodingKey {
         case asr
         case llm
-        case assist = "rewrite"
+        case assist
+        case legacyRewrite = "rewrite"
         case hotkey
         case audio
         case ui
         case vocabulary
+    }
+
+    /// 探测 YAML 是否包含旧 `rewrite:` 段以触发一次性原子回写（AS-D28）。
+    struct MigrationEnvelope: Decodable {
+        let config: AppConfig
+        let needsMigrationRewrite: Bool
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: AppConfig.CodingKeys.self)
+            self.needsMigrationRewrite = container.contains(.legacyRewrite)
+            self.config = try AppConfig(from: decoder)
+        }
     }
 
     /// 把手改 YAML 或历史脏数据里越界的值夹逼回合法范围，避免 `timeout: -1`、

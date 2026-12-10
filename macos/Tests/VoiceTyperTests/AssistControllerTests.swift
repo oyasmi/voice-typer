@@ -757,8 +757,8 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(calls.first?.isReadOnly, true)
         XCTAssertEqual(h.recorder.metrics.last?.outcome, .resultCard)
-        XCTAssertEqual(h.recorder.metrics.last?.selectionReadOnly, true)
-        XCTAssertTrue(h.recorder.metrics.last?.summaryLine().contains("sel_ro=1") == true)
+        XCTAssertEqual(h.recorder.metrics.last?.selectionConfidence, .readOnly)
+        XCTAssertTrue(h.recorder.metrics.last?.summaryLine().contains("sel_conf=ro") == true)
 
         // 只读选区失败时（INV-2）：绝不弹结果浮卡、不写剪贴板
         await h.assistant.setOutcome(.failed(reason: .timeout))
@@ -802,7 +802,7 @@ final class AssistControllerTests: XCTestCase {
 
         XCTAssertEqual(h.recorder.completions.last, .resultCard(text: "谢谢邀请，周六有点事去不了啦。"))
         XCTAssertEqual(h.recorder.metrics.last?.selectionSource, .clipboard)
-        XCTAssertEqual(h.recorder.metrics.last?.selectionReadOnly, true)
+        XCTAssertEqual(h.recorder.metrics.last?.selectionConfidence, .readOnly)
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
 
         // (b) 条件 L2 未读到选区 → 平稳回落常规听写

@@ -140,8 +140,21 @@ internal sealed class MultiHotkeyCoordinator
 internal enum ResultCardKeyAction
 {
     None,
-    Dismiss,
+    DismissEsc,
+    DismissEnter,
+    DismissPaste,
     EnterDisarmed,
+}
+
+internal static class ResultCardKeyActionExtensions
+{
+    public static ResultCardDismissReason? ToDismissReason(this ResultCardKeyAction action) => action switch
+    {
+        ResultCardKeyAction.DismissEsc => ResultCardDismissReason.Esc,
+        ResultCardKeyAction.DismissEnter => ResultCardDismissReason.Enter,
+        ResultCardKeyAction.DismissPaste => ResultCardDismissReason.Paste,
+        _ => null,
+    };
 }
 
 /// <summary>
@@ -205,7 +218,7 @@ internal sealed class ResultCardKeyFilter
             _isVisible = false;
             _isEnterArmed = false;
             _consumedVks.Add(vk);
-            return (ResultCardKeyAction.Dismiss, true);
+            return (ResultCardKeyAction.DismissEsc, true);
         }
 
         if (!hasModifiers && _isEnterArmed && vk == VkReturn)
@@ -213,15 +226,15 @@ internal sealed class ResultCardKeyFilter
             _isVisible = false;
             _isEnterArmed = false;
             _consumedVks.Add(vk);
-            return (ResultCardKeyAction.Dismiss, true);
+            return (ResultCardKeyAction.DismissEnter, true);
         }
 
-        // AS-D18：用户按纯 Ctrl+V 粘贴时放行按键（不消费），同时自动关闭结果浮卡。
+        // AS-D18：用户按纯 Ctrl+V 粘贴时放行按键（不消费），同时自动关闭结果卡片。
         if (isPureCtrl && vk == VkV)
         {
             _isVisible = false;
             _isEnterArmed = false;
-            return (ResultCardKeyAction.Dismiss, false);
+            return (ResultCardKeyAction.DismissPaste, false);
         }
 
         if (_isEnterArmed)

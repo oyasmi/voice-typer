@@ -73,18 +73,36 @@ struct DictationMetrics {
         case noSelection = "no_selection"
         /// 选区字数超出 `rewrite.max_selection_chars` 上限（INV-5）。
         case selectionTooLong = "selection_too_long"
-        /// 触发改写/生成但改写 LLM 配置不完整（AS-1）。
-        case assistNotConfigured = "rewrite_not_configured"
-        /// 改写/生成 LLM 调用失败或未通过安全校验，原选区保持未动（INV-2）。
-        case assistFailed = "rewrite_failed"
-        /// 只读选区解读成功，已通过轻量结果浮卡呈现（P0-1 / AS-D15）。
-        case resultCard = "read_only_card"
+        /// 触发改写与回复/生成但模型配置不完整（AS-1）。
+        case assistNotConfigured = "assist_not_configured"
+        /// 改写与回复/生成 LLM 调用失败或未通过安全校验，原文保持未动（INV-2）。
+        case assistFailed = "assist_failed"
+        /// 结果已通过结果卡片展示并暂存剪贴板（AS-D15 / AS-D23）。
+        case resultCard = "result_card"
     }
 
     enum IntentKind: String {
         case dictate
-        case selection = "rewrite"
+        case selection
         case generate
+    }
+
+    enum AssistModeTag: String, Equatable, Sendable {
+        case rewrite
+        case reply
+        case missing
+    }
+
+    enum ResultDestination: String, Equatable, Sendable {
+        case replaceInPlace = "replace"
+        case resultCard = "card"
+        case insertAtCursor = "insert"
+    }
+
+    enum AssistDispositionReason: String, Equatable, Sendable {
+        case mode
+        case fallback
+        case editability
     }
 
     enum AssistSourceTag: String {
@@ -136,17 +154,21 @@ struct DictationMetrics {
     /// 提前备份剪贴板的耗时；没有提前备份为 nil（R8-A5）。
     var clipBackupNanos: UInt64?
 
-    // MARK: - 改写模式零文本度量字段（AS-8 §10.1，严禁任何 String 存储属性）
+    // MARK: - 改写与回复零文本度量字段（AS-8，严禁任何 String 存储属性）
     var intent: IntentKind = .dictate
     var selectionSource: SelectionSource?
     var selectionCharCount: Int?
     var selectionProbeNanos: UInt64?
     var assistSource: AssistSourceTag?
     var assistFailure: AssistFailureReason?
-    /// 捕获到的选区是否为只读控件（P0-1 / AS-D15）。
-    var selectionReadOnly: Bool?
     /// 选区可编辑性三档置信度（AS-D18，严格零 String）。
     var selectionConfidence: EditabilityConfidence?
+    /// 模型解析出的使用模式（AS-D21 / AS-8）。
+    var assistMode: AssistModeTag?
+    /// 最终结果去向（AS-D23 / AS-8）。
+    var assistDisposition: ResultDestination?
+    /// 结果去向裁决依据（AS-D23 / AS-8）。
+    var assistDispositionBy: AssistDispositionReason?
 
     init(sessionID: UInt16, mode: HotkeyMode, hotkey: HotkeyKind, pressedAt: UInt64) {
         self.sessionID = sessionID
@@ -202,15 +224,17 @@ struct DictationMetrics {
             // HINT-7：未启用校对时输出 `-`，启用校对时输出非负整数。
             ("asr_hints", (timings.llmResult == nil || timings.llmResult == .off)
                 ? "-" : String(timings.asrHintCount)),
-            // AS-8：改写模式字段追加在末尾，保持既有字段顺序不变。
+            // AS-8：改写与回复字段追加在末尾，保持既有字段顺序不变。
             ("intent", intent.rawValue),
             ("sel_src", selectionSource?.rawValue ?? "-"),
             ("sel_chars", selectionCharCount.map(String.init) ?? "-"),
             ("sel_ms", Self.ms(selectionProbeNanos)),
-            ("rw_source", assistSource?.rawValue ?? "-"),
-            ("rw_fail", assistFailure?.rawValue ?? "-"),
-            ("sel_ro", selectionReadOnly.map { $0 ? "1" : "0" } ?? "-"),
+            ("as_source", assistSource?.rawValue ?? "-"),
+            ("as_fail", assistFailure?.rawValue ?? "-"),
             ("sel_conf", selectionConfidence?.rawValue ?? "-"),
+            ("as_mode", assistMode?.rawValue ?? "-"),
+            ("as_disp", assistDisposition?.rawValue ?? "-"),
+            ("as_disp_by", assistDispositionBy?.rawValue ?? "-"),
         ]
         return "dictation " + fields.map { "\($0.0)=\($0.1)" }.joined(separator: " ")
     }
@@ -223,5 +247,30 @@ struct DictationMetrics {
     private static func ms(_ nanos: UInt64?) -> String {
         guard let nanos else { return "-" }
         return String(nanos / 1_000_000)
+    }
+}
+
+/// 结果卡片关闭原因（独立零文本事件 `result_card_dismissed`，AS-8）。
+enum ResultCardDismissReason: String, Equatable, Sendable {
+    case paste
+    case esc
+    case enter
+    case close
+    case superseded
+    case shutdown
+}
+
+/// 结果卡片关闭时的独立零文本埋点（靠 4 位 `session` ID 关联原 `dictation` 摘要，不阻塞会话收尾）。
+struct ResultCardTelemetry: Equatable, Sendable {
+    let sessionID: UInt16
+    let shownAtNanos: UInt64
+    let modeTag: DictationMetrics.AssistModeTag
+    let confidence: EditabilityConfidence
+    let isTruncated: Bool
+
+    func formatDismissedLine(reason: ResultCardDismissReason, dismissedAtNanos: UInt64) -> String {
+        let dwellMs: UInt64 = dismissedAtNanos >= shownAtNanos ? (dismissedAtNanos - shownAtNanos) / 1_000_000 : 0
+        let sessionHex = String(format: "%04x", sessionID)
+        return "result_card_dismissed session=\(sessionHex) reason=\(reason.rawValue) dwell_ms=\(dwellMs) as_mode=\(modeTag.rawValue) sel_conf=\(confidence.rawValue) trunc=\(isTruncated ? "1" : "0")"
     }
 }

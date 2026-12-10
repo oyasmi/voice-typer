@@ -171,7 +171,7 @@ internal sealed class VoiceTyperController : IDisposable
     public Action<DictationMetrics>? MetricsReported;
     /// <summary>只读选区解读成功时触发：已暂存剪贴板 30 秒并由轻量结果浮卡展示（P0-1 / AS-D15）。</summary>
     public Action<string>? ResultCardReady;
-    public Action? ResultCardDismissRequested;
+    public Action<ResultCardDismissReason>? ResultCardDismissRequested;
     public Action? ResultCardEnterDisarmed;
 
     public void SetResultCardKeyState(bool visible, bool enterArmed) =>
@@ -414,7 +414,7 @@ internal sealed class VoiceTyperController : IDisposable
         _hotkey.OnSlotForcedRelease = _ => FinishRecording(captureTail: false);
         _hotkey.OnSlotGestureCancelled = DiscardByGesture;
         _hotkey.OnHealthChanged = OnHotkeyHealthChanged;
-        _hotkey.OnResultCardDismiss = () => ResultCardDismissRequested?.Invoke();
+        _hotkey.OnResultCardDismiss = reason => ResultCardDismissRequested?.Invoke(reason);
         _hotkey.OnResultCardEnterDisarmed = () => ResultCardEnterDisarmed?.Invoke();
     }
 
@@ -956,7 +956,6 @@ internal sealed class VoiceTyperController : IDisposable
             Intent = intent.MetricsIntent,
             SelectionSource = selectionSource,
             SelectionCharCount = intent is SessionIntent.Selection assistIntent ? assistIntent.Context.CharCount : null,
-            SelectionReadOnly = intent is SessionIntent.Selection rwRo ? rwRo.Context.IsReadOnly : null,
             SelectionConfidence = intent is SessionIntent.Selection rwConf ? rwConf.Context.Editability : null,
             SelectionProbeTicks = selectionProbeTicks,
             AssistSource = isRewriteFamily ? _assistant?.SourceTag : null,

@@ -32,7 +32,8 @@ internal sealed class ResultCardForm : Form
     private static readonly Color TitleTextColor = Color.FromArgb(220, 224, 234);
     private static readonly Color SecondaryTextColor = Color.FromArgb(148, 152, 164);
 
-    public Action? OnDismissRequested;
+    public Action<ResultCardDismissReason>? OnDismissRequested;
+    private ResultCardTelemetry? _activeTelemetry;
 
     private readonly FluentReadingViewport _readingViewport;
     private readonly CardCloseButton _closeButton;
@@ -80,7 +81,7 @@ internal sealed class ResultCardForm : Form
         {
             AccessibleName = L10n.T("关闭"),
         };
-        _closeButton.Click += (_, _) => DismissCard();
+        _closeButton.Click += (_, _) => DismissCard(ResultCardDismissReason.Close);
 
         _readingViewport = new FluentReadingViewport();
 
@@ -136,13 +137,23 @@ internal sealed class ResultCardForm : Form
         Invalidate();
     }
 
-    public void DismissCard(bool notifyDismiss = true)
+    public void SetTelemetry(ResultCardTelemetry telemetry)
+    {
+        _activeTelemetry = telemetry;
+    }
+
+    public void DismissCard(ResultCardDismissReason reason = ResultCardDismissReason.Close, bool notifyDismiss = true)
     {
         if (!Visible) return;
         Hide();
+        if (_activeTelemetry is { } telemetry)
+        {
+            _activeTelemetry = null;
+            AppLog.Info("metrics", telemetry.FormatDismissedLine(reason, System.Diagnostics.Stopwatch.GetTimestamp()));
+        }
         if (notifyDismiss)
         {
-            OnDismissRequested?.Invoke();
+            OnDismissRequested?.Invoke(reason);
         }
     }
 

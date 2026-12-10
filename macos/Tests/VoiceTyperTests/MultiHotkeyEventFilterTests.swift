@@ -127,7 +127,7 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
 
         // 1. 刚打开时按 Return：仅关闭卡片（不影响 30s 剪贴板暂存），配对吞掉 keyDown + keyUp
         let enterDown = filter.handle(.keyDown(keyCode: Int64(kVK_Return), flags: 0, isRepeat: false))
-        XCTAssertEqual(enterDown.action, .dismiss)
+        XCTAssertEqual(enterDown.action, .dismiss(.enter))
         XCTAssertTrue(enterDown.consume)
         XCTAssertFalse(filter.isVisible)
         let enterUp = filter.handle(.keyUp(keyCode: Int64(kVK_Return)))
@@ -149,7 +149,7 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
 
         // 此时按 Esc 仍能关闭浮卡并配对吞掉 keyUp
         let escDown = filter.handle(.keyDown(keyCode: Int64(kVK_Escape), flags: 0, isRepeat: false))
-        XCTAssertEqual(escDown.action, .dismiss)
+        XCTAssertEqual(escDown.action, .dismiss(.esc))
         XCTAssertTrue(escDown.consume)
         let escUp = filter.handle(.keyUp(keyCode: Int64(kVK_Escape)))
         XCTAssertTrue(escUp.consume)
@@ -161,7 +161,7 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
             flags: CGEventFlags.maskCommand.rawValue,
             isRepeat: false
         ))
-        XCTAssertEqual(pasteDown.action, .dismiss)
+        XCTAssertEqual(pasteDown.action, .dismiss(.paste))
         XCTAssertFalse(pasteDown.consume)
         XCTAssertFalse(filter.isVisible)
         let pasteUp = filter.handle(.keyUp(keyCode: Int64(kVK_ANSI_V)))

@@ -24,14 +24,14 @@ enum AssistLLMSource: String, Codable, CaseIterable, Equatable, Sendable {
     case custom
 }
 
-/// 改写专属 LLM 参数配置（AS-2）。API Key 不落 YAML，独立存于 Keychain `rewrite_llm_api_key`。
+/// 改写与回复专属 LLM 参数配置（AS-2）。API Key 不落 YAML，独立存于 Keychain `assist_llm_api_key`。
 struct AssistLLMConfig: Codable, Equatable, Sendable {
     var baseURL: String
     var model: String
     var temperature: Double
     var maxTokens: Int
     var timeout: Double
-    /// 独立 SSE 流式预览开关，不与 `llm.stream` 耦合。
+    /// 独立 SSE 流式预览开关，不与 `llm.stream` 耦合；新装默认开启（AS-D29）。
     var stream: Bool
     /// 是否允许推理模型开启思考（AS-D7）：false 发送 `thinking: disabled`，true 省略该字段。
     var allowThinking: Bool
@@ -42,7 +42,7 @@ struct AssistLLMConfig: Codable, Equatable, Sendable {
         temperature: Double = 0.3,
         maxTokens: Int = 2048,
         timeout: Double = 20.0,
-        stream: Bool = false,
+        stream: Bool = true,
         allowThinking: Bool = false
     ) {
         self.baseURL = baseURL
@@ -61,7 +61,7 @@ struct AssistLLMConfig: Codable, Equatable, Sendable {
         self.temperature = decodeLossy(container, Double.self, forKey: .temperature, default: 0.3, field: "assist.llm.temperature")
         self.maxTokens = decodeLossy(container, Int.self, forKey: .maxTokens, default: 2048, field: "assist.llm.max_tokens")
         self.timeout = decodeLossy(container, Double.self, forKey: .timeout, default: 20.0, field: "assist.llm.timeout")
-        self.stream = decodeLossy(container, Bool.self, forKey: .stream, default: false, field: "assist.llm.stream")
+        self.stream = decodeLossy(container, Bool.self, forKey: .stream, default: true, field: "assist.llm.stream")
         self.allowThinking = decodeLossy(container, Bool.self, forKey: .allowThinking, default: false, field: "assist.llm.allow_thinking")
     }
 
@@ -127,50 +127,174 @@ struct AssistConfig: Codable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.enabled = decodeLossy(container, Bool.self, forKey: .enabled, default: false, field: "rewrite.enabled")
+        self.enabled = decodeLossy(container, Bool.self, forKey: .enabled, default: false, field: "assist.enabled")
 
         let rawTrigger = decodeLossy(
             container, String.self, forKey: .trigger,
-            default: AssistTrigger.sharedHotkey.rawValue, field: "rewrite.trigger"
+            default: AssistTrigger.sharedHotkey.rawValue, field: "assist.trigger"
         )
         if let parsedTrigger = AssistTrigger(rawValue: rawTrigger) {
             self.trigger = parsedTrigger
         } else {
-            AppLog.app.warning("配置字段 rewrite.trigger 未知(\(rawTrigger, privacy: .public))，已回落 shared_hotkey")
+            AppLog.app.warning("配置字段 assist.trigger 未知(\(rawTrigger, privacy: .public))，已回落 shared_hotkey")
             self.trigger = .sharedHotkey
         }
 
         self.generateWithoutSelection = decodeLossy(
             container, Bool.self, forKey: .generateWithoutSelection,
-            default: false, field: "rewrite.allow_without_selection"
+            default: false, field: "assist.generate_without_selection"
         )
         self.maxSelectionChars = decodeLossy(
             container, Int.self, forKey: .maxSelectionChars,
-            default: Self.defaultMaxSelectionChars, field: "rewrite.max_selection_chars"
+            default: Self.defaultMaxSelectionChars, field: "assist.max_selection_chars"
         )
         self.hotkey = decodeLossy(
             container, HotkeyConfig.self, forKey: .hotkey,
-            default: Self.defaultHotkey, field: "rewrite.hotkey"
+            default: Self.defaultHotkey, field: "assist.hotkey"
         )
 
         let rawSource = decodeLossy(
             container, String.self, forKey: .llmSource,
-            default: AssistLLMSource.reuseCorrection.rawValue, field: "rewrite.llm_source"
+            default: AssistLLMSource.reuseCorrection.rawValue, field: "assist.llm_source"
         )
         if let parsedSource = AssistLLMSource(rawValue: rawSource) {
             self.llmSource = parsedSource
         } else {
-            AppLog.app.warning("配置字段 rewrite.llm_source 未知(\(rawSource, privacy: .public))，已回落 reuse_correction")
+            AppLog.app.warning("配置字段 assist.llm_source 未知(\(rawSource, privacy: .public))，已回落 reuse_correction")
             self.llmSource = .reuseCorrection
         }
 
-        self.llm = decodeLossy(container, AssistLLMConfig.self, forKey: .llm, default: .init(), field: "rewrite.llm")
+        self.llm = decodeLossy(container, AssistLLMConfig.self, forKey: .llm, default: .init(), field: "assist.llm")
     }
 
     enum CodingKeys: String, CodingKey {
         case enabled
         case trigger
-        case generateWithoutSelection = "allow_without_selection"
+        case generateWithoutSelection = "generate_without_selection"
+        case maxSelectionChars = "max_selection_chars"
+        case hotkey
+        case llmSource = "llm_source"
+        case llm
+    }
+}
+
+/// 旧 3.6.8 `rewrite:` 段反序列化结构，仅供向前迁移到 `AssistConfig`（AS-D28）。
+struct LegacyRewriteLLMConfig: Decodable, Sendable {
+    var baseURL: String
+    var model: String
+    var temperature: Double
+    var maxTokens: Int
+    var timeout: Double
+    var stream: Bool
+    var allowThinking: Bool
+
+    init(
+        baseURL: String = "",
+        model: String = "",
+        temperature: Double = 0.3,
+        maxTokens: Int = 2048,
+        timeout: Double = 20.0,
+        stream: Bool = false,
+        allowThinking: Bool = false
+    ) {
+        self.baseURL = baseURL
+        self.model = model
+        self.temperature = temperature
+        self.maxTokens = maxTokens
+        self.timeout = timeout
+        self.stream = stream
+        self.allowThinking = allowThinking
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.baseURL = decodeLossy(container, String.self, forKey: .baseURL, default: "", field: "rewrite.llm.base_url")
+        self.model = decodeLossy(container, String.self, forKey: .model, default: "", field: "rewrite.llm.model")
+        self.temperature = decodeLossy(container, Double.self, forKey: .temperature, default: 0.3, field: "rewrite.llm.temperature")
+        self.maxTokens = decodeLossy(container, Int.self, forKey: .maxTokens, default: 2048, field: "rewrite.llm.max_tokens")
+        self.timeout = decodeLossy(container, Double.self, forKey: .timeout, default: 20.0, field: "rewrite.llm.timeout")
+        // 旧配置缺省 stream 时保留旧默认值 false（AS-D29）。
+        self.stream = decodeLossy(container, Bool.self, forKey: .stream, default: false, field: "rewrite.llm.stream")
+        self.allowThinking = decodeLossy(container, Bool.self, forKey: .allowThinking, default: false, field: "rewrite.llm.allow_thinking")
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case baseURL = "base_url"
+        case model
+        case temperature
+        case maxTokens = "max_tokens"
+        case timeout
+        case stream
+        case allowThinking = "allow_thinking"
+    }
+}
+
+struct LegacyRewriteConfig: Decodable, Sendable {
+    var enabled: Bool
+    var trigger: AssistTrigger
+    var allowWithoutSelection: Bool
+    var maxSelectionChars: Int
+    var hotkey: HotkeyConfig
+    var llmSource: AssistLLMSource
+    var llm: LegacyRewriteLLMConfig
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = decodeLossy(container, Bool.self, forKey: .enabled, default: false, field: "rewrite.enabled")
+        let rawTrigger = decodeLossy(
+            container, String.self, forKey: .trigger,
+            default: AssistTrigger.sharedHotkey.rawValue, field: "rewrite.trigger"
+        )
+        self.trigger = AssistTrigger(rawValue: rawTrigger) ?? .sharedHotkey
+        let legacyAllow = decodeLossy(
+            container, Bool.self, forKey: .allowWithoutSelection,
+            default: false, field: "rewrite.allow_without_selection"
+        )
+        let newGen = container.contains(.generateWithoutSelection)
+            ? decodeLossy(container, Bool.self, forKey: .generateWithoutSelection, default: legacyAllow, field: "rewrite.generate_without_selection")
+            : legacyAllow
+        self.allowWithoutSelection = newGen
+        self.maxSelectionChars = decodeLossy(
+            container, Int.self, forKey: .maxSelectionChars,
+            default: AssistConfig.defaultMaxSelectionChars, field: "rewrite.max_selection_chars"
+        )
+        self.hotkey = decodeLossy(
+            container, HotkeyConfig.self, forKey: .hotkey,
+            default: AssistConfig.defaultHotkey, field: "rewrite.hotkey"
+        )
+        let rawSource = decodeLossy(
+            container, String.self, forKey: .llmSource,
+            default: AssistLLMSource.reuseCorrection.rawValue, field: "rewrite.llm_source"
+        )
+        self.llmSource = AssistLLMSource(rawValue: rawSource) ?? .reuseCorrection
+        self.llm = decodeLossy(container, LegacyRewriteLLMConfig.self, forKey: .llm, default: .init(), field: "rewrite.llm")
+    }
+
+    func toAssistConfig() -> AssistConfig {
+        AssistConfig(
+            enabled: enabled,
+            trigger: trigger,
+            generateWithoutSelection: allowWithoutSelection,
+            maxSelectionChars: maxSelectionChars,
+            hotkey: hotkey,
+            llmSource: llmSource,
+            llm: AssistLLMConfig(
+                baseURL: llm.baseURL,
+                model: llm.model,
+                temperature: llm.temperature,
+                maxTokens: llm.maxTokens,
+                timeout: llm.timeout,
+                stream: llm.stream,
+                allowThinking: llm.allowThinking
+            )
+        )
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case trigger
+        case allowWithoutSelection = "allow_without_selection"
+        case generateWithoutSelection = "generate_without_selection"
         case maxSelectionChars = "max_selection_chars"
         case hotkey
         case llmSource = "llm_source"

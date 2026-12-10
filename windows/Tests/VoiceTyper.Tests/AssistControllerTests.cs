@@ -715,8 +715,8 @@ public class AssistControllerTests
         Assert.Equal(TextInsertionService.ReadOnlyClipboardRestoreDelay, h.Text.TemporaryCopies[0].RestoreAfter);
         Assert.True(h.Assistant.LastIsReadOnly);
         Assert.Equal(DictationOutcome.ResultCard, h.Metrics[^1].Outcome);
-        Assert.True(h.Metrics[^1].SelectionReadOnly);
-        Assert.Contains("sel_ro=1", h.Metrics[^1].SummaryLine());
+        Assert.Equal(EditabilityConfidence.ReadOnly, h.Metrics[^1].SelectionConfidence);
+        Assert.Contains("sel_conf=ro", h.Metrics[^1].SummaryLine());
 
         // 只读选区失败时（INV-2）：绝不弹结果浮卡、不写剪贴板
         h.Assistant.NextOutcome = AssistOutcome.Fail(AssistFailureReason.Timeout);

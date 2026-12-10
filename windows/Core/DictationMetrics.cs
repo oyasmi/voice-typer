@@ -89,6 +89,66 @@ internal enum AssistSourceTag
     Custom,
 }
 
+/// <summary>模型解析出的使用模式标签（严格零文本枚举，AS-D21 / AS-8）。</summary>
+internal enum AssistModeTag
+{
+    Rewrite,
+    Reply,
+    Missing,
+}
+
+/// <summary>结果去向枚举（AS-D23 / AS-8）。</summary>
+internal enum ResultDestination
+{
+    ReplaceInPlace,
+    ResultCard,
+    InsertAtCursor,
+}
+
+/// <summary>结果去向裁决依据枚举（AS-D23 / AS-8）。</summary>
+internal enum AssistDispositionReason
+{
+    Mode,
+    Fallback,
+    Editability,
+}
+
+/// <summary>结果卡片关闭原因（独立零文本事件 <c>result_card_dismissed</c>，AS-8）。</summary>
+internal enum ResultCardDismissReason
+{
+    Paste,
+    Esc,
+    Enter,
+    Close,
+    Superseded,
+    Shutdown,
+}
+
+/// <summary>结果卡片关闭时的独立零文本埋点（靠 4 位 <c>session</c> ID 关联原 <c>dictation</c> 摘要，不阻塞会话收尾）。</summary>
+internal readonly record struct ResultCardTelemetry(
+    ushort SessionId,
+    long ShownAtTicks,
+    AssistModeTag ModeTag,
+    EditabilityConfidence Confidence,
+    bool IsTruncated)
+{
+    public string FormatDismissedLine(ResultCardDismissReason reason, long dismissedAtTicks)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        long dwellMs = dismissedAtTicks >= ShownAtTicks
+            ? (long)((dismissedAtTicks - ShownAtTicks) * 1000.0 / Stopwatch.Frequency)
+            : 0;
+        return string.Join(" ",
+            "result_card_dismissed",
+            "session=" + SessionId.ToString("x4", inv),
+            "reason=" + reason.ToLogValue(),
+            "dwell_ms=" + dwellMs.ToString(inv),
+            "as_mode=" + ModeTag.ToLogValue(),
+            "sel_conf=" + Confidence.ToMetricsTag(),
+            "trunc=" + (IsTruncated ? "1" : "0"));
+    }
+}
+
 internal static class AssistMetricsTags
 {
     public static AssistSourceTag FromSource(AssistLlmSource source) => source switch
@@ -100,7 +160,7 @@ internal static class AssistMetricsTags
 
     public static string ToLogValue(this DictationIntentKind intent) => intent switch
     {
-        DictationIntentKind.Selection => "rewrite",
+        DictationIntentKind.Selection => "selection",
         DictationIntentKind.Generate => "generate",
         _ => "dictate",
     };
@@ -110,6 +170,37 @@ internal static class AssistMetricsTags
         AssistSourceTag.Model => "model",
         AssistSourceTag.Custom => "custom",
         _ => "reuse",
+    };
+
+    public static string ToLogValue(this AssistModeTag tag) => tag switch
+    {
+        AssistModeTag.Rewrite => "rewrite",
+        AssistModeTag.Reply => "reply",
+        _ => "missing",
+    };
+
+    public static string ToLogValue(this ResultDestination disp) => disp switch
+    {
+        ResultDestination.ReplaceInPlace => "replace",
+        ResultDestination.ResultCard => "card",
+        _ => "insert",
+    };
+
+    public static string ToLogValue(this AssistDispositionReason reason) => reason switch
+    {
+        AssistDispositionReason.Mode => "mode",
+        AssistDispositionReason.Fallback => "fallback",
+        _ => "editability",
+    };
+
+    public static string ToLogValue(this ResultCardDismissReason reason) => reason switch
+    {
+        ResultCardDismissReason.Paste => "paste",
+        ResultCardDismissReason.Esc => "esc",
+        ResultCardDismissReason.Enter => "enter",
+        ResultCardDismissReason.Close => "close",
+        ResultCardDismissReason.Superseded => "superseded",
+        _ => "shutdown",
     };
 }
 
@@ -162,17 +253,21 @@ internal sealed class DictationMetrics
     /// <summary>本进程是否已成功退出 EcoQoS 节流（见 <see cref="Support.PowerThrottling"/>）。</summary>
     public bool? EcoQosOptedOut;
 
-    // ─── 改写模式零文本度量字段（AS-8 §10.1，严禁任何 string 字段）────────
+    // ─── 改写与回复零文本度量字段（AS-8，严禁任何 string 字段）────────
     public DictationIntentKind Intent = DictationIntentKind.Dictate;
     public SelectionSource? SelectionSource;
     public int? SelectionCharCount;
     public long? SelectionProbeTicks;
     public AssistSourceTag? AssistSource;
     public AssistFailureReason? AssistFailure;
-    /// <summary>捕获到的选区是否为只读控件（P0-1 / AS-D15）。</summary>
-    public bool? SelectionReadOnly;
     /// <summary>选区可编辑性三档置信度（AS-D18，严格零 string）。</summary>
     public EditabilityConfidence? SelectionConfidence;
+    /// <summary>模型解析出的使用模式（AS-D21 / AS-8）。</summary>
+    public AssistModeTag? AssistMode;
+    /// <summary>最终结果去向（AS-D23 / AS-8）。</summary>
+    public ResultDestination? AssistDisposition;
+    /// <summary>结果去向裁决依据（AS-D23 / AS-8）。</summary>
+    public AssistDispositionReason? AssistDispositionBy;
 
     private static long? Interval(long? from, long? to) => from is { } f && to is { } t && t >= f ? t - f : null;
 
@@ -193,9 +288,9 @@ internal sealed class DictationMetrics
         DictationOutcome.NotReady => "not_ready",
         DictationOutcome.NoSelection => "no_selection",
         DictationOutcome.SelectionTooLong => "selection_too_long",
-        DictationOutcome.AssistNotConfigured => "rewrite_not_configured",
-        DictationOutcome.AssistFailed => "rewrite_failed",
-        DictationOutcome.ResultCard => "read_only_card",
+        DictationOutcome.AssistNotConfigured => "assist_not_configured",
+        DictationOutcome.AssistFailed => "assist_failed",
+        DictationOutcome.ResultCard => "result_card",
         _ => "failed",
     };
 
@@ -287,16 +382,18 @@ internal sealed class DictationMetrics
             // HINT-7：未启用校对时输出 -，启用校对时输出非负整数。
             ("asr_hints", Timings.LlmResult is null or AsrSessionTimings.LlmOutcome.Off
                 ? "-" : Timings.AsrHintCount.ToString(inv)),
-            // AS-8：改写模式零文本扩展字段，追加在末尾。
+            // AS-8：改写与回复零文本扩展字段，追加在末尾。
             ("intent", Intent.ToLogValue()),
             ("sel_src", SelectionSource is { } selSrc ? selSrc.ToMetricsTag() : "-"),
             ("sel_chars", SelectionCharCount is { } selChars ? selChars.ToString(inv) : "-"),
             ("sel_ms", Ms(SelectionProbeTicks)),
-            ("rw_source", AssistSource is { } rwSrc ? rwSrc.ToLogValue() : "-"),
-            ("rw_fail", AssistFailure is { } rwFail && rwFail != AssistFailureReason.None
-                ? rwFail.ToCode() : "-"),
-            ("sel_ro", SelectionReadOnly is { } selRo ? (selRo ? "1" : "0") : "-"),
+            ("as_source", AssistSource is { } asSrc ? asSrc.ToLogValue() : "-"),
+            ("as_fail", AssistFailure is { } asFail && asFail != AssistFailureReason.None
+                ? asFail.ToCode() : "-"),
             ("sel_conf", SelectionConfidence is { } selConf ? selConf.ToMetricsTag() : "-"),
+            ("as_mode", AssistMode is { } asMode ? asMode.ToLogValue() : "-"),
+            ("as_disp", AssistDisposition is { } asDisp ? asDisp.ToLogValue() : "-"),
+            ("as_disp_by", AssistDispositionBy is { } asDispBy ? asDispBy.ToLogValue() : "-"),
         };
         return "dictation " + string.Join(" ", fields.ConvertAll(f => f.Key + "=" + f.Value));
     }

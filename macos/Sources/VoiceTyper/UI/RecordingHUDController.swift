@@ -1547,10 +1547,11 @@ final class ResultCardController: NSWindowController {
     static let highContrastBodyTextColor = NSColor.white
     static let minCardOpacity: Double = 0.94
 
-    var onDismiss: (() -> Void)?
+    var onDismiss: ((ResultCardDismissReason) -> Void)?
 
     private(set) var currentText: String = ""
     private(set) var isCardVisible = false
+    private var activeTelemetry: ResultCardTelemetry?
 
     private let shadowView = HUDShadowView()
     private let cardContainer = NSView()
@@ -1718,7 +1719,11 @@ final class ResultCardController: NSWindowController {
         ))
     }
 
-    func dismissCard(notifyDismiss: Bool = true) {
+    func setTelemetry(_ telemetry: ResultCardTelemetry) {
+        activeTelemetry = telemetry
+    }
+
+    func dismissCard(reason: ResultCardDismissReason = .close, notifyDismiss: Bool = true) {
         guard isCardVisible else {
             window?.orderOut(nil)
             return
@@ -1726,8 +1731,16 @@ final class ResultCardController: NSWindowController {
         isCardVisible = false
         currentText = ""
         anchorResolver.clear()
+        if let telemetry = activeTelemetry {
+            activeTelemetry = nil
+            let line = telemetry.formatDismissedLine(
+                reason: reason,
+                dismissedAtNanos: DispatchTime.now().uptimeNanoseconds
+            )
+            AppLog.metrics.notice("\(line, privacy: .public)")
+        }
         if notifyDismiss {
-            onDismiss?()
+            onDismiss?(reason)
         }
 
         guard let window, window.isVisible else {
@@ -2064,6 +2077,6 @@ final class ResultCardController: NSWindowController {
     }
 
     @objc private func handleCloseClicked() {
-        dismissCard()
+        dismissCard(reason: .close)
     }
 }

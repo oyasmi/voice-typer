@@ -9,6 +9,38 @@ namespace VoiceTyper.Core;
 
 internal sealed class ConfigStore
 {
+    /// <summary>
+    /// 反序列化中间 DTO：使用可空 <c>Assist</c> 与 <c>Rewrite</c> 精确区分四态（AS-D28）：
+    /// ① 仅 <c>assist:</c>；② 仅 <c>rewrite:</c>（向前迁移并标记回写）；
+    /// ③ 两段共存（以 <c>assist:</c> 为准、标记回写清理旧段）；④ 两者均无（使用新默认值，含 <c>stream: true</c>）。
+    /// </summary>
+    private sealed class ConfigDocument
+    {
+        [YamlMember(Alias = "asr")]
+        public AsrConfig? Asr { get; set; }
+
+        [YamlMember(Alias = "llm")]
+        public LlmConfig? Llm { get; set; }
+
+        [YamlMember(Alias = "assist")]
+        public AssistConfig? Assist { get; set; }
+
+        [YamlMember(Alias = "rewrite")]
+        public LegacyRewriteConfig? Rewrite { get; set; }
+
+        [YamlMember(Alias = "hotkey")]
+        public HotkeyConfig? Hotkey { get; set; }
+
+        [YamlMember(Alias = "audio")]
+        public AudioConfig? Audio { get; set; }
+
+        [YamlMember(Alias = "ui")]
+        public UIConfig? UI { get; set; }
+
+        [YamlMember(Alias = "vocabulary")]
+        public VocabularyConfig? Vocabulary { get; set; }
+    }
+
     private static readonly IDeserializer _deserializer = new DeserializerBuilder()
         .IgnoreUnmatchedProperties()
         .WithTypeConverter(new VocabularyEntryYamlConverter())
@@ -17,15 +49,71 @@ internal sealed class ConfigStore
     /// <summary>与 <see cref="LoadOrCreate"/> 同一套反序列化规则（含词条的容错读取），供测试复用。</summary>
     internal static IDeserializer Deserializer => _deserializer;
 
-    public string ConfigDirectory => AppConstants.ConfigDirectory;
-    public string ConfigPath => AppConstants.ConfigFilePath;
+    private readonly string _configDirectory;
+    private readonly string _configPath;
+
+    public ConfigStore() : this(AppConstants.ConfigDirectory, AppConstants.ConfigFilePath) { }
+
+    /// <summary>仅供单元测试指定临时目录，跳过真实 <c>%APPDATA%\VoiceTyper</c>。</summary>
+    internal ConfigStore(string configDirectory, string configPath)
+    {
+        _configDirectory = configDirectory;
+        _configPath = configPath;
+    }
+
+    public string ConfigDirectory => _configDirectory;
+    public string ConfigPath => _configPath;
+
+    /// <summary>
+    /// 四态反序列化（AS-D28）：存在 <c>assist:</c> 时以它为准；仅存在旧 <c>rewrite:</c> 时迁移为
+    /// <see cref="AssistConfig"/>（保留原 <c>stream</c> 值）并置 <paramref name="needsMigrationRewrite"/> 为 true；
+    /// 两者并存时忽略 <c>rewrite:</c> 并标记回写以清理旧段。
+    /// </summary>
+    internal static AppConfig DeserializeWithMigration(string content, out bool needsMigrationRewrite)
+    {
+        needsMigrationRewrite = false;
+        var doc = _deserializer.Deserialize<ConfigDocument>(content);
+        if (doc is null)
+        {
+            return new AppConfig().Validated();
+        }
+
+        AssistConfig assist;
+        if (doc.Assist is not null)
+        {
+            assist = doc.Assist;
+            if (doc.Rewrite is not null)
+            {
+                needsMigrationRewrite = true;
+            }
+        }
+        else if (doc.Rewrite is not null)
+        {
+            assist = doc.Rewrite.ToAssistConfig();
+            needsMigrationRewrite = true;
+        }
+        else
+        {
+            assist = new AssistConfig();
+        }
+
+        var cfg = new AppConfig
+        {
+            Asr = doc.Asr ?? new AsrConfig(),
+            Llm = doc.Llm ?? new LlmConfig(),
+            Assist = assist,
+            Hotkey = doc.Hotkey ?? new HotkeyConfig(),
+            Audio = doc.Audio ?? new AudioConfig(),
+            UI = doc.UI ?? new UIConfig(),
+            Vocabulary = doc.Vocabulary ?? new VocabularyConfig(),
+        };
+        return cfg.Validated();
+    }
 
     /// <summary>
     /// 不存在时：若能从老客户端（voice_typer）迁移热键/透明度则据此生成，否则写入默认配置。
-    /// 存在时按现状解析。
+    /// 存在时按四态迁移规则解析；需要回写时就地原子写回一次，写回失败仅记 warning 不阻断启动。
     /// </summary>
-    /// <param name="brokenBackupPath">配置文件无法解析、已回落默认值时，原文件另存的路径；否则为 null。
-    /// 回落后的下一次保存会覆盖原文件，调用方应据此告知用户。</param>
     public AppConfig LoadOrCreate(out string? brokenBackupPath)
     {
         brokenBackupPath = null;
@@ -41,15 +129,20 @@ internal sealed class ConfigStore
         var content = File.ReadAllText(ConfigPath);
         try
         {
-            var cfg = _deserializer.Deserialize<AppConfig>(content) ?? new AppConfig();
-            cfg.Asr ??= new AsrConfig();
-            cfg.Llm ??= new LlmConfig();
-            cfg.Assist ??= new AssistConfig();
-            cfg.Hotkey ??= new HotkeyConfig();
-            cfg.Audio ??= new AudioConfig();
-            cfg.UI ??= new UIConfig();
-            cfg.Vocabulary ??= new VocabularyConfig();
-            return cfg.Validated();
+            var validated = DeserializeWithMigration(content, out var needsMigrationRewrite);
+            if (needsMigrationRewrite)
+            {
+                try
+                {
+                    WriteAtomically(ConfigPath, SerializeYaml(validated));
+                    AppLog.Info("config", "已将旧 rewrite: 配置段迁移并写回为 assist:");
+                }
+                catch (Exception writeEx)
+                {
+                    AppLog.Warn("config", $"迁移后的 config.yaml 回写失败，本次继续使用内存迁移值: {writeEx.Message}");
+                }
+            }
+            return validated;
         }
         catch (Exception ex)
         {
@@ -110,9 +203,9 @@ internal sealed class ConfigStore
             : "  entries:\n" + string.Join("\n", config.Vocabulary.Entries.Select(e =>
                 $"    - term: {YamlString(e.Term)}\n      aliases: [{string.Join(", ", e.Aliases.Select(YamlString))}]"));
 
-        var rewrite = config.Assist ?? new AssistConfig();
-        var assistHotkey = rewrite.Hotkey ?? AssistConfig.CreateDefaultHotkey();
-        var assistLlm = rewrite.Llm ?? new AssistLlmConfig();
+        var assist = config.Assist ?? new AssistConfig();
+        var assistHotkey = assist.Hotkey ?? AssistConfig.CreateDefaultHotkey();
+        var assistLlm = assist.Llm ?? new AssistLlmConfig();
         var assistModifiersBlock = assistHotkey.Modifiers.Count == 0
             ? "    modifiers: []"
             : "    modifiers:\n" + string.Join("\n", assistHotkey.Modifiers.Select(m => $"      - {YamlString(m)}"));
@@ -135,16 +228,16 @@ internal sealed class ConfigStore
             $"  stream: {YamlBool(config.Llm.Stream)}",
             $"  trace_log: {YamlBool(config.Llm.TraceLog)}",
             $"  trace_log_path: {YamlString(config.Llm.TraceLogPath)}",
-            "rewrite:",
-            $"  enabled: {YamlBool(rewrite.Enabled)}",
-            $"  trigger: {YamlString(rewrite.Trigger)}",
-            $"  allow_without_selection: {YamlBool(rewrite.GenerateWithoutSelection)}",
-            $"  max_selection_chars: {rewrite.MaxSelectionChars}",
+            "assist:",
+            $"  enabled: {YamlBool(assist.Enabled)}",
+            $"  trigger: {YamlString(assist.Trigger)}",
+            $"  generate_without_selection: {YamlBool(assist.GenerateWithoutSelection)}",
+            $"  max_selection_chars: {assist.MaxSelectionChars}",
             "  hotkey:",
             assistModifiersBlock,
             $"    key: {YamlString(assistHotkey.Key)}",
             $"    mode: {YamlString(assistHotkey.Mode)}",
-            $"  llm_source: {YamlString(rewrite.LlmSource)}",
+            $"  llm_source: {YamlString(assist.LlmSource)}",
             "  llm:",
             $"    base_url: {YamlString(assistLlm.BaseUrl)}",
             $"    model: {YamlString(assistLlm.Model)}",
@@ -178,12 +271,5 @@ internal sealed class ConfigStore
 
     private static string YamlBool(bool value) => value ? "true" : "false";
 
-    private static string YamlNumber(double value)
-    {
-        if (Math.Abs(value - Math.Round(value)) < 1e-7)
-        {
-            return ((long)Math.Round(value)).ToString(CultureInfo.InvariantCulture);
-        }
-        return value.ToString("G", CultureInfo.InvariantCulture);
-    }
+    private static string YamlNumber(double value) => value.ToString("G", CultureInfo.InvariantCulture);
 }

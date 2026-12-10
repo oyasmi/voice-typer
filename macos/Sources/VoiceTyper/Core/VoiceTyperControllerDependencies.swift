@@ -20,7 +20,7 @@ protocol HotkeyListening: AnyObject {
     /// 系统禁用 tap 且重新启用失败时在主线程触发，供上层重新评估权限与恢复监听。
     var onTapInvalidated: (() -> Void)? { get set }
     /// 只读选区结果浮卡键控回调（P0-1 / AS-D15）。
-    var onResultCardDismiss: (() -> Void)? { get set }
+    var onResultCardDismiss: ((ResultCardDismissReason) -> Void)? { get set }
     var onResultCardEnterDisarmed: (() -> Void)? { get set }
     func setResultCardKeyState(visible: Bool, enterArmed: Bool)
     func start(with hotkey: HotkeyConfig) throws
@@ -48,7 +48,7 @@ extension HotkeyListening {
         get { nil }
         set {}
     }
-    var onResultCardDismiss: (() -> Void)? {
+    var onResultCardDismiss: ((ResultCardDismissReason) -> Void)? {
         get { nil }
         set {}
     }

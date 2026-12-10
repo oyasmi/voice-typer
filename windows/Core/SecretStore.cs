@@ -13,7 +13,7 @@ namespace VoiceTyper.Core;
 /// </summary>
 internal enum SecretReadStatus { Ok, NotSaved, Failed }
 
-/// <summary>双密钥槽隔离（AS-2）：日常校对主槽与改写独立槽分别落盘并使用独立 DPAPI Entropy。</summary>
+/// <summary>双密钥槽隔离（AS-2）：日常校对主槽与改写与回复独立槽分别落盘并使用独立 DPAPI Entropy。</summary>
 internal enum SecretSlot
 {
     LlmCorrection,
@@ -22,26 +22,99 @@ internal enum SecretSlot
 
 /// <summary>
 /// LLM API Key 存储：DPAPI（<see cref="ProtectedData"/>），当前用户范围加密后落盘为
-/// <c>%APPDATA%\VoiceTyper\llm_api_key.dat</c> 或 <c>rewrite_llm_api_key.dat</c>。
+/// <c>%APPDATA%\VoiceTyper\llm_api_key.dat</c> 或 <c>assist_llm_api_key.dat</c>（并支持从旧槽
+/// <c>rewrite_llm_api_key.dat</c> 幂等向前迁移，AS-D28）。
 /// </summary>
 internal static class SecretStore
 {
     private static readonly byte[] CorrectionEntropy = Encoding.UTF8.GetBytes("com.voicetyper.app.llm_api_key");
-    private static readonly byte[] AssistEntropy = Encoding.UTF8.GetBytes("com.voicetyper.app.rewrite_llm_api_key");
+    private static readonly byte[] AssistEntropy = Encoding.UTF8.GetBytes("com.voicetyper.app.assist_llm_api_key");
+    private static readonly byte[] LegacyRewriteEntropy = Encoding.UTF8.GetBytes("com.voicetyper.app.rewrite_llm_api_key");
 
     private static (string FilePath, byte[] Entropy, string Label) SlotInfo(SecretSlot slot) => slot switch
     {
-        SecretSlot.LlmAssist => (AppConstants.AssistSecretFilePath, AssistEntropy, "rewrite_llm_api_key"),
+        SecretSlot.LlmAssist => (AppConstants.AssistSecretFilePath, AssistEntropy, "assist_llm_api_key"),
         _ => (AppConstants.SecretFilePath, CorrectionEntropy, "llm_api_key"),
     };
 
-    /// <summary>传入空字符串会删除指定槽位已保存的密钥。</summary>
+    /// <summary>
+    /// 传入空字符串会删除指定槽位已保存的密钥。
+    /// 对于 <see cref="SecretSlot.LlmAssist"/>，保存新密钥或清除密钥成功后均同步清理旧槽
+    /// <c>rewrite_llm_api_key.dat</c>，防止日后清空新槽时旧密钥“复活”（AS-D28）。
+    /// </summary>
     public static bool SaveApiKey(string apiKey, SecretSlot slot)
     {
         var (filePath, entropy, label) = SlotInfo(slot);
+        var ok = SaveToPath(apiKey, filePath, entropy, label);
+        if (ok && slot == SecretSlot.LlmAssist)
+        {
+            TryDeleteLegacyFile(AppConstants.LegacyRewriteSecretFilePath);
+        }
+        return ok;
+    }
+
+    public static (SecretReadStatus Status, string ApiKey) LoadApiKeyResult(SecretSlot slot)
+    {
+        var (filePath, entropy, label) = SlotInfo(slot);
+        if (slot != SecretSlot.LlmAssist)
+        {
+            return LoadFromPath(filePath, entropy, label);
+        }
+        return MigrateSecretCore(
+            readNew: () => LoadFromPath(filePath, entropy, label),
+            readLegacy: () => LoadFromPath(AppConstants.LegacyRewriteSecretFilePath, LegacyRewriteEntropy, "rewrite_llm_api_key"),
+            writeNew: value => SaveToPath(value, filePath, entropy, label),
+            deleteLegacy: () => TryDeleteLegacyFile(AppConstants.LegacyRewriteSecretFilePath));
+    }
+
+    /// <summary>
+    /// 纯逻辑幂等密钥槽向前迁移（AS-D28，可脱离真实 DPAPI 单测）：
+    /// 先读新槽；新槽未保存时读旧槽；读到非空值后写入新槽并回读逐字节比对一致才删旧槽；
+    /// 任一步失败保留旧槽并直接返回旧槽密钥供本次运行，不弹窗、不丢数据。
+    /// </summary>
+    internal static (SecretReadStatus Status, string ApiKey) MigrateSecretCore(
+        Func<(SecretReadStatus Status, string ApiKey)> readNew,
+        Func<(SecretReadStatus Status, string ApiKey)> readLegacy,
+        Func<string, bool> writeNew,
+        Action deleteLegacy)
+    {
+        var newResult = readNew();
+        if (newResult.Status != SecretReadStatus.NotSaved)
+        {
+            return newResult;
+        }
+
+        var legacyResult = readLegacy();
+        if (legacyResult.Status != SecretReadStatus.Ok || string.IsNullOrEmpty(legacyResult.ApiKey))
+        {
+            return legacyResult;
+        }
+
+        var legacyKey = legacyResult.ApiKey;
+        if (!writeNew(legacyKey))
+        {
+            AppLog.Warn("secret", "迁移独立密钥到新槽位失败，本次继续使用旧槽位密钥，下次启动重试");
+            return (SecretReadStatus.Ok, legacyKey);
+        }
+
+        var verified = readNew();
+        if (verified.Status != SecretReadStatus.Ok || !string.Equals(verified.ApiKey, legacyKey, StringComparison.Ordinal))
+        {
+            AppLog.Warn("secret", "迁移独立密钥回读校验未通过，保留旧槽位不删除，本次继续使用旧槽位密钥");
+            return (SecretReadStatus.Ok, legacyKey);
+        }
+
+        deleteLegacy();
+        AppLog.Info("secret", "已将独立密钥从旧槽位迁移到 assist_llm_api_key");
+        return (SecretReadStatus.Ok, legacyKey);
+    }
+
+    private static bool SaveToPath(string apiKey, string filePath, byte[] entropy, string label)
+    {
         try
         {
-            Directory.CreateDirectory(AppConstants.ConfigDirectory);
+            var dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var trimmed = (apiKey ?? "").Trim();
             if (trimmed.Length == 0)
             {
@@ -71,9 +144,8 @@ internal static class SecretStore
         }
     }
 
-    public static (SecretReadStatus Status, string ApiKey) LoadApiKeyResult(SecretSlot slot)
+    private static (SecretReadStatus Status, string ApiKey) LoadFromPath(string filePath, byte[] entropy, string label)
     {
-        var (filePath, entropy, label) = SlotInfo(slot);
         try
         {
             if (!File.Exists(filePath)) return (SecretReadStatus.NotSaved, "");
@@ -85,6 +157,18 @@ internal static class SecretStore
         {
             AppLog.Warn("secret", $"读取 API Key 失败（slot={label}，可能是跨用户/跨机器搬运的文件损坏）: {ex.Message}");
             return (SecretReadStatus.Failed, "");
+        }
+    }
+
+    private static void TryDeleteLegacyFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("secret", $"清理旧密钥槽文件失败，下次重试: {ex.Message}");
         }
     }
 

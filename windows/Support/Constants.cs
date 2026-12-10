@@ -13,7 +13,8 @@ internal static class AppConstants
     public const string TraceLogDirectoryName = "VoiceTyper";
     public const string TraceLogFileName = "correction_trace.jsonl";
     public const string SecretFileName = "llm_api_key.dat";
-    public const string AssistSecretFileName = "rewrite_llm_api_key.dat";
+    public const string AssistSecretFileName = "assist_llm_api_key.dat";
+    public const string LegacyRewriteSecretFileName = "rewrite_llm_api_key.dat";
     public const string ModelSubdirectory = "models\\sensevoice-small";
 
     /// <summary>老客户端（client_windows_native，改名 VoiceTyperClient 后）的配置目录名，不变。</summary>
@@ -65,6 +66,7 @@ internal static class AppConstants
     public static string DefaultTraceLogFilePath => Path.Combine(Path.GetTempPath(), TraceLogDirectoryName, TraceLogFileName);
     public static string SecretFilePath => Path.Combine(ConfigDirectory, SecretFileName);
     public static string AssistSecretFilePath => Path.Combine(ConfigDirectory, AssistSecretFileName);
+    public static string LegacyRewriteSecretFilePath => Path.Combine(ConfigDirectory, LegacyRewriteSecretFileName);
 
     /// <summary>
     /// 非漫游本地目录：模型下载落点（230MB 级）绝不能跟着域漫游配置文件走。

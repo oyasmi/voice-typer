@@ -255,8 +255,8 @@ final class VoiceTyperController {
 
     /// 全部事件的唯一出口（见 `Event`），保证在主线程触发。
     var onEvent: ((Event) -> Void)?
-    /// 只读选区结果浮卡全局键控回调（P0-1 / AS-D15）。
-    var onResultCardDismissRequested: (() -> Void)?
+    /// 结果卡片全局键控回调（P0-1 / AS-D15 / AS-8）。
+    var onResultCardDismissRequested: ((ResultCardDismissReason) -> Void)?
     var onResultCardEnterDisarmed: (() -> Void)?
 
     /// 同步只读结果浮卡的全局键控状态（P0-1 / AS-D15）。
@@ -493,8 +493,8 @@ final class VoiceTyperController {
         hotkeyService.onTapInvalidated = { [weak self] in
             MainActor.assumeIsolated { self?.emit(.hotkeyTapInvalidated) }
         }
-        hotkeyService.onResultCardDismiss = { [weak self] in
-            MainActor.assumeIsolated { self?.onResultCardDismissRequested?() }
+        hotkeyService.onResultCardDismiss = { [weak self] reason in
+            MainActor.assumeIsolated { self?.onResultCardDismissRequested?(reason) }
         }
         hotkeyService.onResultCardEnterDisarmed = { [weak self] in
             MainActor.assumeIsolated { self?.onResultCardEnterDisarmed?() }
@@ -1127,7 +1127,6 @@ final class VoiceTyperController {
         if case .selection(let ctx) = intent {
             initialMetrics.selectionSource = ctx.source
             initialMetrics.selectionCharCount = ctx.charCount
-            initialMetrics.selectionReadOnly = ctx.isReadOnly
             initialMetrics.selectionConfidence = ctx.editability
         }
         if isRewrite {

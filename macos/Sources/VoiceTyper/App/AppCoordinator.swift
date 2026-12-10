@@ -859,8 +859,8 @@ final class AppCoordinator {
         voiceTyperController?.onEvent = { [weak self] event in
             self?.handleControllerEvent(event)
         }
-        voiceTyperController?.onResultCardDismissRequested = { [weak self] in
-            self?.resultCardController?.dismissCard()
+        voiceTyperController?.onResultCardDismissRequested = { [weak self] reason in
+            self?.resultCardController?.dismissCard(reason: reason)
         }
         voiceTyperController?.onResultCardEnterDisarmed = { [weak self] in
             self?.resultCardController?.setEnterArmed(false)
@@ -872,16 +872,16 @@ final class AppCoordinator {
             return existing
         }
         let card = ResultCardController(config: config.ui)
-        card.onDismiss = { [weak self] in
+        card.onDismiss = { [weak self] _ in
             self?.voiceTyperController?.notifyResultCardDismissed()
         }
         resultCardController = card
         return card
     }
 
-    private func dismissResultCardIfVisible() {
+    private func dismissResultCardIfVisible(reason: ResultCardDismissReason = .superseded) {
         let wasVisible = resultCardController?.isCardVisible == true
-        resultCardController?.dismissCard(notifyDismiss: false)
+        resultCardController?.dismissCard(reason: reason, notifyDismiss: false)
         if wasVisible {
             voiceTyperController?.notifyResultCardDismissed()
         } else {

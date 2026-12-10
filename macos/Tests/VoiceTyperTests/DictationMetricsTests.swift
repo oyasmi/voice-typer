@@ -46,18 +46,18 @@ final class DictationMetricsTests: XCTestCase {
         metrics.timings.hotwordHits = 2
         metrics.timings.decodeNanos = 1_260_000
         XCTAssertTrue(metrics.summaryLine().hasSuffix(
-            "clip_backup=- decode_mode=beam vocab_hits=2 decode_ms=1.3 asr_hints=- intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=- sel_conf=-"
+            "clip_backup=- decode_mode=beam vocab_hits=2 decode_ms=1.3 asr_hints=- intent=dictate sel_src=- sel_chars=- sel_ms=- as_source=- as_fail=- sel_conf=- as_mode=- as_disp=- as_disp_by=-"
         ))
 
         metrics.timings.decodeMode = .greedy
         metrics.timings.hotwordHits = 0
         metrics.timings.decodeNanos = 300_000
         XCTAssertTrue(metrics.summaryLine().hasSuffix(
-            "decode_mode=greedy vocab_hits=0 decode_ms=0.3 asr_hints=- intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=- sel_conf=-"
+            "decode_mode=greedy vocab_hits=0 decode_ms=0.3 asr_hints=- intent=dictate sel_src=- sel_chars=- sel_ms=- as_source=- as_fail=- sel_conf=- as_mode=- as_disp=- as_disp_by=-"
         ))
     }
 
-    func testRewriteMetricsFieldsAndOutcomes() {
+    func testAssistMetricsFieldsAndOutcomes() {
         var metrics = DictationMetrics(sessionID: 0x2a, mode: .hold, hotkey: .combo, pressedAt: 0)
         metrics.outcome = .assistFailed
         metrics.intent = .selection
@@ -66,24 +66,43 @@ final class DictationMetricsTests: XCTestCase {
         metrics.selectionProbeNanos = 3 * ms
         metrics.assistSource = .model
         metrics.assistFailure = .timeout
-        metrics.selectionReadOnly = false
         metrics.selectionConfidence = .editable
+        metrics.assistMode = .rewrite
+        metrics.assistDisposition = .replaceInPlace
+        metrics.assistDispositionBy = .mode
         let line = metrics.summaryLine()
-        XCTAssertTrue(line.contains("outcome=rewrite_failed"))
-        XCTAssertTrue(line.hasSuffix("intent=rewrite sel_src=ax sel_chars=128 sel_ms=3 rw_source=model rw_fail=timeout sel_ro=0 sel_conf=edit"))
+        XCTAssertTrue(line.contains("outcome=assist_failed"))
+        XCTAssertFalse(line.contains("sel_ro="))
+        XCTAssertTrue(line.hasSuffix("intent=selection sel_src=ax sel_chars=128 sel_ms=3 as_source=model as_fail=timeout sel_conf=edit as_mode=rewrite as_disp=replace as_disp_by=mode"))
 
         metrics.outcome = .resultCard
         metrics.assistFailure = nil
-        metrics.selectionReadOnly = true
         metrics.selectionConfidence = .readOnly
+        metrics.assistMode = .reply
+        metrics.assistDisposition = .resultCard
+        metrics.assistDispositionBy = .editability
         let roLine = metrics.summaryLine()
-        XCTAssertTrue(roLine.contains("outcome=read_only_card"))
-        XCTAssertTrue(roLine.hasSuffix("intent=rewrite sel_src=ax sel_chars=128 sel_ms=3 rw_source=model rw_fail=- sel_ro=1 sel_conf=ro"))
+        XCTAssertTrue(roLine.contains("outcome=result_card"))
+        XCTAssertTrue(roLine.hasSuffix("intent=selection sel_src=ax sel_chars=128 sel_ms=3 as_source=model as_fail=- sel_conf=ro as_mode=reply as_disp=card as_disp_by=editability"))
 
-        metrics.selectionReadOnly = false
         metrics.selectionConfidence = .uncertain
+        metrics.assistMode = .missing
+        metrics.assistDispositionBy = .fallback
         let unkLine = metrics.summaryLine()
-        XCTAssertTrue(unkLine.hasSuffix("intent=rewrite sel_src=ax sel_chars=128 sel_ms=3 rw_source=model rw_fail=- sel_ro=0 sel_conf=unk"))
+        XCTAssertTrue(unkLine.hasSuffix("intent=selection sel_src=ax sel_chars=128 sel_ms=3 as_source=model as_fail=- sel_conf=unk as_mode=missing as_disp=card as_disp_by=fallback"))
+    }
+
+    func testResultCardTelemetryFormatsZeroTextDismissedLine() {
+        let start: UInt64 = 1_000 * ms
+        let telemetry = ResultCardTelemetry(
+            sessionID: 0x00ab,
+            shownAtNanos: start,
+            modeTag: .reply,
+            confidence: .editable,
+            isTruncated: true
+        )
+        let line = telemetry.formatDismissedLine(reason: .paste, dismissedAtNanos: start + 3_420 * ms)
+        XCTAssertEqual(line, "result_card_dismissed session=00ab reason=paste dwell_ms=3420 as_mode=reply sel_conf=edit trunc=1")
     }
 
     func testIntervalNeverGoesNegative() {

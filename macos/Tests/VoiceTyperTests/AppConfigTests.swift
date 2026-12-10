@@ -196,7 +196,7 @@ final class AppConfigTests: XCTestCase {
         XCTAssertEqual(decoded.assist.llm.temperature, 0.3, accuracy: 0.0001)
         XCTAssertEqual(decoded.assist.llm.maxTokens, 2048)
         XCTAssertEqual(decoded.assist.llm.timeout, 20.0, accuracy: 0.0001)
-        XCTAssertFalse(decoded.assist.llm.stream)
+        XCTAssertTrue(decoded.assist.llm.stream)
         XCTAssertFalse(decoded.assist.llm.allowThinking)
     }
 

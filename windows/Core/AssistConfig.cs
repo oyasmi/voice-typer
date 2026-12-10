@@ -72,7 +72,7 @@ internal static class AssistLlmSourceExtensions
     }
 }
 
-/// <summary>改写专属 LLM 参数配置（AS-2）。API Key 独立存于 DPAPI 槽 <c>rewrite_llm_api_key.dat</c>。</summary>
+/// <summary>改写与回复专属 LLM 参数配置（AS-2）。API Key 独立存于 DPAPI 槽 <c>assist_llm_api_key.dat</c>。</summary>
 internal sealed class AssistLlmConfig
 {
     [YamlMember(Alias = "base_url")]
@@ -90,9 +90,9 @@ internal sealed class AssistLlmConfig
     [YamlMember(Alias = "timeout")]
     public double Timeout { get; set; } = 20.0;
 
-    /// <summary>独立 SSE 流式预览开关，不与 <c>llm.stream</c> 耦合。</summary>
+    /// <summary>独立 SSE 流式预览开关，不与 <c>llm.stream</c> 耦合；新装默认开启（AS-D29）。</summary>
     [YamlMember(Alias = "stream")]
-    public bool Stream { get; set; } = false;
+    public bool Stream { get; set; } = true;
 
     /// <summary>是否允许推理模型开启思考（AS-D7）：false 发送 thinking:disabled，true 省略该字段。</summary>
     [YamlMember(Alias = "allow_thinking")]
@@ -148,7 +148,7 @@ internal sealed class AssistConfig
         set => Trigger = value.ToYamlValue();
     }
 
-    [YamlMember(Alias = "allow_without_selection")]
+    [YamlMember(Alias = "generate_without_selection")]
     public bool GenerateWithoutSelection { get; set; } = false;
 
     [YamlMember(Alias = "max_selection_chars")]
@@ -198,6 +198,83 @@ internal sealed class AssistConfig
         a ??= CreateDefaultHotkey();
         b ??= CreateDefaultHotkey();
         return a.ConflictsWith(b) && a.ModeValue == b.ModeValue;
+    }
+}
+
+/// <summary>旧 3.6.8 <c>rewrite:</c> 段反序列化结构，仅供向前迁移到 <see cref="AssistConfig"/>（AS-D28）。</summary>
+internal sealed class LegacyRewriteLlmConfig
+{
+    [YamlMember(Alias = "base_url")]
+    public string BaseUrl { get; set; } = "";
+
+    [YamlMember(Alias = "model")]
+    public string Model { get; set; } = "";
+
+    [YamlMember(Alias = "temperature")]
+    public double Temperature { get; set; } = 0.3;
+
+    [YamlMember(Alias = "max_tokens")]
+    public int MaxTokens { get; set; } = 2048;
+
+    [YamlMember(Alias = "timeout")]
+    public double Timeout { get; set; } = 20.0;
+
+    /// <summary>旧配置缺省 <c>stream</c> 时保留旧默认值 <c>false</c>（AS-D29）。</summary>
+    [YamlMember(Alias = "stream")]
+    public bool Stream { get; set; } = false;
+
+    [YamlMember(Alias = "allow_thinking")]
+    public bool AllowThinking { get; set; } = false;
+}
+
+internal sealed class LegacyRewriteConfig
+{
+    [YamlMember(Alias = "enabled")]
+    public bool Enabled { get; set; } = false;
+
+    [YamlMember(Alias = "trigger")]
+    public string Trigger { get; set; } = "shared_hotkey";
+
+    [YamlMember(Alias = "allow_without_selection")]
+    public bool AllowWithoutSelection { get; set; } = false;
+
+    [YamlMember(Alias = "generate_without_selection")]
+    public bool? GenerateWithoutSelection { get; set; }
+
+    [YamlMember(Alias = "max_selection_chars")]
+    public int MaxSelectionChars { get; set; } = AssistConfig.DefaultMaxSelectionChars;
+
+    [YamlMember(Alias = "hotkey")]
+    public HotkeyConfig? Hotkey { get; set; }
+
+    [YamlMember(Alias = "llm_source")]
+    public string LlmSource { get; set; } = "reuse_correction";
+
+    [YamlMember(Alias = "llm")]
+    public LegacyRewriteLlmConfig? Llm { get; set; }
+
+    public AssistConfig ToAssistConfig()
+    {
+        var llm = Llm ?? new LegacyRewriteLlmConfig();
+        return new AssistConfig
+        {
+            Enabled = Enabled,
+            Trigger = Trigger ?? "shared_hotkey",
+            GenerateWithoutSelection = GenerateWithoutSelection ?? AllowWithoutSelection,
+            MaxSelectionChars = MaxSelectionChars,
+            Hotkey = (Hotkey ?? AssistConfig.CreateDefaultHotkey()).Clone(),
+            LlmSource = LlmSource ?? "reuse_correction",
+            Llm = new AssistLlmConfig
+            {
+                BaseUrl = llm.BaseUrl ?? "",
+                Model = llm.Model ?? "",
+                Temperature = llm.Temperature,
+                MaxTokens = llm.MaxTokens,
+                Timeout = llm.Timeout,
+                Stream = llm.Stream,
+                AllowThinking = llm.AllowThinking,
+            },
+        };
     }
 }
 

@@ -108,4 +108,121 @@ public class ConfigStoreTests
         Assert.Equal("f2", legacy.Hotkey.Key);
         Assert.Equal(0.6, legacy.UI.Opacity, 3);
     }
+
+    [Fact]
+    public void ConfigMigration_FourStates_PreservesLegacyStreamAndRewritesAtomically()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "voicetyper-migrate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "config.yaml");
+            var store = new ConfigStore(dir, path);
+
+            // 状态 1：旧 3.6.8 仅含 rewrite:（含 allow_without_selection 与 stream: false）
+            File.WriteAllText(path,
+                "rewrite:\n" +
+                "  enabled: true\n" +
+                "  trigger: dedicated_hotkey\n" +
+                "  allow_without_selection: true\n" +
+                "  max_selection_chars: 12000\n" +
+                "  llm_source: custom\n" +
+                "  llm:\n" +
+                "    base_url: \"https://legacy.example.com/v1\"\n" +
+                "    model: \"gpt-4.1\"\n" +
+                "    stream: false\n" +
+                "    allow_thinking: true\n");
+
+            var migrated = store.LoadOrCreate(out var backup);
+            Assert.Null(backup);
+            Assert.True(migrated.Assist.Enabled);
+            Assert.Equal(AssistTrigger.DedicatedHotkey, migrated.Assist.TriggerValue);
+            Assert.True(migrated.Assist.GenerateWithoutSelection);
+            Assert.Equal(12000, migrated.Assist.MaxSelectionChars);
+            Assert.Equal(AssistLlmSource.Custom, migrated.Assist.LlmSourceValue);
+            Assert.Equal("https://legacy.example.com/v1", migrated.Assist.Llm.BaseUrl);
+            Assert.Equal("gpt-4.1", migrated.Assist.Llm.Model);
+            Assert.False(migrated.Assist.Llm.Stream); // 保留旧值 false
+            Assert.True(migrated.Assist.Llm.AllowThinking);
+
+            var rewrittenYaml = File.ReadAllText(path);
+            Assert.Contains("assist:", rewrittenYaml);
+            Assert.Contains("generate_without_selection: true", rewrittenYaml);
+            Assert.DoesNotContain("\nrewrite:", rewrittenYaml);
+            Assert.False(rewrittenYaml.StartsWith("rewrite:", StringComparison.Ordinal));
+
+            // 状态 2：两段并存 → 以 assist: 为准并清理 rewrite:
+            File.WriteAllText(path,
+                "assist:\n" +
+                "  enabled: false\n" +
+                "  max_selection_chars: 6000\n" +
+                "rewrite:\n" +
+                "  enabled: true\n" +
+                "  max_selection_chars: 15000\n");
+            var both = store.LoadOrCreate(out _);
+            Assert.False(both.Assist.Enabled);
+            Assert.Equal(6000, both.Assist.MaxSelectionChars);
+            Assert.True(both.Assist.Llm.Stream); // 新段未写 stream 时按新默认 true
+            Assert.DoesNotContain("rewrite:", File.ReadAllText(path));
+
+            // 状态 3：全新配置无 assist/rewrite → 默认 stream: true
+            var fresh = ConfigStore.DeserializeWithMigration("asr:\n  language: zh\n", out var freshRewrite);
+            Assert.False(freshRewrite);
+            Assert.False(fresh.Assist.Enabled);
+            Assert.True(fresh.Assist.Llm.Stream);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SecretStore_MigrateSecretCore_IdempotentAndSafeOnFailure()
+    {
+        // 1. 正常迁移：新槽缺失、旧槽有值 → 写入新槽并回读一致 → 删旧槽
+        string? newSlot = null;
+        string? legacySlot = "sk-legacy-123";
+        bool deletedLegacy = false;
+        var res1 = SecretStore.MigrateSecretCore(
+            readNew: () => newSlot is null ? (SecretReadStatus.NotSaved, "") : (SecretReadStatus.Ok, newSlot),
+            readLegacy: () => legacySlot is null ? (SecretReadStatus.NotSaved, "") : (SecretReadStatus.Ok, legacySlot),
+            writeNew: v => { newSlot = v; return true; },
+            deleteLegacy: () => { deletedLegacy = true; legacySlot = null; });
+        Assert.Equal((SecretReadStatus.Ok, "sk-legacy-123"), res1);
+        Assert.Equal("sk-legacy-123", newSlot);
+        Assert.True(deletedLegacy);
+        Assert.Null(legacySlot);
+
+        // 2. 写入新槽失败 → 不删旧槽，仍返回旧密钥供本次运行
+        bool deletedOnWriteFail = false;
+        var res2 = SecretStore.MigrateSecretCore(
+            readNew: () => (SecretReadStatus.NotSaved, ""),
+            readLegacy: () => (SecretReadStatus.Ok, "sk-keep"),
+            writeNew: _ => false,
+            deleteLegacy: () => deletedOnWriteFail = true);
+        Assert.Equal((SecretReadStatus.Ok, "sk-keep"), res2);
+        Assert.False(deletedOnWriteFail);
+
+        // 3. 新槽已有值 → 直接用新槽，不读旧槽
+        bool deletedOnExisting = false;
+        var res3 = SecretStore.MigrateSecretCore(
+            readNew: () => (SecretReadStatus.Ok, "sk-new"),
+            readLegacy: () => (SecretReadStatus.Ok, "sk-old"),
+            writeNew: _ => true,
+            deleteLegacy: () => deletedOnExisting = true);
+        Assert.Equal((SecretReadStatus.Ok, "sk-new"), res3);
+        Assert.False(deletedOnExisting);
+
+        // 4. 回读不一致 → 不删旧槽，仍返回旧密钥
+        bool deletedOnVerifyFail = false;
+        int readCount = 0;
+        var res4 = SecretStore.MigrateSecretCore(
+            readNew: () => ++readCount == 1 ? (SecretReadStatus.NotSaved, "") : (SecretReadStatus.Ok, "sk-wrong"),
+            readLegacy: () => (SecretReadStatus.Ok, "sk-keep"),
+            writeNew: _ => true,
+            deleteLegacy: () => deletedOnVerifyFail = true);
+        Assert.Equal((SecretReadStatus.Ok, "sk-keep"), res4);
+        Assert.False(deletedOnVerifyFail);
+    }
 }

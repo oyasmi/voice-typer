@@ -57,7 +57,17 @@ final class ConfigStore {
 
         do {
             let content = try String(contentsOf: configURL, encoding: .utf8)
-            return try YAMLDecoder().decode(AppConfig.self, from: content).validated()
+            let envelope = try YAMLDecoder().decode(AppConfig.MigrationEnvelope.self, from: content)
+            let validated = envelope.config.validated()
+            if envelope.needsMigrationRewrite {
+                do {
+                    try save(config: validated)
+                    AppLog.app.info("已将旧 rewrite: 配置段迁移并写回为 assist:")
+                } catch {
+                    AppLog.app.warning("迁移后的 config.yaml 回写失败，本次继续使用内存迁移值（\(String(describing: type(of: error)), privacy: .public)）")
+                }
+            }
+            return validated
         } catch {
             // 错误详情可能带出配置原文片段，日志里只记类型。
             AppLog.app.error("config.yaml 无法读取（\(String(describing: type(of: error)), privacy: .public)），已回落默认配置")
@@ -153,10 +163,10 @@ final class ConfigStore {
           stream: \(config.llm.stream ? "true" : "false")
           trace_log: \(config.llm.traceLog ? "true" : "false")
           trace_log_path: \(yamlString(config.llm.traceLogPath))
-        rewrite:
+        assist:
           enabled: \(config.assist.enabled ? "true" : "false")
           trigger: \(yamlString(config.assist.trigger.rawValue))
-          allow_without_selection: \(config.assist.generateWithoutSelection ? "true" : "false")
+          generate_without_selection: \(config.assist.generateWithoutSelection ? "true" : "false")
           max_selection_chars: \(config.assist.maxSelectionChars)
           hotkey:
         \(assistHotkeyModifiersBlock)

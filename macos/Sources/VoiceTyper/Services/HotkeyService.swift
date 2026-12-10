@@ -160,8 +160,8 @@ final class HotkeyService: @unchecked Sendable {
     var onSlotGestureCancelled: ((HotkeySlot) -> Void)?
     /// 事件 tap 被系统禁用且重新启用失败时回调（主线程），供协调器重新评估权限。
     var onTapInvalidated: (() -> Void)?
-    /// 只读结果浮卡全局键控回调（P0-1 / AS-D15）。保证在主线程触发。
-    var onResultCardDismiss: (() -> Void)?
+    /// 结果卡片全局键控回调（P0-1 / AS-D15 / AS-8）。保证在主线程触发。
+    var onResultCardDismiss: ((ResultCardDismissReason) -> Void)?
     var onResultCardEnterDisarmed: (() -> Void)?
 
     /// 当前监听是否处于主动拦截（`.defaultTap`）模式；权限从只监听补齐辅助功能后据此判断是否需要升级。
@@ -489,8 +489,8 @@ final class HotkeyService: @unchecked Sendable {
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     switch action {
-                    case .dismiss:
-                        self.onResultCardDismiss?()
+                    case .dismiss(let reason):
+                        self.onResultCardDismiss?(reason)
                     case .enterDisarmed:
                         self.onResultCardEnterDisarmed?()
                     }

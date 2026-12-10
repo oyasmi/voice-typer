@@ -45,7 +45,7 @@ internal sealed class HotkeyService : IHotkeyListening
     /// true = （重新）安装成功。在 UI 线程触发。</summary>
     public Action<bool>? OnHealthChanged { get; set; }
     /// <summary>只读选区结果浮卡全局键控回调（P0-1 / AS-D15）。在 UI 线程触发。</summary>
-    public Action? OnResultCardDismiss { get; set; }
+    public Action<ResultCardDismissReason>? OnResultCardDismiss { get; set; }
     public Action? OnResultCardEnterDisarmed { get; set; }
 
     /// <inheritdoc/>
@@ -548,14 +548,13 @@ internal sealed class HotkeyService : IHotkeyListening
             bool hasModifiers = ctrlDown || otherModDown;
             bool isPureCtrl = ctrlDown && !otherModDown;
             var (cardAction, cardConsume) = _resultCardFilter.OnKey(vk, isKeyDown, hasModifiers, isPureCtrl);
-            switch (cardAction)
+            if (cardAction.ToDismissReason() is { } dismissReason)
             {
-                case ResultCardKeyAction.Dismiss:
-                    UiDispatcher.PostAsync(() => OnResultCardDismiss?.Invoke());
-                    break;
-                case ResultCardKeyAction.EnterDisarmed:
-                    UiDispatcher.PostAsync(() => OnResultCardEnterDisarmed?.Invoke());
-                    break;
+                UiDispatcher.PostAsync(() => OnResultCardDismiss?.Invoke(dismissReason));
+            }
+            else if (cardAction == ResultCardKeyAction.EnterDisarmed)
+            {
+                UiDispatcher.PostAsync(() => OnResultCardEnterDisarmed?.Invoke());
             }
             if (cardConsume)
             {

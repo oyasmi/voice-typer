@@ -28,8 +28,8 @@ internal interface IHotkeyListening : IDisposable
     Action<HotkeySlot>? OnSlotGestureCancelled { get => null; set { } }
     /// <summary>钩子健康状态变化：false = 钩子已失效且自愈失败中，true = （重新）安装成功。</summary>
     Action<bool>? OnHealthChanged { get; set; }
-    /// <summary>只读选区结果浮卡全局键控回调（P0-1 / AS-D15）。默认空实现兼容测试替身。</summary>
-    Action? OnResultCardDismiss { get => null; set { } }
+    /// <summary>结果卡片全局键控回调（P0-1 / AS-D15 / AS-8）。默认空实现兼容测试替身。</summary>
+    Action<ResultCardDismissReason>? OnResultCardDismiss { get => null; set { } }
     Action? OnResultCardEnterDisarmed { get => null; set { } }
     void SetResultCardKeyState(bool visible, bool enterArmed) { }
     /// <summary>无进行中的组合键时是否仍受理 Esc（见 <see cref="HotkeyStateMachine.AcceptsCancelWhenInactive"/>）。</summary>

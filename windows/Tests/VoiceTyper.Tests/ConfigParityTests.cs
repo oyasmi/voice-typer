@@ -137,7 +137,7 @@ public class ConfigParityTests
         Assert.Equal(0.3, defaults.Assist.Llm.Temperature, 4);
         Assert.Equal(2048, defaults.Assist.Llm.MaxTokens);
         Assert.Equal(20.0, defaults.Assist.Llm.Timeout, 4);
-        Assert.False(defaults.Assist.Llm.Stream);
+        Assert.True(defaults.Assist.Llm.Stream);
         Assert.False(defaults.Assist.Llm.AllowThinking);
 
         defaults.Assist.Enabled = true;

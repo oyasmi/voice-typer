@@ -125,7 +125,7 @@ struct MultiHotkeyEventFilter {
 /// - 严格遵守配对不变量：消费了 `keyDown` 就必须配对消费对应 `keyUp`。
 struct ResultCardKeyFilter {
     enum Action: Equatable, Sendable {
-        case dismiss
+        case dismiss(ResultCardDismissReason)
         case enterDisarmed
     }
 
@@ -177,7 +177,7 @@ struct ResultCardKeyFilter {
                 isVisible = false
                 isEnterArmed = false
                 consumedKeyCodes.insert(keyCode)
-                return Decision(action: .dismiss, consume: true)
+                return Decision(action: .dismiss(.esc), consume: true)
             }
 
             let isEnterKey = keyCode == Int64(kVK_Return) || keyCode == Int64(kVK_ANSI_KeypadEnter)
@@ -185,15 +185,15 @@ struct ResultCardKeyFilter {
                 isVisible = false
                 isEnterArmed = false
                 consumedKeyCodes.insert(keyCode)
-                return Decision(action: .dismiss, consume: true)
+                return Decision(action: .dismiss(.enter), consume: true)
             }
 
-            // AS-D18：用户按纯 ⌘V 粘贴时放行按键（不消费），同时自动关闭结果浮卡。
+            // AS-D18：用户按纯 ⌘V 粘贴时放行按键（不消费），同时自动关闭结果卡片。
             if maskedModifiers == CGEventFlags.maskCommand.rawValue,
                keyCode == Int64(kVK_ANSI_V) {
                 isVisible = false
                 isEnterArmed = false
-                return Decision(action: .dismiss, consume: false)
+                return Decision(action: .dismiss(.paste), consume: false)
             }
 
             // 用户按下任意其他键（包括快捷键组合或开始打字）：立即解除 Enter 拦截并放行原键。
