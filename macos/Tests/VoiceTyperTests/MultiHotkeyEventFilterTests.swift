@@ -3,7 +3,7 @@ import CoreGraphics
 import XCTest
 @testable import VoiceTyper
 
-/// 验证单 `CGEventTap` 双槽位热键协调器（RW-6 / RW-D11）：
+/// 验证单 `CGEventTap` 双槽位热键协调器（AS-6 / AS-D11）：
 /// - 双槽互斥（`.dictation` 活跃时忽略 `.rewrite`，反之亦然）；
 /// - 单独修饰键组合手势作废；
 /// - Esc 取消统一路由与配对吞键不变量；
@@ -28,12 +28,12 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
         // 按下 ⌃⌥Space -> .rewrite press & consume
         let mods = CGEventFlags([.maskControl, .maskAlternate]).rawValue
         let p2 = filter.handle(.keyDown(keyCode: Int64(kVK_Space), flags: mods, isRepeat: false), acceptsCancelWhenInactive: false)
-        XCTAssertEqual(p2.actions, [SlottedHotkeyAction(slot: .rewrite, action: .press)])
+        XCTAssertEqual(p2.actions, [SlottedHotkeyAction(slot: .assist, action: .press)])
         XCTAssertTrue(p2.consume)
 
         // 松开 Space -> .rewrite release & consume (配对吞键)
         let r2 = filter.handle(.keyUp(keyCode: Int64(kVK_Space)), acceptsCancelWhenInactive: false)
-        XCTAssertEqual(r2.actions, [SlottedHotkeyAction(slot: .rewrite, action: .release)])
+        XCTAssertEqual(r2.actions, [SlottedHotkeyAction(slot: .assist, action: .release)])
         XCTAssertTrue(r2.consume)
     }
 
@@ -54,7 +54,7 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
         // 松开主键 -> 恢复空闲，随后副槽可正常触发
         _ = filter.handle(.keyUp(keyCode: Int64(kVK_ANSI_D)), acceptsCancelWhenInactive: false)
         let p3 = filter.handle(.keyDown(keyCode: Int64(kVK_Space), flags: ctrlAlt, isRepeat: false), acceptsCancelWhenInactive: false)
-        XCTAssertEqual(p3.actions, [SlottedHotkeyAction(slot: .rewrite, action: .press)])
+        XCTAssertEqual(p3.actions, [SlottedHotkeyAction(slot: .assist, action: .press)])
     }
 
     func testMutualExclusionIgnoresPrimaryWhileSecondaryIsActive() {
@@ -62,7 +62,7 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
 
         let ctrlAlt = CGEventFlags([.maskControl, .maskAlternate]).rawValue
         let p2 = filter.handle(.keyDown(keyCode: Int64(kVK_Space), flags: ctrlAlt, isRepeat: false), acceptsCancelWhenInactive: false)
-        XCTAssertEqual(p2.actions, [SlottedHotkeyAction(slot: .rewrite, action: .press)])
+        XCTAssertEqual(p2.actions, [SlottedHotkeyAction(slot: .assist, action: .press)])
 
         // 副槽活跃期间按下 Fn -> 忽略 .dictation press
         let p1 = filter.handle(.flagsChanged(keyCode: Int64(kVK_Function), flags: CGEventFlags.maskSecondaryFn.rawValue), acceptsCancelWhenInactive: false)
@@ -101,14 +101,14 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
             .flagsChanged(keyCode: ModifierHotkey.rightOption.keyCode, flags: rightOptFlags),
             acceptsCancelWhenInactive: false
         )
-        XCTAssertEqual(optDown.actions, [SlottedHotkeyAction(slot: .rewrite, action: .press)])
+        XCTAssertEqual(optDown.actions, [SlottedHotkeyAction(slot: .assist, action: .press)])
 
         // 按住右 Option 期间敲其它键 -> 作废手势
         let cancelled = filter.handle(
             .keyDown(keyCode: Int64(kVK_ANSI_C), flags: rightOptFlags, isRepeat: false),
             acceptsCancelWhenInactive: false
         )
-        XCTAssertEqual(cancelled.actions, [SlottedHotkeyAction(slot: .rewrite, action: .gestureCancelled)])
+        XCTAssertEqual(cancelled.actions, [SlottedHotkeyAction(slot: .assist, action: .gestureCancelled)])
         XCTAssertFalse(cancelled.consume)
     }
 
@@ -154,7 +154,7 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
         let escUp = filter.handle(.keyUp(keyCode: Int64(kVK_Escape)))
         XCTAssertTrue(escUp.consume)
 
-        // RW-D18：卡片展示期间按纯 ⌘V 粘贴，必须放行按键（不消费）同时自动关闭浮卡
+        // AS-D18：卡片展示期间按纯 ⌘V 粘贴，必须放行按键（不消费）同时自动关闭浮卡
         filter.setState(visible: true, enterArmed: true)
         let pasteDown = filter.handle(.keyDown(
             keyCode: Int64(kVK_ANSI_V),

@@ -4,13 +4,13 @@ import Carbon
 import CoreGraphics
 import Foundation
 
-/// 选区捕获来源（RW-5 / §10.1 度量 `sel_src`）。
+/// 选区捕获来源（AS-5 / §10.1 度量 `sel_src`）。
 enum SelectionSource: String, Equatable, Sendable {
     case accessibility = "ax"
     case clipboard = "clip"
 }
 
-/// 选区可编辑性三档置信度（RW-D18）：
+/// 选区可编辑性三档置信度（AS-D18）：
 /// - `editable`：存在明确正向可编辑信号，可直接替换；
 /// - `readOnly`：存在明确只读信号，走解读浮卡（附 `<selection_mode>readonly</selection_mode>`）；
 /// - `uncertain`：无正向可编辑信号也无只读信号（如自绘应用 L2 捕获），走安全浮卡避免空粘贴吞结果。
@@ -20,23 +20,23 @@ enum EditabilityConfidence: String, Equatable, Sendable {
     case uncertain = "unk"
 }
 
-/// 捕获到的前台选区上下文（RW-1 §3.1 / RW-D15 / RW-D18）。
+/// 捕获到的前台选区上下文（AS-1 §3.1 / AS-D15 / AS-D18）。
 struct SelectionContext: Equatable, Sendable {
     /// 保留原始缩进与换行的选中文本。
     let text: String
     let charCount: Int
     let source: SelectionSource
     let frontmostPID: pid_t?
-    /// macOS L1 可用时记录的选区位置/长度，供写回前复核选区是否仍存在（INV-4 / RW-D19）。
+    /// macOS L1 可用时记录的选区位置/长度，供写回前复核选区是否仍存在（INV-4 / AS-D19）。
     let expectedRangeLocation: Int?
     let expectedRangeLength: Int?
-    /// 选区可编辑性三档置信度（RW-D18）。
+    /// 选区可编辑性三档置信度（AS-D18）。
     let editability: EditabilityConfidence
 
-    /// 是否确认只读控件（P0-1 / RW-D15）。
+    /// 是否确认只读控件（P0-1 / AS-D15）。
     var isReadOnly: Bool { editability == .readOnly }
 
-    /// 完成后是否走安全阅读浮卡（确认只读或不确定均不盲目覆盖原文，RW-D18）。
+    /// 完成后是否走安全阅读浮卡（确认只读或不确定均不盲目覆盖原文，AS-D18）。
     var usesResultCard: Bool { editability != .editable }
 
     init(
@@ -124,7 +124,7 @@ enum SelectionCaptureResult: Equatable, Sendable {
     }
 }
 
-/// macOS L1/L2 分级选区安全捕获服务（RW-5 / INV-1 / INV-3 / INV-5）：
+/// macOS L1/L2 分级选区安全捕获服务（AS-5 / INV-1 / INV-3 / INV-5）：
 /// - L1（纯只读 AX，80ms 单调预算）：
 ///   - 标准 `kAXSelectedTextAttribute`；
 ///   - 按需惰性激活 Chromium（`AXEnhancedUserInterface`）与 Electron（`AXManualAccessibility`）无障碍树；
@@ -136,7 +136,7 @@ enum SelectionCaptureResult: Equatable, Sendable {
 ///   - 结合 L1 信号与 `AXMenuBar` `Cut (⌘X)` 启用状态精准判定只读态，避免无 AX 应用误走空粘贴。
 @MainActor
 final class SelectionCaptureService {
-    /// 单个 AX 元素的四态只读信号（纯逻辑可单测；区分强只读与弱只读，RW-D18）。
+    /// 单个 AX 元素的四态只读信号（纯逻辑可单测；区分强只读与弱只读，AS-D18）。
     enum ReadOnlySignal: String, Equatable, Sendable {
         case editable
         case readOnly
@@ -169,10 +169,10 @@ final class SelectionCaptureService {
         }
     }
 
-    /// L2 安全复制合成事件的 `eventSourceUserData` 魔数（"VTCP"），供 `HotkeyService` 识别放行（RW-6）。
+    /// L2 安全复制合成事件的 `eventSourceUserData` 魔数（"VTCP"），供 `HotkeyService` 识别放行（AS-6）。
     nonisolated static let syntheticCopyEventUserData: Int64 = 0x5654_4350
 
-    /// L1 AX 只读探测单次调用超时（80ms，RW-D3）。
+    /// L1 AX 只读探测单次调用超时（80ms，AS-D3）。
     private static let l1Timeout: Float = 0.08
     /// 首次激活 Chromium/Electron AX 树后的短重试次数与间隔（仅每个未激活进程首次触发一次）。
     private static let axActivationRetryCount = 3
@@ -391,7 +391,7 @@ final class SelectionCaptureService {
         rawTypes.contains { sensitivePasteboardTypes.contains($0) }
     }
 
-    /// 明确只读的 AX 角色集合（P0-1 / RW-D15）：仅在无任何可编辑信号时判为只读。
+    /// 明确只读的 AX 角色集合（P0-1 / AS-D15）：仅在无任何可编辑信号时判为只读。
     nonisolated private static let staticReadOnlyRoles: Set<String> = [
         kAXStaticTextRole as String,
         "AXHeading",
@@ -466,7 +466,7 @@ final class SelectionCaptureService {
         return signal == .readOnly || signal == .weakReadOnly
     }
 
-    /// 融合多源信号的三档可编辑性置信度裁决（RW-D18）：
+    /// 融合多源信号的三档可编辑性置信度裁决（AS-D18）：
     /// - 明确正向可编辑证据（祖先可编辑 / 元素可编辑 / 非浏览器非终端弱只读且菜单 `Cut && Paste` 均可用 / 菜单 `Cut==true`）→ `.editable`；
     /// - 明确只读证据（强只读 / 未被菜单翻盘的弱只读 / Chromium 无焦点捕获 / 菜单 `Cut==false`）→ `.readOnly`；
     /// - 其余无正向证据也无只读证据 → `.uncertain`（走安全浮卡而非盲目空粘贴）。
@@ -591,7 +591,7 @@ final class SelectionCaptureService {
         ))
     }
 
-    /// 写回前选区存活与内容复核纯函数（INV-4 / RW-D19）：
+    /// 写回前选区存活与内容复核纯函数（INV-4 / AS-D19）：
     /// - 仅在明确读到 Range 或当前选中文本且与捕获时不一致时返回 false；
     /// - 读不到（nil）时保守返回 true，避免跨查询不支持 AX 的应用误降级。
     nonisolated static func isVerifiedSelectionMatch(
@@ -813,7 +813,7 @@ final class SelectionCaptureService {
         )
     }
 
-    /// 优先查静态表；未命中时按 PID 缓存探测应用包内 Electron / CEF 框架（RW-D19）。
+    /// 优先查静态表；未命中时按 PID 缓存探测应用包内 Electron / CEF 框架（AS-D19）。
     private func resolveActivationAttribute(pid: pid_t, bundleID: String?, bundleURL: URL?) -> String? {
         if let staticAttr = Self.accessibilityActivationAttribute(for: bundleID) {
             return staticAttr
@@ -841,7 +841,7 @@ final class SelectionCaptureService {
         return nil
     }
 
-    /// 写回前复核选区存活与内容匹配（INV-4 / §7.4 / RW-D19）：
+    /// 写回前复核选区存活与内容匹配（INV-4 / §7.4 / AS-D19）：
     /// - 仅对通过 AX L1 捕获的选区做 ≤50ms 轻量复核（不做不稳定的 `CFEqual` 身份比对）；
     /// - 可读到 Range 时要求 `location`/`length` 与捕获一致且 `length > 0`；
     /// - 可读到当前选区文本（含网页 TextMarker 路径）时要求与捕获时逐字一致；
@@ -1141,7 +1141,7 @@ final class SelectionCaptureService {
         }
 
         // 焦点是明确可编辑控件或文本输入类角色（AXTextArea/AXTextField/AXComboBox）且 AX 明确返回空串（""），
-        // 说明当前确实无选区，避免被 IDE/Electron 常亮的 Copy 菜单误带入 80ms L2 或触发整行复制（RW-D19）。
+        // 说明当前确实无选区，避免被 IDE/Electron 常亮的 Copy 菜单误带入 80ms L2 或触发整行复制（AS-D19）。
         let isTextInputRole = focusedRole.map { weakReadOnlyTextRoles.contains($0) } ?? false
         let confirmedEmptyByAX = (focusedSignal == .editable || isTextInputRole)
             && textStatus == .success

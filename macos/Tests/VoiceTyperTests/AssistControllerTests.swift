@@ -3,7 +3,7 @@ import XCTest
 
 /// 覆盖 `REWRITE_MODE_PLAN.md §3.3` 全部 12 条控制器核心路径与 INV-2 故障安全不变量。
 @MainActor
-final class RewriteControllerTests: XCTestCase {
+final class AssistControllerTests: XCTestCase {
     // MARK: - 测试替身
 
     private final class FakeDualHotkeyService: HotkeyListening {
@@ -185,16 +185,16 @@ final class RewriteControllerTests: XCTestCase {
         }
     }
 
-    private actor FakeRewriter: RewriteExecuting {
-        private(set) var rewriteCalls: [(selected: String, instruction: String, glossary: [String], scene: AppSceneCategory, isReadOnly: Bool)] = []
+    private actor FakeAssistant: AssistExecuting {
+        private(set) var assistCalls: [(selected: String, instruction: String, glossary: [String], scene: AppSceneCategory, isReadOnly: Bool)] = []
         private(set) var generateCalls: [(instruction: String, glossary: [String], scene: AppSceneCategory)] = []
-        var outcome: RewriteOutcome = .succeeded(text: "rewritten", usage: nil, retriedWithoutThinking: false)
+        var outcome: AssistOutcome = .succeeded(text: "rewritten", usage: nil, retriedWithoutThinking: false)
         var suspendUntilCancelled = false
         private var startedContinuation: CheckedContinuation<Void, Never>?
 
-        nonisolated var sourceTag: DictationMetrics.RewriteSourceTag { .reuse }
+        nonisolated var sourceTag: DictationMetrics.AssistSourceTag { .reuse }
 
-        func setOutcome(_ newOutcome: RewriteOutcome) {
+        func setOutcome(_ newOutcome: AssistOutcome) {
             outcome = newOutcome
         }
 
@@ -203,21 +203,21 @@ final class RewriteControllerTests: XCTestCase {
         }
 
         func waitUntilStarted(minCalls: Int = 1) async {
-            if rewriteCalls.count + generateCalls.count >= minCalls { return }
+            if assistCalls.count + generateCalls.count >= minCalls { return }
             await withCheckedContinuation { cont in
                 startedContinuation = cont
             }
         }
 
-        func rewrite(
-            selectedText: String,
+        func assist(
+        selectedText: String,
             instruction: String,
             glossary: [String],
             scene: AppSceneCategory,
             isReadOnly: Bool,
             onDelta: (@Sendable (String) -> Void)?
-        ) async -> RewriteOutcome {
-            rewriteCalls.append((selectedText, instruction, glossary, scene, isReadOnly))
+        ) async -> AssistOutcome {
+            assistCalls.append((selectedText, instruction, glossary, scene, isReadOnly))
             let waiter = startedContinuation
             startedContinuation = nil
             waiter?.resume()
@@ -236,7 +236,7 @@ final class RewriteControllerTests: XCTestCase {
             glossary: [String],
             scene: AppSceneCategory,
             onDelta: (@Sendable (String) -> Void)?
-        ) async -> RewriteOutcome {
+        ) async -> AssistOutcome {
             generateCalls.append((instruction, glossary, scene))
             let waiter = startedContinuation
             startedContinuation = nil
@@ -251,8 +251,8 @@ final class RewriteControllerTests: XCTestCase {
             return outcome
         }
 
-        func callCounts() -> (rewrite: Int, generate: Int) {
-            (rewriteCalls.count, generateCalls.count)
+        func callCounts() -> (assist: Int, generate: Int) {
+            (assistCalls.count, generateCalls.count)
         }
     }
 
@@ -290,7 +290,7 @@ final class RewriteControllerTests: XCTestCase {
         let selection: FakeSelectionCaptureService
         let focus: FakeFocusInspector
         let engine: ScriptedEngine
-        let rewriter: FakeRewriter
+        let assistant: FakeAssistant
         let recorder: EventRecorder
         let clock: FakeClock
     }
@@ -300,9 +300,9 @@ final class RewriteControllerTests: XCTestCase {
         var events: [VoiceTyperController.Event] = []
         var completions: [VoiceTyperController.Completion] = []
         var metrics: [DictationMetrics] = []
-        var rejections: [(RewriteRouteDecision.RejectReason, String)] = []
+        var rejections: [(AssistRouteDecision.RejectReason, String)] = []
         var historyRecorded: [(String, DictationHistory.Kind)] = []
-        var rewritingStartedModes: [RewriteMode] = []
+        var assistStartedTasks: [AssistTask] = []
 
         func record(_ event: VoiceTyperController.Event) {
             events.append(event)
@@ -311,12 +311,12 @@ final class RewriteControllerTests: XCTestCase {
                 completions.append(completion)
             case .metrics(let m):
                 metrics.append(m)
-            case .rewriteRejected(let reason, let detail):
+            case .assistRejected(let reason, let detail):
                 rejections.append((reason, detail))
             case .resultAvailable(let text, let kind):
                 historyRecorded.append((text, kind))
-            case .rewritingStarted(let mode):
-                rewritingStartedModes.append(mode)
+            case .assistStarted(let mode):
+                assistStartedTasks.append(mode)
             default:
                 break
             }
@@ -325,7 +325,7 @@ final class RewriteControllerTests: XCTestCase {
 
     private func makeHarness(
         configure: (inout AppConfig) -> Void = { _ in },
-        injectRewriter: Bool = true
+        injectAssistant: Bool = true
     ) async throws -> Harness {
         var config = AppConfig()
         configure(&config)
@@ -349,7 +349,7 @@ final class RewriteControllerTests: XCTestCase {
         let insertion = FakeTextInsertionService()
         let selection = FakeSelectionCaptureService()
         let focus = FakeFocusInspector()
-        let rewriter = FakeRewriter()
+        let assistant = FakeAssistant()
         let recorder = EventRecorder()
         let fakeClock = FakeClock()
 
@@ -361,9 +361,9 @@ final class RewriteControllerTests: XCTestCase {
             textInsertionService: insertion,
             selectionCaptureService: selection,
             focusInspector: focus,
-            llmAPIKey: injectRewriter ? "sk-test" : "",
-            rewriteAPIKey: injectRewriter ? "sk-rewrite" : "",
-            llmRewriterOverride: injectRewriter ? rewriter : nil,
+            llmAPIKey: injectAssistant ? "sk-test" : "",
+            assistAPIKey: injectAssistant ? "sk-rewrite" : "",
+            llmAssistantOverride: injectAssistant ? assistant : nil,
             releaseTailCapture: 0,
             now: fakeClock.clock
         )
@@ -378,7 +378,7 @@ final class RewriteControllerTests: XCTestCase {
             selection: selection,
             focus: focus,
             engine: engine,
-            rewriter: rewriter,
+            assistant: assistant,
             recorder: recorder,
             clock: fakeClock
         )
@@ -406,7 +406,7 @@ final class RewriteControllerTests: XCTestCase {
     /// #1: rewrite.enabled == false 按主热键 → 0 次调用 SelectionCapturing，正常进入 .dictate
     func test01_DisabledRewriteNeverCallsSelectionCaptureAndDictatesNormally() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = false
+            cfg.assist.enabled = false
         }
         h.engine.setText("你好世界")
 
@@ -421,15 +421,15 @@ final class RewriteControllerTests: XCTestCase {
 
         XCTAssertEqual(h.insertion.insertedTexts, ["你好世界"])
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
-        let counts = await h.rewriter.callCounts()
-        XCTAssertEqual(counts.rewrite, 0)
+        let counts = await h.assistant.callCounts()
+        XCTAssertEqual(counts.assist, 0)
     }
 
     /// #2: shared_hotkey + L1 无选区 → 平稳进入 .dictate（不提示「请先选中文本」）
     func test02_SharedHotkeyWithNoSelectionFallsBackSmoothlyToDictate() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .sharedHotkey
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
         }
         h.selection.syncL1Result = .none
         h.engine.setText("普通听写内容")
@@ -445,32 +445,32 @@ final class RewriteControllerTests: XCTestCase {
         await waitForCondition { !h.recorder.completions.isEmpty }
 
         XCTAssertEqual(h.insertion.insertedTexts, ["普通听写内容"])
-        let counts = await h.rewriter.callCounts()
-        XCTAssertEqual(counts.rewrite, 0)
+        let counts = await h.assistant.callCounts()
+        XCTAssertEqual(counts.assist, 0)
     }
 
     /// #3: shared_hotkey + L1 有效选区 → 进入 .rewrite，走 replaceSelection（不经 OutputFormatter），记历史
     func test03_SharedHotkeyWithValidSelectionRewritesAndReplacesAtomically() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .sharedHotkey
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
         }
         let ctx = SelectionContext(text: "hello", source: .accessibility, frontmostPID: 123)
         h.selection.syncL1Result = .captured(ctx)
         h.engine.setText("改成中文注释")
         // 故意返回带「中文English」紧邻的结果，验证改写跳过 OutputFormatter（不被强插中英空格）
-        await h.rewriter.setOutcome(.succeeded(text: "// 你好World", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "// 你好World", usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.dictation)
-        XCTAssertEqual(h.controller.activeSessionIntent, .rewrite(ctx))
+        XCTAssertEqual(h.controller.activeSessionIntent, .selection(ctx))
 
         feedSpeech(h)
         h.hotkey.release(.dictation)
         await waitForCondition { !h.recorder.completions.isEmpty }
 
-        let counts = await h.rewriter.callCounts()
-        XCTAssertEqual(counts.rewrite, 1)
-        XCTAssertEqual(h.recorder.rewritingStartedModes, [.rewrite])
+        let counts = await h.assistant.callCounts()
+        XCTAssertEqual(counts.assist, 1)
+        XCTAssertEqual(h.recorder.assistStartedTasks, [.selection])
         XCTAssertEqual(h.insertion.replacedTexts, ["// 你好World"], "改写结果必须跳过 OutputFormatter 并经 replaceSelection 写回")
         XCTAssertTrue(h.insertion.insertedTexts.isEmpty)
         XCTAssertEqual(h.recorder.historyRecorded.last?.0, "// 你好World")
@@ -480,9 +480,9 @@ final class RewriteControllerTests: XCTestCase {
     /// #4: INV-5 shared_hotkey + L1 超限选区 → 不开麦、不退回 .dictate、不插入，outcome == selection_too_long
     func test04_SharedHotkeyTooLongSelectionRejectsWithoutOpeningMicOrDictating() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .sharedHotkey
-            cfg.rewrite.maxSelectionChars = 8000
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
+            cfg.assist.maxSelectionChars = 8000
         }
         h.selection.syncL1Result = .oversized(charCount: 12_500)
 
@@ -499,11 +499,11 @@ final class RewriteControllerTests: XCTestCase {
     /// #5: shared_hotkey + L1 有效选区 + LLM 未配置 → 不开麦、不退回 .dictate，outcome == rewrite_not_configured
     func test05_SharedHotkeyUnconfiguredLLMRejectsWithoutDictating() async throws {
         let h = try await makeHarness(configure: { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .sharedHotkey
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
             cfg.llm.baseURL = ""
-            cfg.rewrite.llmSource = .reuseCorrection
-        }, injectRewriter: false)
+            cfg.assist.llmSource = .reuseCorrection
+        }, injectAssistant: false)
 
         let ctx = SelectionContext(text: "一段原文", source: .accessibility, frontmostPID: 42)
         h.selection.syncL1Result = .captured(ctx)
@@ -512,25 +512,25 @@ final class RewriteControllerTests: XCTestCase {
 
         XCTAssertEqual(h.audio.startCallCount, 0)
         XCTAssertFalse(h.controller.hasActiveSession)
-        XCTAssertEqual(h.recorder.rejections.first?.0, .rewriteNotConfigured)
-        XCTAssertEqual(h.recorder.metrics.last?.outcome, .rewriteNotConfigured)
+        XCTAssertEqual(h.recorder.rejections.first?.0, .assistNotConfigured)
+        XCTAssertEqual(h.recorder.metrics.last?.outcome, .assistNotConfigured)
     }
 
-    /// #6: RW-D4 dedicated_hotkey + 无选区 + allow_without_selection == false → 不开麦，outcome == no_selection
+    /// #6: AS-D4 dedicated_hotkey + 无选区 + allow_without_selection == false → 不开麦，outcome == no_selection
     func test06_DedicatedHotkeyNoSelectionWithoutAllowRejects() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .dedicatedHotkey
-            cfg.rewrite.allowWithoutSelection = false
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .dedicatedHotkey
+            cfg.assist.generateWithoutSelection = false
         }
         h.selection.asyncResult = .none
 
-        h.hotkey.press(.rewrite)
+        h.hotkey.press(.assist)
         await waitForCondition { !h.recorder.rejections.isEmpty }
 
         XCTAssertEqual(h.audio.startCallCount, 0)
-        let counts = await h.rewriter.callCounts()
-        XCTAssertEqual(counts.rewrite, 0)
+        let counts = await h.assistant.callCounts()
+        XCTAssertEqual(counts.assist, 0)
         XCTAssertEqual(counts.generate, 0)
         XCTAssertEqual(h.recorder.rejections.first?.0, .noSelection)
         XCTAssertEqual(h.recorder.metrics.last?.outcome, .noSelection)
@@ -539,34 +539,34 @@ final class RewriteControllerTests: XCTestCase {
     /// #7: dedicated_hotkey + 无选区 + allow_without_selection == true → 进入 .generate 并写回
     func test07_DedicatedHotkeyNoSelectionWithAllowGeneratesAndInserts() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .dedicatedHotkey
-            cfg.rewrite.allowWithoutSelection = true
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .dedicatedHotkey
+            cfg.assist.generateWithoutSelection = true
         }
         h.selection.asyncResult = .none
         h.engine.setText("写一个查找大文件的命令")
-        await h.rewriter.setOutcome(.succeeded(text: "find . -size +100M", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "find . -size +100M", usage: nil, retriedWithoutThinking: false))
 
-        h.hotkey.press(.rewrite)
+        h.hotkey.press(.assist)
         await waitForCondition { h.controller.activeSessionIntent == .generate }
 
         feedSpeech(h)
-        h.hotkey.release(.rewrite)
+        h.hotkey.release(.assist)
         await waitForCondition { !h.recorder.completions.isEmpty }
 
-        let counts = await h.rewriter.callCounts()
+        let counts = await h.assistant.callCounts()
         XCTAssertEqual(counts.generate, 1)
-        XCTAssertEqual(h.recorder.rewritingStartedModes, [.generate])
+        XCTAssertEqual(h.recorder.assistStartedTasks, [.generate])
         XCTAssertEqual(h.insertion.insertedTexts, ["find . -size +100M"])
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
         XCTAssertEqual(h.recorder.completions.last, .inserted(text: "find . -size +100M", note: nil))
     }
 
-    /// #8: INV-2 改写中 ASR 口令为空 / 录音 <300ms / 手势取消 → 0 次调用 LLMRewriter、0 次调用插入
+    /// #8: INV-2 改写中 ASR 口令为空 / 录音 <300ms / 手势取消 → 0 次调用 LLMAssistant、0 次调用插入
     func test08_EmptyInstructionOrShortAudioOrGestureCancelNeverTouchesSelection() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .sharedHotkey
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
         }
         let ctx = SelectionContext(text: "珍贵选区", source: .accessibility, frontmostPID: 10)
         h.selection.syncL1Result = .captured(ctx)
@@ -578,8 +578,8 @@ final class RewriteControllerTests: XCTestCase {
         h.hotkey.release(.dictation)
         await waitForCondition { h.recorder.completions.count == 1 }
         XCTAssertEqual(h.recorder.completions.last, .empty)
-        var counts = await h.rewriter.callCounts()
-        XCTAssertEqual(counts.rewrite, 0)
+        var counts = await h.assistant.callCounts()
+        XCTAssertEqual(counts.assist, 0)
         XCTAssertTrue(h.insertion.insertedTexts.isEmpty)
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
 
@@ -590,8 +590,8 @@ final class RewriteControllerTests: XCTestCase {
         h.hotkey.release(.dictation)
         await waitForCondition { h.recorder.completions.count == 2 }
         XCTAssertEqual(h.recorder.completions.last, .silent)
-        counts = await h.rewriter.callCounts()
-        XCTAssertEqual(counts.rewrite, 0)
+        counts = await h.assistant.callCounts()
+        XCTAssertEqual(counts.assist, 0)
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
 
         // (c) 手势取消
@@ -600,26 +600,26 @@ final class RewriteControllerTests: XCTestCase {
         h.hotkey.cancelGesture(.dictation)
         await waitForCondition { h.recorder.completions.count == 3 }
         XCTAssertEqual(h.recorder.completions.last, .silent)
-        counts = await h.rewriter.callCounts()
-        XCTAssertEqual(counts.rewrite, 0)
+        counts = await h.assistant.callCounts()
+        XCTAssertEqual(counts.assist, 0)
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
     }
 
-    /// #9: INV-2 LLMRewriter 返回各类失败原因 → 0 次调用插入/替换（绝不写入口令原文！），outcome == rewrite_failed
+    /// #9: INV-2 LLMAssistant 返回各类失败原因 → 0 次调用插入/替换（绝不写入口令原文！），outcome == rewrite_failed
     func test09_RewriteFailuresNeverWriteInstructionOrTouchSelection() async throws {
-        let reasons: [RewriteFailureReason] = [
+        let reasons: [AssistFailureReason] = [
             .timeout, .httpError, .auth, .truncated, .tagLeak, .emptyResponse, .degenerateLoop,
         ]
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .sharedHotkey
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
         }
         let ctx = SelectionContext(text: "原始段落", source: .accessibility, frontmostPID: 10)
         h.selection.syncL1Result = .captured(ctx)
         h.engine.setText("翻译成英文")
 
         for (index, reason) in reasons.enumerated() {
-            await h.rewriter.setOutcome(.failed(reason: reason))
+            await h.assistant.setOutcome(.failed(reason: reason))
             h.hotkey.press(.dictation)
             feedSpeech(h)
             h.hotkey.release(.dictation)
@@ -628,40 +628,40 @@ final class RewriteControllerTests: XCTestCase {
             guard case .error = h.recorder.completions.last else {
                 return XCTFail("原因 \(reason) 应返回 .error 结局")
             }
-            XCTAssertEqual(h.recorder.metrics.last?.outcome, .rewriteFailed)
-            XCTAssertEqual(h.recorder.metrics.last?.rewriteFailure, reason)
+            XCTAssertEqual(h.recorder.metrics.last?.outcome, .assistFailed)
+            XCTAssertEqual(h.recorder.metrics.last?.assistFailure, reason)
             XCTAssertTrue(h.insertion.insertedTexts.isEmpty, "INV-2: 失败 \(reason) 严禁写入口令原文")
             XCTAssertTrue(h.insertion.replacedTexts.isEmpty, "INV-2: 失败 \(reason) 严禁修改选区")
         }
     }
 
-    /// #10: INV-2 & RW-D10 改写等待 LLM 期间按 Esc 或再按热键 → 取消在飞请求，0 次插入/替换
+    /// #10: INV-2 & AS-D10 改写等待 LLM 期间按 Esc 或再按热键 → 取消在飞请求，0 次插入/替换
     func test10_CancelOrPressHotkeyDuringRewriteCancelsWithoutInsertingInstruction() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .sharedHotkey
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
         }
         let ctx = SelectionContext(text: "等待中原文", source: .accessibility, frontmostPID: 10)
         h.selection.syncL1Result = .captured(ctx)
         h.engine.setText("润色一下")
-        await h.rewriter.setSuspendUntilCancelled(true)
+        await h.assistant.setSuspendUntilCancelled(true)
 
         // (a) 等待期按 Esc
         h.hotkey.press(.dictation)
         feedSpeech(h)
         h.hotkey.release(.dictation)
-        await h.rewriter.waitUntilStarted(minCalls: 1)
+        await h.assistant.waitUntilStarted(minCalls: 1)
         h.hotkey.cancel()
         await waitForCondition { h.recorder.completions.count == 1 }
         XCTAssertEqual(h.recorder.completions.last, .cancelled)
         XCTAssertTrue(h.insertion.insertedTexts.isEmpty)
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
 
-        // (b) 等待期再按热键（RW-D10：一律取消，绝不跳过上屏口令）
+        // (b) 等待期再按热键（AS-D10：一律取消，绝不跳过上屏口令）
         h.hotkey.press(.dictation)
         feedSpeech(h)
         h.hotkey.release(.dictation)
-        await h.rewriter.waitUntilStarted(minCalls: 2)
+        await h.assistant.waitUntilStarted(minCalls: 2)
         h.hotkey.press(.dictation)
         await waitForCondition { h.recorder.completions.count == 2 }
         XCTAssertEqual(h.recorder.completions.last, .cancelled)
@@ -672,14 +672,14 @@ final class RewriteControllerTests: XCTestCase {
     /// #11: INV-4 改写完成时选区存活复核返回 false 或焦点窗口切换 → 不调用 replaceSelection，改为复制 + 历史 + 提示
     func test11_SelectionLostOrFocusChangedDegradesToClipboardWithoutReplacing() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .sharedHotkey
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
         }
         let ctx = SelectionContext(text: "会被取消的选区", source: .accessibility, frontmostPID: 99)
         h.selection.syncL1Result = .captured(ctx)
         h.selection.selectionStillPresent = false
         h.engine.setText("改成英文")
-        await h.rewriter.setOutcome(.succeeded(text: "Selection that was cleared", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "Selection that was cleared", usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.dictation)
         feedSpeech(h)
@@ -708,16 +708,16 @@ final class RewriteControllerTests: XCTestCase {
     /// #12: dedicated_hotkey 异步 L2 捕获期间用户已松键或按 Esc → 通过 generation 作废迟到回调，不产生孤儿录音
     func test12_AsyncL2CancelledByReleaseOrEscDropsStaleCallbackWithoutOrphanRecording() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .dedicatedHotkey
-            cfg.rewrite.hotkey.mode = .hold
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .dedicatedHotkey
+            cfg.assist.hotkey.mode = .hold
         }
         h.selection.deferAsyncContinuation = true
 
-        h.hotkey.press(.rewrite)
+        h.hotkey.press(.assist)
         await waitForCondition { h.selection.asyncCaptureCalls == 1 }
         // 在 L2 返回前松开热键
-        h.hotkey.release(.rewrite)
+        h.hotkey.release(.assist)
 
         // L2 迟到返回有效选区：必须被 generation 门禁丢弃，绝不开启孤儿录音
         let lateCtx = SelectionContext(text: "迟到的选区", source: .clipboard, frontmostPID: 10)
@@ -728,23 +728,23 @@ final class RewriteControllerTests: XCTestCase {
         XCTAssertFalse(h.controller.hasActiveSession)
     }
 
-    /// #13: P0-1 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴、自动 30s 暂存剪贴板、发出 .readOnlyCard 与内存历史
+    /// #13: P0-1 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴、自动 30s 暂存剪贴板、发出 .resultCard 与内存历史
     func test13_ReadOnlySelectionEmitsResultCardWithoutPastingOrTouchingClipboard() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .sharedHotkey
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
         }
         let ctx = SelectionContext(text: "HTTP 429 Too Many Requests", source: .accessibility, frontmostPID: 42, isReadOnly: true)
         h.selection.syncL1Result = .captured(ctx)
         h.engine.setText("这是什么意思")
-        await h.rewriter.setOutcome(.succeeded(text: "请求触发频率限制，请稍后重试。", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "请求触发频率限制，请稍后重试。", usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.dictation)
         feedSpeech(h)
         h.hotkey.release(.dictation)
         await waitForCondition { h.recorder.completions.count == 1 }
 
-        XCTAssertEqual(h.recorder.completions.last, .readOnlyCard(text: "请求触发频率限制，请稍后重试。"))
+        XCTAssertEqual(h.recorder.completions.last, .resultCard(text: "请求触发频率限制，请稍后重试。"))
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty, "只读选区绝不能执行粘贴覆盖")
         XCTAssertTrue(h.insertion.insertedTexts.isEmpty, "只读选区绝不能执行普通插入")
         XCTAssertTrue(h.insertion.copiedTexts.isEmpty, "只读选区应走 30s 临时暂存而非永久覆盖剪贴板")
@@ -752,16 +752,16 @@ final class RewriteControllerTests: XCTestCase {
         XCTAssertEqual(h.insertion.temporaryCopies.first?.text, "请求触发频率限制，请稍后重试。")
         XCTAssertEqual(h.insertion.temporaryCopies.first?.restoreAfter, TextInsertionService.readOnlyClipboardRestoreDelay)
         XCTAssertEqual(h.recorder.historyRecorded.last?.0, "请求触发频率限制，请稍后重试。")
-        XCTAssertEqual(h.recorder.historyRecorded.last?.1, .readOnlyResult)
-        let calls = await h.rewriter.rewriteCalls
+        XCTAssertEqual(h.recorder.historyRecorded.last?.1, .resultCard)
+        let calls = await h.assistant.assistCalls
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(calls.first?.isReadOnly, true)
-        XCTAssertEqual(h.recorder.metrics.last?.outcome, .readOnlyCard)
+        XCTAssertEqual(h.recorder.metrics.last?.outcome, .resultCard)
         XCTAssertEqual(h.recorder.metrics.last?.selectionReadOnly, true)
         XCTAssertTrue(h.recorder.metrics.last?.summaryLine().contains("sel_ro=1") == true)
 
         // 只读选区失败时（INV-2）：绝不弹结果浮卡、不写剪贴板
-        await h.rewriter.setOutcome(.failed(reason: .timeout))
+        await h.assistant.setOutcome(.failed(reason: .timeout))
         h.hotkey.press(.dictation)
         feedSpeech(h)
         h.hotkey.release(.dictation)
@@ -781,8 +781,8 @@ final class RewriteControllerTests: XCTestCase {
     /// - 捕获期间松开主热键 → 通过 generation + pendingCaptureSlot 作废迟到回调，绝不启动孤儿录音。
     func test14_SharedHotkeyConditionalL2FallbackSupportsReadOnlyDictateAndReleaseCancel() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .sharedHotkey
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
             cfg.hotkey.mode = .hold
         }
         h.selection.syncL1Result = .unavailable
@@ -792,7 +792,7 @@ final class RewriteControllerTests: XCTestCase {
         let roCtx = SelectionContext(text: "周六下午去爬山吗？", source: .clipboard, frontmostPID: 77, isReadOnly: true)
         h.selection.asyncResult = .captured(roCtx)
         h.engine.setText("委婉拒绝他")
-        await h.rewriter.setOutcome(.succeeded(text: "谢谢邀请，周六有点事去不了啦。", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "谢谢邀请，周六有点事去不了啦。", usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.dictation)
         await waitForCondition { h.audio.startCallCount == 1 }
@@ -800,7 +800,7 @@ final class RewriteControllerTests: XCTestCase {
         h.hotkey.release(.dictation)
         await waitForCondition { h.recorder.completions.count == 1 }
 
-        XCTAssertEqual(h.recorder.completions.last, .readOnlyCard(text: "谢谢邀请，周六有点事去不了啦。"))
+        XCTAssertEqual(h.recorder.completions.last, .resultCard(text: "谢谢邀请，周六有点事去不了啦。"))
         XCTAssertEqual(h.recorder.metrics.last?.selectionSource, .clipboard)
         XCTAssertEqual(h.recorder.metrics.last?.selectionReadOnly, true)
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
@@ -833,9 +833,9 @@ final class RewriteControllerTests: XCTestCase {
     /// 口令中涉及的别名仍已在本地 ASR 后的 `VocabularyReplacer` 阶段完成替换。
     func test15_RewriteReadOnlyAndGenerateDoNotForwardPersonalGlossaryToLLM() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .dedicatedHotkey
-            cfg.rewrite.allowWithoutSelection = true
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .dedicatedHotkey
+            cfg.assist.generateWithoutSelection = true
             cfg.vocabulary = VocabularyConfig(
                 bias: .standard,
                 entries: [
@@ -849,51 +849,51 @@ final class RewriteControllerTests: XCTestCase {
         let roCtx = SelectionContext(text: "这是一段网页说明", source: .accessibility, frontmostPID: 42, isReadOnly: true)
         h.selection.syncL1Result = .captured(roCtx)
         h.engine.setText("发给河南音看，帮我总结一下")
-        await h.rewriter.setOutcome(.succeeded(text: "核心摘要", usage: nil, retriedWithoutThinking: false))
-        h.hotkey.press(.rewrite)
+        await h.assistant.setOutcome(.succeeded(text: "核心摘要", usage: nil, retriedWithoutThinking: false))
+        h.hotkey.press(.assist)
         feedSpeech(h)
-        h.hotkey.release(.rewrite)
+        h.hotkey.release(.assist)
         await waitForCondition { h.recorder.completions.count == 1 }
 
         // (b) 可编辑改写模式
         let rwCtx = SelectionContext(text: "旧文案", source: .accessibility, frontmostPID: 42, isReadOnly: false)
         h.selection.syncL1Result = .captured(rwCtx)
         h.engine.setText("改成发给艾米的语气")
-        await h.rewriter.setOutcome(.succeeded(text: "新文案", usage: nil, retriedWithoutThinking: false))
-        h.hotkey.press(.rewrite)
+        await h.assistant.setOutcome(.succeeded(text: "新文案", usage: nil, retriedWithoutThinking: false))
+        h.hotkey.press(.assist)
         feedSpeech(h)
-        h.hotkey.release(.rewrite)
+        h.hotkey.release(.assist)
         await waitForCondition { h.recorder.completions.count == 2 }
 
         // (c) 无选区生成模式
         h.selection.syncL1Result = .none
         h.selection.asyncResult = .none
         h.engine.setText("帮我给河南音写个回复")
-        await h.rewriter.setOutcome(.succeeded(text: "你好贺娜英", usage: nil, retriedWithoutThinking: false))
-        h.hotkey.press(.rewrite)
+        await h.assistant.setOutcome(.succeeded(text: "你好贺娜英", usage: nil, retriedWithoutThinking: false))
+        h.hotkey.press(.assist)
         await waitForCondition { h.audio.startCallCount == 3 }
         feedSpeech(h)
-        h.hotkey.release(.rewrite)
+        h.hotkey.release(.assist)
         await waitForCondition { h.recorder.completions.count == 3 }
 
-        let rewriteCalls = await h.rewriter.rewriteCalls
-        let generateCalls = await h.rewriter.generateCalls
-        XCTAssertEqual(rewriteCalls.count, 2)
-        XCTAssertTrue(rewriteCalls[0].glossary.isEmpty, "只读解读绝不向 LLM 传递个人词汇表")
-        XCTAssertTrue(rewriteCalls[0].instruction.contains("贺娜英"), "本地 VocabularyReplacer 应已完成口令别名替换")
-        XCTAssertTrue(rewriteCalls[1].glossary.isEmpty, "可编辑改写绝不向 LLM 传递个人词汇表")
-        XCTAssertTrue(rewriteCalls[1].instruction.contains("Amy"), "本地 VocabularyReplacer 应已完成口令别名替换")
+        let assistCalls = await h.assistant.assistCalls
+        let generateCalls = await h.assistant.generateCalls
+        XCTAssertEqual(assistCalls.count, 2)
+        XCTAssertTrue(assistCalls[0].glossary.isEmpty, "只读解读绝不向 LLM 传递个人词汇表")
+        XCTAssertTrue(assistCalls[0].instruction.contains("贺娜英"), "本地 VocabularyReplacer 应已完成口令别名替换")
+        XCTAssertTrue(assistCalls[1].glossary.isEmpty, "可编辑改写绝不向 LLM 传递个人词汇表")
+        XCTAssertTrue(assistCalls[1].instruction.contains("Amy"), "本地 VocabularyReplacer 应已完成口令别名替换")
         XCTAssertEqual(generateCalls.count, 1)
         XCTAssertTrue(generateCalls[0].glossary.isEmpty, "指令生成绝不向 LLM 传递个人词汇表")
         XCTAssertTrue(generateCalls[0].instruction.contains("贺娜英"))
     }
 
     /// #16: 三档置信度 `.uncertain` 走安全浮卡（不带 readonly 标记、延迟至关闭后启动 30s 恢复）；
-    /// 可编辑直替则通过 `restoreSelectionEnvelope` 还原原选区尾部换行（RW-D18 / RW-D19）。
+    /// 可编辑直替则通过 `restoreSelectionEnvelope` 还原原选区尾部换行（AS-D18 / AS-D19）。
     func test16_UncertainConfidenceUsesResultCardWithDeferredRestoreAndEditableRestoresEnvelope() async throws {
         let h = try await makeHarness { cfg in
-            cfg.rewrite.enabled = true
-            cfg.rewrite.trigger = .sharedHotkey
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
         }
 
         // (a) uncertain 选区：不粘贴，走浮卡且 deferRestoreUntilDismiss == true，关闭卡片后启动 30s 倒计时
@@ -905,17 +905,17 @@ final class RewriteControllerTests: XCTestCase {
         )
         h.selection.syncL1Result = .captured(uncertainCtx)
         h.engine.setText("改委婉一点")
-        await h.rewriter.setOutcome(.succeeded(text: "委婉版本", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "委婉版本", usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.dictation)
         feedSpeech(h)
         h.hotkey.release(.dictation)
         await waitForCondition { h.recorder.completions.count == 1 }
 
-        let callsAfterUncertain = await h.rewriter.rewriteCalls
+        let callsAfterUncertain = await h.assistant.assistCalls
         XCTAssertEqual(callsAfterUncertain.first?.isReadOnly, false, "uncertain 不应向 LLM 发送 readonly 标签")
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty, "uncertain 绝不盲目覆盖原文")
-        XCTAssertEqual(h.recorder.completions.last, .readOnlyCard(text: "委婉版本"))
+        XCTAssertEqual(h.recorder.completions.last, .resultCard(text: "委婉版本"))
         XCTAssertEqual(h.insertion.deferredTemporaryCopyFlags.last, true)
         XCTAssertEqual(h.recorder.metrics.last?.selectionConfidence, .uncertain)
 
@@ -933,7 +933,7 @@ final class RewriteControllerTests: XCTestCase {
         )
         h.selection.syncL1Result = .captured(editableCtx)
         h.engine.setText("翻译成英文")
-        await h.rewriter.setOutcome(.succeeded(text: "This is a paragraph.", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "This is a paragraph.", usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.dictation)
         feedSpeech(h)

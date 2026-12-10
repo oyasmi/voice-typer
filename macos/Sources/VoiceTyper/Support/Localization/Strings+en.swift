@@ -693,7 +693,7 @@ extension L10n {
         "请先在「识别」页填写智能校对 API Key，或切换为「完全独立配置」。":
             "Enter the AI Proofreading API key in Recognition, or switch to Independent configuration.",
 
-        // MARK: - 只读选区结果浮卡（P0-1 / RW-D15）
+        // MARK: - 只读选区结果浮卡（P0-1 / AS-D15）
         "（只读解读）": "(Read-Only)",
         "解读 · 已选 %d 字": "Explain · %d chars selected",
         "解读 · 「%@」%d 字": "Explain · \"%@\" %d chars",

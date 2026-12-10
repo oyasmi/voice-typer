@@ -74,6 +74,6 @@ public class HudWaveformModelTests
     [Fact]
     public void HudTheme_DistinguishesDictationAndRewrite()
     {
-        Assert.NotEqual(HudTheme.Dictation, HudTheme.Rewrite);
+        Assert.NotEqual(HudTheme.Dictation, HudTheme.Assist);
     }
 }

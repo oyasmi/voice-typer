@@ -6,74 +6,74 @@ using YamlDotNet.Serialization;
 
 namespace VoiceTyper.Core;
 
-/// <summary>全局热键槽位（RW-6 / RW-D11）：同一时刻至多只有一个槽位处于活跃会话。</summary>
+/// <summary>全局热键槽位（AS-6 / AS-D11）：同一时刻至多只有一个槽位处于活跃会话。</summary>
 internal enum HotkeySlot
 {
     Dictation,
-    Rewrite,
+    Assist,
 }
 
-/// <summary>改写模式的触发方式（RW-D2）。</summary>
-internal enum RewriteTriggerMode
+/// <summary>改写模式的触发方式（AS-D2）。</summary>
+internal enum AssistTrigger
 {
     SharedHotkey,
     DedicatedHotkey,
 }
 
-internal static class RewriteTriggerModeExtensions
+internal static class AssistTriggerExtensions
 {
-    public static string ToYamlValue(this RewriteTriggerMode mode) => mode switch
+    public static string ToYamlValue(this AssistTrigger mode) => mode switch
     {
-        RewriteTriggerMode.DedicatedHotkey => "dedicated_hotkey",
+        AssistTrigger.DedicatedHotkey => "dedicated_hotkey",
         _ => "shared_hotkey",
     };
 
-    public static RewriteTriggerMode Parse(string? raw, bool warnUnknown = false)
+    public static AssistTrigger Parse(string? raw, bool warnUnknown = false)
     {
         var normalized = (raw ?? "").Trim().ToLowerInvariant();
-        if (normalized.Length == 0 || normalized == "shared_hotkey") return RewriteTriggerMode.SharedHotkey;
-        if (normalized == "dedicated_hotkey") return RewriteTriggerMode.DedicatedHotkey;
+        if (normalized.Length == 0 || normalized == "shared_hotkey") return AssistTrigger.SharedHotkey;
+        if (normalized == "dedicated_hotkey") return AssistTrigger.DedicatedHotkey;
         if (warnUnknown)
         {
             AppLog.Warn("config", $"配置字段 rewrite.trigger 未知({raw})，已回落 shared_hotkey");
         }
-        return RewriteTriggerMode.SharedHotkey;
+        return AssistTrigger.SharedHotkey;
     }
 }
 
-/// <summary>改写模式的 LLM 来源档位（RW-D5）。</summary>
-internal enum RewriteLlmSource
+/// <summary>改写模式的 LLM 来源档位（AS-D5）。</summary>
+internal enum AssistLlmSource
 {
     ReuseCorrection,
     SameProviderModel,
     Custom,
 }
 
-internal static class RewriteLlmSourceExtensions
+internal static class AssistLlmSourceExtensions
 {
-    public static string ToYamlValue(this RewriteLlmSource source) => source switch
+    public static string ToYamlValue(this AssistLlmSource source) => source switch
     {
-        RewriteLlmSource.SameProviderModel => "same_provider_model",
-        RewriteLlmSource.Custom => "custom",
+        AssistLlmSource.SameProviderModel => "same_provider_model",
+        AssistLlmSource.Custom => "custom",
         _ => "reuse_correction",
     };
 
-    public static RewriteLlmSource Parse(string? raw, bool warnUnknown = false)
+    public static AssistLlmSource Parse(string? raw, bool warnUnknown = false)
     {
         var normalized = (raw ?? "").Trim().ToLowerInvariant();
-        if (normalized.Length == 0 || normalized == "reuse_correction") return RewriteLlmSource.ReuseCorrection;
-        if (normalized == "same_provider_model") return RewriteLlmSource.SameProviderModel;
-        if (normalized == "custom") return RewriteLlmSource.Custom;
+        if (normalized.Length == 0 || normalized == "reuse_correction") return AssistLlmSource.ReuseCorrection;
+        if (normalized == "same_provider_model") return AssistLlmSource.SameProviderModel;
+        if (normalized == "custom") return AssistLlmSource.Custom;
         if (warnUnknown)
         {
             AppLog.Warn("config", $"配置字段 rewrite.llm_source 未知({raw})，已回落 reuse_correction");
         }
-        return RewriteLlmSource.ReuseCorrection;
+        return AssistLlmSource.ReuseCorrection;
     }
 }
 
-/// <summary>改写专属 LLM 参数配置（RW-2）。API Key 独立存于 DPAPI 槽 <c>rewrite_llm_api_key.dat</c>。</summary>
-internal sealed class RewriteLlmConfig
+/// <summary>改写专属 LLM 参数配置（AS-2）。API Key 独立存于 DPAPI 槽 <c>rewrite_llm_api_key.dat</c>。</summary>
+internal sealed class AssistLlmConfig
 {
     [YamlMember(Alias = "base_url")]
     public string BaseUrl { get; set; } = "";
@@ -94,11 +94,11 @@ internal sealed class RewriteLlmConfig
     [YamlMember(Alias = "stream")]
     public bool Stream { get; set; } = false;
 
-    /// <summary>是否允许推理模型开启思考（RW-D7）：false 发送 thinking:disabled，true 省略该字段。</summary>
+    /// <summary>是否允许推理模型开启思考（AS-D7）：false 发送 thinking:disabled，true 省略该字段。</summary>
     [YamlMember(Alias = "allow_thinking")]
     public bool AllowThinking { get; set; } = false;
 
-    public RewriteLlmConfig Clone() => new()
+    public AssistLlmConfig Clone() => new()
     {
         BaseUrl = BaseUrl ?? "",
         Model = Model ?? "",
@@ -109,7 +109,7 @@ internal sealed class RewriteLlmConfig
         AllowThinking = AllowThinking,
     };
 
-    public bool ValueEquals(RewriteLlmConfig? other)
+    public bool ValueEquals(AssistLlmConfig? other)
     {
         if (other is null) return false;
         return string.Equals(BaseUrl ?? "", other.BaseUrl ?? "", StringComparison.Ordinal)
@@ -122,12 +122,12 @@ internal sealed class RewriteLlmConfig
     }
 }
 
-/// <summary>「选中文本 + 语音指令改写」模式配置段（RW-2 / RW-D1）。</summary>
-internal sealed class RewriteConfig
+/// <summary>「选中文本 + 语音指令改写」模式配置段（AS-2 / AS-D1）。</summary>
+internal sealed class AssistConfig
 {
     public const int DefaultMaxSelectionChars = 8000;
 
-    /// <summary>Windows 默认专属改写热键：<c>Ctrl + Alt + Space</c>（RW-D11）。</summary>
+    /// <summary>Windows 默认专属改写热键：<c>Ctrl + Alt + Space</c>（AS-D11）。</summary>
     public static HotkeyConfig CreateDefaultHotkey(HotkeyMode mode = HotkeyMode.Hold) => new()
     {
         Modifiers = new List<string> { "ctrl", "alt" },
@@ -142,14 +142,14 @@ internal sealed class RewriteConfig
     public string Trigger { get; set; } = "shared_hotkey";
 
     [YamlIgnore]
-    public RewriteTriggerMode TriggerValue
+    public AssistTrigger TriggerValue
     {
-        get => RewriteTriggerModeExtensions.Parse(Trigger);
+        get => AssistTriggerExtensions.Parse(Trigger);
         set => Trigger = value.ToYamlValue();
     }
 
     [YamlMember(Alias = "allow_without_selection")]
-    public bool AllowWithoutSelection { get; set; } = false;
+    public bool GenerateWithoutSelection { get; set; } = false;
 
     [YamlMember(Alias = "max_selection_chars")]
     public int MaxSelectionChars { get; set; } = DefaultMaxSelectionChars;
@@ -161,36 +161,36 @@ internal sealed class RewriteConfig
     public string LlmSource { get; set; } = "reuse_correction";
 
     [YamlIgnore]
-    public RewriteLlmSource LlmSourceValue
+    public AssistLlmSource LlmSourceValue
     {
-        get => RewriteLlmSourceExtensions.Parse(LlmSource);
+        get => AssistLlmSourceExtensions.Parse(LlmSource);
         set => LlmSource = value.ToYamlValue();
     }
 
     [YamlMember(Alias = "llm")]
-    public RewriteLlmConfig Llm { get; set; } = new();
+    public AssistLlmConfig Llm { get; set; } = new();
 
-    public RewriteConfig Clone() => new()
+    public AssistConfig Clone() => new()
     {
         Enabled = Enabled,
         Trigger = Trigger ?? "shared_hotkey",
-        AllowWithoutSelection = AllowWithoutSelection,
+        GenerateWithoutSelection = GenerateWithoutSelection,
         MaxSelectionChars = MaxSelectionChars,
         Hotkey = (Hotkey ?? CreateDefaultHotkey()).Clone(),
         LlmSource = LlmSource ?? "reuse_correction",
-        Llm = (Llm ?? new RewriteLlmConfig()).Clone(),
+        Llm = (Llm ?? new AssistLlmConfig()).Clone(),
     };
 
-    public bool ValueEquals(RewriteConfig? other)
+    public bool ValueEquals(AssistConfig? other)
     {
         if (other is null) return false;
         return Enabled == other.Enabled
             && TriggerValue == other.TriggerValue
-            && AllowWithoutSelection == other.AllowWithoutSelection
+            && GenerateWithoutSelection == other.GenerateWithoutSelection
             && MaxSelectionChars == other.MaxSelectionChars
             && HotkeyEquals(Hotkey, other.Hotkey)
             && LlmSourceValue == other.LlmSourceValue
-            && (Llm ?? new RewriteLlmConfig()).ValueEquals(other.Llm ?? new RewriteLlmConfig());
+            && (Llm ?? new AssistLlmConfig()).ValueEquals(other.Llm ?? new AssistLlmConfig());
     }
 
     private static bool HotkeyEquals(HotkeyConfig? a, HotkeyConfig? b)
@@ -201,7 +201,7 @@ internal sealed class RewriteConfig
     }
 }
 
-/// <summary>经三档解析后的最终改写 LLM 配置（RW-2 / RW-D5）。</summary>
+/// <summary>经三档解析后的最终改写 LLM 配置（AS-2 / AS-D5）。</summary>
 internal sealed record ResolvedLlmConfig(
     Uri ChatCompletionsUrl,
     string BaseUrl,
@@ -212,9 +212,9 @@ internal sealed record ResolvedLlmConfig(
     double Timeout,
     bool Stream,
     bool AllowThinking,
-    RewriteLlmSource Source);
+    AssistLlmSource Source);
 
-internal enum RewriteConfigIssueKind
+internal enum AssistConfigIssueKind
 {
     None,
     MissingBaseUrl,
@@ -223,34 +223,34 @@ internal enum RewriteConfigIssueKind
     MissingApiKey,
 }
 
-internal readonly record struct RewriteResolveResult(
+internal readonly record struct AssistResolveResult(
     ResolvedLlmConfig? Config,
-    RewriteConfigIssueKind Issue,
+    AssistConfigIssueKind Issue,
     string? DetailMessage = null)
 {
-    public bool IsOk => Config is not null && Issue == RewriteConfigIssueKind.None;
+    public bool IsOk => Config is not null && Issue == AssistConfigIssueKind.None;
 
     public string IssueCode => Issue switch
     {
-        RewriteConfigIssueKind.MissingBaseUrl => "missing_base_url",
-        RewriteConfigIssueKind.InvalidBaseUrl => "invalid_base_url",
-        RewriteConfigIssueKind.MissingModel => "missing_model",
-        RewriteConfigIssueKind.MissingApiKey => "missing_api_key",
+        AssistConfigIssueKind.MissingBaseUrl => "missing_base_url",
+        AssistConfigIssueKind.InvalidBaseUrl => "invalid_base_url",
+        AssistConfigIssueKind.MissingModel => "missing_model",
+        AssistConfigIssueKind.MissingApiKey => "missing_api_key",
         _ => "",
     };
 }
 
 /// <summary>三档改写 LLM 配置解析器（纯函数，双端共享夹具校验，绝不检查 <c>correction.Enabled</c>）。</summary>
-internal static class RewriteLlmResolver
+internal static class AssistLlmResolver
 {
-    public static RewriteResolveResult Resolve(
+    public static AssistResolveResult Resolve(
         LlmConfig correction,
         string correctionKey,
-        RewriteConfig rewrite,
-        string rewriteKey)
+        AssistConfig rewrite,
+        string assistKey)
     {
         var source = rewrite.LlmSourceValue;
-        var rewriteLlm = rewrite.Llm ?? new RewriteLlmConfig();
+        var assistLlm = rewrite.Llm ?? new AssistLlmConfig();
 
         string rawBaseUrl;
         string rawModel;
@@ -258,20 +258,20 @@ internal static class RewriteLlmResolver
 
         switch (source)
         {
-            case RewriteLlmSource.ReuseCorrection:
+            case AssistLlmSource.ReuseCorrection:
                 rawBaseUrl = correction.BaseUrl ?? "";
                 rawModel = correction.Model ?? "";
                 rawKey = correctionKey ?? "";
                 break;
-            case RewriteLlmSource.SameProviderModel:
+            case AssistLlmSource.SameProviderModel:
                 rawBaseUrl = correction.BaseUrl ?? "";
-                rawModel = rewriteLlm.Model ?? "";
+                rawModel = assistLlm.Model ?? "";
                 rawKey = correctionKey ?? "";
                 break;
-            case RewriteLlmSource.Custom:
-                rawBaseUrl = rewriteLlm.BaseUrl ?? "";
-                rawModel = rewriteLlm.Model ?? "";
-                rawKey = rewriteKey ?? "";
+            case AssistLlmSource.Custom:
+                rawBaseUrl = assistLlm.BaseUrl ?? "";
+                rawModel = assistLlm.Model ?? "";
+                rawKey = assistKey ?? "";
                 break;
             default:
                 rawBaseUrl = correction.BaseUrl ?? "";
@@ -283,25 +283,25 @@ internal static class RewriteLlmResolver
         var trimmedBaseUrl = rawBaseUrl.Trim();
         if (trimmedBaseUrl.Length == 0)
         {
-            return new RewriteResolveResult(null, RewriteConfigIssueKind.MissingBaseUrl);
+            return new AssistResolveResult(null, AssistConfigIssueKind.MissingBaseUrl);
         }
 
         var endpoint = LlmEndpoint.Resolve(trimmedBaseUrl);
         if (endpoint.Url is null)
         {
-            return new RewriteResolveResult(null, RewriteConfigIssueKind.InvalidBaseUrl, endpoint.ErrorMessage);
+            return new AssistResolveResult(null, AssistConfigIssueKind.InvalidBaseUrl, endpoint.ErrorMessage);
         }
 
         var trimmedModel = rawModel.Trim();
         if (trimmedModel.Length == 0)
         {
-            return new RewriteResolveResult(null, RewriteConfigIssueKind.MissingModel);
+            return new AssistResolveResult(null, AssistConfigIssueKind.MissingModel);
         }
 
         var trimmedKey = rawKey.Trim();
         if (trimmedKey.Length == 0)
         {
-            return new RewriteResolveResult(null, RewriteConfigIssueKind.MissingApiKey);
+            return new AssistResolveResult(null, AssistConfigIssueKind.MissingApiKey);
         }
 
         var resolved = new ResolvedLlmConfig(
@@ -309,17 +309,17 @@ internal static class RewriteLlmResolver
             BaseUrl: trimmedBaseUrl,
             ApiKey: trimmedKey,
             Model: trimmedModel,
-            Temperature: rewriteLlm.Temperature,
-            MaxTokens: rewriteLlm.MaxTokens,
-            Timeout: rewriteLlm.Timeout,
-            Stream: rewriteLlm.Stream,
-            AllowThinking: rewriteLlm.AllowThinking,
+            Temperature: assistLlm.Temperature,
+            MaxTokens: assistLlm.MaxTokens,
+            Timeout: assistLlm.Timeout,
+            Stream: assistLlm.Stream,
+            AllowThinking: assistLlm.AllowThinking,
             Source: source);
-        return new RewriteResolveResult(resolved, RewriteConfigIssueKind.None);
+        return new AssistResolveResult(resolved, AssistConfigIssueKind.None);
     }
 }
 
-/// <summary>选区探测的纯逻辑结果（供 <see cref="RewriteTriggerRouter"/> 决策与共享夹具校验）。</summary>
+/// <summary>选区探测的纯逻辑结果（供 <see cref="AssistTriggerRouter"/> 决策与共享夹具校验）。</summary>
 internal enum SelectionProbeKind
 {
     None,
@@ -344,53 +344,53 @@ internal readonly record struct SelectionProbeOutcome(SelectionProbeKind Kind, i
     public static SelectionProbeOutcome BlockedTerminal => new(SelectionProbeKind.BlockedTerminal);
 }
 
-internal enum RewriteRouteKind
+internal enum AssistRouteKind
 {
     Dictate,
-    Rewrite,
+    Selection,
     Generate,
     Reject,
 }
 
-internal enum RewriteRejectReason
+internal enum AssistRejectReason
 {
     None,
     SecureField,
     NoSelection,
     SelectionTooLong,
-    RewriteNotConfigured,
+    AssistNotConfigured,
     SensitiveClipboard,
     TerminalBlocked,
 }
 
-internal static class RewriteRejectReasonExtensions
+internal static class AssistRejectReasonExtensions
 {
-    public static string ToCode(this RewriteRejectReason reason) => reason switch
+    public static string ToCode(this AssistRejectReason reason) => reason switch
     {
-        RewriteRejectReason.SecureField => "secure_field",
-        RewriteRejectReason.NoSelection => "no_selection",
-        RewriteRejectReason.SelectionTooLong => "selection_too_long",
-        RewriteRejectReason.RewriteNotConfigured => "rewrite_not_configured",
-        RewriteRejectReason.SensitiveClipboard => "sensitive_clipboard",
-        RewriteRejectReason.TerminalBlocked => "terminal_blocked",
+        AssistRejectReason.SecureField => "secure_field",
+        AssistRejectReason.NoSelection => "no_selection",
+        AssistRejectReason.SelectionTooLong => "selection_too_long",
+        AssistRejectReason.AssistNotConfigured => "rewrite_not_configured",
+        AssistRejectReason.SensitiveClipboard => "sensitive_clipboard",
+        AssistRejectReason.TerminalBlocked => "terminal_blocked",
         _ => "",
     };
 }
 
-internal readonly record struct RewriteRouteDecision(RewriteRouteKind Kind, RewriteRejectReason RejectReason = RewriteRejectReason.None)
+internal readonly record struct AssistRouteDecision(AssistRouteKind Kind, AssistRejectReason RejectReason = AssistRejectReason.None)
 {
-    public static RewriteRouteDecision Dictate => new(RewriteRouteKind.Dictate);
-    public static RewriteRouteDecision Rewrite => new(RewriteRouteKind.Rewrite);
-    public static RewriteRouteDecision Generate => new(RewriteRouteKind.Generate);
-    public static RewriteRouteDecision Reject(RewriteRejectReason reason) => new(RewriteRouteKind.Reject, reason);
+    public static AssistRouteDecision Dictate => new(AssistRouteKind.Dictate);
+    public static AssistRouteDecision Selection => new(AssistRouteKind.Selection);
+    public static AssistRouteDecision Generate => new(AssistRouteKind.Generate);
+    public static AssistRouteDecision Reject(AssistRejectReason reason) => new(AssistRouteKind.Reject, reason);
 }
 
 /// <summary>触发状态路由纯函数（严格对应 REWRITE_MODE_SPEC.md §3.2 16 行真值表）。</summary>
-internal static class RewriteTriggerRouter
+internal static class AssistTriggerRouter
 {
-    public static RewriteRouteDecision Route(
-        bool rewriteEnabled,
-        RewriteTriggerMode trigger,
+    public static AssistRouteDecision Route(
+        bool assistEnabled,
+        AssistTrigger trigger,
         HotkeySlot slot,
         bool isSecureField,
         SelectionProbeOutcome probe,
@@ -399,19 +399,19 @@ internal static class RewriteTriggerRouter
     {
         if (isSecureField || probe.Kind == SelectionProbeKind.SecureField)
         {
-            return RewriteRouteDecision.Reject(RewriteRejectReason.SecureField);
+            return AssistRouteDecision.Reject(AssistRejectReason.SecureField);
         }
 
-        if (!rewriteEnabled)
+        if (!assistEnabled)
         {
             return slot == HotkeySlot.Dictation
-                ? RewriteRouteDecision.Dictate
-                : RewriteRouteDecision.Reject(RewriteRejectReason.NoSelection);
+                ? AssistRouteDecision.Dictate
+                : AssistRouteDecision.Reject(AssistRejectReason.NoSelection);
         }
 
-        if (slot == HotkeySlot.Dictation && trigger == RewriteTriggerMode.DedicatedHotkey)
+        if (slot == HotkeySlot.Dictation && trigger == AssistTrigger.DedicatedHotkey)
         {
-            return RewriteRouteDecision.Dictate;
+            return AssistRouteDecision.Dictate;
         }
 
         if (slot == HotkeySlot.Dictation)
@@ -419,32 +419,32 @@ internal static class RewriteTriggerRouter
             return probe.Kind switch
             {
                 SelectionProbeKind.Valid => llmConfigured
-                    ? RewriteRouteDecision.Rewrite
-                    : RewriteRouteDecision.Reject(RewriteRejectReason.RewriteNotConfigured),
-                SelectionProbeKind.Oversized => RewriteRouteDecision.Reject(RewriteRejectReason.SelectionTooLong),
-                SelectionProbeKind.SecureField => RewriteRouteDecision.Reject(RewriteRejectReason.SecureField),
-                _ => RewriteRouteDecision.Dictate,
+                    ? AssistRouteDecision.Selection
+                    : AssistRouteDecision.Reject(AssistRejectReason.AssistNotConfigured),
+                SelectionProbeKind.Oversized => AssistRouteDecision.Reject(AssistRejectReason.SelectionTooLong),
+                SelectionProbeKind.SecureField => AssistRouteDecision.Reject(AssistRejectReason.SecureField),
+                _ => AssistRouteDecision.Dictate,
             };
         }
 
         return probe.Kind switch
         {
             SelectionProbeKind.Valid => llmConfigured
-                ? RewriteRouteDecision.Rewrite
-                : RewriteRouteDecision.Reject(RewriteRejectReason.RewriteNotConfigured),
-            SelectionProbeKind.Oversized => RewriteRouteDecision.Reject(RewriteRejectReason.SelectionTooLong),
-            SelectionProbeKind.SecureField => RewriteRouteDecision.Reject(RewriteRejectReason.SecureField),
-            SelectionProbeKind.BlockedSensitiveClipboard => RewriteRouteDecision.Reject(RewriteRejectReason.SensitiveClipboard),
+                ? AssistRouteDecision.Selection
+                : AssistRouteDecision.Reject(AssistRejectReason.AssistNotConfigured),
+            SelectionProbeKind.Oversized => AssistRouteDecision.Reject(AssistRejectReason.SelectionTooLong),
+            SelectionProbeKind.SecureField => AssistRouteDecision.Reject(AssistRejectReason.SecureField),
+            SelectionProbeKind.BlockedSensitiveClipboard => AssistRouteDecision.Reject(AssistRejectReason.SensitiveClipboard),
             SelectionProbeKind.BlockedTerminal => allowWithoutSelection
                 ? (llmConfigured
-                    ? RewriteRouteDecision.Generate
-                    : RewriteRouteDecision.Reject(RewriteRejectReason.RewriteNotConfigured))
-                : RewriteRouteDecision.Reject(RewriteRejectReason.TerminalBlocked),
+                    ? AssistRouteDecision.Generate
+                    : AssistRouteDecision.Reject(AssistRejectReason.AssistNotConfigured))
+                : AssistRouteDecision.Reject(AssistRejectReason.TerminalBlocked),
             _ => allowWithoutSelection
                 ? (llmConfigured
-                    ? RewriteRouteDecision.Generate
-                    : RewriteRouteDecision.Reject(RewriteRejectReason.RewriteNotConfigured))
-                : RewriteRouteDecision.Reject(RewriteRejectReason.NoSelection),
+                    ? AssistRouteDecision.Generate
+                    : AssistRouteDecision.Reject(AssistRejectReason.AssistNotConfigured))
+                : AssistRouteDecision.Reject(AssistRejectReason.NoSelection),
         };
     }
 }

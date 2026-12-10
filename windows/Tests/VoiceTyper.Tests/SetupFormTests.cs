@@ -233,7 +233,7 @@ public class SetupFormTests
                 form.Show();
                 form.MicTestStopped("麦克风测试已停止。The microphone test stopped because the selected device is unavailable. Please reconnect it and retry.");
                 Field<CheckBox>(form, "_llmEnabledCheck").Checked = true;
-                Field<CheckBox>(form, "_rewriteEnabledCheck").Checked = true;
+                Field<CheckBox>(form, "_assistEnabledCheck").Checked = true;
                 Field<Label>(form, "_generalMessage").Text = string.Join(" ", Enumerable.Repeat("保存失败，请检查设置后重试。Please check settings and retry.", 3));
                 foreach (var width in new[] { 1000, 860, 680, 900, 680 })
                 {
@@ -303,7 +303,7 @@ public class SetupFormTests
                 {
                     form.SelectTab(tab);
                     if (tab == SetupTab.Correction) Field<CheckBox>(form, "_llmEnabledCheck").Checked = true;
-                    if (tab == SetupTab.Rewrite) Field<CheckBox>(form, "_rewriteEnabledCheck").Checked = true;
+                    if (tab == SetupTab.Assist) Field<CheckBox>(form, "_assistEnabledCheck").Checked = true;
                     form.PerformLayout(); Application.DoEvents();
                     var save = Field<Button>(form, "_saveRecognitionButton");
                     var saveBounds = new Rectangle(form.PointToClient(save.PointToScreen(Point.Empty)), save.Size);

@@ -13,7 +13,7 @@ using static VoiceTyper.Support.NativeMethods;
 
 namespace VoiceTyper.UI;
 
-internal enum SetupTab { Recognition = 0, Hotkey = 1, Permissions = 2, General = 3, Correction = 4, Vocabulary = 5, Rewrite = 6 }
+internal enum SetupTab { Recognition = 0, Hotkey = 1, Permissions = 2, General = 3, Correction = 4, Vocabulary = 5, Assist = 6 }
 
 /// <summary>麦克风下拉框的一项：<see cref="Value"/> 是写进 <c>audio.input_device</c> 的值。</summary>
 internal sealed record MicChoice(string Value, string Label)
@@ -57,19 +57,19 @@ internal sealed partial class SetupForm : Form
     /// —— 先校验、先判断是否允许应用，通过之后再依次写密钥与配置，任一步失败给出分状态提示，
     /// 不出现"密钥已落盘但提示保存失败"（R2-4）。</summary>
     public Func<AppConfig, string?, Task>? OnSaveRecognition;
-    /// <summary>双密钥槽统一保存（RW-2）：优先于 <see cref="OnSaveRecognition"/>，同时传递校对密钥与改写独立密钥。</summary>
+    /// <summary>双密钥槽统一保存（AS-2）：优先于 <see cref="OnSaveRecognition"/>，同时传递校对密钥与改写独立密钥。</summary>
     public Func<AppConfig, string?, string?, Task>? OnSaveAll;
     /// <summary>区分"从未保存"与"读取失败"（DPAPI 解密失败等）；后者应向用户展示明确提示（R4-06）。</summary>
     public Func<(SecretReadStatus Status, string ApiKey)>? OnLoadLlmApiKey;
-    /// <summary>读取改写独立密钥槽（<see cref="SecretSlot.LlmRewrite"/>）。</summary>
-    public Func<(SecretReadStatus Status, string ApiKey)>? OnLoadRewriteApiKey;
+    /// <summary>读取改写独立密钥槽（<see cref="SecretSlot.LlmAssist"/>）。</summary>
+    public Func<(SecretReadStatus Status, string ApiKey)>? OnLoadAssistApiKey;
     public Action? OnStartModelDownload;
     public Action? OnCancelModelDownload;
     /// <summary>请求重新加载模型；返回非 null 表示被拒绝（如正在听写），内容是展示给用户的原因。</summary>
     public Func<string?>? OnReloadModel;
     public Func<LlmConfig, string, Task<LlmTestResult>>? OnTestLlmCorrection;
-    /// <summary>设置页「测试改写」沙盒回调（RW-7 §9.3）。</summary>
-    public Func<ResolvedLlmConfig, Task<LlmTestResult>>? OnTestLlmRewrite;
+    /// <summary>设置页「测试改写」沙盒回调（AS-7 §9.3）。</summary>
+    public Func<ResolvedLlmConfig, Task<LlmTestResult>>? OnTestLlmAssist;
     public Action<string?>? OnRevealTraceLog;
     public Action<string?>? OnClearTraceLog;
     /// <summary>用户手动点击"重新检测"。</summary>
@@ -152,7 +152,7 @@ internal sealed partial class SetupForm : Form
     private readonly FluentButton _useCtrlTabButton = new();
     private readonly FluentButton _recordHotkeyButton = new();
     private bool _isRecordingHotkey;
-    private bool _recordingRewriteHotkey;
+    private bool _recordingAssistHotkey;
 
     private readonly WrapLabel _hotkeyMessage = new();
 
@@ -385,7 +385,7 @@ internal sealed partial class SetupForm : Form
         _hudPositionCombo.SelectedItem = config.UI.HudPositionValue;
         _opacityField.Enabled = config.UI.HudPositionValue != HudPlacement.Hidden;
         LoadVocabulary(config.Vocabulary);
-        LoadRewriteSettings(config.Rewrite);
+        LoadAssistSettings(config.Assist);
         if (refreshDevices) RefreshMicChoices(config.Audio.InputDevice);
         else
         {
@@ -644,23 +644,23 @@ internal sealed partial class SetupForm : Form
 
     // ─── 录制热键 ─────────────────────────────────────────────
 
-    private void ToggleHotkeyRecording(bool forRewrite = false)
+    private void ToggleHotkeyRecording(bool forAssist = false)
     {
         if (_isRecordingHotkey)
         {
-            var wasSameTarget = _recordingRewriteHotkey == forRewrite;
+            var wasSameTarget = _recordingAssistHotkey == forAssist;
             StopHotkeyRecording();
             if (wasSameTarget) return;
         }
-        var targetMsg = forRewrite ? _rewriteMessage : _hotkeyMessage;
-        var targetBtn = forRewrite ? _recordRewriteHotkeyButton : _recordHotkeyButton;
+        var targetMsg = forAssist ? _assistMessage : _hotkeyMessage;
+        var targetBtn = forAssist ? _recordAssistHotkeyButton : _recordHotkeyButton;
         if (OnBeginHotkeyRecording?.Invoke() == false)
         {
             SetMessage(targetMsg, L10n.T("正在听写，请等这一段结束后再录制热键。"), MessageTone.Danger);
             return;
         }
         _isRecordingHotkey = true;
-        _recordingRewriteHotkey = forRewrite;
+        _recordingAssistHotkey = forAssist;
         targetBtn.Text = L10n.T("停止录制");
         SetMessage(targetMsg, L10n.T("请按下要使用的快捷键（Esc 取消）……"), MessageTone.Accent);
         ActiveControl = null; // 焦点离开输入框，按键才会走到 ProcessCmdKey
@@ -671,8 +671,8 @@ internal sealed partial class SetupForm : Form
         if (!_isRecordingHotkey) return;
         _isRecordingHotkey = false;
         _recordHotkeyButton.Text = L10n.T("录制热键");
-        _recordRewriteHotkeyButton.Text = L10n.T("录制改写热键");
-        _recordingRewriteHotkey = false;
+        _recordAssistHotkeyButton.Text = L10n.T("录制改写热键");
+        _recordingAssistHotkey = false;
         OnEndHotkeyRecording?.Invoke();
     }
 
@@ -680,8 +680,8 @@ internal sealed partial class SetupForm : Form
     {
         if (!_isRecordingHotkey) return base.ProcessCmdKey(ref msg, keyData);
 
-        var forRewrite = _recordingRewriteHotkey;
-        var targetMsg = forRewrite ? _rewriteMessage : _hotkeyMessage;
+        var forAssist = _recordingAssistHotkey;
+        var targetMsg = forAssist ? _assistMessage : _hotkeyMessage;
         var code = (int)(keyData & Keys.KeyCode);
         var modifiers = keyData & Keys.Modifiers;
         var win = (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
@@ -701,16 +701,16 @@ internal sealed partial class SetupForm : Form
                 SetMessage(targetMsg, L10n.T("这个键不能用作热键，请换一个（字母、数字、F1–F12、方向键等）。"), MessageTone.Danger);
                 break;
             default:
-                if (forRewrite)
+                if (forAssist)
                 {
                     _rwModCtrl.Checked = result.Modifiers!.Contains("ctrl");
                     _rwModAlt.Checked = result.Modifiers!.Contains("alt");
                     _rwModShift.Checked = result.Modifiers!.Contains("shift");
                     _rwModWin.Checked = result.Modifiers!.Contains("win");
                     _rwHotkeyKey.Text = result.Key!;
-                    UpdateRewriteHotkeyPreview();
+                    UpdateAssistHotkeyPreview();
                     var recorded = L10n.F("已录制：{0}，点「保存并应用」生效。", _rwHotkeyPreview.Text);
-                    SetMessage(_rewriteMessage, recorded, MessageTone.Success);
+                    SetMessage(_assistMessage, recorded, MessageTone.Success);
                 }
                 else
                 {

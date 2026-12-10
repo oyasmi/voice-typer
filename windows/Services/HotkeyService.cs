@@ -33,18 +33,18 @@ internal sealed class HotkeyService : IHotkeyListening
     public Action? OnCancel { get; set; }
     /// <summary>单独修饰键被用作组合快捷键，本次录音应静默丢弃。在 UI 线程触发。</summary>
     public Action? OnGestureCancelled { get; set; }
-    /// <summary>双槽位热键按下回调（RW-6）。在 UI 线程触发。</summary>
+    /// <summary>双槽位热键按下回调（AS-6）。在 UI 线程触发。</summary>
     public Action<HotkeySlot>? OnSlotPress { get; set; }
-    /// <summary>双槽位热键松开回调（RW-6）。在 UI 线程触发。</summary>
+    /// <summary>双槽位热键松开回调（AS-6）。在 UI 线程触发。</summary>
     public Action<HotkeySlot>? OnSlotRelease { get; set; }
-    /// <summary>双槽位卡键看门狗强制释放回调（RW-6）。在 UI 线程触发。</summary>
+    /// <summary>双槽位卡键看门狗强制释放回调（AS-6）。在 UI 线程触发。</summary>
     public Action<HotkeySlot>? OnSlotForcedRelease { get; set; }
-    /// <summary>双槽位单独修饰键手势作废回调（RW-6）。在 UI 线程触发。</summary>
+    /// <summary>双槽位单独修饰键手势作废回调（AS-6）。在 UI 线程触发。</summary>
     public Action<HotkeySlot>? OnSlotGestureCancelled { get; set; }
     /// <summary>钩子健康状态变化（R3-5）：false = 钩子已失效且自愈失败中（应向用户显示不可用），
     /// true = （重新）安装成功。在 UI 线程触发。</summary>
     public Action<bool>? OnHealthChanged { get; set; }
-    /// <summary>只读选区结果浮卡全局键控回调（P0-1 / RW-D15）。在 UI 线程触发。</summary>
+    /// <summary>只读选区结果浮卡全局键控回调（P0-1 / AS-D15）。在 UI 线程触发。</summary>
     public Action? OnResultCardDismiss { get; set; }
     public Action? OnResultCardEnterDisarmed { get; set; }
 
@@ -93,7 +93,7 @@ internal sealed class HotkeyService : IHotkeyListening
     /// <summary>右 Alt 作为单独修饰键时为 true：干净手势开始需要注入哑键掩掉菜单栏激活。</summary>
     private bool _primaryNeedsMenuBarMask;
     private bool _secondaryNeedsMenuBarMask;
-    /// <summary>双槽位按键协调器（RW-6），单槽时退化为单个 <see cref="HotkeyStateMachine"/>。</summary>
+    /// <summary>双槽位按键协调器（AS-6），单槽时退化为单个 <see cref="HotkeyStateMachine"/>。</summary>
     private volatile MultiHotkeyCoordinator? _coordinator;
     private readonly ResultCardKeyFilter _resultCardFilter = new();
 
@@ -118,7 +118,7 @@ internal sealed class HotkeyService : IHotkeyListening
 
     public void Start(HotkeyConfig hotkey) => Start(hotkey, null);
 
-    /// <summary>启动单钩子双槽位热键监听（RW-6 / RW-D11）。</summary>
+    /// <summary>启动单钩子双槽位热键监听（AS-6 / AS-D11）。</summary>
     public void Start(HotkeyConfig primary, HotkeyConfig? secondary)
     {
         var primaryVk = MapKeyToVk(primary.Key);
@@ -517,7 +517,7 @@ internal sealed class HotkeyService : IHotkeyListening
         var msg = wParam.ToInt32();
         var data = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
 
-        // 忽略 SendInput 注入的事件（含 VTPA 粘贴与 VTCP 安全复制魔数，RW-6），绝不污染热键状态机。
+        // 忽略 SendInput 注入的事件（含 VTPA 粘贴与 VTCP 安全复制魔数，AS-6），绝不污染热键状态机。
         if ((data.flags & LLKHF_INJECTED) != 0
             || data.dwExtraInfo == SyntheticPasteMagic
             || data.dwExtraInfo == SyntheticCopyMagic)
@@ -567,7 +567,7 @@ internal sealed class HotkeyService : IHotkeyListening
         {
             case HotkeyAction.Press:
                 var pressStamp = StampOf(data);
-                bool needsMask = slot == HotkeySlot.Rewrite ? _secondaryNeedsMenuBarMask : _primaryNeedsMenuBarMask;
+                bool needsMask = slot == HotkeySlot.Assist ? _secondaryNeedsMenuBarMask : _primaryNeedsMenuBarMask;
                 if (needsMask) SendMenuBarMask();
                 EnsureWatchdog();
                 UiDispatcher.PostAsync(() =>

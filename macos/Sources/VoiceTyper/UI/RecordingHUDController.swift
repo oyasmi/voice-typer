@@ -112,7 +112,7 @@ final class RecordingHUDController: NSWindowController {
     private var recordingStatusText = L("录音中")
     /// 识别 / 校对阶段状态行的基准文案。
     private var recognizingStatusText = L("识别中")
-    /// 当前会话的 HUD 色板主题（常规听写 vs 紫光改写，RW-7 §9.2）。
+    /// 当前会话的 HUD 色板主题（常规听写 vs 紫光改写，AS-7 §9.2）。
     private(set) var currentTheme: HUDTheme = .dictation
 
     // MARK: - 初始化
@@ -212,7 +212,7 @@ final class RecordingHUDController: NSWindowController {
 
         showIndicator(.waveform)
         waveformView.startListening()
-        let tint = theme == .rewrite ? HUDMotion.rewriteColor : HUDMotion.recordingColor
+        let tint = theme == .assist ? HUDMotion.assistColor : HUDMotion.recordingColor
         ambientGlowView.setTint(tint, animated: window?.isVisible == true)
 
         present(height: Self.compactHeight, cornerRadius: Self.compactCornerRadius)
@@ -304,7 +304,7 @@ final class RecordingHUDController: NSWindowController {
         widenForHeaderIfNeeded()
         showIndicator(.waveform)
         waveformView.startRecognizing()
-        let tint = currentTheme == .rewrite ? HUDMotion.rewriteAccentColor : HUDMotion.recognizingColor
+        let tint = currentTheme == .assist ? HUDMotion.assistAccentColor : HUDMotion.recognizingColor
         ambientGlowView.setTint(tint, animated: true)
 
         for view in [topRow, previewClipView] {
@@ -314,14 +314,14 @@ final class RecordingHUDController: NSWindowController {
         }
     }
 
-    /// 本地识别口令已出结果，正在等 `LLMRewriter` 改写、只读解读或生成（RW-7 / RW-D10 / RW-D15）。
+    /// 本地识别口令已出结果，正在等 `LLMAssistant` 改写、只读解读或生成（AS-7 / AS-D10 / AS-D15）。
     /// 键帽严格仅显示 `[Esc] 取消`，绝不显示「跳过」。
-    func setRewriting(mode: RewriteMode, isReadOnly: Bool = false) {
+    func setAssisting(mode: AssistTask, isReadOnly: Bool = false) {
         guard !suppressesProgressHUD else { return }
         guard phase == .recognizing else { return }
         cancelWarningRestore()
-        currentTheme = .rewrite
-        waveformView.theme = .rewrite
+        currentTheme = .assist
+        waveformView.theme = .assist
         if mode == .generate {
             recognizingStatusText = L("生成中…")
         } else if isReadOnly {
@@ -333,18 +333,18 @@ final class RecordingHUDController: NSWindowController {
         setShortcutBadge(HUDShortcutBadge(key: "Esc", action: L("取消")))
         widenForHeaderIfNeeded()
         waveformView.startCorrecting()
-        ambientGlowView.setTint(HUDMotion.rewriteColor, animated: true)
+        ambientGlowView.setTint(HUDMotion.assistColor, animated: true)
         isCorrecting = true
         startShimmer()
     }
 
     /// 改写前置拒止（无选区 / 超限 / 未配置 / 敏感剪贴板）的短时浮窗提示（1.8s，不受「不显示」隐藏，§9.1）。
-    func showRewriteRejection(_ message: String) {
+    func showAssistRejection(_ message: String) {
         showTransient(
             status: L("改写已跳过"),
             message: message,
             glyph: "wand.and.stars",
-            color: HUDMotion.rewriteAccentColor,
+            color: HUDMotion.assistAccentColor,
             expanded: true,
             autoHideAfter: 1.8
         )
@@ -414,8 +414,8 @@ final class RecordingHUDController: NSWindowController {
         showTransient(
             status: customStatus ?? L("已输入"),
             message: "",
-            glyph: theme == .rewrite ? "wand.and.stars" : "checkmark.circle.fill",
-            color: theme == .rewrite ? HUDMotion.rewriteAccentColor : HUDMotion.successColor,
+            glyph: theme == .assist ? "wand.and.stars" : "checkmark.circle.fill",
+            color: theme == .assist ? HUDMotion.assistAccentColor : HUDMotion.successColor,
             expanded: false,
             autoHideAfter: 0.7
         )
@@ -1504,9 +1504,9 @@ final class RecordingHUDController: NSWindowController {
     }
 }
 
-// MARK: - 只读选区阅读结果浮卡（P0-1 / RW-D15，阅读排版增强）
+// MARK: - 只读选区阅读结果浮卡（P0-1 / AS-D15，阅读排版增强）
 
-/// 只读选区语音解读结果的阅读展示浮卡（P0-1 / RW-D15）：
+/// 只读选区语音解读结果的阅读展示浮卡（P0-1 / AS-D15）：
 /// - 视觉上与低调紧凑的过程态预览胶囊解耦：采用 15pt 高对比柔白正文、1.45× 舒展行距与段距、圆角深色阅读底衬，
 ///   以及三档自适应宽（最高 640pt）+ 屏幕比例动态高度上限（最高 560pt），让绝大多数解读一屏完整呈现无需滚动；
 /// - 沿用 `HUDPanel` + `HUDSurfaceFactory` 磨砂/液态玻璃材质与紫光氛围微光，绝不对 `NSVisualEffectView` 做 transform；
@@ -1515,7 +1515,7 @@ final class RecordingHUDController: NSWindowController {
 /// - 出卡前结果已由控制器自动暂存剪贴板 30 秒，按 `Enter`、`Esc` 或点击 `×` 均只关闭卡片且不影响剪贴板暂存；
 /// - 配合 `ResultCardKeyFilter` 在外部开始打字时自动解除 `Enter` 拦截，绝不劫持外部回车。
 @MainActor
-final class ReadOnlyResultCardController: NSWindowController {
+final class ResultCardController: NSWindowController {
     static let minWidth: CGFloat = 440
     static let shortWidth: CGFloat = 460
     static let mediumWidth: CGFloat = 560
@@ -1555,7 +1555,7 @@ final class ReadOnlyResultCardController: NSWindowController {
     private let shadowView = HUDShadowView()
     private let cardContainer = NSView()
     private let surface: any HUDSurfaceHosting = HUDSurfaceFactory.makeDefault(
-        initialCornerRadius: ReadOnlyResultCardController.cornerRadius
+        initialCornerRadius: ResultCardController.cornerRadius
     )
     private let ambientGlowView = HUDAmbientGlowView()
     private let opticalBorderView = HUDOpticalBorderView()
@@ -1664,7 +1664,7 @@ final class ReadOnlyResultCardController: NSWindowController {
         let endWindowFrame = RecordingHUDController.windowFrame(forCardFrame: cardFrame)
 
         applyAppearance()
-        ambientGlowView.setTint(HUDMotion.rewriteColor, animated: false)
+        ambientGlowView.setTint(HUDMotion.assistColor, animated: false)
 
         guard let window else { return }
         let reduceMotion = HUDMotion.reduceMotion
@@ -1763,7 +1763,7 @@ final class ReadOnlyResultCardController: NSWindowController {
         }
     }
 
-    // MARK: - 阅读排版纯函数（与 Windows ReadOnlyCardLayout 对齐）
+    // MARK: - 阅读排版纯函数（与 Windows ResultCardLayout 对齐）
 
     static func maxWidth(for position: HUDPosition) -> CGFloat {
         position == .nearCursor ? nearCursorMaxWidth : maxWidth
@@ -1887,7 +1887,7 @@ final class ReadOnlyResultCardController: NSWindowController {
         let symbolConfig = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)
         glyphView.image = NSImage(systemSymbolName: "wand.and.stars", accessibilityDescription: nil)?
             .withSymbolConfiguration(symbolConfig)
-        glyphView.contentTintColor = HUDMotion.rewriteAccentColor
+        glyphView.contentTintColor = HUDMotion.assistAccentColor
         glyphView.translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.font = RecordingHUDController.statusFont

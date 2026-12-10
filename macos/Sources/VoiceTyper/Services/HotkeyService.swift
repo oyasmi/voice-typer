@@ -152,15 +152,15 @@ final class HotkeyService: @unchecked Sendable {
     var onCancel: (() -> Void)?
     /// 单独修饰键或 Fn 被按住期间又按了别的键 / 点了鼠标（兼容单槽调用方）。保证在主线程触发。
     var onGestureCancelled: (() -> Void)?
-    /// 双槽位热键按下回调（RW-6）。保证在主线程触发。
+    /// 双槽位热键按下回调（AS-6）。保证在主线程触发。
     var onSlotPress: ((HotkeySlot) -> Void)?
-    /// 双槽位热键松开回调（RW-6）。保证在主线程触发。
+    /// 双槽位热键松开回调（AS-6）。保证在主线程触发。
     var onSlotRelease: ((HotkeySlot) -> Void)?
-    /// 双槽位手势作废回调（RW-6）。保证在主线程触发。
+    /// 双槽位手势作废回调（AS-6）。保证在主线程触发。
     var onSlotGestureCancelled: ((HotkeySlot) -> Void)?
     /// 事件 tap 被系统禁用且重新启用失败时回调（主线程），供协调器重新评估权限。
     var onTapInvalidated: (() -> Void)?
-    /// 只读结果浮卡全局键控回调（P0-1 / RW-D15）。保证在主线程触发。
+    /// 只读结果浮卡全局键控回调（P0-1 / AS-D15）。保证在主线程触发。
     var onResultCardDismiss: (() -> Void)?
     var onResultCardEnterDisarmed: (() -> Void)?
 
@@ -191,7 +191,7 @@ final class HotkeyService: @unchecked Sendable {
         try start(primary: hotkey, secondary: nil)
     }
 
-    /// 启动单 `CGEventTap` 双槽位热键监听（RW-6 / RW-D11）。
+    /// 启动单 `CGEventTap` 双槽位热键监听（AS-6 / AS-D11）。
     func start(primary: HotkeyConfig, secondary: HotkeyConfig?) throws {
         // 上一次超时留下的 worker 可能仍未退出；先做有限等待，且因 session 彼此隔离，即使超时也不存在共享数据竞争。
         if let abandoned = abandonedLifecycle {
@@ -272,7 +272,7 @@ final class HotkeyService: @unchecked Sendable {
         }
     }
 
-    /// 同步只读结果浮卡的按键拦截状态到 worker 线程（P0-1 / RW-D15）。
+    /// 同步只读结果浮卡的按键拦截状态到 worker 线程（P0-1 / AS-D15）。
     func setResultCardKeyState(visible: Bool, enterArmed: Bool) {
         guard let lifecycle = workerLifecycle, let session = activeSession else { return }
         lifecycle.performOnWorker {
@@ -308,7 +308,7 @@ final class HotkeyService: @unchecked Sendable {
                 ctx.service?.reenableTap(session: ctx.session, reason: type)
                 return Unmanaged.passUnretained(event)
             }
-            // 忽略本应用自己发出的模拟粘贴（VTPA）与安全复制（VTCP）合成事件（P0-5 / RW-6），避免回环污染热键状态机。
+            // 忽略本应用自己发出的模拟粘贴（VTPA）与安全复制（VTCP）合成事件（P0-5 / AS-6），避免回环污染热键状态机。
             let userData = event.getIntegerValueField(.eventSourceUserData)
             if userData == TextInsertionService.syntheticPasteEventUserData
                 || userData == SelectionCaptureService.syntheticCopyEventUserData {
@@ -482,7 +482,7 @@ final class HotkeyService: @unchecked Sendable {
             return decision.consume && session.tapIsActive
         }
 
-        // 无热键动作且未处于活跃热键按住态时，把事件交给只读结果浮卡键控过滤器（P0-1 / RW-D15）。
+        // 无热键动作且未处于活跃热键按住态时，把事件交给只读结果浮卡键控过滤器（P0-1 / AS-D15）。
         if !session.filter.isAnySlotActive {
             let cardDecision = session.resultCardFilter.handle(input)
             if let action = cardDecision.action {

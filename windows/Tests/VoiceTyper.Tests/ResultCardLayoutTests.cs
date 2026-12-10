@@ -8,76 +8,76 @@ namespace VoiceTyper.Tests;
 /// <summary>
 /// 只读解读结果浮卡纯逻辑排版与 Fluent 覆盖式胶囊滚动条数学模型测试（零 WinForms/STA 依赖）。
 /// </summary>
-public class ReadOnlyCardLayoutTests
+public class ResultCardLayoutTests
 {
     [Fact]
     public void PreferredWidth_ThreeTiersAndNearCursorAllowance()
     {
         Assert.Equal(
-            ReadOnlyCardLayout.ShortWidthDip,
-            ReadOnlyCardLayout.PreferredWidthDip("请求触发频率限制，请等待 30 秒重试。", HudPlacement.BottomCenter));
+            ResultCardLayout.ShortWidthDip,
+            ResultCardLayout.PreferredWidthDip("请求触发频率限制，请等待 30 秒重试。", HudPlacement.BottomCenter));
 
         string medium = string.Concat(Enumerable.Repeat("这是一段中等长度的解读说明，", 6));
         Assert.Equal(
-            ReadOnlyCardLayout.MediumWidthDip,
-            ReadOnlyCardLayout.PreferredWidthDip(medium, HudPlacement.BottomCenter));
+            ResultCardLayout.MediumWidthDip,
+            ResultCardLayout.PreferredWidthDip(medium, HudPlacement.BottomCenter));
 
         Assert.Equal(
-            ReadOnlyCardLayout.MediumWidthDip,
-            ReadOnlyCardLayout.PreferredWidthDip("第一行说明\n第二行说明", HudPlacement.BottomCenter));
+            ResultCardLayout.MediumWidthDip,
+            ResultCardLayout.PreferredWidthDip("第一行说明\n第二行说明", HudPlacement.BottomCenter));
 
         string longText = string.Concat(Enumerable.Repeat("这是一段较长的结构化解读结果内容，", 16));
         Assert.Equal(
-            ReadOnlyCardLayout.MaxWidthDip,
-            ReadOnlyCardLayout.PreferredWidthDip(longText, HudPlacement.BottomCenter));
+            ResultCardLayout.MaxWidthDip,
+            ResultCardLayout.PreferredWidthDip(longText, HudPlacement.BottomCenter));
         Assert.Equal(
-            ReadOnlyCardLayout.NearCursorMaxWidthDip,
-            ReadOnlyCardLayout.PreferredWidthDip(longText, HudPlacement.NearCursor));
+            ResultCardLayout.NearCursorMaxWidthDip,
+            ResultCardLayout.PreferredWidthDip(longText, HudPlacement.NearCursor));
     }
 
     [Fact]
     public void ClampCardWidth_RespectsScreenRatioAndCap()
     {
-        Assert.Equal(640, ReadOnlyCardLayout.ClampCardWidthDip(640, HudPlacement.BottomCenter, 1920));
-        Assert.Equal(560, ReadOnlyCardLayout.ClampCardWidthDip(640, HudPlacement.NearCursor, 1920));
+        Assert.Equal(640, ResultCardLayout.ClampCardWidthDip(640, HudPlacement.BottomCenter, 1920));
+        Assert.Equal(560, ResultCardLayout.ClampCardWidthDip(640, HudPlacement.NearCursor, 1920));
         // 窄屏按 56% 夹逼
-        Assert.Equal(448, ReadOnlyCardLayout.ClampCardWidthDip(640, HudPlacement.BottomCenter, 800));
+        Assert.Equal(448, ResultCardLayout.ClampCardWidthDip(640, HudPlacement.BottomCenter, 800));
         // 屏幕宽度未知时按档位封顶
-        Assert.Equal(640, ReadOnlyCardLayout.ClampCardWidthDip(700, HudPlacement.BottomCenter, 0));
+        Assert.Equal(640, ResultCardLayout.ClampCardWidthDip(700, HudPlacement.BottomCenter, 0));
     }
 
     [Fact]
     public void MaxBodyHeight_ScalesWithScreenAndProtectsTinyScreen()
     {
-        Assert.Equal(ReadOnlyCardLayout.DefaultMaxBodyHeightDip, ReadOnlyCardLayout.MaxBodyHeightDip(0));
+        Assert.Equal(ResultCardLayout.DefaultMaxBodyHeightDip, ResultCardLayout.MaxBodyHeightDip(0));
 
         // 1080p @ 100%（工作区高 1032 DIP）远高于旧 228 DIP 上限
-        int h1080 = ReadOnlyCardLayout.MaxBodyHeightDip(1032);
-        Assert.True(h1080 > 400 && h1080 <= ReadOnlyCardLayout.MaxBodyHeightCapDip);
+        int h1080 = ResultCardLayout.MaxBodyHeightDip(1032);
+        Assert.True(h1080 > 400 && h1080 <= ResultCardLayout.MaxBodyHeightCapDip);
 
         // 1440p 封顶 560 DIP
-        Assert.Equal(ReadOnlyCardLayout.MaxBodyHeightCapDip, ReadOnlyCardLayout.MaxBodyHeightDip(1392));
+        Assert.Equal(ResultCardLayout.MaxBodyHeightCapDip, ResultCardLayout.MaxBodyHeightDip(1392));
 
         // 1080p @ 150%（工作区逻辑高 688 DIP）保底 280 DIP
-        Assert.Equal(ReadOnlyCardLayout.MinMaxBodyHeightCapDip, ReadOnlyCardLayout.MaxBodyHeightDip(688));
+        Assert.Equal(ResultCardLayout.MinMaxBodyHeightCapDip, ResultCardLayout.MaxBodyHeightDip(688));
 
         // 极端矮屏不得越出屏幕上下安全边距
-        int tiny = ReadOnlyCardLayout.MaxBodyHeightDip(300);
-        Assert.True(tiny + ReadOnlyCardLayout.ChromeHeightDip <= 300 - ReadOnlyCardLayout.ScreenMarginDip * 2);
+        int tiny = ResultCardLayout.MaxBodyHeightDip(300);
+        Assert.True(tiny + ResultCardLayout.ChromeHeightDip <= 300 - ResultCardLayout.ScreenMarginDip * 2);
     }
 
     [Fact]
     public void ResolveBodyHeight_DetectsOverflowCleanly()
     {
-        var (shortH, shortOver) = ReadOnlyCardLayout.ResolveBodyHeight(30, 52, 440);
+        var (shortH, shortOver) = ResultCardLayout.ResolveBodyHeight(30, 52, 440);
         Assert.Equal(52, shortH);
         Assert.False(shortOver);
 
-        var (exactH, exactOver) = ReadOnlyCardLayout.ResolveBodyHeight(440, 52, 440);
+        var (exactH, exactOver) = ResultCardLayout.ResolveBodyHeight(440, 52, 440);
         Assert.Equal(440, exactH);
         Assert.False(exactOver);
 
-        var (longH, longOver) = ReadOnlyCardLayout.ResolveBodyHeight(680, 52, 440);
+        var (longH, longOver) = ResultCardLayout.ResolveBodyHeight(680, 52, 440);
         Assert.Equal(440, longH);
         Assert.True(longOver);
     }
@@ -86,7 +86,7 @@ public class ReadOnlyCardLayoutTests
     public void ResolveNearCursorTop_FlipsAboveCursorNearBottomOfScreen()
     {
         // 光标在屏幕上半区：优先放光标下方
-        int below = ReadOnlyCardLayout.ResolveNearCursorTop(
+        int below = ResultCardLayout.ResolveNearCursorTop(
             cursorY: 200,
             cardHeight: 360,
             workTop: 0,
@@ -96,7 +96,7 @@ public class ReadOnlyCardLayoutTests
         Assert.Equal(220, below);
 
         // 光标在屏幕下半区：下方放不下 400px 高卡，自动翻转到光标上方不遮挡原文
-        int above = ReadOnlyCardLayout.ResolveNearCursorTop(
+        int above = ResultCardLayout.ResolveNearCursorTop(
             cursorY: 880,
             cardHeight: 400,
             workTop: 0,

@@ -171,25 +171,25 @@ final class SettingsViewModel {
     var recognitionMessageKind: SettingsMessageKind = .info
     var recognitionBusy = false
 
-    // MARK: 语音改写（草稿，显式保存，RW-7 §9.3）
-    var rewriteEnabled = false
-    var rewriteTrigger: RewriteTriggerMode = .sharedHotkey
-    var rewriteAllowWithoutSelection = false
-    var rewriteMaxSelectionChars = RewriteConfig.defaultMaxSelectionChars
-    var rewriteHotkeyConfig = RewriteConfig.defaultHotkey
-    var rewriteLLMSource: RewriteLLMSource = .reuseCorrection
-    var rewriteLLMBaseURL = ""
-    var rewriteLLMAPIKey = ""
-    var rewriteLLMModel = ""
-    var rewriteLLMTemperature = RewriteConfig.defaultTemperature
-    var rewriteLLMMaxTokens = RewriteConfig.defaultMaxTokens
-    var rewriteLLMTimeout = RewriteConfig.defaultTimeout
-    var rewriteLLMStream = false
-    var rewriteLLMAllowThinking = false
-    var rewriteMessage = ""
-    var rewriteMessageKind: SettingsMessageKind = .info
-    var rewriteBusy = false
-    private(set) var rewriteHotkeyRecordingCancelNonce = 0
+    // MARK: 语音改写（草稿，显式保存，AS-7 §9.3）
+    var assistEnabled = false
+    var assistTrigger: AssistTrigger = .sharedHotkey
+    var assistGenerateWithoutSelection = false
+    var assistMaxSelectionChars = AssistConfig.defaultMaxSelectionChars
+    var assistHotkeyConfig = AssistConfig.defaultHotkey
+    var assistLLMSource: AssistLLMSource = .reuseCorrection
+    var assistLLMBaseURL = ""
+    var assistLLMAPIKey = ""
+    var assistLLMModel = ""
+    var assistLLMTemperature = AssistConfig.defaultTemperature
+    var assistLLMMaxTokens = AssistConfig.defaultMaxTokens
+    var assistLLMTimeout = AssistConfig.defaultTimeout
+    var assistLLMStream = false
+    var assistLLMAllowThinking = false
+    var assistMessage = ""
+    var assistMessageKind: SettingsMessageKind = .info
+    var assistBusy = false
+    private(set) var assistHotkeyRecordingCancelNonce = 0
 
     // MARK: 热键（捕获即保存）
     var hotkeyConfig = HotkeyConfig()
@@ -251,7 +251,7 @@ final class SettingsViewModel {
     var onCancelModelDownload: (() -> Void)?
     var onReloadModel: (() -> Void)?
     var onTestLLMCorrection: ((LLMConfig, String) async -> Result<LLMCorrector.TestResult, SimpleMessageError>)?
-    var onTestLLMRewrite: ((ResolvedLLMConfig) async -> Result<String, SimpleMessageError>)?
+    var onTestLLMAssist: ((ResolvedLLMConfig) async -> Result<String, SimpleMessageError>)?
     var onSelectTab: ((SetupTab) -> Void)?
     /// 在访达中显示当前解析的校对诊断日志路径（TRACE-1）。
     var onRevealTraceLog: ((String) -> Void)?
@@ -273,7 +273,7 @@ final class SettingsViewModel {
     /// 上一次从 Keychain 读取或保存成功的 API Key 基线，用于判断智能校对草稿是否有未保存更改（P0-7）。
     private var loadedLLMAPIKey = ""
     /// 上一次从 Keychain 读取或保存成功的改写独立槽位 API Key 基线。
-    private var loadedRewriteAPIKey = ""
+    private var loadedAssistAPIKey = ""
     /// 串行化异步即时保存任务，避免连点多个控件时旧快照覆写新落盘字段（P0-7）。
     private var lastConfigSaveTask: Task<Void, Never>?
     /// 设置页轻量麦克风电平试音实例，离开页面或关窗时立即销毁。
@@ -315,14 +315,14 @@ final class SettingsViewModel {
         llmModel = preset.recommendedModel
     }
 
-    // MARK: - 语音改写草稿与校验（RW-7 §9.3）
+    // MARK: - 语音改写草稿与校验（AS-7 §9.3）
 
-    var isRewriteDraftDirty: Bool {
-        let draft = draftRewriteConfig()
-        let saved = loadedConfig.rewrite
+    var isAssistDraftDirty: Bool {
+        let draft = draftAssistConfig()
+        let saved = loadedConfig.assist
         return draft.enabled != saved.enabled
             || draft.trigger != saved.trigger
-            || draft.allowWithoutSelection != saved.allowWithoutSelection
+            || draft.generateWithoutSelection != saved.generateWithoutSelection
             || draft.maxSelectionChars != saved.maxSelectionChars
             || draft.hotkey != saved.hotkey
             || draft.llmSource != saved.llmSource
@@ -333,55 +333,55 @@ final class SettingsViewModel {
             || abs(draft.llm.timeout - saved.llm.timeout) > 1e-6
             || draft.llm.stream != saved.llm.stream
             || draft.llm.allowThinking != saved.llm.allowThinking
-            || rewriteLLMAPIKey != loadedRewriteAPIKey
+            || assistLLMAPIKey != loadedAssistAPIKey
     }
 
-    func discardRewriteDraft() {
-        let saved = loadedConfig.rewrite
-        rewriteEnabled = saved.enabled
-        rewriteTrigger = saved.trigger
-        rewriteAllowWithoutSelection = saved.allowWithoutSelection
-        rewriteMaxSelectionChars = saved.maxSelectionChars
-        rewriteHotkeyConfig = saved.hotkey
-        rewriteLLMSource = saved.llmSource
-        rewriteLLMBaseURL = saved.llm.baseURL
-        rewriteLLMModel = saved.llm.model
-        rewriteLLMTemperature = saved.llm.temperature
-        rewriteLLMMaxTokens = saved.llm.maxTokens
-        rewriteLLMTimeout = saved.llm.timeout
-        rewriteLLMStream = saved.llm.stream
-        rewriteLLMAllowThinking = saved.llm.allowThinking
-        rewriteLLMAPIKey = loadedRewriteAPIKey
-        rewriteMessage = ""
+    func discardAssistDraft() {
+        let saved = loadedConfig.assist
+        assistEnabled = saved.enabled
+        assistTrigger = saved.trigger
+        assistGenerateWithoutSelection = saved.generateWithoutSelection
+        assistMaxSelectionChars = saved.maxSelectionChars
+        assistHotkeyConfig = saved.hotkey
+        assistLLMSource = saved.llmSource
+        assistLLMBaseURL = saved.llm.baseURL
+        assistLLMModel = saved.llm.model
+        assistLLMTemperature = saved.llm.temperature
+        assistLLMMaxTokens = saved.llm.maxTokens
+        assistLLMTimeout = saved.llm.timeout
+        assistLLMStream = saved.llm.stream
+        assistLLMAllowThinking = saved.llm.allowThinking
+        assistLLMAPIKey = loadedAssistAPIKey
+        assistMessage = ""
     }
 
-    func draftRewriteConfig() -> RewriteConfig {
-        RewriteConfig(
-            enabled: rewriteEnabled,
-            trigger: rewriteTrigger,
-            allowWithoutSelection: rewriteAllowWithoutSelection,
-            maxSelectionChars: rewriteMaxSelectionChars,
-            hotkey: rewriteHotkeyConfig,
-            llmSource: rewriteLLMSource,
-            llm: RewriteLLMConfig(
-                baseURL: rewriteLLMBaseURL.trimmingCharacters(in: .whitespacesAndNewlines),
-                model: rewriteLLMModel.trimmingCharacters(in: .whitespacesAndNewlines),
-                temperature: rewriteLLMTemperature,
-                maxTokens: rewriteLLMMaxTokens,
-                timeout: rewriteLLMTimeout,
-                stream: rewriteLLMStream,
-                allowThinking: rewriteLLMAllowThinking
+    func draftAssistConfig() -> AssistConfig {
+        AssistConfig(
+            enabled: assistEnabled,
+            trigger: assistTrigger,
+            generateWithoutSelection: assistGenerateWithoutSelection,
+            maxSelectionChars: assistMaxSelectionChars,
+            hotkey: assistHotkeyConfig,
+            llmSource: assistLLMSource,
+            llm: AssistLLMConfig(
+                baseURL: assistLLMBaseURL.trimmingCharacters(in: .whitespacesAndNewlines),
+                model: assistLLMModel.trimmingCharacters(in: .whitespacesAndNewlines),
+                temperature: assistLLMTemperature,
+                maxTokens: assistLLMMaxTokens,
+                timeout: assistLLMTimeout,
+                stream: assistLLMStream,
+                allowThinking: assistLLMAllowThinking
             )
         )
     }
 
     /// 供「改写」页复用摘要与测试改写使用：按当前已保存的校对模型 + 改写草稿解析。
-    func resolveDraftRewriteLLM() -> Result<ResolvedLLMConfig, RewriteConfigIssue> {
-        RewriteLLMResolver.resolve(
+    func resolveDraftAssistLLM() -> Result<ResolvedLLMConfig, AssistConfigIssue> {
+        AssistLLMResolver.resolve(
             correction: loadedConfig.llm,
             correctionKey: loadedLLMAPIKey,
-            rewrite: draftRewriteConfig(),
-            rewriteKey: rewriteLLMAPIKey
+            assist: draftAssistConfig(),
+            assistKey: assistLLMAPIKey
         )
     }
 
@@ -389,7 +389,7 @@ final class SettingsViewModel {
         let url = loadedConfig.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = loadedConfig.llm.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !url.isEmpty else { return L("尚未配置智能校对服务商") }
-        if rewriteLLMSource == .reuseCorrection {
+        if assistLLMSource == .reuseCorrection {
             return model.isEmpty ? url : "\(url) · \(model)"
         }
         return url
@@ -399,33 +399,33 @@ final class SettingsViewModel {
         !loadedConfig.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    func rewriteConfigIssueMessage(_ issue: RewriteConfigIssue) -> String {
+    func assistConfigIssueMessage(_ issue: AssistConfigIssue) -> String {
         switch issue {
         case .missingBaseURL:
-            return rewriteLLMSource == .custom
+            return assistLLMSource == .custom
                 ? L("请填写改写服务的 Base URL。")
                 : L("请先在「识别」页配置智能校对的 Base URL，或切换为「完全独立配置」。")
         case .invalidBaseURL(let error):
             return error.localizedDescription
         case .missingModel:
-            return rewriteLLMSource == .reuseCorrection
+            return assistLLMSource == .reuseCorrection
                 ? L("请先在「识别」页填写模型名称，或选择「同服务商，仅换用更强模型」。")
                 : L("请填写改写模型名称。")
         case .missingAPIKey:
-            return rewriteLLMSource == .custom
+            return assistLLMSource == .custom
                 ? L("请填写独立的改写 API Key（本机 localhost 服务可留空）。")
                 : L("请先在「识别」页填写智能校对 API Key，或切换为「完全独立配置」。")
         }
     }
 
-    func applyRewriteLLMPreset(_ preset: LLMProviderPreset) {
-        rewriteLLMSource = .custom
-        rewriteLLMBaseURL = preset.baseURL
-        rewriteLLMModel = preset.recommendedModel
+    func applyAssistLLMPreset(_ preset: LLMProviderPreset) {
+        assistLLMSource = .custom
+        assistLLMBaseURL = preset.baseURL
+        assistLLMModel = preset.recommendedModel
     }
 
-    func clearRewriteAPIKey() {
-        rewriteLLMAPIKey = ""
+    func clearAssistAPIKey() {
+        assistLLMAPIKey = ""
     }
 
     func openRecognitionSettings() {
@@ -433,187 +433,187 @@ final class SettingsViewModel {
     }
 
     @discardableResult
-    func beginRewriteHotkeyRecording() -> Bool {
+    func beginAssistHotkeyRecording() -> Bool {
         guard onSuspendHotkey?(true) == true else {
-            rewriteMessage = L("正在听写中，请稍后再录制热键。")
-            rewriteMessageKind = .error
+            assistMessage = L("正在听写中，请稍后再录制热键。")
+            assistMessageKind = .error
             return false
         }
-        rewriteMessage = L("正在录制改写热键：按下想要的快捷键（Esc 取消，Delete 恢复默认）。")
-        rewriteMessageKind = .info
+        assistMessage = L("正在录制改写热键：按下想要的快捷键（Esc 取消，Delete 恢复默认）。")
+        assistMessageKind = .info
         return true
     }
 
-    func cancelRewriteHotkeyRecording() {
+    func cancelAssistHotkeyRecording() {
         _ = onSuspendHotkey?(false)
-        rewriteMessage = ""
+        assistMessage = ""
     }
 
-    func reportRewriteHotkeyValidationMessage(_ message: String) {
-        rewriteMessage = message
-        rewriteMessageKind = .error
+    func reportAssistHotkeyValidationMessage(_ message: String) {
+        assistMessage = message
+        assistMessageKind = .error
     }
 
-    func setDraftRewriteRecordedHotkey(_ recorded: HotkeyConfig) {
+    func setDraftAssistRecordedHotkey(_ recorded: HotkeyConfig) {
         _ = onSuspendHotkey?(false)
-        let candidate = HotkeyConfig(modifiers: recorded.modifiers, key: recorded.key, mode: rewriteHotkeyConfig.mode)
+        let candidate = HotkeyConfig(modifiers: recorded.modifiers, key: recorded.key, mode: assistHotkeyConfig.mode)
         if candidate.conflicts(with: loadedConfig.hotkey) {
-            rewriteMessage = LF("改写热键不能与主听写热键（%@）冲突。", loadedConfig.hotkey.displayString)
-            rewriteMessageKind = .error
+            assistMessage = LF("改写热键不能与主听写热键（%@）冲突。", loadedConfig.hotkey.displayString)
+            assistMessageKind = .error
             return
         }
-        rewriteHotkeyConfig = candidate
-        rewriteMessage = LF("已捕获改写热键 %@，点击「保存并应用」生效。", candidate.displayString)
-        rewriteMessageKind = .info
+        assistHotkeyConfig = candidate
+        assistMessage = LF("已捕获改写热键 %@，点击「保存并应用」生效。", candidate.displayString)
+        assistMessageKind = .info
     }
 
-    func setDraftRewriteHotkeyMode(_ mode: HotkeyMode) {
-        guard mode != rewriteHotkeyConfig.mode else { return }
-        rewriteHotkeyRecordingCancelNonce &+= 1
-        rewriteHotkeyConfig.mode = mode
+    func setDraftAssistHotkeyMode(_ mode: HotkeyMode) {
+        guard mode != assistHotkeyConfig.mode else { return }
+        assistHotkeyRecordingCancelNonce &+= 1
+        assistHotkeyConfig.mode = mode
     }
 
-    func resetRewriteHotkeyToDefault() {
-        rewriteHotkeyRecordingCancelNonce &+= 1
-        var preset = RewriteConfig.defaultHotkey
-        preset.mode = rewriteHotkeyConfig.mode
-        rewriteHotkeyConfig = preset
-        rewriteMessage = ""
+    func resetAssistHotkeyToDefault() {
+        assistHotkeyRecordingCancelNonce &+= 1
+        var preset = AssistConfig.defaultHotkey
+        preset.mode = assistHotkeyConfig.mode
+        assistHotkeyConfig = preset
+        assistMessage = ""
     }
 
-    func resetRewriteHotkeyToRightOption() {
-        rewriteHotkeyRecordingCancelNonce &+= 1
-        rewriteHotkeyConfig = HotkeyConfig(
+    func resetAssistHotkeyToRightOption() {
+        assistHotkeyRecordingCancelNonce &+= 1
+        assistHotkeyConfig = HotkeyConfig(
             modifiers: [],
             key: ModifierHotkey.rightOption.rawValue,
-            mode: rewriteHotkeyConfig.mode
+            mode: assistHotkeyConfig.mode
         )
-        rewriteMessage = ""
+        assistMessage = ""
     }
 
-    func testLLMRewrite() {
+    func testLLMAssist() {
         let resolved: ResolvedLLMConfig
-        switch resolveDraftRewriteLLM() {
+        switch resolveDraftAssistLLM() {
         case .success(let config):
             resolved = config
         case .failure(let issue):
-            rewriteMessage = rewriteConfigIssueMessage(issue)
-            rewriteMessageKind = .error
+            assistMessage = assistConfigIssueMessage(issue)
+            assistMessageKind = .error
             return
         }
-        rewriteBusy = true
-        rewriteMessage = L("正在测试改写…")
-        rewriteMessageKind = .info
+        assistBusy = true
+        assistMessage = L("正在测试改写…")
+        assistMessageKind = .info
         let startedAt = Date()
         Task { [weak self] in
             guard let self else { return }
-            let outcome = await self.onTestLLMRewrite?(resolved)
+            let outcome = await self.onTestLLMAssist?(resolved)
                 ?? .failure(SimpleMessageError(message: L("内部错误：测试通道不可用")))
             let elapsed = Date().timeIntervalSince(startedAt)
-            self.rewriteBusy = false
+            self.assistBusy = false
             switch outcome {
             case .success(let output):
-                self.rewriteMessage = LF("改写测试成功（耗时 %.2f 秒）。返回结果：%@", elapsed, output)
-                self.rewriteMessageKind = .success
+                self.assistMessage = LF("改写测试成功（耗时 %.2f 秒）。返回结果：%@", elapsed, output)
+                self.assistMessageKind = .success
             case .failure(let error):
-                self.rewriteMessage = LF("改写测试失败：%@（耗时 %.2f 秒）。", error.message, elapsed)
-                self.rewriteMessageKind = .error
+                self.assistMessage = LF("改写测试失败：%@（耗时 %.2f 秒）。", error.message, elapsed)
+                self.assistMessageKind = .error
             }
         }
     }
 
-    func saveRewriteSettings(onSuccess: (@MainActor () -> Void)? = nil) {
-        let draft = draftRewriteConfig()
+    func saveAssistSettings(onSuccess: (@MainActor () -> Void)? = nil) {
+        let draft = draftAssistConfig()
         if draft.enabled && draft.trigger == .dedicatedHotkey {
             let key = draft.hotkey.key.lowercased()
             guard HotkeyService.isSupportedKey(key) else {
-                rewriteMessage = SettingsValidationError.unsupportedHotkeyKey(draft.hotkey.key).localizedDescription
-                rewriteMessageKind = .error
+                assistMessage = SettingsValidationError.unsupportedHotkeyKey(draft.hotkey.key).localizedDescription
+                assistMessageKind = .error
                 return
             }
             guard key == "fn" || ModifierHotkey(rawValue: key) != nil || !draft.hotkey.modifiers.isEmpty else {
-                rewriteMessage = SettingsValidationError.missingModifier(draft.hotkey.key).localizedDescription
-                rewriteMessageKind = .error
+                assistMessage = SettingsValidationError.missingModifier(draft.hotkey.key).localizedDescription
+                assistMessageKind = .error
                 return
             }
             if draft.hotkey.conflicts(with: loadedConfig.hotkey) {
-                rewriteMessage = LF("改写热键不能与主听写热键（%@）冲突，设置未保存。", loadedConfig.hotkey.displayString)
-                rewriteMessageKind = .error
+                assistMessage = LF("改写热键不能与主听写热键（%@）冲突，设置未保存。", loadedConfig.hotkey.displayString)
+                assistMessageKind = .error
                 return
             }
         }
         if draft.enabled {
-            if case .failure(let issue) = resolveDraftRewriteLLM() {
-                rewriteMessage = LF("%@设置未保存。", rewriteConfigIssueMessage(issue))
-                rewriteMessageKind = .error
+            if case .failure(let issue) = resolveDraftAssistLLM() {
+                assistMessage = LF("%@设置未保存。", assistConfigIssueMessage(issue))
+                assistMessageKind = .error
                 return
             }
         } else if draft.llmSource == .custom, !draft.llm.baseURL.isEmpty {
             if case .failure(let error) = LLMEndpoint.resolve(draft.llm.baseURL) {
-                rewriteMessage = LF("%@设置未保存。", error.localizedDescription)
-                rewriteMessageKind = .error
+                assistMessage = LF("%@设置未保存。", error.localizedDescription)
+                assistMessageKind = .error
                 return
             }
         }
 
-        rewriteBusy = true
-        rewriteMessage = L("正在保存并应用改写设置…")
-        rewriteMessageKind = .info
-        let rewriteAPIKey = rewriteLLMAPIKey
-        let shouldTouchRewriteKey = (rewriteAPIKey != loadedRewriteAPIKey)
-        let previousRewriteKeyResult: Result<String, KeychainStore.KeychainReadError> = shouldTouchRewriteKey
-            ? loadAPIKeySlot(.llmRewrite)
-            : .success(loadedRewriteAPIKey)
+        assistBusy = true
+        assistMessage = L("正在保存并应用改写设置…")
+        assistMessageKind = .info
+        let assistAPIKey = assistLLMAPIKey
+        let shouldTouchAssistKey = (assistAPIKey != loadedAssistAPIKey)
+        let previousAssistKeyResult: Result<String, KeychainStore.KeychainReadError> = shouldTouchAssistKey
+            ? loadAPIKeySlot(.llmAssist)
+            : .success(loadedAssistAPIKey)
         let previousTask = lastConfigSaveTask
         let nextTask = Task { @MainActor [weak self] in
             await previousTask?.value
             guard let self else { return }
-            if shouldTouchRewriteKey {
-                switch self.saveAPIKeySlot(rewriteAPIKey, .llmRewrite) {
+            if shouldTouchAssistKey {
+                switch self.saveAPIKeySlot(assistAPIKey, .llmAssist) {
                 case .success:
                     break
                 case .failure(let error):
-                    self.rewriteMessage = error.localizedDescription
-                    self.rewriteMessageKind = .error
-                    self.rewriteBusy = false
+                    self.assistMessage = error.localizedDescription
+                    self.assistMessageKind = .error
+                    self.assistBusy = false
                     return
                 }
             }
             var config = self.loadedConfig
-            config.rewrite = draft
+            config.assist = draft
             do {
                 try await self.onSaveConfig?(config)
                 let applied = config.validated()
                 self.loadedConfig = applied
-                self.loadedRewriteAPIKey = rewriteAPIKey
-                self.rewriteEnabled = applied.rewrite.enabled
-                self.rewriteTrigger = applied.rewrite.trigger
-                self.rewriteAllowWithoutSelection = applied.rewrite.allowWithoutSelection
-                self.rewriteMaxSelectionChars = applied.rewrite.maxSelectionChars
-                self.rewriteHotkeyConfig = applied.rewrite.hotkey
-                self.rewriteLLMSource = applied.rewrite.llmSource
-                self.rewriteLLMBaseURL = applied.rewrite.llm.baseURL
-                self.rewriteLLMModel = applied.rewrite.llm.model
-                self.rewriteLLMTemperature = applied.rewrite.llm.temperature
-                self.rewriteLLMMaxTokens = applied.rewrite.llm.maxTokens
-                self.rewriteLLMTimeout = applied.rewrite.llm.timeout
-                self.rewriteLLMStream = applied.rewrite.llm.stream
-                self.rewriteLLMAllowThinking = applied.rewrite.llm.allowThinking
-                self.rewriteMessage = L("改写设置已保存并生效。")
-                self.rewriteMessageKind = .success
+                self.loadedAssistAPIKey = assistAPIKey
+                self.assistEnabled = applied.assist.enabled
+                self.assistTrigger = applied.assist.trigger
+                self.assistGenerateWithoutSelection = applied.assist.generateWithoutSelection
+                self.assistMaxSelectionChars = applied.assist.maxSelectionChars
+                self.assistHotkeyConfig = applied.assist.hotkey
+                self.assistLLMSource = applied.assist.llmSource
+                self.assistLLMBaseURL = applied.assist.llm.baseURL
+                self.assistLLMModel = applied.assist.llm.model
+                self.assistLLMTemperature = applied.assist.llm.temperature
+                self.assistLLMMaxTokens = applied.assist.llm.maxTokens
+                self.assistLLMTimeout = applied.assist.llm.timeout
+                self.assistLLMStream = applied.assist.llm.stream
+                self.assistLLMAllowThinking = applied.assist.llm.allowThinking
+                self.assistMessage = L("改写设置已保存并生效。")
+                self.assistMessageKind = .success
                 onSuccess?()
             } catch {
-                if shouldTouchRewriteKey {
-                    if case .success(let previousKey) = previousRewriteKeyResult {
-                        _ = self.saveAPIKeySlot(previousKey, .llmRewrite)
+                if shouldTouchAssistKey {
+                    if case .success(let previousKey) = previousAssistKeyResult {
+                        _ = self.saveAPIKeySlot(previousKey, .llmAssist)
                     } else {
                         AppLog.app.error("保存改写设置失败，且无法读取保存前的改写 API Key，跳过 Keychain 回滚以避免误删")
                     }
                 }
-                self.rewriteMessage = LF("保存失败：%@", error.localizedDescription)
-                self.rewriteMessageKind = .error
+                self.assistMessage = LF("保存失败：%@", error.localizedDescription)
+                self.assistMessageKind = .error
             }
-            self.rewriteBusy = false
+            self.assistBusy = false
         }
         lastConfigSaveTask = nextTask
     }
@@ -729,26 +729,26 @@ final class SettingsViewModel {
         llmEnabled = config.llm.enabled
         llmBaseURL = config.llm.baseURL
         let apiKeyResult = loadAPIKeySlot(.llmCorrection)
-        let rewriteKeyResult = loadAPIKeySlot(.llmRewrite)
+        let assistKeyResult = loadAPIKeySlot(.llmAssist)
         llmModel = config.llm.model
         llmTemperature = config.llm.temperature
         llmTimeout = config.llm.timeout
         llmStream = config.llm.stream
         llmTraceLog = config.llm.traceLog
         llmTraceLogPath = config.llm.traceLogPath
-        rewriteEnabled = config.rewrite.enabled
-        rewriteTrigger = config.rewrite.trigger
-        rewriteAllowWithoutSelection = config.rewrite.allowWithoutSelection
-        rewriteMaxSelectionChars = config.rewrite.maxSelectionChars
-        rewriteHotkeyConfig = config.rewrite.hotkey
-        rewriteLLMSource = config.rewrite.llmSource
-        rewriteLLMBaseURL = config.rewrite.llm.baseURL
-        rewriteLLMModel = config.rewrite.llm.model
-        rewriteLLMTemperature = config.rewrite.llm.temperature
-        rewriteLLMMaxTokens = config.rewrite.llm.maxTokens
-        rewriteLLMTimeout = config.rewrite.llm.timeout
-        rewriteLLMStream = config.rewrite.llm.stream
-        rewriteLLMAllowThinking = config.rewrite.llm.allowThinking
+        assistEnabled = config.assist.enabled
+        assistTrigger = config.assist.trigger
+        assistGenerateWithoutSelection = config.assist.generateWithoutSelection
+        assistMaxSelectionChars = config.assist.maxSelectionChars
+        assistHotkeyConfig = config.assist.hotkey
+        assistLLMSource = config.assist.llmSource
+        assistLLMBaseURL = config.assist.llm.baseURL
+        assistLLMModel = config.assist.llm.model
+        assistLLMTemperature = config.assist.llm.temperature
+        assistLLMMaxTokens = config.assist.llm.maxTokens
+        assistLLMTimeout = config.assist.llm.timeout
+        assistLLMStream = config.assist.llm.stream
+        assistLLMAllowThinking = config.assist.llm.allowThinking
         hotkeyConfig = config.hotkey
         hotkeyDisplay = config.hotkey.displayString
         refreshFnConflictWarning()
@@ -765,7 +765,7 @@ final class SettingsViewModel {
 
         modelMessage = ""
         recognitionMessage = ""
-        rewriteMessage = ""
+        assistMessage = ""
         hotkeyMessage = ""
         generalMessage = ""
         vocabularyMessage = ""
@@ -783,16 +783,16 @@ final class SettingsViewModel {
             recognitionMessageKind = .error
         }
 
-        switch rewriteKeyResult {
+        switch assistKeyResult {
         case .success(let key):
-            rewriteLLMAPIKey = key
-            loadedRewriteAPIKey = key
+            assistLLMAPIKey = key
+            loadedAssistAPIKey = key
         case .failure:
-            rewriteLLMAPIKey = ""
-            loadedRewriteAPIKey = ""
-            if config.rewrite.enabled && config.rewrite.llmSource == .custom {
-                rewriteMessage = L("无法从 Keychain 读取已保存的改写 API Key，请重新填写并保存。")
-                rewriteMessageKind = .error
+            assistLLMAPIKey = ""
+            loadedAssistAPIKey = ""
+            if config.assist.enabled && config.assist.llmSource == .custom {
+                assistMessage = L("无法从 Keychain 读取已保存的改写 API Key，请重新填写并保存。")
+                assistMessageKind = .error
             }
         }
     }
@@ -845,32 +845,32 @@ final class SettingsViewModel {
         }
 
         // 语音改写区同样为显式保存：仅当外部（如菜单栏快捷开关）确实改动已落盘字段时才同步对应字段。
-        if previous.rewrite.enabled != config.rewrite.enabled {
-            rewriteEnabled = config.rewrite.enabled
+        if previous.assist.enabled != config.assist.enabled {
+            assistEnabled = config.assist.enabled
         }
-        if previous.rewrite.trigger != config.rewrite.trigger {
-            rewriteTrigger = config.rewrite.trigger
+        if previous.assist.trigger != config.assist.trigger {
+            assistTrigger = config.assist.trigger
         }
-        if previous.rewrite.allowWithoutSelection != config.rewrite.allowWithoutSelection {
-            rewriteAllowWithoutSelection = config.rewrite.allowWithoutSelection
+        if previous.assist.generateWithoutSelection != config.assist.generateWithoutSelection {
+            assistGenerateWithoutSelection = config.assist.generateWithoutSelection
         }
-        if previous.rewrite.maxSelectionChars != config.rewrite.maxSelectionChars {
-            rewriteMaxSelectionChars = config.rewrite.maxSelectionChars
+        if previous.assist.maxSelectionChars != config.assist.maxSelectionChars {
+            assistMaxSelectionChars = config.assist.maxSelectionChars
         }
-        if previous.rewrite.hotkey != config.rewrite.hotkey {
-            rewriteHotkeyConfig = config.rewrite.hotkey
+        if previous.assist.hotkey != config.assist.hotkey {
+            assistHotkeyConfig = config.assist.hotkey
         }
-        if previous.rewrite.llmSource != config.rewrite.llmSource {
-            rewriteLLMSource = config.rewrite.llmSource
+        if previous.assist.llmSource != config.assist.llmSource {
+            assistLLMSource = config.assist.llmSource
         }
-        if previous.rewrite.llm != config.rewrite.llm {
-            rewriteLLMBaseURL = config.rewrite.llm.baseURL
-            rewriteLLMModel = config.rewrite.llm.model
-            rewriteLLMTemperature = config.rewrite.llm.temperature
-            rewriteLLMMaxTokens = config.rewrite.llm.maxTokens
-            rewriteLLMTimeout = config.rewrite.llm.timeout
-            rewriteLLMStream = config.rewrite.llm.stream
-            rewriteLLMAllowThinking = config.rewrite.llm.allowThinking
+        if previous.assist.llm != config.assist.llm {
+            assistLLMBaseURL = config.assist.llm.baseURL
+            assistLLMModel = config.assist.llm.model
+            assistLLMTemperature = config.assist.llm.temperature
+            assistLLMMaxTokens = config.assist.llm.maxTokens
+            assistLLMTimeout = config.assist.llm.timeout
+            assistLLMStream = config.assist.llm.stream
+            assistLLMAllowThinking = config.assist.llm.allowThinking
         }
     }
 
@@ -1056,9 +1056,9 @@ final class SettingsViewModel {
             hotkeyMessageKind = .error
             return
         }
-        if loadedConfig.rewrite.enabled && loadedConfig.rewrite.trigger == .dedicatedHotkey
-            && config.conflicts(with: loadedConfig.rewrite.hotkey) {
-            hotkeyMessage = LF("主热键不能与改写专属热键（%@）冲突。", loadedConfig.rewrite.hotkey.displayString)
+        if loadedConfig.assist.enabled && loadedConfig.assist.trigger == .dedicatedHotkey
+            && config.conflicts(with: loadedConfig.assist.hotkey) {
+            hotkeyMessage = LF("主热键不能与改写专属热键（%@）冲突。", loadedConfig.assist.hotkey.displayString)
             hotkeyMessageKind = .error
             return
         }

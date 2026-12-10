@@ -5,7 +5,7 @@ using Xunit;
 
 namespace VoiceTyper.Tests;
 
-/// <summary>验证单钩子双槽位热键协调器（RW-6 / RW-D11）：双槽互斥、修饰键同步、Esc 取消与双魔数。</summary>
+/// <summary>验证单钩子双槽位热键协调器（AS-6 / AS-D11）：双槽互斥、修饰键同步、Esc 取消与双魔数。</summary>
 public class MultiHotkeyTests
 {
     private const int VK_SPACE = 0x20;
@@ -28,9 +28,9 @@ public class MultiHotkeyTests
         Assert.Equal(HotkeyAction.None, coord.OnKey(HotkeyStateMachine.VK_LCONTROL, true).Action);
         Assert.Equal(HotkeyAction.None, coord.OnKey(HotkeyStateMachine.VK_LMENU, true).Action);
         var p2 = coord.OnKey(VK_SPACE, true);
-        Assert.Equal((HotkeySlot.Rewrite, HotkeyAction.Press, true), p2);
+        Assert.Equal((HotkeySlot.Assist, HotkeyAction.Press, true), p2);
         var r2 = coord.OnKey(VK_SPACE, false);
-        Assert.Equal((HotkeySlot.Rewrite, HotkeyAction.Release, true), r2);
+        Assert.Equal((HotkeySlot.Assist, HotkeyAction.Release, true), r2);
         coord.OnKey(HotkeyStateMachine.VK_LMENU, false);
         coord.OnKey(HotkeyStateMachine.VK_LCONTROL, false);
     }
@@ -55,7 +55,7 @@ public class MultiHotkeyTests
         Assert.Equal((HotkeySlot.Dictation, HotkeyAction.Release, true), coord.OnKey(VK_D, false));
         coord.OnKey(HotkeyStateMachine.VK_LSHIFT, false);
         coord.OnKey(HotkeyStateMachine.VK_LMENU, true);
-        Assert.Equal((HotkeySlot.Rewrite, HotkeyAction.Press, true), coord.OnKey(VK_SPACE, true));
+        Assert.Equal((HotkeySlot.Assist, HotkeyAction.Press, true), coord.OnKey(VK_SPACE, true));
     }
 
     [Fact]
@@ -70,7 +70,7 @@ public class MultiHotkeyTests
         Assert.Equal(HotkeyAction.Press, coord.OnKey(VK_SPACE, true).Action);
 
         var esc = coord.OnKey(NativeMethods.VK_ESCAPE, true);
-        Assert.Equal((HotkeySlot.Rewrite, HotkeyAction.Cancel, true), esc);
+        Assert.Equal((HotkeySlot.Assist, HotkeyAction.Cancel, true), esc);
 
         // 释放主键与修饰键
         coord.OnKey(VK_SPACE, false);
@@ -118,7 +118,7 @@ public class MultiHotkeyTests
         Assert.Equal((ResultCardKeyAction.Dismiss, true), filter.OnKey(NativeMethods.VK_ESCAPE, isDown: true, hasModifiers: false));
         Assert.Equal((ResultCardKeyAction.None, true), filter.OnKey(NativeMethods.VK_ESCAPE, isDown: false, hasModifiers: false));
 
-        // RW-D18：卡片展示期间按纯 Ctrl+V 粘贴，必须放行按键（不消费）同时自动关闭浮卡
+        // AS-D18：卡片展示期间按纯 Ctrl+V 粘贴，必须放行按键（不消费）同时自动关闭浮卡
         filter.SetState(visible: true, enterArmed: true);
         Assert.Equal(
             (ResultCardKeyAction.Dismiss, false),

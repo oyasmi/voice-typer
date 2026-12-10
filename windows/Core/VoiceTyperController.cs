@@ -26,22 +26,22 @@ namespace VoiceTyper.Core;
 /// </summary>
 internal sealed class VoiceTyperController : IDisposable
 {
-    /// <summary>当前会话意图（RW-1 §3.1）。</summary>
+    /// <summary>当前会话意图（AS-1 §3.1）。</summary>
     internal abstract record SessionIntent
     {
         public sealed record Dictate : SessionIntent;
-        public sealed record Rewrite(SelectionContext Context) : SessionIntent;
+        public sealed record Selection(SelectionContext Context) : SessionIntent;
         public sealed record Generate : SessionIntent;
 
         public DictationIntentKind MetricsIntent => this switch
         {
-            Rewrite => DictationIntentKind.Rewrite,
+            Selection => DictationIntentKind.Selection,
             Generate => DictationIntentKind.Generate,
             _ => DictationIntentKind.Dictate,
         };
 
-        public bool IsRewriteFamily => this is Rewrite or Generate;
-        public bool IsReadOnlySelection => this is Rewrite { Context.IsReadOnly: true };
+        public bool UsesAssistant => this is Selection or Generate;
+        public bool IsReadOnlySelection => this is Selection { Context.IsReadOnly: true };
     }
 
     /// <summary>Starting：已按下热键、麦克风还在打开；Recording：采集已开始。</summary>
@@ -63,9 +63,9 @@ internal sealed class VoiceTyperController : IDisposable
         public bool ReadyAnnounced { get; set; }
         /// <summary>识别已出结果、正在等 LLM 纠错（可被再次按下热键跳过）。</summary>
         public bool Correcting { get; set; }
-        /// <summary>改写/生成口令已识别完成、正在等待 <see cref="IRewriteExecuting"/> 返回（RW-D10：此时按热键或 Esc 一律取消）。</summary>
-        public bool Rewriting { get; set; }
-        public CancellationTokenSource? RewriteCts { get; set; }
+        /// <summary>改写/生成口令已识别完成、正在等待 <see cref="IAssistExecuting"/> 返回（AS-D10：此时按热键或 Esc 一律取消）。</summary>
+        public bool IsAssisting { get; set; }
+        public CancellationTokenSource? AssistCts { get; set; }
         public IDisposable? TailTimer { get; set; }
     }
 
@@ -80,8 +80,8 @@ internal sealed class VoiceTyperController : IDisposable
     private abstract record Outcome
     {
         public sealed record Text(string Value) : Outcome;
-        public sealed record RewriteSucceeded(string Value, RewriteMode Mode) : Outcome;
-        public sealed record RewriteFailed(RewriteFailureReason Reason) : Outcome;
+        public sealed record AssistSucceeded(string Value, AssistTask Mode) : Outcome;
+        public sealed record AssistFailed(AssistFailureReason Reason) : Outcome;
         public sealed record Failed(string Message) : Outcome;
         public sealed record Cancelled : Outcome;
         /// <summary>过短录音（误触）丢弃。</summary>
@@ -146,10 +146,10 @@ internal sealed class VoiceTyperController : IDisposable
     public Action<string>? BlockedAttempt;
     /// <summary>ASR 已出结果、开始等待 LLM 纠错。UI 据此把"识别中"改成"纠错中"。</summary>
     public Action? CorrectionStarted;
-    /// <summary>改写/生成口令已识别完毕、开始等待 <see cref="IRewriteExecuting"/> 返回（RW-7）。</summary>
-    public Action<RewriteMode>? RewritingStarted;
-    /// <summary>改写前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板 / 终端黑名单，RW-1）。</summary>
-    public Action<RewriteRejectReason, string>? RewriteRejected;
+    /// <summary>改写/生成口令已识别完毕、开始等待 <see cref="IAssistExecuting"/> 返回（AS-7）。</summary>
+    public Action<AssistTask>? AssistStarted;
+    /// <summary>改写前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板 / 终端黑名单，AS-1）。</summary>
+    public Action<AssistRejectReason, string>? AssistRejected;
     /// <summary>松键后引擎仍在加载：true = 值得告诉用户"在等模型加载"，false = 等待结束。</summary>
     public Action<bool>? EngineWait;
     /// <summary>文本已成功插入，但智能纠错失败、插入的是识别原文。在回到 Idle 之前触发，
@@ -169,15 +169,15 @@ internal sealed class VoiceTyperController : IDisposable
     public Action<string, RecognitionHistory.ResultKind>? PartialTextReady;
     /// <summary>每次听写收尾时恰好触发一次（<see cref="Stop"/> 除外），内容只含数字与枚举。</summary>
     public Action<DictationMetrics>? MetricsReported;
-    /// <summary>只读选区解读成功时触发：已暂存剪贴板 30 秒并由轻量结果浮卡展示（P0-1 / RW-D15）。</summary>
-    public Action<string>? ReadOnlyResultReady;
+    /// <summary>只读选区解读成功时触发：已暂存剪贴板 30 秒并由轻量结果浮卡展示（P0-1 / AS-D15）。</summary>
+    public Action<string>? ResultCardReady;
     public Action? ResultCardDismissRequested;
     public Action? ResultCardEnterDisarmed;
 
     public void SetResultCardKeyState(bool visible, bool enterArmed) =>
         _hotkey.SetResultCardKeyState(visible, enterArmed);
 
-    /// <summary>浮卡关闭收口（RW-D18）：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。</summary>
+    /// <summary>浮卡关闭收口（AS-D18）：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。</summary>
     public void NotifyResultCardDismissed()
     {
         _hotkey.SetResultCardKeyState(false, false);
@@ -192,7 +192,7 @@ internal sealed class VoiceTyperController : IDisposable
     private readonly ISelectionCapturing? _selectionCapture;
     private readonly bool _ownsSelectionCapture;
     private readonly LlmCorrector? _llm;
-    private readonly IRewriteExecuting? _rewriter;
+    private readonly IAssistExecuting? _assistant;
     private readonly CorrectionTraceLogger? _traceLogger;
     /// <summary>由 <c>config.Vocabulary</c> 编译；词汇变化会重建控制器（与其余配置段一致）。</summary>
     private readonly VocabularyReplacer _vocabulary;
@@ -237,19 +237,19 @@ internal sealed class VoiceTyperController : IDisposable
     /// 重建控制器、暂停热键）的门禁依据——比协调器的显示状态可靠：显示状态会被错误提示等覆盖。</summary>
     public bool HasActiveDictation => _active is not null || _pendingInsert is not null || IsCapturingSelection;
 
-    /// <summary>当前活跃会话的意图（常规听写 / 选中改写 / 无选区生成），供 HUD 驱动紫光主题（RW-7）。</summary>
+    /// <summary>当前活跃会话的意图（常规听写 / 选中改写 / 无选区生成），供 HUD 驱动紫光主题（AS-7）。</summary>
     public SessionIntent ActiveSessionIntent => _active?.Intent ?? new SessionIntent.Dictate();
 
     /// <summary>当前活跃会话使用的热键配置。</summary>
     public HotkeyConfig ActiveHotkeyConfig => _active?.HotkeyConfig ?? _config.Hotkey;
 
     private HotkeyConfig? SecondaryHotkeyConfig =>
-        _config.Rewrite.Enabled && _config.Rewrite.TriggerValue == RewriteTriggerMode.DedicatedHotkey
-            ? _config.Rewrite.Hotkey
+        _config.Assist.Enabled && _config.Assist.TriggerValue == AssistTrigger.DedicatedHotkey
+            ? _config.Assist.Hotkey
             : null;
 
     private HotkeyConfig HotkeyConfigFor(HotkeySlot slot) =>
-        slot == HotkeySlot.Rewrite ? _config.Rewrite.Hotkey : _config.Hotkey;
+        slot == HotkeySlot.Assist ? _config.Assist.Hotkey : _config.Hotkey;
 
     /// <summary>派生自 <see cref="_active"/>，不是独立事实源。</summary>
     private bool IsRecording => _active?.Phase == Phase.Recording;
@@ -277,7 +277,7 @@ internal sealed class VoiceTyperController : IDisposable
         : this(config, asrService, new HotkeyService(), new AudioCaptureService(), textInsertion,
             CreateLlmCorrector(config), releaseTailCapture: TimeSpan.FromMilliseconds(150), traceLogger: traceLogger,
             selectionCapture: new SelectionCaptureService(textInsertion), ownsSelectionCapture: true,
-            llmRewriter: CreateLlmRewriter(config))
+            llmAssistant: CreateLlmAssistant(config))
     {
     }
 
@@ -296,7 +296,7 @@ internal sealed class VoiceTyperController : IDisposable
         TimeSpan? releaseTailCapture = null,
         CorrectionTraceLogger? traceLogger = null,
         ISelectionCapturing? selectionCapture = null,
-        IRewriteExecuting? llmRewriter = null,
+        IAssistExecuting? llmAssistant = null,
         bool ownsSelectionCapture = false)
     {
         _config = config;
@@ -307,7 +307,7 @@ internal sealed class VoiceTyperController : IDisposable
         _selectionCapture = selectionCapture;
         _ownsSelectionCapture = ownsSelectionCapture;
         _llm = llmCorrector;
-        _rewriter = llmRewriter;
+        _assistant = llmAssistant;
         _traceLogger = traceLogger;
         _vocabulary = new VocabularyReplacer(config.Vocabulary);
         _now = now ?? Stopwatch.GetTimestamp;
@@ -349,16 +349,16 @@ internal sealed class VoiceTyperController : IDisposable
         }, capabilityStore: FileLlmCapabilityStore.Shared);
     }
 
-    private static LlmRewriter? CreateLlmRewriter(AppConfig config)
+    private static LlmAssistant? CreateLlmAssistant(AppConfig config)
     {
-        if (!config.Rewrite.Enabled) return null;
+        if (!config.Assist.Enabled) return null;
         var (corrStatus, corrKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection);
-        var (rwStatus, rwKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmRewrite);
+        var (rwStatus, rwKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmAssist);
         var effectiveCorrKey = corrStatus == SecretReadStatus.Ok ? corrKey : "";
         var effectiveRwKey = rwStatus == SecretReadStatus.Ok ? rwKey : "";
-        var resolved = RewriteLlmResolver.Resolve(config.Llm, effectiveCorrKey, config.Rewrite, effectiveRwKey);
+        var resolved = AssistLlmResolver.Resolve(config.Llm, effectiveCorrKey, config.Assist, effectiveRwKey);
         if (!resolved.IsOk || resolved.Config is null) return null;
-        return new LlmRewriter(resolved.Config, capabilityStore: FileLlmCapabilityStore.Shared);
+        return new LlmAssistant(resolved.Config, capabilityStore: FileLlmCapabilityStore.Shared);
     }
 
     // ─── 生命周期 ─────────────────────────────────────────────────
@@ -394,7 +394,7 @@ internal sealed class VoiceTyperController : IDisposable
         // 空闲时先把输入端点解析好，按下热键时只剩打开设备本身。
         _audio.PrepareInput(AudioInputPolicy.FromConfigValue(_config.Audio.InputDevice));
         // 启用改写模式时预热后台 UIA 工作线程，消灭首次按热键冷启动吃掉超时预算的问题。
-        if (_config.Rewrite.Enabled) _selectionCapture?.Warmup();
+        if (_config.Assist.Enabled) _selectionCapture?.Warmup();
         // 被门禁时不能发 Idle：那会把协调器的当前状态从"下载中"覆盖成"就绪"，托盘显示与真实能力脱节。
         // 就绪后由协调器自己置 Idle。
         if (_blockedReason is null) StateChanged?.Invoke(AppStateInfo.Idle);
@@ -512,7 +512,7 @@ internal sealed class VoiceTyperController : IDisposable
         _hotkey.Dispose();
         _audio.Dispose();
         _llm?.Dispose();
-        _rewriter?.Dispose();
+        _assistant?.Dispose();
         if (_ownsSelectionCapture && _selectionCapture is IDisposable disposableSelection)
         {
             disposableSelection.Dispose();
@@ -554,9 +554,9 @@ internal sealed class VoiceTyperController : IDisposable
             return;
         }
 
-        if (_active is { Rewriting: true })
+        if (_active is { IsAssisting: true })
         {
-            // RW-D10：改写/生成等待 LLM 期间再按热键一律取消，绝不上屏语音口令。
+            // AS-D10：改写/生成等待 LLM 期间再按热键一律取消，绝不上屏语音口令。
             CancelByUser();
             return;
         }
@@ -592,7 +592,7 @@ internal sealed class VoiceTyperController : IDisposable
             _hotkey.AcceptsCancelWhenInactive = false;
             return;
         }
-        if (_active is { Rewriting: true })
+        if (_active is { IsAssisting: true })
         {
             if (slotHotkey.IsModifierOnly) CancelByUser();
             return;
@@ -651,9 +651,9 @@ internal sealed class VoiceTyperController : IDisposable
             return;
         }
         if (_active is not { } utterance) return;
-        if (utterance.Rewriting)
+        if (utterance.IsAssisting)
         {
-            try { utterance.RewriteCts?.Cancel(); } catch { }
+            try { utterance.AssistCts?.Cancel(); } catch { }
         }
         if (utterance.Phase is Phase.Starting or Phase.Recording or Phase.TailCapturing)
         {
@@ -670,7 +670,7 @@ internal sealed class VoiceTyperController : IDisposable
     {
         if (!_isRunning) return;
         if (IsCapturingSelection) return;
-        if (_active is { Rewriting: true })
+        if (_active is { IsAssisting: true })
         {
             CancelByUser();
             return;
@@ -691,7 +691,7 @@ internal sealed class VoiceTyperController : IDisposable
         }
 
         // 未启用改写模式时零开销短路（Plan §3.3 #1）：0 次调用选区探测。
-        if (!_config.Rewrite.Enabled)
+        if (!_config.Assist.Enabled)
         {
             if (slot == HotkeySlot.Dictation)
             {
@@ -700,9 +700,9 @@ internal sealed class VoiceTyperController : IDisposable
             return;
         }
 
-        var trigger = _config.Rewrite.TriggerValue;
+        var trigger = _config.Assist.TriggerValue;
         // 专属热键模式下按主热键：直接常规听写，零选区探测开销。
-        if (slot == HotkeySlot.Dictation && trigger == RewriteTriggerMode.DedicatedHotkey)
+        if (slot == HotkeySlot.Dictation && trigger == AssistTrigger.DedicatedHotkey)
         {
             BeginDictationSession(pressedAt, slot, new SessionIntent.Dictate(), selectionSource: null, selectionProbeTicks: null);
             return;
@@ -713,7 +713,7 @@ internal sealed class VoiceTyperController : IDisposable
         // 在 UI/STA 线程走短预算安全 L2 剪贴板探测（对齐 macOS shared_hotkey 条件 L2）。
         if (slot == HotkeySlot.Dictation)
         {
-            var capture = _selectionCapture?.CaptureSyncL1(_config.Rewrite.MaxSelectionChars) ?? SelectionCaptureResult.None;
+            var capture = _selectionCapture?.CaptureSyncL1(_config.Assist.MaxSelectionChars) ?? SelectionCaptureResult.None;
             if (_selectionCapture?.ShouldFallbackToClipboardInSharedMode(capture) == true)
             {
                 BeginAsyncSelectionCapture(pressedAt, slot, probeStart);
@@ -726,7 +726,7 @@ internal sealed class VoiceTyperController : IDisposable
 
         // 专属改写热键：先同步 L1 探测，命中即零异步开销进入；仅 L1 落空时走 UI/STA 异步 L2 安全 Ctrl+C 兜底，
         // 受 generation 代号门禁保护（Plan §3.3 #12）。
-        var l1 = _selectionCapture?.CaptureSyncL1(_config.Rewrite.MaxSelectionChars) ?? SelectionCaptureResult.None;
+        var l1 = _selectionCapture?.CaptureSyncL1(_config.Assist.MaxSelectionChars) ?? SelectionCaptureResult.None;
         if (l1.ProbeOutcome.Kind is SelectionProbeKind.Valid
             or SelectionProbeKind.Oversized
             or SelectionProbeKind.SecureField
@@ -754,7 +754,7 @@ internal sealed class VoiceTyperController : IDisposable
         _pendingCaptureCts = cts;
         _pendingCaptureSlot = slot;
         _hotkey.AcceptsCancelWhenInactive = true;
-        var maxChars = _config.Rewrite.MaxSelectionChars;
+        var maxChars = _config.Assist.MaxSelectionChars;
 
         // 必须在当前 UI/STA 线程启动异步捕获，绝不用 Task.Run 切到 MTA 线程（WinForms Clipboard.* 要求 STA，
         // 在 MTA 线程调用会 100% 抛出 ThreadStateException 并被静默吞掉）。
@@ -797,34 +797,34 @@ internal sealed class VoiceTyperController : IDisposable
 
     private void HandleSelectionCaptureOutcome(long pressedAt, HotkeySlot slot, SelectionCaptureResult capture, long probeTicks)
     {
-        var decision = RewriteTriggerRouter.Route(
-            rewriteEnabled: _config.Rewrite.Enabled,
-            trigger: _config.Rewrite.TriggerValue,
+        var decision = AssistTriggerRouter.Route(
+            assistEnabled: _config.Assist.Enabled,
+            trigger: _config.Assist.TriggerValue,
             slot: slot,
             isSecureField: false,
             probe: capture.ProbeOutcome,
-            allowWithoutSelection: _config.Rewrite.AllowWithoutSelection,
-            llmConfigured: _rewriter is not null);
+            allowWithoutSelection: _config.Assist.GenerateWithoutSelection,
+            llmConfigured: _assistant is not null);
 
         switch (decision.Kind)
         {
-            case RewriteRouteKind.Dictate:
+            case AssistRouteKind.Dictate:
                 BeginDictationSession(pressedAt, slot, new SessionIntent.Dictate(), capture.Source, probeTicks);
                 break;
-            case RewriteRouteKind.Rewrite when capture.Context is { } ctx:
-                BeginDictationSession(pressedAt, slot, new SessionIntent.Rewrite(ctx), ctx.Source, probeTicks);
+            case AssistRouteKind.Selection when capture.Context is { } ctx:
+                BeginDictationSession(pressedAt, slot, new SessionIntent.Selection(ctx), ctx.Source, probeTicks);
                 break;
-            case RewriteRouteKind.Generate:
+            case AssistRouteKind.Generate:
                 BeginDictationSession(pressedAt, slot, new SessionIntent.Generate(), capture.Source, probeTicks);
                 break;
             default:
-                EmitRewriteRejection(decision.RejectReason, pressedAt, slot, capture, probeTicks);
+                EmitAssistRejection(decision.RejectReason, pressedAt, slot, capture, probeTicks);
                 break;
         }
     }
 
-    private void EmitRewriteRejection(
-        RewriteRejectReason reason,
+    private void EmitAssistRejection(
+        AssistRejectReason reason,
         long pressedAt,
         HotkeySlot slot,
         SelectionCaptureResult capture,
@@ -832,16 +832,16 @@ internal sealed class VoiceTyperController : IDisposable
     {
         var (outcome, message) = reason switch
         {
-            RewriteRejectReason.SelectionTooLong => (
+            AssistRejectReason.SelectionTooLong => (
                 DictationOutcome.SelectionTooLong,
-                L10n.F("选中文本超过 {0} 字，已跳过改写", _config.Rewrite.MaxSelectionChars)),
-            RewriteRejectReason.RewriteNotConfigured => (
-                DictationOutcome.RewriteNotConfigured,
+                L10n.F("选中文本超过 {0} 字，已跳过改写", _config.Assist.MaxSelectionChars)),
+            AssistRejectReason.AssistNotConfigured => (
+                DictationOutcome.AssistNotConfigured,
                 L10n.T("请先在「语音改写」设置中配置模型与 API Key")),
-            RewriteRejectReason.SensitiveClipboard => (
+            AssistRejectReason.SensitiveClipboard => (
                 DictationOutcome.NoSelection,
                 L10n.T("当前剪贴板含受保护内容，已跳过改写")),
-            RewriteRejectReason.TerminalBlocked => (
+            AssistRejectReason.TerminalBlocked => (
                 DictationOutcome.NoSelection,
                 L10n.T("当前终端窗口不支持剪贴板读取选区，已跳过改写")),
             _ => (
@@ -857,13 +857,13 @@ internal sealed class VoiceTyperController : IDisposable
             Hotkey = slotHotkey.IsModifierOnly ? HotkeyKind.Modifier : HotkeyKind.Combo,
             PressedAt = pressedAt,
             EcoQosOptedOut = PowerThrottling.OptedOut,
-            Intent = DictationIntentKind.Rewrite,
+            Intent = DictationIntentKind.Selection,
             SelectionSource = capture.Source,
             SelectionCharCount = capture.ProbeOutcome.CharCount > 0 ? capture.ProbeOutcome.CharCount : null,
             SelectionProbeTicks = probeTicks,
-            RewriteSource = _rewriter?.SourceTag,
+            AssistSource = _assistant?.SourceTag,
         };
-        RewriteRejected?.Invoke(reason, message);
+        AssistRejected?.Invoke(reason, message);
         CompleteMetrics(metrics, outcome);
     }
 
@@ -931,12 +931,12 @@ internal sealed class VoiceTyperController : IDisposable
         SelectionSource? selectionSource,
         long? selectionProbeTicks)
     {
-        var target = intent is SessionIntent.Rewrite rw && rw.Context.Target.Window != IntPtr.Zero
+        var target = intent is SessionIntent.Selection rw && rw.Context.Target.Window != IntPtr.Zero
             ? rw.Context.Target
             : _text.CaptureForegroundTarget();
         var scene = AppSceneCategoryClassifier.FromProcessId(target.ProcessId);
         // 改写 / 生成模式只用本地 ASR + VocabularyReplacer 识别口令，绝不经日常 LlmCorrector / <asr_hints> / TraceLogger。
-        var isRewriteFamily = intent.IsRewriteFamily;
+        var isRewriteFamily = intent.UsesAssistant;
         var sessionCorrector = isRewriteFamily ? null : _llm;
         bool traceEnabled = !isRewriteFamily && _config.Llm.TraceLog && _traceLogger is not null;
         var session = _sessions.MakeSession(sessionCorrector, _vocabulary, traceEnabled, scene);
@@ -955,11 +955,11 @@ internal sealed class VoiceTyperController : IDisposable
             EcoQosOptedOut = PowerThrottling.OptedOut,
             Intent = intent.MetricsIntent,
             SelectionSource = selectionSource,
-            SelectionCharCount = intent is SessionIntent.Rewrite rewriteIntent ? rewriteIntent.Context.CharCount : null,
-            SelectionReadOnly = intent is SessionIntent.Rewrite rwRo ? rwRo.Context.IsReadOnly : null,
-            SelectionConfidence = intent is SessionIntent.Rewrite rwConf ? rwConf.Context.Editability : null,
+            SelectionCharCount = intent is SessionIntent.Selection assistIntent ? assistIntent.Context.CharCount : null,
+            SelectionReadOnly = intent is SessionIntent.Selection rwRo ? rwRo.Context.IsReadOnly : null,
+            SelectionConfidence = intent is SessionIntent.Selection rwConf ? rwConf.Context.Editability : null,
             SelectionProbeTicks = selectionProbeTicks,
-            RewriteSource = isRewriteFamily ? _rewriter?.SourceTag : null,
+            AssistSource = isRewriteFamily ? _assistant?.SourceTag : null,
         };
         // LastTrigger 在触发本次回调的那次 UI 线程投递里刚赋值，就是触发这次听写的按键；时间顺序不对（理论上不会）就不报。
         if (_hotkey.LastTrigger is { } trigger && trigger.HookTimestamp <= pressedAt
@@ -1002,9 +1002,9 @@ internal sealed class VoiceTyperController : IDisposable
         session.OnFinal = text =>
         {
             if (!IsCurrent()) return;
-            if (utterance.Intent.IsRewriteFamily)
+            if (utterance.Intent.UsesAssistant)
             {
-                BeginRewritePhase(utterance, text);
+                BeginAssistPhase(utterance, text);
             }
             else
             {
@@ -1154,9 +1154,9 @@ internal sealed class VoiceTyperController : IDisposable
         _silenceProbes.Clear();
     }
 
-    // ─── 改写 / 生成 LLM 阶段（RW-3 / INV-2 / RW-D10）─────────────
+    // ─── 改写 / 生成 LLM 阶段（AS-3 / INV-2 / AS-D10）─────────────
 
-    private void BeginRewritePhase(Utterance utterance, string rawInstruction)
+    private void BeginAssistPhase(Utterance utterance, string rawInstruction)
     {
         var instruction = _vocabulary.Apply((rawInstruction ?? "").Trim()).Trim();
         if (string.IsNullOrEmpty(instruction))
@@ -1165,32 +1165,32 @@ internal sealed class VoiceTyperController : IDisposable
             Finish(new Outcome.Text(""));
             return;
         }
-        if (_rewriter is not { } rewriter)
+        if (_assistant is not { } assistant)
         {
-            Finish(new Outcome.RewriteFailed(RewriteFailureReason.Auth));
+            Finish(new Outcome.AssistFailed(AssistFailureReason.Auth));
             return;
         }
 
-        var mode = utterance.Intent is SessionIntent.Rewrite ? RewriteMode.Rewrite : RewriteMode.Generate;
-        utterance.Rewriting = true;
+        var mode = utterance.Intent is SessionIntent.Selection ? AssistTask.Selection : AssistTask.Generate;
+        utterance.IsAssisting = true;
         utterance.Metrics.Timings.LlmStartedAt = _now();
-        utterance.Metrics.RewriteSource = rewriter.SourceTag;
+        utterance.Metrics.AssistSource = assistant.SourceTag;
         var cts = new CancellationTokenSource();
-        utterance.RewriteCts = cts;
+        utterance.AssistCts = cts;
         _hotkey.AcceptsCancelWhenInactive = true;
-        RewritingStarted?.Invoke(mode);
+        AssistStarted?.Invoke(mode);
 
-        var selectedText = utterance.Intent is SessionIntent.Rewrite rw ? rw.Context.Text : null;
+        var selectedText = utterance.Intent is SessionIntent.Selection rw ? rw.Context.Text : null;
         var isReadOnly = utterance.Intent.IsReadOnlySelection;
-        var allowPartialOnLength = utterance.Intent is SessionIntent.Rewrite rwCard && rwCard.Context.UsesResultCard;
+        var allowPartialOnLength = utterance.Intent is SessionIntent.Selection rwCard && rwCard.Context.UsesResultCard;
         // 口令识别阶段已走完本地 ASR 热词偏置与 VocabularyReplacer 别名替换；
         // 不再向改写/解读/生成 LLM 附带个人听写词库 <glossary>，避免干扰解读输出或外发无关个人词条。
         IReadOnlyList<string> glossary = Array.Empty<string>();
         var scene = utterance.Scene;
-        Action<string>? onDelta = _config.Rewrite.Llm.Stream
+        Action<string>? onDelta = _config.Assist.Llm.Stream
             ? delta => _post(() =>
             {
-                if (ReferenceEquals(_active, utterance) && utterance.Rewriting)
+                if (ReferenceEquals(_active, utterance) && utterance.IsAssisting)
                 {
                     PreviewUpdate?.Invoke(delta);
                 }
@@ -1199,64 +1199,64 @@ internal sealed class VoiceTyperController : IDisposable
 
         _ = Task.Run(async () =>
         {
-            RewriteOutcome outcome;
+            AssistOutcome outcome;
             try
             {
-                outcome = mode == RewriteMode.Rewrite
-                    ? await rewriter.RewriteAsync(selectedText!, instruction, glossary, scene, isReadOnly, allowPartialOnLength, onDelta, cts.Token).ConfigureAwait(false)
-                    : await rewriter.GenerateAsync(instruction, glossary, scene, onDelta, cts.Token).ConfigureAwait(false);
+                outcome = mode == AssistTask.Selection
+                    ? await assistant.AssistAsync(selectedText!, instruction, glossary, scene, isReadOnly, allowPartialOnLength, onDelta, cts.Token).ConfigureAwait(false)
+                    : await assistant.GenerateAsync(instruction, glossary, scene, onDelta, cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
-                outcome = RewriteOutcome.Fail(RewriteFailureReason.Cancelled);
+                outcome = AssistOutcome.Fail(AssistFailureReason.Cancelled);
             }
             catch (Exception ex)
             {
                 AppLog.Warn("controller", $"改写执行未捕获异常: {ex.GetType().Name}");
-                outcome = RewriteOutcome.Fail(RewriteFailureReason.Network);
+                outcome = AssistOutcome.Fail(AssistFailureReason.Network);
             }
 
             var completedAt = _now();
             _post(() =>
             {
                 if (!ReferenceEquals(_active, utterance)) return;
-                utterance.Rewriting = false;
+                utterance.IsAssisting = false;
                 utterance.Metrics.Timings.LlmCompletedAt = completedAt;
                 if (outcome.Succeeded && !string.IsNullOrEmpty(outcome.Text))
                 {
-                    Finish(new Outcome.RewriteSucceeded(outcome.Text, mode));
+                    Finish(new Outcome.AssistSucceeded(outcome.Text, mode));
                 }
-                else if (outcome.FailureReason == RewriteFailureReason.Cancelled)
+                else if (outcome.FailureReason == AssistFailureReason.Cancelled)
                 {
                     Finish(new Outcome.Cancelled());
                 }
                 else
                 {
-                    Finish(new Outcome.RewriteFailed(outcome.FailureReason));
+                    Finish(new Outcome.AssistFailed(outcome.FailureReason));
                 }
             });
         });
     }
 
-    private static string RewriteFailureMessage(RewriteFailureReason reason, bool isReadOnly = false)
+    private static string AssistFailureMessage(AssistFailureReason reason, bool isReadOnly = false)
     {
         if (isReadOnly)
         {
             return reason switch
             {
-                RewriteFailureReason.Auth => L10n.T("解读失败（请检查改写 API Key）"),
-                RewriteFailureReason.Timeout => L10n.T("解读超时，请稍后重试"),
-                RewriteFailureReason.Truncated => L10n.T("解读输出过长被截断"),
-                RewriteFailureReason.RateLimited => L10n.T("解读请求过于频繁，请稍后重试"),
+                AssistFailureReason.Auth => L10n.T("解读失败（请检查改写 API Key）"),
+                AssistFailureReason.Timeout => L10n.T("解读超时，请稍后重试"),
+                AssistFailureReason.Truncated => L10n.T("解读输出过长被截断"),
+                AssistFailureReason.RateLimited => L10n.T("解读请求过于频繁，请稍后重试"),
                 _ => L10n.T("解读失败，未修改剪贴板"),
             };
         }
         return reason switch
         {
-            RewriteFailureReason.Auth => L10n.T("改写失败（请检查改写 API Key），原选区未修改"),
-            RewriteFailureReason.Timeout => L10n.T("改写超时，原选区未修改"),
-            RewriteFailureReason.Truncated => L10n.T("改写输出过长被截断，原选区未修改"),
-            RewriteFailureReason.RateLimited => L10n.T("改写请求过于频繁，原选区未修改"),
+            AssistFailureReason.Auth => L10n.T("改写失败（请检查改写 API Key），原选区未修改"),
+            AssistFailureReason.Timeout => L10n.T("改写超时，原选区未修改"),
+            AssistFailureReason.Truncated => L10n.T("改写输出过长被截断，原选区未修改"),
+            AssistFailureReason.RateLimited => L10n.T("改写请求过于频繁，原选区未修改"),
             _ => L10n.T("改写失败，原选区未修改"),
         };
     }
@@ -1268,9 +1268,9 @@ internal sealed class VoiceTyperController : IDisposable
         if (_active is not { } utterance) return;
         _active = null;
         utterance.TailTimer?.Dispose();
-        if (utterance.RewriteCts is { } rwCts)
+        if (utterance.AssistCts is { } rwCts)
         {
-            utterance.RewriteCts = null;
+            utterance.AssistCts = null;
             try { rwCts.Cancel(); } catch { }
             rwCts.Dispose();
         }
@@ -1280,7 +1280,7 @@ internal sealed class VoiceTyperController : IDisposable
         // 必须在 Close() 之前取：这是会话内分阶段打点的唯一读取点。
         var metrics = utterance.Metrics;
         // 只有拿到文本或改写成功才会走到插入；其余收尾不再需要提前备份的剪贴板内容。
-        if (outcome is not (Outcome.Text or Outcome.RewriteSucceeded)) _text.DiscardPreparedBackup();
+        if (outcome is not (Outcome.Text or Outcome.AssistSucceeded)) _text.DiscardPreparedBackup();
         metrics.Timings = utterance.Session.Timings;
         var traceDraft = utterance.Session.TraceDraft;
         utterance.Session.Close();
@@ -1299,20 +1299,20 @@ internal sealed class VoiceTyperController : IDisposable
                 if (HandleFinalText(text.Value, utterance.Target, traceDraft, metrics) is not { } inserted) return;
                 result = inserted;
                 break;
-            case Outcome.RewriteSucceeded rewritten:
-                // 改写 / 生成结果跳过 OutputFormatter（保留代码缩进与格式）；只读或不确定选区走安全浮卡不粘贴（RW-D18）。
-                var rewriteContext = utterance.Intent is SessionIntent.Rewrite rwIntent ? rwIntent.Context : null;
-                if (HandleRewriteFinalText(rewritten.Value, rewritten.Mode, rewriteContext, utterance.Target, metrics) is not { } rwInserted) return;
+            case Outcome.AssistSucceeded rewritten:
+                // 改写 / 生成结果跳过 OutputFormatter（保留代码缩进与格式）；只读或不确定选区走安全浮卡不粘贴（AS-D18）。
+                var assistContext = utterance.Intent is SessionIntent.Selection rwIntent ? rwIntent.Context : null;
+                if (HandleAssistFinalText(rewritten.Value, rewritten.Mode, assistContext, utterance.Target, metrics) is not { } rwInserted) return;
                 result = rwInserted;
                 break;
-            case Outcome.RewriteFailed rwFailed:
+            case Outcome.AssistFailed rwFailed:
                 // INV-2：改写失败绝不写入口令原文，绝不修改选区。
-                metrics.RewriteFailure = rwFailed.Reason;
-                StateChanged?.Invoke(AppStateInfo.ErrorWith(RewriteFailureMessage(rwFailed.Reason, utterance.Intent.IsReadOnlySelection)));
-                result = DictationOutcome.RewriteFailed;
+                metrics.AssistFailure = rwFailed.Reason;
+                StateChanged?.Invoke(AppStateInfo.ErrorWith(AssistFailureMessage(rwFailed.Reason, utterance.Intent.IsReadOnlySelection)));
+                result = DictationOutcome.AssistFailed;
                 break;
             case Outcome.Failed failed:
-                if (!utterance.Intent.IsRewriteFamily)
+                if (!utterance.Intent.UsesAssistant)
                 {
                     RetainPartial(lastPreview, RecognitionHistory.ResultKind.Partial);
                     // 终稿推理看门狗超时：预览里已经固化了大部分文字，复制到剪贴板兜底，
@@ -1328,7 +1328,7 @@ internal sealed class VoiceTyperController : IDisposable
                 result = DictationOutcome.Failed;
                 break;
             case Outcome.Cancelled:
-                if (!utterance.Intent.IsRewriteFamily)
+                if (!utterance.Intent.UsesAssistant)
                 {
                     RetainPartial(lastPreview, RecognitionHistory.ResultKind.Cancelled);
                 }
@@ -1410,24 +1410,24 @@ internal sealed class VoiceTyperController : IDisposable
         return TryInsertFinalText(new PendingInsert(output, target, metrics, _now(), Attempt: 0, IsRewriteReplace: false));
     }
 
-    private DictationOutcome? HandleRewriteFinalText(
+    private DictationOutcome? HandleAssistFinalText(
         string rewrittenText,
-        RewriteMode mode,
-        SelectionContext? rewriteContext,
+        AssistTask mode,
+        SelectionContext? assistContext,
         ForegroundTarget target,
         DictationMetrics metrics)
     {
         if (!_isRunning) return DictationOutcome.Discarded;
         FinalTextReady?.Invoke(rewrittenText);
-        if (rewriteContext is { UsesResultCard: true })
+        if (assistContext is { UsesResultCard: true })
         {
             _text.DiscardPreparedBackup();
             _text.CopyTemporarilyToClipboard(rewrittenText, TextInsertionService.ReadOnlyClipboardRestoreDelay, deferRestoreUntilDismiss: true);
             StateChanged?.Invoke(AppStateInfo.Idle);
-            ReadOnlyResultReady?.Invoke(rewrittenText);
-            return DictationOutcome.ReadOnlyCard;
+            ResultCardReady?.Invoke(rewrittenText);
+            return DictationOutcome.ResultCard;
         }
-        if (mode == RewriteMode.Rewrite && rewriteContext is not null && _selectionCapture?.IsSelectionStillPresent(rewriteContext) == false)
+        if (mode == AssistTask.Selection && assistContext is not null && _selectionCapture?.IsSelectionStillPresent(assistContext) == false)
         {
             _text.DiscardPreparedBackup();
             _text.CopyToClipboard(rewrittenText);
@@ -1435,8 +1435,8 @@ internal sealed class VoiceTyperController : IDisposable
             StateChanged?.Invoke(AppStateInfo.ErrorWith(L10n.T("选区已取消，改写结果已复制到剪贴板")));
             return DictationOutcome.FocusChanged;
         }
-        var insertionText = mode == RewriteMode.Rewrite && rewriteContext is not null
-            ? LlmRewriter.RestoreSelectionEnvelope(rewrittenText, rewriteContext.Text)
+        var insertionText = mode == AssistTask.Selection && assistContext is not null
+            ? LlmAssistant.RestoreSelectionEnvelope(rewrittenText, assistContext.Text)
             : rewrittenText;
         StateChanged?.Invoke(AppStateInfo.Inserting);
         return TryInsertFinalText(new PendingInsert(
@@ -1445,7 +1445,7 @@ internal sealed class VoiceTyperController : IDisposable
             metrics,
             _now(),
             Attempt: 0,
-            IsRewriteReplace: mode == RewriteMode.Rewrite));
+            IsRewriteReplace: mode == AssistTask.Selection));
     }
 
     /// <summary>拼装并异步投递独立本机诊断记录（TRACE-3 / TRACE-4）；关闭时直接返回、零开销。</summary>

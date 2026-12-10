@@ -4,11 +4,11 @@ import Security
 
 /// LLM API Key 的 Keychain 封装。不落配置文件——配置文件在 Application Support 下
 /// 权限 0644，长期有效的密钥明文写进去不合适。
-/// 支持日常校对（`.llmCorrection`）与改写独立槽（`.llmRewrite`）双密钥槽隔离（RW-2）。
+/// 支持日常校对（`.llmCorrection`）与改写独立槽（`.llmAssist`）双密钥槽隔离（AS-2）。
 enum KeychainStore {
     enum SecretSlot: String, Sendable {
         case llmCorrection = "llm_api_key"
-        case llmRewrite = "rewrite_llm_api_key"
+        case llmAssist = "rewrite_llm_api_key"
     }
 
     private static let service = AppConstants.bundleIdentifier

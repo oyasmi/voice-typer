@@ -69,30 +69,30 @@ struct DictationMetrics {
         case secureField = "secure_field"
         /// 锁屏 / 睡眠 / 切换用户打断了录音：静默丢弃，不弹「已取消」（R8-B3）。
         case interrupted
-        /// 专属改写热键触发时未检测到选中文本，或被终端/敏感剪贴板拦截（RW-1 / RW-8）。
+        /// 专属改写热键触发时未检测到选中文本，或被终端/敏感剪贴板拦截（AS-1 / AS-8）。
         case noSelection = "no_selection"
         /// 选区字数超出 `rewrite.max_selection_chars` 上限（INV-5）。
         case selectionTooLong = "selection_too_long"
-        /// 触发改写/生成但改写 LLM 配置不完整（RW-1）。
-        case rewriteNotConfigured = "rewrite_not_configured"
+        /// 触发改写/生成但改写 LLM 配置不完整（AS-1）。
+        case assistNotConfigured = "rewrite_not_configured"
         /// 改写/生成 LLM 调用失败或未通过安全校验，原选区保持未动（INV-2）。
-        case rewriteFailed = "rewrite_failed"
-        /// 只读选区解读成功，已通过轻量结果浮卡呈现（P0-1 / RW-D15）。
-        case readOnlyCard = "read_only_card"
+        case assistFailed = "rewrite_failed"
+        /// 只读选区解读成功，已通过轻量结果浮卡呈现（P0-1 / AS-D15）。
+        case resultCard = "read_only_card"
     }
 
     enum IntentKind: String {
         case dictate
-        case rewrite
+        case selection = "rewrite"
         case generate
     }
 
-    enum RewriteSourceTag: String {
+    enum AssistSourceTag: String {
         case reuse
         case model
         case custom
 
-        init(source: RewriteLLMSource) {
+        init(source: AssistLLMSource) {
             switch source {
             case .reuseCorrection: self = .reuse
             case .sameProviderModel: self = .model
@@ -136,16 +136,16 @@ struct DictationMetrics {
     /// 提前备份剪贴板的耗时；没有提前备份为 nil（R8-A5）。
     var clipBackupNanos: UInt64?
 
-    // MARK: - 改写模式零文本度量字段（RW-8 §10.1，严禁任何 String 存储属性）
+    // MARK: - 改写模式零文本度量字段（AS-8 §10.1，严禁任何 String 存储属性）
     var intent: IntentKind = .dictate
     var selectionSource: SelectionSource?
     var selectionCharCount: Int?
     var selectionProbeNanos: UInt64?
-    var rewriteSource: RewriteSourceTag?
-    var rewriteFailure: RewriteFailureReason?
-    /// 捕获到的选区是否为只读控件（P0-1 / RW-D15）。
+    var assistSource: AssistSourceTag?
+    var assistFailure: AssistFailureReason?
+    /// 捕获到的选区是否为只读控件（P0-1 / AS-D15）。
     var selectionReadOnly: Bool?
-    /// 选区可编辑性三档置信度（RW-D18，严格零 String）。
+    /// 选区可编辑性三档置信度（AS-D18，严格零 String）。
     var selectionConfidence: EditabilityConfidence?
 
     init(sessionID: UInt16, mode: HotkeyMode, hotkey: HotkeyKind, pressedAt: UInt64) {
@@ -202,13 +202,13 @@ struct DictationMetrics {
             // HINT-7：未启用校对时输出 `-`，启用校对时输出非负整数。
             ("asr_hints", (timings.llmResult == nil || timings.llmResult == .off)
                 ? "-" : String(timings.asrHintCount)),
-            // RW-8：改写模式字段追加在末尾，保持既有字段顺序不变。
+            // AS-8：改写模式字段追加在末尾，保持既有字段顺序不变。
             ("intent", intent.rawValue),
             ("sel_src", selectionSource?.rawValue ?? "-"),
             ("sel_chars", selectionCharCount.map(String.init) ?? "-"),
             ("sel_ms", Self.ms(selectionProbeNanos)),
-            ("rw_source", rewriteSource?.rawValue ?? "-"),
-            ("rw_fail", rewriteFailure?.rawValue ?? "-"),
+            ("rw_source", assistSource?.rawValue ?? "-"),
+            ("rw_fail", assistFailure?.rawValue ?? "-"),
             ("sel_ro", selectionReadOnly.map { $0 ? "1" : "0" } ?? "-"),
             ("sel_conf", selectionConfidence?.rawValue ?? "-"),
         ]

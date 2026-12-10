@@ -12,8 +12,8 @@ using Xunit;
 
 namespace VoiceTyper.Tests;
 
-/// <summary>验证 <see cref="LlmRewriter"/> 的传输、thinking 策略、SSE 脱敏与失败分类（RW-3 / INV-2）。</summary>
-public class LlmRewriterTests
+/// <summary>验证 <see cref="LlmAssistant"/> 的传输、thinking 策略、SSE 脱敏与失败分类（AS-3 / INV-2）。</summary>
+public class LlmAssistantTests
 {
     private sealed class StubHandler : HttpMessageHandler
     {
@@ -35,7 +35,7 @@ public class LlmRewriterTests
         }
     }
 
-    private static LlmRewriter MakeRewriter(
+    private static LlmAssistant MakeAssistant(
         StubHandler handler,
         bool stream = false,
         bool allowThinking = false,
@@ -51,8 +51,8 @@ public class LlmRewriterTests
             Timeout: 20.0,
             Stream: stream,
             AllowThinking: allowThinking,
-            Source: RewriteLlmSource.Custom);
-        return new LlmRewriter(resolved, new HttpClient(handler), store ?? new InMemoryLlmCapabilityStore());
+            Source: AssistLlmSource.Custom);
+        return new LlmAssistant(resolved, new HttpClient(handler), store ?? new InMemoryLlmCapabilityStore());
     }
 
     [Fact]
@@ -65,8 +65,8 @@ public class LlmRewriterTests
                 Encoding.UTF8, "application/json"),
         });
 
-        using var rewriter = MakeRewriter(handler, allowThinking: false);
-        var outcome = await rewriter.RewriteAsync("原始文本", "翻译成英文", new[] { "VoiceTyper" }, AppSceneCategory.Document);
+        using var assistant = MakeAssistant(handler, allowThinking: false);
+        var outcome = await assistant.AssistAsync("原始文本", "翻译成英文", new[] { "VoiceTyper" }, AppSceneCategory.Document);
 
         Assert.True(outcome.Succeeded);
         Assert.Equal("Polished text.", outcome.Text);
@@ -78,20 +78,20 @@ public class LlmRewriterTests
         Assert.True(reqDoc.RootElement.TryGetProperty("thinking", out _));
         // system + 12*2 few-shot + 1 user = 26（含 P0-3 直接口述替换、P0-1 只读解读与中/英起草回复）
         Assert.Equal(26, reqDoc.RootElement.GetProperty("messages").GetArrayLength());
-        Assert.Contains(LlmRewriter.RewriteFewShotMessages, m => m.Content.Contains("委婉回复他我不能参加", StringComparison.Ordinal));
-        Assert.Contains(LlmRewriter.RewriteFewShotMessages, m => m.Content.Contains("updated Q4 launch timeline", StringComparison.Ordinal));
+        Assert.Contains(LlmAssistant.AssistFewShotMessages, m => m.Content.Contains("委婉回复他我不能参加", StringComparison.Ordinal));
+        Assert.Contains(LlmAssistant.AssistFewShotMessages, m => m.Content.Contains("updated Q4 launch timeline", StringComparison.Ordinal));
     }
 
     [Fact]
     public void RewriteFewShots_SatisfyQualityAndOrderingInvariants()
     {
-        var msgs = LlmRewriter.RewriteFewShotMessages;
+        var msgs = LlmAssistant.AssistFewShotMessages;
         Assert.Equal(24, msgs.Length);
         for (int i = 0; i < msgs.Length; i += 2)
         {
             Assert.Equal("user", msgs[i].Role);
             Assert.Equal("assistant", msgs[i + 1].Role);
-            var (ok, _, reason) = LlmRewriter.ValidateOutput(msgs[i + 1].Content, msgs[i].Content, "stop");
+            var (ok, _, reason) = LlmAssistant.ValidateOutput(msgs[i + 1].Content, msgs[i].Content, "stop");
             Assert.True(ok, $"Few-Shot #{i / 2 + 1} assistant 输出未通过 ValidateOutput：{reason}");
         }
 
@@ -128,8 +128,8 @@ public class LlmRewriterTests
                 Encoding.UTF8, "application/json"),
         });
 
-        using var rewriter = MakeRewriter(handler, allowThinking: false);
-        var outcome = await rewriter.RewriteAsync(
+        using var assistant = MakeAssistant(handler, allowThinking: false);
+        var outcome = await assistant.AssistAsync(
             "HTTP 429 Too Many Requests",
             "解释一下",
             glossary: null,
@@ -154,8 +154,8 @@ public class LlmRewriterTests
                 Encoding.UTF8, "application/json"),
         });
 
-        using var rewriter = MakeRewriter(handler, allowThinking: true);
-        var outcome = await rewriter.RewriteAsync("你好", "翻成英文");
+        using var assistant = MakeAssistant(handler, allowThinking: true);
+        var outcome = await assistant.AssistAsync("你好", "翻成英文");
 
         Assert.True(outcome.Succeeded);
         Assert.Equal("Final answer", outcome.Text);
@@ -173,8 +173,8 @@ public class LlmRewriterTests
                 Encoding.UTF8, "application/json"),
         });
 
-        using var rewriter = MakeRewriter(handler);
-        var outcome = await rewriter.GenerateAsync("找大文件命令", scene: AppSceneCategory.Code);
+        using var assistant = MakeAssistant(handler);
+        var outcome = await assistant.GenerateAsync("找大文件命令", scene: AppSceneCategory.Code);
 
         Assert.True(outcome.Succeeded);
         Assert.Equal("find . -type f -size +100M", outcome.Text);
@@ -204,8 +204,8 @@ public class LlmRewriterTests
             };
         });
 
-        using var rewriter = MakeRewriter(handler, allowThinking: false);
-        var outcome = await rewriter.RewriteAsync("原文", "润色");
+        using var assistant = MakeAssistant(handler, allowThinking: false);
+        var outcome = await assistant.AssistAsync("原文", "润色");
 
         Assert.True(outcome.Succeeded);
         Assert.Equal("Retried ok", outcome.Text);
@@ -229,8 +229,8 @@ public class LlmRewriterTests
         });
 
         var previews = new List<string>();
-        using var rewriter = MakeRewriter(handler, stream: true, allowThinking: true);
-        var outcome = await rewriter.RewriteAsync("测试", "翻成英文", onDelta: p => previews.Add(p));
+        using var assistant = MakeAssistant(handler, stream: true, allowThinking: true);
+        var outcome = await assistant.AssistAsync("测试", "翻成英文", onDelta: p => previews.Add(p));
 
         Assert.True(outcome.Succeeded);
         Assert.Equal("Hello world", outcome.Text);
@@ -246,23 +246,23 @@ public class LlmRewriterTests
     [Fact]
     public async Task FailureStatuses_ClassifyWithoutThrowing()
     {
-        using (var rw = MakeRewriter(new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.Unauthorized))))
+        using (var rw = MakeAssistant(new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.Unauthorized))))
         {
-            var r = await rw.RewriteAsync("a", "b");
+            var r = await rw.AssistAsync("a", "b");
             Assert.False(r.Succeeded);
-            Assert.Equal(RewriteFailureReason.Auth, r.FailureReason);
+            Assert.Equal(AssistFailureReason.Auth, r.FailureReason);
         }
-        using (var rw = MakeRewriter(new StubHandler((_, _) => new HttpResponseMessage((HttpStatusCode)429))))
+        using (var rw = MakeAssistant(new StubHandler((_, _) => new HttpResponseMessage((HttpStatusCode)429))))
         {
-            var r = await rw.RewriteAsync("a", "b");
+            var r = await rw.AssistAsync("a", "b");
             Assert.False(r.Succeeded);
-            Assert.Equal(RewriteFailureReason.RateLimited, r.FailureReason);
+            Assert.Equal(AssistFailureReason.RateLimited, r.FailureReason);
         }
-        using (var rw = MakeRewriter(new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.InternalServerError))))
+        using (var rw = MakeAssistant(new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.InternalServerError))))
         {
-            var r = await rw.RewriteAsync("a", "b");
+            var r = await rw.AssistAsync("a", "b");
             Assert.False(r.Succeeded);
-            Assert.Equal(RewriteFailureReason.HttpError, r.FailureReason);
+            Assert.Equal(AssistFailureReason.HttpError, r.FailureReason);
         }
     }
 }

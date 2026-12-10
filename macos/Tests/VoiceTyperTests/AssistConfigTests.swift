@@ -3,11 +3,11 @@ import Yams
 @testable import VoiceTyper
 
 /// 覆盖 `REWRITE_MODE_SPEC.md` §3.2（16 行路由真值表）、§4（配置解析与热更新作用域）、
-/// §5.2（动态预算）、§6.1（XML 组装与防逃逸）、§5.3（输出安全熔断），全部由共享夹具 `rewrite_cases.json` 驱动。
-final class RewriteConfigTests: XCTestCase {
+/// §5.2（动态预算）、§6.1（XML 组装与防逃逸）、§5.3（输出安全熔断），全部由共享夹具 `assist_cases.json` 驱动。
+final class AssistConfigTests: XCTestCase {
     // MARK: - 共享夹具模型
 
-    private struct RewriteFixture: Decodable {
+    private struct AssistFixture: Decodable {
         let version: Int
         let routing_cases: [RoutingCase]
         let resolver_cases: [ResolverCase]
@@ -89,13 +89,13 @@ final class RewriteConfigTests: XCTestCase {
         let expected: String
     }
 
-    private func loadFixture() throws -> RewriteFixture {
+    private func loadFixture() throws -> AssistFixture {
         let url = try XCTUnwrap(
-            Bundle(for: type(of: self)).url(forResource: "rewrite_cases", withExtension: "json"),
-            "缺少必需共享夹具 rewrite_cases.json"
+            Bundle(for: type(of: self)).url(forResource: "assist_cases", withExtension: "json"),
+            "缺少必需共享夹具 assist_cases.json"
         )
         let data = try Data(contentsOf: url)
-        return try JSONDecoder().decode(RewriteFixture.self, from: data)
+        return try JSONDecoder().decode(AssistFixture.self, from: data)
     }
 
     // MARK: - 1. 路由真值表（§3.2 16 行）
@@ -106,15 +106,15 @@ final class RewriteConfigTests: XCTestCase {
 
         for item in fixture.routing_cases {
             let slot = try XCTUnwrap(HotkeySlot(rawValue: item.slot), "未知 slot: \(item.slot)")
-            let trigger = try XCTUnwrap(RewriteTriggerMode(rawValue: item.trigger), "未知 trigger: \(item.trigger)")
+            let trigger = try XCTUnwrap(AssistTrigger(rawValue: item.trigger), "未知 trigger: \(item.trigger)")
             let probe = parseProbe(item.probe, count: item.probe_char_count ?? 10)
-            let decision = RewriteTriggerRouter.route(
-                rewriteEnabled: item.rewrite_enabled,
+            let decision = AssistTriggerRouter.route(
+                assistEnabled: item.rewrite_enabled,
                 trigger: trigger,
                 slot: slot,
                 isSecureField: item.is_secure_field,
                 probe: probe,
-                allowWithoutSelection: item.allow_without_selection,
+                generateWithoutSelection: item.allow_without_selection,
                 llmConfigured: item.llm_configured
             )
 
@@ -122,12 +122,12 @@ final class RewriteConfigTests: XCTestCase {
             case "dictate":
                 XCTAssertEqual(decision, .dictate, "case \(item.id)")
             case "rewrite":
-                XCTAssertEqual(decision, .rewrite, "case \(item.id)")
+                XCTAssertEqual(decision, .selection, "case \(item.id)")
             case "generate":
                 XCTAssertEqual(decision, .generate, "case \(item.id)")
             case "reject":
                 let reasonRaw = try XCTUnwrap(item.expected_reject_reason, "case \(item.id) 缺 expected_reject_reason")
-                let reason = try XCTUnwrap(RewriteRouteDecision.RejectReason(rawValue: reasonRaw), "未知 reject_reason: \(reasonRaw)")
+                let reason = try XCTUnwrap(AssistRouteDecision.RejectReason(rawValue: reasonRaw), "未知 reject_reason: \(reasonRaw)")
                 XCTAssertEqual(decision, .reject(reason), "case \(item.id)")
             default:
                 XCTFail("未知 expected_decision: \(item.expected_decision)")
@@ -158,22 +158,22 @@ final class RewriteConfigTests: XCTestCase {
         XCTAssertFalse(fixture.resolver_cases.isEmpty)
 
         for item in fixture.resolver_cases {
-            let source = try XCTUnwrap(RewriteLLMSource(rawValue: item.llm_source))
+            let source = try XCTUnwrap(AssistLLMSource(rawValue: item.llm_source))
             let correction = LLMConfig(
                 enabled: item.correction_enabled,
                 baseURL: item.correction_base_url,
                 model: item.correction_model
             )
-            var rewrite = RewriteConfig()
-            rewrite.llmSource = source
-            rewrite.llm.baseURL = item.rewrite_base_url
-            rewrite.llm.model = item.rewrite_model
+            var assist = AssistConfig()
+            assist.llmSource = source
+            assist.llm.baseURL = item.rewrite_base_url
+            assist.llm.model = item.rewrite_model
 
-            let result = RewriteLLMResolver.resolve(
+            let result = AssistLLMResolver.resolve(
                 correction: correction,
                 correctionKey: item.correction_key,
-                rewrite: rewrite,
-                rewriteKey: item.rewrite_key
+                assist: assist,
+                assistKey: item.rewrite_key
             )
 
             if item.expected_ok {
@@ -203,7 +203,7 @@ final class RewriteConfigTests: XCTestCase {
 
         for item in fixture.prompt_assembly_cases {
             let scene = try XCTUnwrap(AppSceneCategory(rawValue: item.scene))
-            let actual = LLMRewriter.userMessage(
+            let actual = LLMAssistant.userMessage(
                 selectedText: item.mode == "rewrite" ? item.selected_text : nil,
                 instruction: item.instruction,
                 glossary: item.glossary,
@@ -222,7 +222,7 @@ final class RewriteConfigTests: XCTestCase {
         XCTAssertFalse(fixture.output_validation_cases.isEmpty)
 
         for item in fixture.output_validation_cases {
-            let result = LLMRewriter.validateOutput(
+            let result = LLMAssistant.validateOutput(
                 item.raw_content,
                 originalSelectedText: item.original_selected_text,
                 finishReason: item.finish_reason,
@@ -251,13 +251,13 @@ final class RewriteConfigTests: XCTestCase {
         XCTAssertFalse(fixture.budget_cases.isEmpty)
 
         for item in fixture.budget_cases {
-            let mode = try XCTUnwrap(RewriteMode(rawValue: item.mode))
-            let maxTokens = LLMRewriter.effectiveMaxTokens(
+            let mode = try XCTUnwrap(AssistTask(rawValue: item.mode))
+            let maxTokens = LLMAssistant.effectiveMaxTokens(
                 configured: item.configured_max_tokens,
                 selectionCharCount: item.selection_chars,
                 mode: mode
             )
-            let timeout = LLMRewriter.effectiveTimeout(
+            let timeout = LLMAssistant.effectiveTimeout(
                 configured: item.configured_timeout,
                 selectionCharCount: item.selection_chars,
                 mode: mode,
@@ -268,14 +268,14 @@ final class RewriteConfigTests: XCTestCase {
         }
     }
 
-    // MARK: - 5.5 选区首尾空白/换行信封还原与 CRLF 归一（RW-D19）
+    // MARK: - 5.5 选区首尾空白/换行信封还原与 CRLF 归一（AS-D19）
 
     func testSharedEnvelopeRestoreCases() throws {
         let fixture = try loadFixture()
         XCTAssertFalse(fixture.envelope_restore_cases.isEmpty)
 
         for item in fixture.envelope_restore_cases {
-            let actual = LLMRewriter.restoreSelectionEnvelope(item.rewritten, original: item.original)
+            let actual = LLMAssistant.restoreSelectionEnvelope(item.rewritten, original: item.original)
             XCTAssertEqual(actual, item.expected, "case \(item.id)")
         }
     }
@@ -287,42 +287,42 @@ final class RewriteConfigTests: XCTestCase {
 
         // 仅改写模型参数变化：只进 .rewrite，不重启全局热键 tap
         var llmOnly = base
-        llmOnly.rewrite.llm.temperature = 0.7
+        llmOnly.assist.llm.temperature = 0.7
         let llmScope = ConfigChangeScope.diff(from: base, to: llmOnly, llmAPIKeyChanged: false)
-        XCTAssertTrue(llmScope.contains(.rewrite))
+        XCTAssertTrue(llmScope.contains(.assist))
         XCTAssertFalse(llmScope.contains(.hotkey))
         XCTAssertFalse(llmScope.requiresHotkeyRestart)
 
         // 切换 rewrite.enabled 或 trigger：进入 .hotkey 与 .rewrite
         var toggled = base
-        toggled.rewrite.enabled = true
+        toggled.assist.enabled = true
         let toggleScope = ConfigChangeScope.diff(from: base, to: toggled, llmAPIKeyChanged: false)
         XCTAssertTrue(toggleScope.contains(.hotkey))
-        XCTAssertTrue(toggleScope.contains(.rewrite))
+        XCTAssertTrue(toggleScope.contains(.assist))
 
         // custom 模式下独立密钥变化：进 .rewrite，不进 .llm 或 .hotkey
         var customConfig = base
-        customConfig.rewrite.enabled = true
-        customConfig.rewrite.llmSource = .custom
+        customConfig.assist.enabled = true
+        customConfig.assist.llmSource = .custom
         let keyScope = ConfigChangeScope.diff(
             from: customConfig,
             to: customConfig,
             llmAPIKeyChanged: false,
-            rewriteAPIKeyChanged: true
+            assistAPIKeyChanged: true
         )
-        XCTAssertEqual(keyScope, [.rewrite])
+        XCTAssertEqual(keyScope, [.assist])
         XCTAssertFalse(keyScope.requiresHotkeyRestart)
 
         // reuse_correction 模式下开启改写且主密钥变化：同步刷新 .rewrite
         var enabledReuse = base
-        enabledReuse.rewrite.enabled = true
+        enabledReuse.assist.enabled = true
         let sharedKeyScope = ConfigChangeScope.diff(
             from: enabledReuse,
             to: enabledReuse,
             llmAPIKeyChanged: true,
-            rewriteAPIKeyChanged: false
+            assistAPIKeyChanged: false
         )
-        XCTAssertTrue(sharedKeyScope.contains(.rewrite))
+        XCTAssertTrue(sharedKeyScope.contains(.assist))
         XCTAssertFalse(sharedKeyScope.contains(.hotkey))
     }
 
@@ -337,9 +337,9 @@ final class RewriteConfigTests: XCTestCase {
           max_selection_chars: 12000
         """
         let decoded = try YAMLDecoder().decode(AppConfig.self, from: yaml)
-        XCTAssertTrue(decoded.rewrite.enabled)
-        XCTAssertEqual(decoded.rewrite.trigger, .sharedHotkey)
-        XCTAssertEqual(decoded.rewrite.llmSource, .reuseCorrection)
-        XCTAssertEqual(decoded.rewrite.maxSelectionChars, 12000)
+        XCTAssertTrue(decoded.assist.enabled)
+        XCTAssertEqual(decoded.assist.trigger, .sharedHotkey)
+        XCTAssertEqual(decoded.assist.llmSource, .reuseCorrection)
+        XCTAssertEqual(decoded.assist.maxSelectionChars, 12000)
     }
 }

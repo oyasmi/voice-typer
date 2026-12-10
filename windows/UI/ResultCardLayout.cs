@@ -4,13 +4,13 @@ using VoiceTyper.Core;
 namespace VoiceTyper.UI;
 
 /// <summary>
-/// 只读解读结果浮卡的纯逻辑排版计算（与 macOS <c>ReadOnlyResultCardController</c> 保持规则一致）：
+/// 只读解读结果浮卡的纯逻辑排版计算（与 macOS <c>ResultCardController</c> 保持规则一致）：
 /// - 三档自适应宽度（460 / 560 / 640 DIP，NearCursor 放宽至 560 DIP 不被过程态 420 DIP 砍窄）；
 /// - 按目标屏幕工作区高度动态计算正文上限（约 52% 屏高，夹逼在 280…560 DIP，并受极端矮屏安全区约束）；
 /// - NearCursor 模式下按卡片总高自动判定落在光标下方还是上方，避免高卡片被顶回盖住原文。
 /// 纯函数无 GDI+/WinForms 依赖，可在非 STA 环境全量单测。
 /// </summary>
-internal static class ReadOnlyCardLayout
+internal static class ResultCardLayout
 {
     public const int MinWidthDip = 440;
     public const int ShortWidthDip = 460;

@@ -18,13 +18,13 @@ extension AppCoordinator {
         from old: AppConfig,
         to new: AppConfig,
         llmAPIKeyChanged: Bool,
-        rewriteAPIKeyChanged: Bool = false
+        assistAPIKeyChanged: Bool = false
     ) -> Bool {
         ConfigChangeScope.diff(
             from: old,
             to: new,
             llmAPIKeyChanged: llmAPIKeyChanged,
-            rewriteAPIKeyChanged: rewriteAPIKeyChanged
+            assistAPIKeyChanged: assistAPIKeyChanged
         ).blocksDuringDictation
     }
 
@@ -43,17 +43,17 @@ extension AppCoordinator {
         } else {
             recordingHUDController = RecordingHUDController(config: config.ui)
         }
-        readOnlyResultCardController?.updateConfig(config.ui)
+        resultCardController?.updateConfig(config.ui)
     }
 
     func refreshSetupWindowEditorContent() {
         setupWindowController?.loadEditableContent(config: config)
     }
 
-    /// 按需读取日常校对密钥槽（`.llmCorrection`）：日常校对开启，或改写复用校对服务商时都需要读取（RW-D5）。
+    /// 按需读取日常校对密钥槽（`.llmCorrection`）：日常校对开启，或改写复用校对服务商时都需要读取（AS-D5）。
     func loadEffectiveCorrectionAPIKey(for config: AppConfig) -> String {
         let needsCorrectionKey = config.llm.enabled
-            || (config.rewrite.enabled && config.rewrite.llmSource != .custom)
+            || (config.assist.enabled && config.assist.llmSource != .custom)
         guard needsCorrectionKey else { return "" }
         switch KeychainStore.loadAPIKeyResult(slot: .llmCorrection) {
         case .success(let loaded):
@@ -82,17 +82,17 @@ extension AppCoordinator {
         return loadEffectiveCorrectionAPIKey(for: wrapper)
     }
 
-    /// 按需读取改写独立密钥槽（`.llmRewrite`）：仅在改写开启且选择 `custom` 独立模型时读取。
-    func loadEffectiveRewriteAPIKey(for rewriteConfig: RewriteConfig) -> String {
-        guard rewriteConfig.enabled, rewriteConfig.llmSource == .custom else { return "" }
-        switch KeychainStore.loadAPIKeyResult(slot: .llmRewrite) {
+    /// 按需读取改写独立密钥槽（`.llmAssist`）：仅在改写开启且选择 `custom` 独立模型时读取。
+    func loadEffectiveAssistAPIKey(for assistConfig: AssistConfig) -> String {
+        guard assistConfig.enabled, assistConfig.llmSource == .custom else { return "" }
+        switch KeychainStore.loadAPIKeyResult(slot: .llmAssist) {
         case .success(let loaded):
-            hasPresentedRewriteKeychainReadWarning = false
+            hasPresentedAssistKeychainReadWarning = false
             return loaded
         case .failure(let error):
             AppLog.app.error("读取 Keychain 中的改写 API Key 失败: \(String(describing: error), privacy: .public)")
-            if !hasPresentedRewriteKeychainReadWarning {
-                hasPresentedRewriteKeychainReadWarning = true
+            if !hasPresentedAssistKeychainReadWarning {
+                hasPresentedAssistKeychainReadWarning = true
                 DispatchQueue.main.async { [weak self] in
                     MainActor.assumeIsolated {
                         self?.recordingHUDController?.showError(
@@ -108,16 +108,16 @@ extension AppCoordinator {
     func applyConfig(_ updatedConfig: AppConfig) throws {
         let validated = updatedConfig.validated()
         let needsCorrectionKey = validated.llm.enabled
-            || (validated.rewrite.enabled && validated.rewrite.llmSource != .custom)
+            || (validated.assist.enabled && validated.assist.llmSource != .custom)
         let keyChanged = needsCorrectionKey && llmAPIKeyChangedSinceControllerBuilt()
-        let rewriteKeyChanged = validated.rewrite.enabled
-            && validated.rewrite.llmSource == .custom
-            && rewriteAPIKeyChangedSinceControllerBuilt()
+        let assistKeyChanged = validated.assist.enabled
+            && validated.assist.llmSource == .custom
+            && assistAPIKeyChangedSinceControllerBuilt()
         let scope = ConfigChangeScope.diff(
             from: config,
             to: validated,
             llmAPIKeyChanged: keyChanged,
-            rewriteAPIKeyChanged: rewriteKeyChanged
+            assistAPIKeyChanged: assistKeyChanged
         )
 
         // 涉及听写运行时子域的变更在听写进行中拒绝保存；纯 UI（透明度/浮窗位置/语言）可随时保存。
@@ -131,7 +131,7 @@ extension AppCoordinator {
         if scope.contains(.ui) {
             L10n.apply(config.ui.interfaceLanguage)
             recordingHUDController?.updateConfig(config.ui)
-            readOnlyResultCardController?.updateConfig(config.ui)
+            resultCardController?.updateConfig(config.ui)
         }
         if scope.contains(.llm) {
             let tracePath = config.llm.traceLogPath
@@ -149,26 +149,26 @@ extension AppCoordinator {
 
         if scope.requiresControllerHotUpdate, let controller = voiceTyperController {
             let apiKey: String?
-            if scope.contains(.llm) || (scope.contains(.rewrite) && config.rewrite.llmSource != .custom) {
+            if scope.contains(.llm) || (scope.contains(.assist) && config.assist.llmSource != .custom) {
                 let loaded = loadEffectiveCorrectionAPIKey(for: config)
                 appliedLLMAPIKey = loaded
                 apiKey = loaded
             } else {
                 apiKey = appliedLLMAPIKey
             }
-            let rewriteKey: String?
-            if scope.contains(.rewrite) {
-                let loaded = loadEffectiveRewriteAPIKey(for: config.rewrite)
-                appliedRewriteAPIKey = loaded
-                rewriteKey = loaded
+            let assistKey: String?
+            if scope.contains(.assist) {
+                let loaded = loadEffectiveAssistAPIKey(for: config.assist)
+                appliedAssistAPIKey = loaded
+                assistKey = loaded
             } else {
-                rewriteKey = appliedRewriteAPIKey
+                assistKey = appliedAssistAPIKey
             }
             do {
                 try controller.applyConfigInPlace(
                     config,
                     llmAPIKey: apiKey,
-                    rewriteAPIKey: rewriteKey,
+                    assistAPIKey: assistKey,
                     scope: scope
                 )
             } catch {
@@ -192,8 +192,8 @@ extension AppCoordinator {
         return KeychainStore.loadAPIKey(slot: .llmCorrection) != appliedLLMAPIKey
     }
 
-    private func rewriteAPIKeyChangedSinceControllerBuilt() -> Bool {
-        guard voiceTyperController != nil, let appliedRewriteAPIKey else { return false }
-        return KeychainStore.loadAPIKey(slot: .llmRewrite) != appliedRewriteAPIKey
+    private func assistAPIKeyChangedSinceControllerBuilt() -> Bool {
+        guard voiceTyperController != nil, let appliedAssistAPIKey else { return false }
+        return KeychainStore.loadAPIKey(slot: .llmAssist) != appliedAssistAPIKey
     }
 }

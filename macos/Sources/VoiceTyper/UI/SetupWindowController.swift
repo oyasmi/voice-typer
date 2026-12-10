@@ -5,8 +5,8 @@ import SwiftUI
 enum SetupTab: Int, CaseIterable {
     case permissions
     case recognition
-    /// 选中文本 + 语音指令改写（RW-7 §9.3），排在「识别」之后。
-    case rewrite
+    /// 选中文本 + 语音指令改写（AS-7 §9.3），排在「识别」之后。
+    case assist
     /// 自定义词汇（VOC-9），排在「改写」之后。
     case vocabulary
     case general
@@ -15,7 +15,7 @@ enum SetupTab: Int, CaseIterable {
         switch self {
         case .permissions: return L("权限")
         case .recognition: return L("识别")
-        case .rewrite: return L("改写")
+        case .assist: return L("改写")
         case .vocabulary: return L("词汇")
         case .general: return L("通用")
         }
@@ -25,7 +25,7 @@ enum SetupTab: Int, CaseIterable {
         switch self {
         case .permissions: return "checkmark.shield"
         case .recognition: return "waveform"
-        case .rewrite: return "wand.and.stars"
+        case .assist: return "wand.and.stars"
         case .vocabulary: return "character.book.closed"
         case .general: return "gearshape"
         }
@@ -50,7 +50,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     var onCancelModelDownload: (() -> Void)?
     var onReloadModel: (() -> Void)?
     var onTestLLMCorrection: ((LLMConfig, String) async -> Result<LLMCorrector.TestResult, SimpleMessageError>)?
-    var onTestLLMRewrite: ((ResolvedLLMConfig) async -> Result<String, SimpleMessageError>)?
+    var onTestLLMAssist: ((ResolvedLLMConfig) async -> Result<String, SimpleMessageError>)?
     var onRevealTraceLog: ((String) -> Void)?
     var onClearTraceLog: ((String) async -> Void)?
     /// 「词汇」页的「从最近结果添加」读取最近结果。
@@ -107,7 +107,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
 
     /// 设置页是否存在尚未点击「保存并应用」的校对或改写草稿（用于菜单栏快捷切换保护）。
     var hasUnsavedDraft: Bool {
-        hasBuiltUI && (viewModel.isLLMDraftDirty || viewModel.isRewriteDraftDirty)
+        hasBuiltUI && (viewModel.isLLMDraftDirty || viewModel.isAssistDraftDirty)
     }
 
     func updateStatus(
@@ -195,12 +195,12 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         let llmDirty = viewModel.isLLMDraftDirty
-        let rewriteDirty = viewModel.isRewriteDraftDirty
-        guard llmDirty || rewriteDirty else { return true }
+        let assistDirty = viewModel.isAssistDraftDirty
+        guard llmDirty || assistDirty else { return true }
         let alert = NSAlert()
-        if llmDirty && rewriteDirty {
+        if llmDirty && assistDirty {
             alert.messageText = L("智能校对与语音改写有未保存的更改")
-        } else if rewriteDirty {
+        } else if assistDirty {
             alert.messageText = L("语音改写有未保存的更改")
         } else {
             alert.messageText = L("智能校对有未保存的更改")
@@ -212,14 +212,14 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         alert.addButton(withTitle: L("取消"))
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            if llmDirty && rewriteDirty {
+            if llmDirty && assistDirty {
                 viewModel.saveRecognitionSettings { [weak self] in
-                    self?.viewModel.saveRewriteSettings { [weak self] in
+                    self?.viewModel.saveAssistSettings { [weak self] in
                         self?.window?.close()
                     }
                 }
-            } else if rewriteDirty {
-                viewModel.saveRewriteSettings { [weak self] in
+            } else if assistDirty {
+                viewModel.saveAssistSettings { [weak self] in
                     self?.window?.close()
                 }
             } else {
@@ -230,7 +230,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
             return false
         case .alertSecondButtonReturn:
             if llmDirty { viewModel.discardLLMDraft() }
-            if rewriteDirty { viewModel.discardRewriteDraft() }
+            if assistDirty { viewModel.discardAssistDraft() }
             return true
         default:
             return false
@@ -297,8 +297,8 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         viewModel.onTestLLMCorrection = { [weak self] llmConfig, apiKey in
             await self?.onTestLLMCorrection?(llmConfig, apiKey) ?? .failure(SimpleMessageError(message: L("内部错误：测试通道不可用")))
         }
-        viewModel.onTestLLMRewrite = { [weak self] resolved in
-            await self?.onTestLLMRewrite?(resolved) ?? .failure(SimpleMessageError(message: L("内部错误：测试通道不可用")))
+        viewModel.onTestLLMAssist = { [weak self] resolved in
+            await self?.onTestLLMAssist?(resolved) ?? .failure(SimpleMessageError(message: L("内部错误：测试通道不可用")))
         }
         viewModel.onSelectTab = { [weak self] tab in
             self?.selectTab(tab)
@@ -371,8 +371,8 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
             return sized(PermissionsSettingsView(vm: viewModel))
         case .recognition:
             return sized(RecognitionSettingsView(vm: viewModel))
-        case .rewrite:
-            return sized(RewriteSettingsView(vm: viewModel))
+        case .assist:
+            return sized(AssistSettingsView(vm: viewModel))
         case .vocabulary:
             return sized(VocabularySettingsView(vm: viewModel))
         case .general:

@@ -4,7 +4,7 @@ import Foundation
 /// 逻辑保持不变：few-shot 消息固定（可命中前缀缓存）、`<asr_text>` 标签隔离输入、
 /// 动态放大 max_tokens 防止长听写被截断、`finish_reason=="length"` 时放弃修正。
 ///
-/// 底层 HTTP / SSE / `thinking` 探测与能力缓存统一委托给共享的 `OpenAIChatClient`（RW-D6）。
+/// 底层 HTTP / SSE / `thinking` 探测与能力缓存统一委托给共享的 `OpenAIChatClient`（AS-D6）。
 /// 任何失败（网络/超时/鉴权/解析）都返回原文，绝不让校对失败丢掉已经识别出的文本。
 actor LLMCorrector {
     struct Config {

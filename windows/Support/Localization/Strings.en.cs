@@ -565,7 +565,7 @@ internal static partial class L10n
         ["选区已取消，改写结果已复制到剪贴板"] = "Selection was cleared; rewritten text copied to clipboard",
         ["指令生成"] = "Generate",
         ["识别指令中"] = "Recognizing instruction",
-        ["改写中…"] = "Rewriting…",
+        ["改写中…"] = "IsAssisting…",
         ["生成中…"] = "Generating…",
         ["已改写"] = "Rewritten",
         ["已生成"] = "Generated",
@@ -657,7 +657,7 @@ internal static partial class L10n
             "Enter the API key in AI Proofreading, or switch to Independent configuration.",
         ["改写模型配置不完整。"] = "Rewrite model configuration is incomplete.",
 
-        // ── 只读选区结果浮卡（P0-1 / RW-D15） ───────────────────
+        // ── 只读选区结果浮卡（P0-1 / AS-D15） ───────────────────
         ["麦克风启动中… · 解读"] = "Starting microphone… · Explain",
         ["解读 · 已选 {0} 字"] = "Explain · {0} chars selected",
         ["解读 · 「{0}」{1} 字"] = "Explain · \"{0}\" {1} chars",

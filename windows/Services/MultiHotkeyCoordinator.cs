@@ -4,7 +4,7 @@ using VoiceTyper.Core;
 namespace VoiceTyper.Services;
 
 /// <summary>
-/// 单钩子双槽位热键协调器（RW-6 / RW-D11），与 macOS <c>MultiHotkeyEventFilter</c> 对等实现。
+/// 单钩子双槽位热键协调器（AS-6 / AS-D11），与 macOS <c>MultiHotkeyEventFilter</c> 对等实现。
 /// 纯逻辑、不依赖 Win32 钩子，可脱离真机单测。
 /// </summary>
 internal sealed class MultiHotkeyCoordinator
@@ -49,7 +49,7 @@ internal sealed class MultiHotkeyCoordinator
             return (HotkeySlot.Dictation, action, consume);
         }
 
-        // 若某槽位当前已接管物理按键：仅路由给活跃槽位，另一槽位只同步修饰键状态防漂移（RW-6 互斥）。
+        // 若某槽位当前已接管物理按键：仅路由给活跃槽位，另一槽位只同步修饰键状态防漂移（AS-6 互斥）。
         if (_activeSlot == HotkeySlot.Dictation)
         {
             var (action, consume) = _primary.OnKey(vk, isDown);
@@ -58,12 +58,12 @@ internal sealed class MultiHotkeyCoordinator
             return (HotkeySlot.Dictation, action, consume);
         }
 
-        if (_activeSlot == HotkeySlot.Rewrite)
+        if (_activeSlot == HotkeySlot.Assist)
         {
             var (action, consume) = _secondary.OnKey(vk, isDown);
             _primary.TrackModifierOnly(vk, isDown);
-            UpdateActiveSlot(HotkeySlot.Rewrite, action);
-            return (HotkeySlot.Rewrite, action, consume);
+            UpdateActiveSlot(HotkeySlot.Assist, action);
+            return (HotkeySlot.Assist, action, consume);
         }
 
         // 无活跃槽位：优先检查主槽位（含 AcceptsCancelWhenInactive 时的 Esc 取消）。
@@ -76,17 +76,17 @@ internal sealed class MultiHotkeyCoordinator
         }
 
         var (secAction, secConsume) = _secondary.OnKey(vk, isDown);
-        UpdateActiveSlot(HotkeySlot.Rewrite, secAction);
-        return (HotkeySlot.Rewrite, secAction, secConsume);
+        UpdateActiveSlot(HotkeySlot.Assist, secAction);
+        return (HotkeySlot.Assist, secAction, secConsume);
     }
 
     public (HotkeySlot Slot, HotkeyAction Action) OnMouseButton()
     {
-        if (_activeSlot == HotkeySlot.Rewrite && _secondary is not null)
+        if (_activeSlot == HotkeySlot.Assist && _secondary is not null)
         {
             var sec = _secondary.OnMouseButton();
-            UpdateActiveSlot(HotkeySlot.Rewrite, sec);
-            return (HotkeySlot.Rewrite, sec);
+            UpdateActiveSlot(HotkeySlot.Assist, sec);
+            return (HotkeySlot.Assist, sec);
         }
         var pri = _primary.OnMouseButton();
         UpdateActiveSlot(HotkeySlot.Dictation, pri);
@@ -94,8 +94,8 @@ internal sealed class MultiHotkeyCoordinator
         if (_secondary is not null)
         {
             var sec = _secondary.OnMouseButton();
-            UpdateActiveSlot(HotkeySlot.Rewrite, sec);
-            return (HotkeySlot.Rewrite, sec);
+            UpdateActiveSlot(HotkeySlot.Assist, sec);
+            return (HotkeySlot.Assist, sec);
         }
         return (HotkeySlot.Dictation, HotkeyAction.None);
     }
@@ -113,8 +113,8 @@ internal sealed class MultiHotkeyCoordinator
             var sec = _secondary.ResetIfReleased(isPhysicallyDown);
             if (sec == HotkeyAction.Release)
             {
-                if (_activeSlot == HotkeySlot.Rewrite) _activeSlot = null;
-                return (HotkeySlot.Rewrite, HotkeyAction.Release);
+                if (_activeSlot == HotkeySlot.Assist) _activeSlot = null;
+                return (HotkeySlot.Assist, HotkeyAction.Release);
             }
         }
         if (!IsAnyEngaged) _activeSlot = null;
@@ -145,7 +145,7 @@ internal enum ResultCardKeyAction
 }
 
 /// <summary>
-/// 只读选区轻量结果浮卡的安全全局键控过滤器（P0-1 / RW-D15），与 macOS <c>ResultCardKeyFilter</c> 对等：
+/// 只读选区轻量结果浮卡的安全全局键控过滤器（P0-1 / AS-D15），与 macOS <c>ResultCardKeyFilter</c> 对等：
 /// - 卡片展示时武装 Enter 与 Esc，两者均只关闭卡片（不影响 30s 剪贴板暂存）；
 /// - 任意其他非修饰键按下立即解除 Enter 拦截并放行原键，绝不劫持外部应用的回车；
 /// - 严格配对消费已吞按键的 keyUp。
@@ -216,7 +216,7 @@ internal sealed class ResultCardKeyFilter
             return (ResultCardKeyAction.Dismiss, true);
         }
 
-        // RW-D18：用户按纯 Ctrl+V 粘贴时放行按键（不消费），同时自动关闭结果浮卡。
+        // AS-D18：用户按纯 Ctrl+V 粘贴时放行按键（不消费），同时自动关闭结果浮卡。
         if (isPureCtrl && vk == VkV)
         {
             _isVisible = false;

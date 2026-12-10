@@ -14,7 +14,7 @@ using static VoiceTyper.Support.NativeMethods;
 
 namespace VoiceTyper.Services;
 
-/// <summary>选区捕获来源（RW-5 / §10.1 度量 <c>sel_src</c>）。</summary>
+/// <summary>选区捕获来源（AS-5 / §10.1 度量 <c>sel_src</c>）。</summary>
 internal enum SelectionSource
 {
     UiAutomation,
@@ -39,7 +39,7 @@ internal enum ReadOnlySignal
     Indeterminate,
 }
 
-/// <summary>选区可编辑性三档置信度（RW-D18，与 macOS <c>EditabilityConfidence</c> 对齐）。</summary>
+/// <summary>选区可编辑性三档置信度（AS-D18，与 macOS <c>EditabilityConfidence</c> 对齐）。</summary>
 internal enum EditabilityConfidence
 {
     Editable,
@@ -79,7 +79,7 @@ internal static class EditabilityBasisExtensions
     };
 }
 
-/// <summary>捕获到的前台选区上下文（RW-1 §3.1 / RW-D15 / RW-D18）。</summary>
+/// <summary>捕获到的前台选区上下文（AS-1 §3.1 / AS-D15 / AS-D18）。</summary>
 internal sealed record SelectionContext
 {
     public string Text { get; init; }
@@ -88,10 +88,10 @@ internal sealed record SelectionContext
     public ForegroundTarget Target { get; init; }
     public EditabilityConfidence Editability { get; init; }
 
-    /// <summary>是否确认只读控件（P0-1 / RW-D15）。</summary>
+    /// <summary>是否确认只读控件（P0-1 / AS-D15）。</summary>
     public bool IsReadOnly => Editability == EditabilityConfidence.ReadOnly;
 
-    /// <summary>完成后是否走安全阅读浮卡（确认只读或不确定均不盲目覆盖原文，RW-D18）。</summary>
+    /// <summary>完成后是否走安全阅读浮卡（确认只读或不确定均不盲目覆盖原文，AS-D18）。</summary>
     public bool UsesResultCard => Editability != EditabilityConfidence.Editable;
 
     public SelectionContext(
@@ -169,7 +169,7 @@ internal sealed record SelectionCaptureResult(
 }
 
 /// <summary>
-/// Windows L1/L2 分级选区安全捕获服务（RW-5 / INV-1 / INV-3 / INV-5）：
+/// Windows L1/L2 分级选区安全捕获服务（AS-5 / INV-1 / INV-3 / INV-5）：
 /// <list type="bullet">
 /// <item>L1：在预热后的单一长寿命 MTA 后台线程上，通过轻量原生 COM（优先 <c>CUIAutomation8</c> + 短事务超时，零 WPF）
 ///   依次探测焦点元素 <c>TextPattern</c>、<c>TextChildPattern.TextContainer</c>、<c>ControlViewWalker</c> 祖先上溯与浏览器
@@ -440,7 +440,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     }
 
     /// <summary>
-    /// 融合多源信号的三档可编辑性置信度裁决（RW-D18 / RW-D19）：
+    /// 融合多源信号的三档可编辑性置信度裁决（AS-D18 / AS-D19）：
     /// <list type="bullet">
     /// <item>存在明确正向可编辑证据 → <see cref="EditabilityConfidence.Editable"/>；</item>
     /// <item>存在明确只读证据，或浏览器进程下命中 <c>Document</c> 容器 → <see cref="EditabilityConfidence.ReadOnly"/>；</item>
@@ -470,7 +470,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         if (focusedSignal == ReadOnlySignal.ReadOnly)
             return (EditabilityConfidence.ReadOnly, EditabilityBasis.Focused);
 
-        // 网页 Document 选区仅限定对浏览器进程判只读，避免误伤 Word / WPS / Win11 记事本等 Document 编辑器（RW-D19）。
+        // 网页 Document 选区仅限定对浏览器进程判只读，避免误伤 Word / WPS / Win11 记事本等 Document 编辑器（AS-D19）。
         if (isBrowserProcess && (fromDocumentContainer || focusedControlTypeId == UIA_DocumentControlTypeId))
         {
             return (EditabilityConfidence.ReadOnly, EditabilityBasis.BrowserDoc);
@@ -558,19 +558,19 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         return SelectionCaptureResult.Captured(new SelectionContext(rawText, rawText.Length, source, target, isReadOnly, editability));
     }
 
-    /// <summary>写回前 UIA 选区内容复核纯函数（INV-4 / RW-D19）：UIA 读不到时保守放行，明确不一致时返回 false。</summary>
+    /// <summary>写回前 UIA 选区内容复核纯函数（INV-4 / AS-D19）：UIA 读不到时保守放行，明确不一致时返回 false。</summary>
     internal static bool IsVerifiedSelectionMatch(string expectedText, bool probeOk, string? currentText)
     {
         if (!probeOk) return true;
         return string.Equals(currentText, expectedText, StringComparison.Ordinal);
     }
 
-    /// <summary>通过顶层窗口类名识别任意 Chromium / Electron 窗口（零名单通用惰性激活，RW-D19）。</summary>
+    /// <summary>通过顶层窗口类名识别任意 Chromium / Electron 窗口（零名单通用惰性激活，AS-D19）。</summary>
     internal static bool IsChromiumWindowClassName(string? className) =>
         string.Equals(className, "Chrome_WidgetWin_1", StringComparison.OrdinalIgnoreCase)
         || string.Equals(className, "Chrome_WidgetWin_0", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>多段 UIA TextRange 拼接（防单词粘连与重复空行，RW-D19）。</summary>
+    /// <summary>多段 UIA TextRange 拼接（防单词粘连与重复空行，AS-D19）。</summary>
     internal static void AppendRangePart(StringBuilder sb, string part, ref int remaining)
     {
         if (string.IsNullOrEmpty(part) || remaining <= 0) return;
@@ -792,7 +792,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     }
 
     /// <summary>
-    /// 写回前轻量复核 UIA 选区存活与内容一致（INV-4 / §7.4 / RW-D19，预算 50ms）：
+    /// 写回前轻量复核 UIA 选区存活与内容一致（INV-4 / §7.4 / AS-D19，预算 50ms）：
     /// 仅对 <see cref="SelectionSource.UiAutomation"/> 来源生效；UIA 超时或不可读时保守返回 true。
     /// </summary>
     public bool IsSelectionStillPresent(SelectionContext context)
@@ -1405,7 +1405,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                         {
                             return directHit with { ConfirmedEmpty = true };
                         }
-                        // 焦点自身实现 TextPattern 且明确空选区：先记录，待祖先与 Document 均无选区后再确证空选区（RW-D19）。
+                        // 焦点自身实现 TextPattern 且明确空选区：先记录，待祖先与 Document 均无选区后再确证空选区（AS-D19）。
                         directEmptyHit = directHit;
                     }
 

@@ -32,7 +32,7 @@ internal sealed class LlmException : Exception
 
 /// <summary>
 /// OpenAI 兼容的 LLM 纠错客户端。底层 HTTP / SSE / <c>thinking</c> 探测与能力缓存统一委托给共享的
-/// <see cref="OpenAiChatClient"/>（RW-D6）。任何失败（网络/超时/鉴权/解析）都返回原文，绝不丢掉已识别文本。
+/// <see cref="OpenAiChatClient"/>（AS-D6）。任何失败（网络/超时/鉴权/解析）都返回原文，绝不丢掉已识别文本。
 /// </summary>
 internal sealed class LlmCorrector : IDisposable
 {

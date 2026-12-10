@@ -1,12 +1,12 @@
 import XCTest
 @testable import VoiceTyper
 
-/// 用 `URLProtocol` 打桩验证 `LLMRewriter` 的完整传输与安全契约：
+/// 用 `URLProtocol` 打桩验证 `LLMAssistant` 的完整传输与安全契约：
 /// - `allow_thinking` 开关对 `thinking` 请求字段的影响；
 /// - 400/422 `thinking` 拒绝时的缓存与无感重试；
 /// - SSE 流式预览过滤 `<think>`、忽略 `delta.reasoning_content`、隐藏尾部未闭合标签；
 /// - 非法/截断/泄漏/超时/鉴权失败全部返回 `.failed`（INV-2）。
-final class LLMRewriterTests: XCTestCase {
+final class LLMAssistantTests: XCTestCase {
     private final class MemoryCapabilityStore: LLMCapabilityStoring, @unchecked Sendable {
         private let lock = NSLock()
         private var set = Set<String>()
@@ -61,11 +61,11 @@ final class LLMRewriterTests: XCTestCase {
         return URLSession(configuration: config)
     }
 
-    private func makeRewriter(
+    private func makeAssistant(
         stream: Bool = false,
         allowThinking: Bool = false,
         store: (any LLMCapabilityStoring)? = nil
-    ) -> LLMRewriter {
+    ) -> LLMAssistant {
         let resolved = ResolvedLLMConfig(
             chatCompletionsURL: modelURL,
             baseURL: "https://rewrite-stub.invalid/v1",
@@ -78,7 +78,7 @@ final class LLMRewriterTests: XCTestCase {
             allowThinking: allowThinking,
             source: .custom
         )
-        return LLMRewriter(
+        return LLMAssistant(
             config: resolved,
             urlSession: makeSession(),
             capabilityStore: store ?? MemoryCapabilityStore()
@@ -99,8 +99,8 @@ final class LLMRewriterTests: XCTestCase {
             return (200, #"{"choices":[{"message":{"content":"Polished text."},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":12}}"#)
         }
 
-        let rewriter = makeRewriter(allowThinking: false)
-        let outcome = await rewriter.rewrite(
+        let assistant = makeAssistant(allowThinking: false)
+        let outcome = await assistant.assist(
             selectedText: "原始文本",
             instruction: "翻译成英文",
             glossary: ["VoiceTyper"],
@@ -126,18 +126,18 @@ final class LLMRewriterTests: XCTestCase {
         XCTAssertTrue(messages.last?["content"]?.contains("<output_limit>约 1228 字以内（上限 2048 tokens）</output_limit>") == true)
         XCTAssertFalse(messages.last?["content"]?.contains("<selection_mode>") == true)
         // 验证第 10、11 组只读起草回复 Few-Shot 已按语种成对注入
-        XCTAssertTrue(LLMRewriter.rewriteFewShotMessages.contains { ($0["content"] ?? "").contains("委婉回复他我不能参加") })
-        XCTAssertTrue(LLMRewriter.rewriteFewShotMessages.contains { ($0["content"] ?? "").contains("updated Q4 launch timeline") })
+        XCTAssertTrue(LLMAssistant.assistFewShotMessages.contains { ($0["content"] ?? "").contains("委婉回复他我不能参加") })
+        XCTAssertTrue(LLMAssistant.assistFewShotMessages.contains { ($0["content"] ?? "").contains("updated Q4 launch timeline") })
     }
 
     func testRewriteFewShotQualityAndOrderingInvariants() throws {
-        let msgs = LLMRewriter.rewriteFewShotMessages
+        let msgs = LLMAssistant.assistFewShotMessages
         XCTAssertEqual(msgs.count, 24)
         for idx in stride(from: 0, to: msgs.count, by: 2) {
             XCTAssertEqual(msgs[idx]["role"], "user")
             XCTAssertEqual(msgs[idx + 1]["role"], "assistant")
             let assistantContent = try XCTUnwrap(msgs[idx + 1]["content"])
-            let validation = LLMRewriter.validateOutput(
+            let validation = LLMAssistant.validateOutput(
                 assistantContent,
                 originalSelectedText: msgs[idx]["content"],
                 finishReason: "stop"
@@ -177,8 +177,8 @@ final class LLMRewriterTests: XCTestCase {
             return (200, #"{"choices":[{"message":{"content":"频率超限，请稍后重试。"},"finish_reason":"stop"}]}"#)
         }
 
-        let rewriter = makeRewriter(allowThinking: false)
-        let outcome = await rewriter.rewrite(
+        let assistant = makeAssistant(allowThinking: false)
+        let outcome = await assistant.assist(
             selectedText: "HTTP 429 Too Many Requests",
             instruction: "解释一下",
             isReadOnly: true
@@ -199,8 +199,8 @@ final class LLMRewriterTests: XCTestCase {
             return (200, #"{"choices":[{"message":{"content":"<think>深入推理</think>\nFinal answer","reasoning_content":"ignored"},"finish_reason":"stop"}]}"#)
         }
 
-        let rewriter = makeRewriter(allowThinking: true)
-        let outcome = await rewriter.rewrite(selectedText: "你好", instruction: "翻译成英文")
+        let assistant = makeAssistant(allowThinking: true)
+        let outcome = await assistant.assist(selectedText: "你好", instruction: "翻译成英文")
 
         guard case .succeeded(let text, _, let retried) = outcome else {
             return XCTFail("期望成功，实际：\(outcome)")
@@ -217,8 +217,8 @@ final class LLMRewriterTests: XCTestCase {
             return (200, #"{"choices":[{"message":{"content":"find . -type f -size +100M"},"finish_reason":"stop"}]}"#)
         }
 
-        let rewriter = makeRewriter()
-        let outcome = await rewriter.generate(instruction: "找大文件命令", scene: .code)
+        let assistant = makeAssistant()
+        let outcome = await assistant.generate(instruction: "找大文件命令", scene: .code)
 
         guard case .succeeded(let text, _, _) = outcome else {
             return XCTFail("期望生成成功，实际：\(outcome)")
@@ -243,8 +243,8 @@ final class LLMRewriterTests: XCTestCase {
             return (200, #"{"choices":[{"message":{"content":"Retried ok"},"finish_reason":"stop"}]}"#)
         }
 
-        let rewriter = makeRewriter(allowThinking: false, store: store)
-        let outcome = await rewriter.rewrite(selectedText: "测试", instruction: "改写")
+        let assistant = makeAssistant(allowThinking: false, store: store)
+        let outcome = await assistant.assist(selectedText: "测试", instruction: "改写")
 
         guard case .succeeded(let text, _, let retried) = outcome else {
             return XCTFail("期望重试成功，实际：\(outcome)")
@@ -270,8 +270,8 @@ final class LLMRewriterTests: XCTestCase {
         StubURLProtocol.handler = { _ in (200, sseBody) }
 
         let deltas = DeltaBox()
-        let rewriter = makeRewriter(stream: true, allowThinking: true)
-        let outcome = await rewriter.rewrite(selectedText: "测试", instruction: "翻成英文") { preview in
+        let assistant = makeAssistant(stream: true, allowThinking: true)
+        let outcome = await assistant.assist(selectedText: "测试", instruction: "翻成英文") { preview in
             deltas.append(preview)
         }
 
@@ -289,36 +289,36 @@ final class LLMRewriterTests: XCTestCase {
     func testFailuresClassifyAccuratelyWithoutThrowing() async {
         // 401 -> .auth
         StubURLProtocol.handler = { _ in (401, "unauthorized") }
-        let authOutcome = await makeRewriter().rewrite(selectedText: "a", instruction: "b")
+        let authOutcome = await makeAssistant().assist(selectedText: "a", instruction: "b")
         XCTAssertEqual(authOutcome, .failed(reason: .auth))
 
         // 429 -> .rateLimited
         StubURLProtocol.handler = { _ in (429, "too many") }
-        let rateOutcome = await makeRewriter().rewrite(selectedText: "a", instruction: "b")
+        let rateOutcome = await makeAssistant().assist(selectedText: "a", instruction: "b")
         XCTAssertEqual(rateOutcome, .failed(reason: .rateLimited))
 
         // 500 -> .httpError
         StubURLProtocol.handler = { _ in (500, "boom") }
-        let httpOutcome = await makeRewriter().rewrite(selectedText: "a", instruction: "b")
+        let httpOutcome = await makeAssistant().assist(selectedText: "a", instruction: "b")
         XCTAssertEqual(httpOutcome, .failed(reason: .httpError))
 
         // 超时 -> .timeout
         StubURLProtocol.handler = nil
         StubURLProtocol.failure = URLError(.timedOut)
-        let timeoutOutcome = await makeRewriter().rewrite(selectedText: "a", instruction: "b")
+        let timeoutOutcome = await makeAssistant().assist(selectedText: "a", instruction: "b")
         XCTAssertEqual(timeoutOutcome, .failed(reason: .timeout))
 
         // finish_reason=length -> 可编辑选区严守 INV-2 返回 .truncated
         StubURLProtocol.failure = nil
         StubURLProtocol.handler = { _ in (200, #"{"choices":[{"message":{"content":"半截"},"finish_reason":"length"}]}"#) }
-        let truncatedOutcome = await makeRewriter().rewrite(selectedText: "a", instruction: "b")
+        let truncatedOutcome = await makeAssistant().assist(selectedText: "a", instruction: "b")
         XCTAssertEqual(truncatedOutcome, .failed(reason: .truncated))
 
         // finish_reason=length -> 只读解读浮卡保留已生成正文并附截断提示（不覆盖原文）
-        let readOnlyTruncated = await makeRewriter().rewrite(selectedText: "a", instruction: "解读", isReadOnly: true)
+        let readOnlyTruncated = await makeAssistant().assist(selectedText: "a", instruction: "解读", isReadOnly: true)
         guard case .succeeded(let partialText, _, _) = readOnlyTruncated else {
             return XCTFail("只读解读触达 length 上限时应保留已生成正文，实际：\(readOnlyTruncated)")
         }
-        XCTAssertEqual(partialText, "半截" + LLMRewriter.truncatedReadOnlySuffix)
+        XCTAssertEqual(partialText, "半截" + LLMAssistant.truncatedReadOnlySuffix)
     }
 }

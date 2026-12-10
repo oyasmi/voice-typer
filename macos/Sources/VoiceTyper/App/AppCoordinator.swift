@@ -18,7 +18,7 @@ final class AppCoordinator {
     var setupWindowController: SetupWindowController?
     private var onboardingWindowController: OnboardingWindowController?
     var recordingHUDController: RecordingHUDController?
-    var readOnlyResultCardController: ReadOnlyResultCardController?
+    var resultCardController: ResultCardController?
     var voiceTyperController: VoiceTyperController?
 
     var config = AppConfig()
@@ -43,8 +43,8 @@ final class AppCoordinator {
     private var dictationError: String?
     /// 当前控制器里校对器所用的 API Key，用来发现"只改了 Key"的保存。
     var appliedLLMAPIKey: String?
-    /// 当前控制器里改写器独立槽位（`.llmRewrite`）所用的 API Key。
-    var appliedRewriteAPIKey: String?
+    /// 当前控制器里改写器独立槽位（`.llmAssist`）所用的 API Key。
+    var appliedAssistAPIKey: String?
     /// 当前活跃听写会话的意图，用于 HUD 主题与收尾文案匹配。
     private var activeDictationIntent: VoiceTyperController.SessionIntent = .dictate
     /// 用户是否已从菜单主动暂停听写。暂停时不监听热键。
@@ -114,7 +114,7 @@ final class AppCoordinator {
     /// 已启用智能校对但 Keychain 读取失败（常见于 ad-hoc 升级重签后 ACL 变更），提示用户重填 Key。
     var hasPresentedKeychainReadWarning = false
     /// 已启用独立改写模型但改写 Keychain 槽位读取失败时只提示一次。
-    var hasPresentedRewriteKeychainReadWarning = false
+    var hasPresentedAssistKeychainReadWarning = false
 
     func start() {
         // 必须先于任何 AX 调用：之后各处只在具体元素上设超时（见 `AXMessaging`）。
@@ -295,20 +295,20 @@ final class AppCoordinator {
             llmEnabled: config.llm.enabled,
             llmConfigured: !config.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             llmTraceLog: config.llm.traceLog,
-            rewriteEnabled: config.rewrite.enabled,
-            rewriteConfigured: isRewriteConfiguredForQuickToggle(),
+            assistEnabled: config.assist.enabled,
+            assistConfigured: isAssistConfiguredForQuickToggle(),
             isBusy: isDictating || (setupWindowController?.hasUnsavedDraft == true)
         )
     }
 
-    private func isRewriteConfiguredForQuickToggle() -> Bool {
+    private func isAssistConfiguredForQuickToggle() -> Bool {
         let correctionKey = appliedLLMAPIKey ?? KeychainStore.loadAPIKey(slot: .llmCorrection)
-        let rewriteKey = appliedRewriteAPIKey ?? KeychainStore.loadAPIKey(slot: .llmRewrite)
-        if case .success = RewriteLLMResolver.resolve(
+        let assistKey = appliedAssistAPIKey ?? KeychainStore.loadAPIKey(slot: .llmAssist)
+        if case .success = AssistLLMResolver.resolve(
             correction: config.llm,
             correctionKey: correctionKey,
-            rewrite: config.rewrite,
-            rewriteKey: rewriteKey
+            assist: config.assist,
+            assistKey: assistKey
         ) {
             return true
         }
@@ -395,14 +395,14 @@ final class AppCoordinator {
         statusBarController.onToggleLLM = { [weak self] in
             self?.applyQuickSetting { $0.llm.enabled.toggle() }
         }
-        statusBarController.onToggleRewrite = { [weak self] in
+        statusBarController.onToggleAssist = { [weak self] in
             guard let self else { return }
-            if !self.config.rewrite.enabled, !self.isRewriteConfiguredForQuickToggle() {
+            if !self.config.assist.enabled, !self.isAssistConfiguredForQuickToggle() {
                 self.userOpenedSetup = true
-                self.setupControllerIfNeeded(forceShow: true, preferredTab: .rewrite)
+                self.setupControllerIfNeeded(forceShow: true, preferredTab: .assist)
                 return
             }
-            self.applyQuickSetting { $0.rewrite.enabled.toggle() }
+            self.applyQuickSetting { $0.assist.enabled.toggle() }
         }
         statusBarController.secureInputWarningProvider = { [weak self] in
             guard let self else { return nil }
@@ -483,8 +483,8 @@ final class AppCoordinator {
             controller.onTestLLMCorrection = { [weak self] llmConfig, apiKey in
                 await self?.testLLMCorrection(llmConfig: llmConfig, apiKey: apiKey) ?? .failure(SimpleMessageError(message: L("应用未就绪")))
             }
-            controller.onTestLLMRewrite = { [weak self] resolvedConfig in
-                await self?.testLLMRewrite(resolvedConfig: resolvedConfig) ?? .failure(SimpleMessageError(message: L("应用未就绪")))
+            controller.onTestLLMAssist = { [weak self] resolvedConfig in
+                await self?.testLLMAssist(resolvedConfig: resolvedConfig) ?? .failure(SimpleMessageError(message: L("应用未就绪")))
             }
             controller.onRevealTraceLog = { [weak self] draftPath in
                 self?.revealTraceLog(configuredPath: draftPath)
@@ -852,36 +852,36 @@ final class AppCoordinator {
     private func ensureController() {
         guard voiceTyperController == nil else { return }
         let apiKey = loadEffectiveCorrectionAPIKey(for: config)
-        let rewriteKey = loadEffectiveRewriteAPIKey(for: config.rewrite)
+        let assistKey = loadEffectiveAssistAPIKey(for: config.assist)
         appliedLLMAPIKey = apiKey
-        appliedRewriteAPIKey = rewriteKey
-        voiceTyperController = makeController(llmAPIKey: apiKey, rewriteAPIKey: rewriteKey)
+        appliedAssistAPIKey = assistKey
+        voiceTyperController = makeController(llmAPIKey: apiKey, assistAPIKey: assistKey)
         voiceTyperController?.onEvent = { [weak self] event in
             self?.handleControllerEvent(event)
         }
         voiceTyperController?.onResultCardDismissRequested = { [weak self] in
-            self?.readOnlyResultCardController?.dismissCard()
+            self?.resultCardController?.dismissCard()
         }
         voiceTyperController?.onResultCardEnterDisarmed = { [weak self] in
-            self?.readOnlyResultCardController?.setEnterArmed(false)
+            self?.resultCardController?.setEnterArmed(false)
         }
     }
 
-    private func ensureReadOnlyResultCard() -> ReadOnlyResultCardController {
-        if let existing = readOnlyResultCardController {
+    private func ensureResultCard() -> ResultCardController {
+        if let existing = resultCardController {
             return existing
         }
-        let card = ReadOnlyResultCardController(config: config.ui)
+        let card = ResultCardController(config: config.ui)
         card.onDismiss = { [weak self] in
             self?.voiceTyperController?.notifyResultCardDismissed()
         }
-        readOnlyResultCardController = card
+        resultCardController = card
         return card
     }
 
-    private func dismissReadOnlyResultCardIfVisible() {
-        let wasVisible = readOnlyResultCardController?.isCardVisible == true
-        readOnlyResultCardController?.dismissCard(notifyDismiss: false)
+    private func dismissResultCardIfVisible() {
+        let wasVisible = resultCardController?.isCardVisible == true
+        resultCardController?.dismissCard(notifyDismiss: false)
         if wasVisible {
             voiceTyperController?.notifyResultCardDismissed()
         } else {
@@ -890,13 +890,13 @@ final class AppCoordinator {
     }
 
     /// 总是注入同一个文本插入服务（R8-A2）；单独成函数以便测试断言。
-    func makeController(llmAPIKey: String? = nil, rewriteAPIKey: String? = nil) -> VoiceTyperController {
+    func makeController(llmAPIKey: String? = nil, assistAPIKey: String? = nil) -> VoiceTyperController {
         VoiceTyperController(
             config: config,
             asrService: asrService,
             textInsertionService: textInsertionService,
             llmAPIKey: llmAPIKey,
-            rewriteAPIKey: rewriteAPIKey,
+            assistAPIKey: assistAPIKey,
             traceLogger: traceLogger
         )
     }
@@ -998,12 +998,12 @@ final class AppCoordinator {
     }
 
     /// 设置页「测试改写」沙盒：固定中文样例选区 + 翻译口令，不接触真实前台选区。
-    private func testLLMRewrite(resolvedConfig: ResolvedLLMConfig) async -> Result<String, SimpleMessageError> {
-        let rewriter = LLMRewriter(config: resolvedConfig)
+    private func testLLMAssist(resolvedConfig: ResolvedLLMConfig) async -> Result<String, SimpleMessageError> {
+        let assistant = LLMAssistant(config: resolvedConfig)
         let sampleSelected = "不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。"
         let sampleInstruction = "翻译成自然地道的英文"
         do {
-            let output = try await rewriter.testRewrite(selectedText: sampleSelected, instruction: sampleInstruction)
+            let output = try await assistant.testAssist(selectedText: sampleSelected, instruction: sampleInstruction)
             return .success(output)
         } catch {
             return .failure(SimpleMessageError(message: error.localizedDescription))
@@ -1083,12 +1083,12 @@ final class AppCoordinator {
         let switchedByAuto = device?.switchedByAuto ?? false
         let intent = activeDictationIntent
         let activeHotkey = voiceTyperController?.activeHotkeyConfig ?? config.hotkey
-        let theme: HUDTheme = intent.isRewriteFamily ? .rewrite : .dictation
+        let theme: HUDTheme = intent.usesAssistant ? .assist : .dictation
         let customStatus: String?
         switch intent {
         case .dictate:
             customStatus = nil
-        case .rewrite(let ctx):
+        case .selection(let ctx):
             if let snippet = SelectionContext.hudSnippet(for: ctx.text) {
                 customStatus = ctx.isReadOnly
                     ? LF("解读 · 「%@」%d 字", snippet, ctx.charCount)
@@ -1147,13 +1147,13 @@ final class AppCoordinator {
             pendingRecordingHUDItem = nil
             switch phase {
             case .recording:
-                dismissReadOnlyResultCardIfVisible()
+                dismissResultCardIfVisible()
                 activeDictationIntent = voiceTyperController?.activeSessionIntent ?? .dictate
                 clearDictationError()
                 showRecordingHUD()
                 forwardToOnboarding(.recordingStarted)
             case .recognizing:
-                let status = activeDictationIntent.isRewriteFamily ? L("识别指令中") : nil
+                let status = activeDictationIntent.usesAssistant ? L("识别指令中") : nil
                 recordingHUDController?.setRecognizing(customStatus: status)
                 forwardToOnboarding(.recognizing)
             case .inserting:
@@ -1170,11 +1170,11 @@ final class AppCoordinator {
         case .correctionStarted:
             // 菜单栏保持「识别中」：细分到底在等本地推理还是网络是 HUD 的职责。
             recordingHUDController?.setCorrecting(hotkeyDisplay: config.hotkey.displayString)
-        case .rewritingStarted(let mode):
-            recordingHUDController?.setRewriting(mode: mode, isReadOnly: activeDictationIntent.isReadOnlySelection)
-        case .rewriteRejected(_, let detail):
-            dismissReadOnlyResultCardIfVisible()
-            recordingHUDController?.showRewriteRejection(detail)
+        case .assistStarted(let mode):
+            recordingHUDController?.setAssisting(mode: mode, isReadOnly: activeDictationIntent.isReadOnlySelection)
+        case .assistRejected(_, let detail):
+            dismissResultCardIfVisible()
+            recordingHUDController?.showAssistRejection(detail)
         case .engineWait(let stage):
             recordingHUDController?.setEngineWait(stage)
         case .blocked(let reason):
@@ -1210,23 +1210,23 @@ final class AppCoordinator {
             switch finishedIntent {
             case .dictate:
                 recordingHUDController?.showSuccess(note: note)
-            case .rewrite:
-                recordingHUDController?.showSuccess(note: note, customStatus: L("已改写"), theme: .rewrite)
+            case .selection:
+                recordingHUDController?.showSuccess(note: note, customStatus: L("已改写"), theme: .assist)
             case .generate:
-                recordingHUDController?.showSuccess(note: note, customStatus: L("已生成"), theme: .rewrite)
+                recordingHUDController?.showSuccess(note: note, customStatus: L("已生成"), theme: .assist)
             }
             forwardToOnboarding(.inserted(text))
-        case .readOnlyCard(let text):
+        case .resultCard(let text):
             clearDictationError()
             let isUncertain: Bool
-            if case .rewrite(let ctx) = finishedIntent {
+            if case .selection(let ctx) = finishedIntent {
                 isUncertain = ctx.editability == .uncertain
             } else {
                 isUncertain = false
             }
             AppLog.app.info("结果浮卡展示完成 chars=\(text.count, privacy: .public) uncertain=\(isUncertain ? 1 : 0, privacy: .public)")
             recordingHUDController?.hideHUD()
-            let card = ensureReadOnlyResultCard()
+            let card = ensureResultCard()
             card.updateConfig(config.ui)
             card.show(text: text, isUncertain: isUncertain)
             voiceTyperController?.setResultCardKeyState(visible: true, enterArmed: true)

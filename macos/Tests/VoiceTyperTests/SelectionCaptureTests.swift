@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// 验证 `SelectionCaptureService` 的纯安全边界（RW-5 / INV-3 / INV-5）：
+/// 验证 `SelectionCaptureService` 的纯安全边界（AS-5 / INV-3 / INV-5）：
 /// - 超限选区直接返回 `.oversized`，绝不截断；
 /// - 纯空白选区返回 `.whitespaceOnly`；
 /// - `ConcealedType` / `TransientType` 敏感剪贴板拦截；
@@ -276,7 +276,7 @@ final class SelectionCaptureTests: XCTestCase {
             bundleID: "com.tencent.xinWeChat", l1Result: .unavailable, menuState: copyOn
         ))
 
-        // 整行复制编辑器（JetBrains / Sublime / Zed / VS Code）：即使 Copy 菜单常亮也禁止共享热键 L2（RW-D19）
+        // 整行复制编辑器（JetBrains / Sublime / Zed / VS Code）：即使 Copy 菜单常亮也禁止共享热键 L2（AS-D19）
         XCTAssertFalse(SelectionCaptureService.shouldAttemptSharedModeClipboardFallback(
             bundleID: "com.jetbrains.intellij", l1Result: .none, menuState: copyOn
         ))
@@ -345,7 +345,7 @@ final class SelectionCaptureTests: XCTestCase {
             .readOnly
         )
 
-        // 无正向可编辑信号也无只读信号 → uncertain（走安全浮卡而非盲目粘贴，RW-D18）
+        // 无正向可编辑信号也无只读信号 → uncertain（走安全浮卡而非盲目粘贴，AS-D18）
         XCTAssertEqual(
             SelectionCaptureService.resolveEditabilityConfidence(
                 elementSignal: .indeterminate,

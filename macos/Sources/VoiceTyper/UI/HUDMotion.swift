@@ -1,10 +1,10 @@
 import AppKit
 import QuartzCore
 
-/// 浮窗语义主题（RW-7 §9.2）：常规听写使用默认色板，选中改写 / 指令生成使用紫光色板。
+/// 浮窗语义主题（AS-7 §9.2）：常规听写使用默认色板，选中改写 / 指令生成使用紫光色板。
 enum HUDTheme: Equatable, Sendable {
     case dictation
-    case rewrite
+    case assist
 }
 
 /// 浮窗动效的参数、语义色板与动画工厂，集中放在这里便于统一调参与测试（HUD-2 / HUD-5 / HUD-8）。
@@ -38,12 +38,12 @@ enum HUDMotion {
     static let correctingColor = NSColor(srgbRed: 0.48, green: 0.65, blue: 1.0, alpha: 1.0)
     /// 校对中右侧渐变点缀色（柔和紫罗兰）。
     static let correctingAccentColor = NSColor(srgbRed: 0.68, green: 0.54, blue: 1.0, alpha: 1.0)
-    /// 改写/生成模式紫光主色（#A855F7，RW-7 §9.2）。
-    static let rewriteColor = NSColor(srgbRed: 0.659, green: 0.333, blue: 0.969, alpha: 1.0)
+    /// 改写/生成模式紫光主色（#A855F7，AS-7 §9.2）。
+    static let assistColor = NSColor(srgbRed: 0.659, green: 0.333, blue: 0.969, alpha: 1.0)
     /// 改写/生成模式渐变紫罗兰（#C084FC）。
-    static let rewriteAccentColor = NSColor(srgbRed: 0.753, green: 0.518, blue: 0.988, alpha: 1.0)
+    static let assistAccentColor = NSColor(srgbRed: 0.753, green: 0.518, blue: 0.988, alpha: 1.0)
     /// 改写/生成模式波峰提亮色（#F3E8FF）。
-    static let rewritePeakColor = NSColor(srgbRed: 0.953, green: 0.910, blue: 1.0, alpha: 1.0)
+    static let assistPeakColor = NSColor(srgbRed: 0.953, green: 0.910, blue: 1.0, alpha: 1.0)
     /// 成功确认：翠绿。
     static let successColor = NSColor(srgbRed: 0.24, green: 0.84, blue: 0.48, alpha: 1.0)
     /// 错误提示：警示红。

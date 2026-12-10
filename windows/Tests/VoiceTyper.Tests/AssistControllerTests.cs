@@ -11,9 +11,9 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// 覆盖 <c>REWRITE_MODE_PLAN.md §3.3</c> 全部 12 条控制器核心路径与 INV-2 故障安全不变量（对等 macOS <c>RewriteControllerTests.swift</c>）。
+/// 覆盖 <c>REWRITE_MODE_PLAN.md §3.3</c> 全部 12 条控制器核心路径与 INV-2 故障安全不变量（对等 macOS <c>AssistControllerTests.swift</c>）。
 /// </summary>
-public class RewriteControllerTests
+public class AssistControllerTests
 {
     private sealed class FakeDualHotkey : IHotkeyListening
     {
@@ -210,28 +210,28 @@ public class RewriteControllerTests
         public void SessionEnded() { }
     }
 
-    private sealed class FakeRewriter : IRewriteExecuting
+    private sealed class FakeAssistant : IAssistExecuting
     {
-        public RewriteSourceTag SourceTag => RewriteSourceTag.Reuse;
-        public RewriteOutcome NextOutcome = RewriteOutcome.Ok("rewritten", null, false);
+        public AssistSourceTag SourceTag => AssistSourceTag.Reuse;
+        public AssistOutcome NextOutcome = AssistOutcome.Ok("rewritten", null, false);
         public bool SuspendUntilCancelled;
-        public int RewriteCalls { get; private set; }
+        public int AssistCalls { get; private set; }
         public int GenerateCalls { get; private set; }
         public bool? LastIsReadOnly { get; private set; }
         public IReadOnlyList<string>? LastGlossary { get; private set; }
         public string? LastInstruction { get; private set; }
         public TaskCompletionSource<bool> StartedSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task<RewriteOutcome> RewriteAsync(
+        public Task<AssistOutcome> AssistAsync(
             string selectedText,
             string instruction,
             IReadOnlyList<string>? glossary = null,
             AppSceneCategory scene = AppSceneCategory.General,
             Action<string>? onDelta = null,
             CancellationToken cancellationToken = default) =>
-            RewriteAsync(selectedText, instruction, glossary, scene, isReadOnly: false, onDelta, cancellationToken);
+            AssistAsync(selectedText, instruction, glossary, scene, isReadOnly: false, onDelta, cancellationToken);
 
-        public async Task<RewriteOutcome> RewriteAsync(
+        public async Task<AssistOutcome> AssistAsync(
             string selectedText,
             string instruction,
             IReadOnlyList<string>? glossary,
@@ -240,7 +240,7 @@ public class RewriteControllerTests
             Action<string>? onDelta = null,
             CancellationToken cancellationToken = default)
         {
-            RewriteCalls++;
+            AssistCalls++;
             LastIsReadOnly = isReadOnly;
             LastGlossary = glossary;
             LastInstruction = instruction;
@@ -248,12 +248,12 @@ public class RewriteControllerTests
             if (SuspendUntilCancelled)
             {
                 try { await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false); }
-                catch (OperationCanceledException) { return RewriteOutcome.Fail(RewriteFailureReason.Cancelled); }
+                catch (OperationCanceledException) { return AssistOutcome.Fail(AssistFailureReason.Cancelled); }
             }
             return NextOutcome;
         }
 
-        public async Task<RewriteOutcome> GenerateAsync(
+        public async Task<AssistOutcome> GenerateAsync(
             string instruction,
             IReadOnlyList<string>? glossary = null,
             AppSceneCategory scene = AppSceneCategory.General,
@@ -267,7 +267,7 @@ public class RewriteControllerTests
             if (SuspendUntilCancelled)
             {
                 try { await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false); }
-                catch (OperationCanceledException) { return RewriteOutcome.Fail(RewriteFailureReason.Cancelled); }
+                catch (OperationCanceledException) { return AssistOutcome.Fail(AssistFailureReason.Cancelled); }
             }
             return NextOutcome;
         }
@@ -295,13 +295,13 @@ public class RewriteControllerTests
         public required FakeText Text { get; init; }
         public required FakeSelectionCapture Selection { get; init; }
         public required FakeSessionFactory Sessions { get; init; }
-        public required FakeRewriter Rewriter { get; init; }
+        public required FakeAssistant Assistant { get; init; }
         public required FakeClock Clock { get; init; }
         public readonly List<DictationMetrics> Metrics = new();
-        public readonly List<(RewriteRejectReason Reason, string Message)> Rejections = new();
+        public readonly List<(AssistRejectReason Reason, string Message)> Rejections = new();
         public readonly List<string> FinalTexts = new();
-        public readonly List<string> ReadOnlyResults = new();
-        public readonly List<RewriteMode> RewritingModes = new();
+        public readonly List<string> ResultCards = new();
+        public readonly List<AssistTask> AssistTasks = new();
         public readonly List<AppStateInfo> States = new();
         public int CancelledCount;
         public int EmptyCount;
@@ -309,7 +309,7 @@ public class RewriteControllerTests
         public void Dispose() => Controller.Dispose();
     }
 
-    private static Harness CreateHarness(Action<AppConfig>? configure = null, bool injectRewriter = true)
+    private static Harness CreateHarness(Action<AppConfig>? configure = null, bool injectAssistant = true)
     {
         var config = new AppConfig();
         configure?.Invoke(config);
@@ -318,7 +318,7 @@ public class RewriteControllerTests
         var text = new FakeText();
         var selection = new FakeSelectionCapture();
         var sessions = new FakeSessionFactory();
-        var rewriter = new FakeRewriter();
+        var assistant = new FakeAssistant();
         var clock = new FakeClock();
         var h = new Harness
         {
@@ -334,20 +334,20 @@ public class RewriteControllerTests
                 schedule: (_, _) => new NoopDisposable(),
                 releaseTailCapture: TimeSpan.Zero,
                 selectionCapture: selection,
-                llmRewriter: injectRewriter ? rewriter : null),
+                llmAssistant: injectAssistant ? assistant : null),
             Hotkey = hotkey,
             Audio = audio,
             Text = text,
             Selection = selection,
             Sessions = sessions,
-            Rewriter = rewriter,
+            Assistant = assistant,
             Clock = clock,
         };
         h.Controller.MetricsReported = m => h.Metrics.Add(m);
-        h.Controller.RewriteRejected = (r, msg) => h.Rejections.Add((r, msg));
+        h.Controller.AssistRejected = (r, msg) => h.Rejections.Add((r, msg));
         h.Controller.FinalTextReady = s => h.FinalTexts.Add(s);
-        h.Controller.ReadOnlyResultReady = s => h.ReadOnlyResults.Add(s);
-        h.Controller.RewritingStarted = mode => h.RewritingModes.Add(mode);
+        h.Controller.ResultCardReady = s => h.ResultCards.Add(s);
+        h.Controller.AssistStarted = mode => h.AssistTasks.Add(mode);
         h.Controller.StateChanged = st => h.States.Add(st);
         h.Controller.Cancelled = () => h.CancelledCount++;
         h.Controller.EmptyRecognition = () => h.EmptyCount++;
@@ -368,7 +368,7 @@ public class RewriteControllerTests
     [Fact]
     public void Path01_DisabledRewriteNeverCallsSelectionCapture()
     {
-        using var h = CreateHarness(cfg => cfg.Rewrite.Enabled = false);
+        using var h = CreateHarness(cfg => cfg.Assist.Enabled = false);
         h.Sessions.NextFinalText = "你好世界";
 
         h.Hotkey.Press(HotkeySlot.Dictation);
@@ -381,7 +381,7 @@ public class RewriteControllerTests
 
         Assert.Equal(new[] { "你好世界" }, h.Text.Inserted);
         Assert.Empty(h.Text.Replaced);
-        Assert.Equal(0, h.Rewriter.RewriteCalls);
+        Assert.Equal(0, h.Assistant.AssistCalls);
     }
 
     /// <summary>#2: shared_hotkey + L1 无选区 → 平稳进入 Dictate。</summary>
@@ -390,8 +390,8 @@ public class RewriteControllerTests
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
         });
         h.Selection.SyncL1Result = SelectionCaptureResult.None;
         h.Sessions.NextFinalText = "普通听写";
@@ -412,25 +412,25 @@ public class RewriteControllerTests
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
         });
         var ctx = new SelectionContext("hello", 5, SelectionSource.UiAutomation, h.Text.CurrentTarget);
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
         h.Sessions.NextFinalText = "改成中文注释";
         // 含紧邻中英文，验证跳过 OutputFormatter 不被强插空格
-        h.Rewriter.NextOutcome = RewriteOutcome.Ok("// 你好World", null, false);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("// 你好World", null, false);
 
         h.Hotkey.Press(HotkeySlot.Dictation);
-        Assert.IsType<VoiceTyperController.SessionIntent.Rewrite>(h.Controller.ActiveSessionIntent);
+        Assert.IsType<VoiceTyperController.SessionIntent.Selection>(h.Controller.ActiveSessionIntent);
         Assert.Null(h.Sessions.LastSession!.ReceivedCorrector);
 
         h.Clock.AdvanceMs(500);
         h.Hotkey.Release(HotkeySlot.Dictation);
         await WaitUntilAsync(() => h.Metrics.Count == 1);
 
-        Assert.Equal(1, h.Rewriter.RewriteCalls);
-        Assert.Equal(new[] { RewriteMode.Rewrite }, h.RewritingModes);
+        Assert.Equal(1, h.Assistant.AssistCalls);
+        Assert.Equal(new[] { AssistTask.Selection }, h.AssistTasks);
         Assert.Equal(new[] { "// 你好World" }, h.Text.Replaced);
         Assert.Empty(h.Text.Inserted);
         Assert.Equal(new[] { "// 你好World" }, h.FinalTexts);
@@ -442,9 +442,9 @@ public class RewriteControllerTests
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
-            cfg.Rewrite.MaxSelectionChars = 8000;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
+            cfg.Assist.MaxSelectionChars = 8000;
         });
         h.Selection.SyncL1Result = SelectionCaptureResult.Oversized(12_000);
 
@@ -453,19 +453,19 @@ public class RewriteControllerTests
         Assert.Equal(0, h.Audio.StartCount);
         Assert.False(h.Controller.HasActiveDictation);
         Assert.Single(h.Rejections);
-        Assert.Equal(RewriteRejectReason.SelectionTooLong, h.Rejections[0].Reason);
+        Assert.Equal(AssistRejectReason.SelectionTooLong, h.Rejections[0].Reason);
         Assert.Equal(DictationOutcome.SelectionTooLong, h.Metrics[^1].Outcome);
     }
 
-    /// <summary>#5: shared_hotkey + 有效选区 + LLM 未配置 → 不开麦，outcome == RewriteNotConfigured。</summary>
+    /// <summary>#5: shared_hotkey + 有效选区 + LLM 未配置 → 不开麦，outcome == AssistNotConfigured。</summary>
     [Fact]
     public void Path05_SharedHotkeyUnconfiguredRejectsWithoutDictating()
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
-        }, injectRewriter: false);
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
+        }, injectAssistant: false);
         var ctx = new SelectionContext("原文", 2, SelectionSource.UiAutomation, h.Text.CurrentTarget);
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
 
@@ -473,27 +473,27 @@ public class RewriteControllerTests
 
         Assert.Equal(0, h.Audio.StartCount);
         Assert.Single(h.Rejections);
-        Assert.Equal(RewriteRejectReason.RewriteNotConfigured, h.Rejections[0].Reason);
-        Assert.Equal(DictationOutcome.RewriteNotConfigured, h.Metrics[^1].Outcome);
+        Assert.Equal(AssistRejectReason.AssistNotConfigured, h.Rejections[0].Reason);
+        Assert.Equal(DictationOutcome.AssistNotConfigured, h.Metrics[^1].Outcome);
     }
 
-    /// <summary>#6: RW-D4 dedicated_hotkey + 无选区 + allow_without_selection == false → 拒止且 outcome == NoSelection。</summary>
+    /// <summary>#6: AS-D4 dedicated_hotkey + 无选区 + allow_without_selection == false → 拒止且 outcome == NoSelection。</summary>
     [Fact]
     public async Task Path06_DedicatedHotkeyNoSelectionWithoutAllowRejects()
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.DedicatedHotkey;
-            cfg.Rewrite.AllowWithoutSelection = false;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.DedicatedHotkey;
+            cfg.Assist.GenerateWithoutSelection = false;
         });
         h.Selection.AsyncResult = SelectionCaptureResult.None;
 
-        h.Hotkey.Press(HotkeySlot.Rewrite);
+        h.Hotkey.Press(HotkeySlot.Assist);
         await WaitUntilAsync(() => h.Rejections.Count == 1);
 
         Assert.Equal(0, h.Audio.StartCount);
-        Assert.Equal(RewriteRejectReason.NoSelection, h.Rejections[0].Reason);
+        Assert.Equal(AssistRejectReason.NoSelection, h.Rejections[0].Reason);
         Assert.Equal(DictationOutcome.NoSelection, h.Metrics[^1].Outcome);
     }
 
@@ -503,23 +503,23 @@ public class RewriteControllerTests
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.DedicatedHotkey;
-            cfg.Rewrite.AllowWithoutSelection = true;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.DedicatedHotkey;
+            cfg.Assist.GenerateWithoutSelection = true;
         });
         h.Selection.AsyncResult = SelectionCaptureResult.None;
         h.Sessions.NextFinalText = "写一个查找大文件的命令";
-        h.Rewriter.NextOutcome = RewriteOutcome.Ok("dir /s", null, false);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("dir /s", null, false);
 
-        h.Hotkey.Press(HotkeySlot.Rewrite);
+        h.Hotkey.Press(HotkeySlot.Assist);
         await WaitUntilAsync(() => h.Controller.ActiveSessionIntent is VoiceTyperController.SessionIntent.Generate);
 
         h.Clock.AdvanceMs(500);
-        h.Hotkey.Release(HotkeySlot.Rewrite);
+        h.Hotkey.Release(HotkeySlot.Assist);
         await WaitUntilAsync(() => h.Metrics.Count == 1);
 
-        Assert.Equal(1, h.Rewriter.GenerateCalls);
-        Assert.Equal(new[] { RewriteMode.Generate }, h.RewritingModes);
+        Assert.Equal(1, h.Assistant.GenerateCalls);
+        Assert.Equal(new[] { AssistTask.Generate }, h.AssistTasks);
         Assert.Equal(new[] { "dir /s" }, h.Text.Inserted);
         Assert.Empty(h.Text.Replaced);
     }
@@ -530,8 +530,8 @@ public class RewriteControllerTests
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
         });
         var ctx = new SelectionContext("珍贵选区", 4, SelectionSource.UiAutomation, h.Text.CurrentTarget);
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
@@ -554,29 +554,29 @@ public class RewriteControllerTests
         h.Clock.AdvanceMs(500);
         h.Hotkey.CancelGesture(HotkeySlot.Dictation);
 
-        Assert.Equal(0, h.Rewriter.RewriteCalls);
+        Assert.Equal(0, h.Assistant.AssistCalls);
         Assert.Empty(h.Text.Inserted);
         Assert.Empty(h.Text.Replaced);
     }
 
-    /// <summary>#9: INV-2 改写失败枚举（超时 / HTTP / Auth / 截断 / 标签泄漏 / 空响应 / 复读）→ 0 次插入/替换，outcome == RewriteFailed。</summary>
+    /// <summary>#9: INV-2 改写失败枚举（超时 / HTTP / Auth / 截断 / 标签泄漏 / 空响应 / 复读）→ 0 次插入/替换，outcome == AssistFailed。</summary>
     [Fact]
     public async Task Path09_RewriteFailuresNeverTouchSelection()
     {
         var reasons = new[]
         {
-            RewriteFailureReason.Timeout,
-            RewriteFailureReason.HttpError,
-            RewriteFailureReason.Auth,
-            RewriteFailureReason.Truncated,
-            RewriteFailureReason.TagLeak,
-            RewriteFailureReason.EmptyResponse,
-            RewriteFailureReason.DegenerateLoop,
+            AssistFailureReason.Timeout,
+            AssistFailureReason.HttpError,
+            AssistFailureReason.Auth,
+            AssistFailureReason.Truncated,
+            AssistFailureReason.TagLeak,
+            AssistFailureReason.EmptyResponse,
+            AssistFailureReason.DegenerateLoop,
         };
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
         });
         var ctx = new SelectionContext("原始段落", 4, SelectionSource.UiAutomation, h.Text.CurrentTarget);
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
@@ -585,49 +585,49 @@ public class RewriteControllerTests
         for (int i = 0; i < reasons.Length; i++)
         {
             var reason = reasons[i];
-            h.Rewriter.NextOutcome = RewriteOutcome.Fail(reason);
+            h.Assistant.NextOutcome = AssistOutcome.Fail(reason);
             h.Hotkey.Press(HotkeySlot.Dictation);
             h.Clock.AdvanceMs(500);
             h.Hotkey.Release(HotkeySlot.Dictation);
             await WaitUntilAsync(() => h.Metrics.Count == i + 1);
 
-            Assert.Equal(DictationOutcome.RewriteFailed, h.Metrics[^1].Outcome);
-            Assert.Equal(reason, h.Metrics[^1].RewriteFailure);
+            Assert.Equal(DictationOutcome.AssistFailed, h.Metrics[^1].Outcome);
+            Assert.Equal(reason, h.Metrics[^1].AssistFailure);
             Assert.Empty(h.Text.Inserted);
             Assert.Empty(h.Text.Replaced);
         }
     }
 
-    /// <summary>#10: INV-2 &amp; RW-D10 等待 LLM 期间按 Esc 或再按热键 → 取消请求、0 次写入。</summary>
+    /// <summary>#10: INV-2 &amp; AS-D10 等待 LLM 期间按 Esc 或再按热键 → 取消请求、0 次写入。</summary>
     [Fact]
     public async Task Path10_CancelOrPressHotkeyDuringRewriteCancelsSafely()
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
         });
         var ctx = new SelectionContext("等待中原文", 5, SelectionSource.UiAutomation, h.Text.CurrentTarget);
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
         h.Sessions.NextFinalText = "润色一下";
-        h.Rewriter.SuspendUntilCancelled = true;
+        h.Assistant.SuspendUntilCancelled = true;
 
         // (a) Esc 取消
         h.Hotkey.Press(HotkeySlot.Dictation);
         h.Clock.AdvanceMs(500);
         h.Hotkey.Release(HotkeySlot.Dictation);
-        await h.Rewriter.StartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await h.Assistant.StartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
         h.Hotkey.Cancel();
         await WaitUntilAsync(() => h.CancelledCount == 1);
         Assert.Empty(h.Text.Inserted);
         Assert.Empty(h.Text.Replaced);
 
-        // (b) 再按热键同样取消（RW-D10）
-        h.Rewriter.StartedSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // (b) 再按热键同样取消（AS-D10）
+        h.Assistant.StartedSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         h.Hotkey.Press(HotkeySlot.Dictation);
         h.Clock.AdvanceMs(500);
         h.Hotkey.Release(HotkeySlot.Dictation);
-        await h.Rewriter.StartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await h.Assistant.StartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
         h.Hotkey.Press(HotkeySlot.Dictation);
         await WaitUntilAsync(() => h.CancelledCount == 2);
         Assert.Empty(h.Text.Inserted);
@@ -640,13 +640,13 @@ public class RewriteControllerTests
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
         });
         var ctx = new SelectionContext("原文", 2, SelectionSource.UiAutomation, h.Text.CurrentTarget);
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
         h.Sessions.NextFinalText = "翻译成英文";
-        h.Rewriter.NextOutcome = RewriteOutcome.Ok("Translated text", null, false);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("Translated text", null, false);
 
         h.Hotkey.Press(HotkeySlot.Dictation);
         // 录音途中用户切到别的窗口
@@ -667,16 +667,16 @@ public class RewriteControllerTests
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.DedicatedHotkey;
-            cfg.Rewrite.Hotkey.ModeValue = HotkeyMode.Hold;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.DedicatedHotkey;
+            cfg.Assist.Hotkey.ModeValue = HotkeyMode.Hold;
         });
         var tcs = new TaskCompletionSource<SelectionCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         h.Selection.DeferredAsyncTcs = tcs;
 
-        h.Hotkey.Press(HotkeySlot.Rewrite);
+        h.Hotkey.Press(HotkeySlot.Assist);
         await WaitUntilAsync(() => h.Selection.AsyncCalls == 1);
-        h.Hotkey.Release(HotkeySlot.Rewrite);
+        h.Hotkey.Release(HotkeySlot.Assist);
 
         // 模拟迟到回调（即使强行完成也绝不能产生孤儿录音）
         tcs.TrySetResult(SelectionCaptureResult.Captured(new SelectionContext("迟到选区", 4, SelectionSource.Clipboard, h.Text.CurrentTarget)));
@@ -686,26 +686,26 @@ public class RewriteControllerTests
         Assert.False(h.Controller.HasActiveDictation);
     }
 
-    /// <summary>#13: P0-1 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴、自动 30s 暂存剪贴板、走 ReadOnlyResultReady 轻卡与内存历史。</summary>
+    /// <summary>#13: P0-1 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴、自动 30s 暂存剪贴板、走 ResultCardReady 轻卡与内存历史。</summary>
     [Fact]
     public async Task Path13_ReadOnlySelectionEmitsResultCardWithoutPastingOrTouchingClipboard()
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
         });
         var ctx = new SelectionContext("HTTP 429 Too Many Requests", 26, SelectionSource.UiAutomation, h.Text.CurrentTarget, IsReadOnly: true);
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
         h.Sessions.NextFinalText = "解释一下这段报错";
-        h.Rewriter.NextOutcome = RewriteOutcome.Ok("请求触发频率限制，请稍后重试。", null, false);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("请求触发频率限制，请稍后重试。", null, false);
 
         h.Hotkey.Press(HotkeySlot.Dictation);
         h.Clock.AdvanceMs(500);
         h.Hotkey.Release(HotkeySlot.Dictation);
         await WaitUntilAsync(() => h.Metrics.Count == 1);
 
-        Assert.Equal(new[] { "请求触发频率限制，请稍后重试。" }, h.ReadOnlyResults);
+        Assert.Equal(new[] { "请求触发频率限制，请稍后重试。" }, h.ResultCards);
         Assert.Equal(new[] { "请求触发频率限制，请稍后重试。" }, h.FinalTexts);
         Assert.Empty(h.Text.Replaced);
         Assert.Empty(h.Text.Inserted);
@@ -713,22 +713,22 @@ public class RewriteControllerTests
         Assert.Single(h.Text.TemporaryCopies);
         Assert.Equal("请求触发频率限制，请稍后重试。", h.Text.TemporaryCopies[0].Text);
         Assert.Equal(TextInsertionService.ReadOnlyClipboardRestoreDelay, h.Text.TemporaryCopies[0].RestoreAfter);
-        Assert.True(h.Rewriter.LastIsReadOnly);
-        Assert.Equal(DictationOutcome.ReadOnlyCard, h.Metrics[^1].Outcome);
+        Assert.True(h.Assistant.LastIsReadOnly);
+        Assert.Equal(DictationOutcome.ResultCard, h.Metrics[^1].Outcome);
         Assert.True(h.Metrics[^1].SelectionReadOnly);
         Assert.Contains("sel_ro=1", h.Metrics[^1].SummaryLine());
 
         // 只读选区失败时（INV-2）：绝不弹结果浮卡、不写剪贴板
-        h.Rewriter.NextOutcome = RewriteOutcome.Fail(RewriteFailureReason.Timeout);
+        h.Assistant.NextOutcome = AssistOutcome.Fail(AssistFailureReason.Timeout);
         h.Hotkey.Press(HotkeySlot.Dictation);
         h.Clock.AdvanceMs(500);
         h.Hotkey.Release(HotkeySlot.Dictation);
         await WaitUntilAsync(() => h.Metrics.Count == 2);
 
-        Assert.Single(h.ReadOnlyResults);
+        Assert.Single(h.ResultCards);
         Assert.Empty(h.Text.Copied);
         Assert.Single(h.Text.TemporaryCopies);
-        Assert.Equal(DictationOutcome.RewriteFailed, h.Metrics[^1].Outcome);
+        Assert.Equal(DictationOutcome.AssistFailed, h.Metrics[^1].Outcome);
         Assert.Contains("解读超时", h.States[^1].Message ?? "");
     }
 
@@ -738,9 +738,9 @@ public class RewriteControllerTests
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.DedicatedHotkey;
-            cfg.Rewrite.AllowWithoutSelection = true;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.DedicatedHotkey;
+            cfg.Assist.GenerateWithoutSelection = true;
             cfg.Vocabulary = new VocabularyConfig
             {
                 BiasValue = VocabularyBias.Standard,
@@ -754,25 +754,25 @@ public class RewriteControllerTests
         var roCtx = new SelectionContext("这是一段网页说明", 8, SelectionSource.UiAutomation, h.Text.CurrentTarget, IsReadOnly: true);
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(roCtx);
         h.Sessions.NextFinalText = "发给河南音看，帮我总结一下";
-        h.Rewriter.NextOutcome = RewriteOutcome.Ok("核心摘要", null, false);
-        h.Hotkey.Press(HotkeySlot.Rewrite);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("核心摘要", null, false);
+        h.Hotkey.Press(HotkeySlot.Assist);
         h.Clock.AdvanceMs(500);
-        h.Hotkey.Release(HotkeySlot.Rewrite);
+        h.Hotkey.Release(HotkeySlot.Assist);
         await WaitUntilAsync(() => h.Metrics.Count == 1);
-        Assert.Empty(h.Rewriter.LastGlossary ?? Array.Empty<string>());
-        Assert.Contains("贺娜英", h.Rewriter.LastInstruction ?? "");
+        Assert.Empty(h.Assistant.LastGlossary ?? Array.Empty<string>());
+        Assert.Contains("贺娜英", h.Assistant.LastInstruction ?? "");
 
         h.Selection.SyncL1Result = SelectionCaptureResult.None;
         h.Selection.AsyncResult = SelectionCaptureResult.None;
         h.Sessions.NextFinalText = "帮我给河南音写个回复";
-        h.Rewriter.NextOutcome = RewriteOutcome.Ok("你好贺娜英", null, false);
-        h.Hotkey.Press(HotkeySlot.Rewrite);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("你好贺娜英", null, false);
+        h.Hotkey.Press(HotkeySlot.Assist);
         await WaitUntilAsync(() => h.Audio.StartCount == 2);
         h.Clock.AdvanceMs(500);
-        h.Hotkey.Release(HotkeySlot.Rewrite);
+        h.Hotkey.Release(HotkeySlot.Assist);
         await WaitUntilAsync(() => h.Metrics.Count == 2);
-        Assert.Empty(h.Rewriter.LastGlossary ?? Array.Empty<string>());
-        Assert.Contains("贺娜英", h.Rewriter.LastInstruction ?? "");
+        Assert.Empty(h.Assistant.LastGlossary ?? Array.Empty<string>());
+        Assert.Contains("贺娜英", h.Assistant.LastInstruction ?? "");
     }
 
     /// 路径 15：shared_hotkey 下 L1 落空但命中条件安全 L2（如微信/Edge）时，在调用线程（STA）直接启动 CaptureAsync，
@@ -782,8 +782,8 @@ public class RewriteControllerTests
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
         });
         Assert.Equal(1, h.Selection.WarmupCalls);
 
@@ -793,10 +793,10 @@ public class RewriteControllerTests
         var ctx = new SelectionContext("微信聊天记录选区", 8, SelectionSource.Clipboard, h.Text.CurrentTarget, IsReadOnly: true);
         h.Selection.AsyncResult = SelectionCaptureResult.Captured(ctx);
         h.Sessions.NextFinalText = "总结一下重点";
-        h.Rewriter.NextOutcome = RewriteOutcome.Ok("要点总结", null, false);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("要点总结", null, false);
 
         h.Hotkey.Press(HotkeySlot.Dictation);
-        await WaitUntilAsync(() => h.Controller.ActiveSessionIntent is VoiceTyperController.SessionIntent.Rewrite);
+        await WaitUntilAsync(() => h.Controller.ActiveSessionIntent is VoiceTyperController.SessionIntent.Selection);
 
         Assert.Equal(1, h.Selection.SyncL1Calls);
         Assert.Equal(1, h.Selection.AsyncCalls);
@@ -807,10 +807,10 @@ public class RewriteControllerTests
         h.Hotkey.Release(HotkeySlot.Dictation);
         await WaitUntilAsync(() => h.Metrics.Count == 1);
 
-        Assert.Equal(new[] { "要点总结" }, h.ReadOnlyResults);
+        Assert.Equal(new[] { "要点总结" }, h.ResultCards);
         Assert.Empty(h.Text.Replaced);
         Assert.Empty(h.Text.Inserted);
-        Assert.True(h.Rewriter.LastIsReadOnly);
+        Assert.True(h.Assistant.LastIsReadOnly);
     }
 
     /// 路径 16：shared_hotkey 条件 L2 等待期间松开主热键 → 作废迟到回调，不产生孤儿录音。
@@ -819,8 +819,8 @@ public class RewriteControllerTests
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
             cfg.Hotkey.ModeValue = HotkeyMode.Hold;
         });
         var tcs = new TaskCompletionSource<SelectionCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -840,14 +840,14 @@ public class RewriteControllerTests
     }
 
     /// 路径 17：三档置信度 Uncertain 走安全浮卡（不带 readonly 标签、关卡后才启动 30s 恢复）；
-    /// 可编辑直替则做写前选区内容复核（选区消失降级剪贴板）与首尾换行/CRLF 信封还原（RW-D18 / RW-D19）。
+    /// 可编辑直替则做写前选区内容复核（选区消失降级剪贴板）与首尾换行/CRLF 信封还原（AS-D18 / AS-D19）。
     [Fact]
     public async Task Path17_UncertainUsesCardWithDeferredRestoreAndEditableVerifiesSelectionAndRestoresEnvelope()
     {
         using var h = CreateHarness(cfg =>
         {
-            cfg.Rewrite.Enabled = true;
-            cfg.Rewrite.TriggerValue = RewriteTriggerMode.SharedHotkey;
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
         });
 
         // (a) Uncertain 选区 → 不覆盖原文、走浮卡且 deferRestoreUntilDismiss=true，关闭卡片后启动 30s 倒计时
@@ -859,16 +859,16 @@ public class RewriteControllerTests
             Editability: EditabilityConfidence.Uncertain);
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(uncertainCtx);
         h.Sessions.NextFinalText = "改委婉一点";
-        h.Rewriter.NextOutcome = RewriteOutcome.Ok("委婉版本", null, false);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("委婉版本", null, false);
 
         h.Hotkey.Press(HotkeySlot.Dictation);
         h.Clock.AdvanceMs(500);
         h.Hotkey.Release(HotkeySlot.Dictation);
         await WaitUntilAsync(() => h.Metrics.Count == 1);
 
-        Assert.False(h.Rewriter.LastIsReadOnly);
+        Assert.False(h.Assistant.LastIsReadOnly);
         Assert.Empty(h.Text.Replaced);
-        Assert.Equal(new[] { "委婉版本" }, h.ReadOnlyResults);
+        Assert.Equal(new[] { "委婉版本" }, h.ResultCards);
         Assert.Equal(new[] { true }, h.Text.DeferredTemporaryCopyFlags);
         Assert.Equal(EditabilityConfidence.Uncertain, h.Metrics[^1].SelectionConfidence);
 
@@ -885,7 +885,7 @@ public class RewriteControllerTests
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(editableCtx);
         h.Selection.SelectionStillPresent = true;
         h.Sessions.NextFinalText = "翻译成英文";
-        h.Rewriter.NextOutcome = RewriteOutcome.Ok("Line 1\nLine 2", null, false);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("Line 1\nLine 2", null, false);
 
         h.Hotkey.Press(HotkeySlot.Dictation);
         h.Clock.AdvanceMs(500);
@@ -898,7 +898,7 @@ public class RewriteControllerTests
         // (c) Editable 选区但在 LLM 等待期间选区已取消/变化 → 写前复核拦截并降级剪贴板，绝不覆盖新光标
         h.Selection.SelectionStillPresent = false;
         h.Sessions.NextFinalText = "润色";
-        h.Rewriter.NextOutcome = RewriteOutcome.Ok("润色结果", null, false);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("润色结果", null, false);
 
         h.Hotkey.Press(HotkeySlot.Dictation);
         h.Clock.AdvanceMs(500);

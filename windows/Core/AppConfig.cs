@@ -15,7 +15,7 @@ internal sealed class AppConfig
     public LlmConfig Llm { get; set; } = new();
 
     [YamlMember(Alias = "rewrite")]
-    public RewriteConfig Rewrite { get; set; } = new();
+    public AssistConfig Assist { get; set; } = new();
 
     [YamlMember(Alias = "hotkey")]
     public HotkeyConfig Hotkey { get; set; } = new();
@@ -35,7 +35,7 @@ internal sealed class AppConfig
     {
         Asr = Asr.Clone(),
         Llm = Llm.Clone(),
-        Rewrite = (Rewrite ?? new RewriteConfig()).Clone(),
+        Assist = (Assist ?? new AssistConfig()).Clone(),
         Hotkey = Hotkey.Clone(),
         Audio = Audio.Clone(),
         UI = UI.Clone(),
@@ -61,7 +61,7 @@ internal sealed class AppConfig
         config.Llm.TraceLogPath = ValidatedTraceLogPath(config.Llm.TraceLogPath);
         config.UI.Opacity = ClampDouble(config.UI.Opacity, ConfigLimits.OpacityMin, ConfigLimits.OpacityMax, "ui.opacity");
         config.Hotkey = ValidatedHotkey(config.Hotkey);
-        config.Rewrite = ValidatedRewrite(config.Rewrite ?? new RewriteConfig(), config.Hotkey);
+        config.Assist = ValidatedAssist(config.Assist ?? new AssistConfig(), config.Hotkey);
         config.Audio ??= new AudioConfig();
         config.Audio.InputDevice = string.IsNullOrWhiteSpace(config.Audio.InputDevice)
             ? AudioConfig.Auto
@@ -95,17 +95,17 @@ internal sealed class AppConfig
     /// 结果是在任何应用里正常打字敲字母 d 都会触发一次录音（R4-05）。这里补上手改配置文件
     /// 绕过 UI 校验的第二道防线，越界回落到默认热键（单独的右 Ctrl），不静默接受。
     /// </summary>
-    private static RewriteConfig ValidatedRewrite(RewriteConfig rewrite, HotkeyConfig primaryHotkey)
+    private static AssistConfig ValidatedAssist(AssistConfig rewrite, HotkeyConfig primaryHotkey)
     {
         var r = rewrite.Clone();
-        r.TriggerValue = RewriteTriggerModeExtensions.Parse(r.Trigger, warnUnknown: true);
-        r.LlmSourceValue = RewriteLlmSourceExtensions.Parse(r.LlmSource, warnUnknown: true);
+        r.TriggerValue = AssistTriggerExtensions.Parse(r.Trigger, warnUnknown: true);
+        r.LlmSourceValue = AssistLlmSourceExtensions.Parse(r.LlmSource, warnUnknown: true);
         r.MaxSelectionChars = ClampInt(
             r.MaxSelectionChars,
-            ConfigLimits.RewriteMaxSelectionCharsMin,
-            ConfigLimits.RewriteMaxSelectionCharsMax,
+            ConfigLimits.AssistMaxSelectionCharsMin,
+            ConfigLimits.AssistMaxSelectionCharsMax,
             "rewrite.max_selection_chars");
-        r.Llm ??= new RewriteLlmConfig();
+        r.Llm ??= new AssistLlmConfig();
         r.Llm.Temperature = ClampDouble(
             r.Llm.Temperature,
             ConfigLimits.TemperatureMin,
@@ -114,24 +114,24 @@ internal sealed class AppConfig
             nonFiniteFallback: 0.3);
         r.Llm.MaxTokens = ClampInt(
             r.Llm.MaxTokens,
-            ConfigLimits.RewriteMaxTokensMin,
-            ConfigLimits.RewriteMaxTokensMax,
+            ConfigLimits.AssistMaxTokensMin,
+            ConfigLimits.AssistMaxTokensMax,
             "rewrite.llm.max_tokens");
         r.Llm.Timeout = ClampDouble(
             r.Llm.Timeout,
-            ConfigLimits.RewriteTimeoutSecondsMin,
-            ConfigLimits.RewriteTimeoutSecondsMax,
+            ConfigLimits.AssistTimeoutSecondsMin,
+            ConfigLimits.AssistTimeoutSecondsMax,
             "rewrite.llm.timeout",
             nonFiniteFallback: 20.0);
-        r.Hotkey = ValidatedHotkey(r.Hotkey ?? RewriteConfig.CreateDefaultHotkey(), RewriteConfig.CreateDefaultHotkey(), "rewrite.hotkey");
+        r.Hotkey = ValidatedHotkey(r.Hotkey ?? AssistConfig.CreateDefaultHotkey(), AssistConfig.CreateDefaultHotkey(), "rewrite.hotkey");
 
-        if (r.Enabled && r.TriggerValue == RewriteTriggerMode.DedicatedHotkey && r.Hotkey.ConflictsWith(primaryHotkey))
+        if (r.Enabled && r.TriggerValue == AssistTrigger.DedicatedHotkey && r.Hotkey.ConflictsWith(primaryHotkey))
         {
-            var fallback = RewriteConfig.CreateDefaultHotkey(r.Hotkey.ModeValue);
+            var fallback = AssistConfig.CreateDefaultHotkey(r.Hotkey.ModeValue);
             if (fallback.ConflictsWith(primaryHotkey))
             {
                 AppLog.Warn("config", "配置字段 rewrite.hotkey 与主热键冲突且默认热键亦冲突，已回落为 shared_hotkey");
-                r.TriggerValue = RewriteTriggerMode.SharedHotkey;
+                r.TriggerValue = AssistTrigger.SharedHotkey;
             }
             else
             {
@@ -258,15 +258,15 @@ internal static class ConfigLimits
     public const decimal OpacityMinDecimal = 0.1m;
     public const decimal OpacityMaxDecimal = 1.0m;
 
-    // 改写模式（RW-2）边界常数
-    public const int RewriteMaxSelectionCharsMin = 500;
-    public const int RewriteMaxSelectionCharsMax = 20_000;
-    public const int RewriteMaxTokensMin = 128;
-    public const int RewriteMaxTokensMax = 16_384;
-    public const double RewriteTimeoutSecondsMin = 3.0;
-    public const double RewriteTimeoutSecondsMax = 120.0;
-    public const decimal RewriteTimeoutSecondsMinDecimal = 3m;
-    public const decimal RewriteTimeoutSecondsMaxDecimal = 120m;
+    // 改写模式（AS-2）边界常数
+    public const int AssistMaxSelectionCharsMin = 500;
+    public const int AssistMaxSelectionCharsMax = 20_000;
+    public const int AssistMaxTokensMin = 128;
+    public const int AssistMaxTokensMax = 16_384;
+    public const double AssistTimeoutSecondsMin = 3.0;
+    public const double AssistTimeoutSecondsMax = 120.0;
+    public const decimal AssistTimeoutSecondsMinDecimal = 3m;
+    public const decimal AssistTimeoutSecondsMaxDecimal = 120m;
 }
 
 /// <summary>支持的 SenseVoice 识别语言。与 client-server/server/voice_typer_server/recognizer.py 的 _SENSEVOICE_LID 表一一对应。</summary>

@@ -215,7 +215,7 @@ final class VoiceTyperControllerTests: XCTestCase {
                 break
             case .correctionStarted:
                 correctionStartedCount += 1
-            case .rewritingStarted, .rewriteRejected:
+            case .assistStarted, .assistRejected:
                 break
             case .engineWait:
                 break
@@ -234,7 +234,7 @@ final class VoiceTyperControllerTests: XCTestCase {
                     recognizedTexts.append(text)
                     notes.append(note)
                     states.append(.idle)
-                case .readOnlyCard(let text):
+                case .resultCard(let text):
                     recognizedTexts.append(text)
                     states.append(.idle)
                 case .empty:

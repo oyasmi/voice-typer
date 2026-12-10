@@ -209,11 +209,11 @@ final class WaveformView: NSView {
     private static let recognizingRGB = RGB(HUDMotion.recognizingColor)
     private static let correctingRGB = RGB(HUDMotion.correctingColor)
     private static let correctingAccentRGB = RGB(HUDMotion.correctingAccentColor)
-    private static let rewriteRGB = RGB(HUDMotion.rewriteColor)
-    private static let rewriteAccentRGB = RGB(HUDMotion.rewriteAccentColor)
-    private static let rewritePeakRGB = RGB(HUDMotion.rewritePeakColor)
+    private static let assistRGB = RGB(HUDMotion.assistColor)
+    private static let assistAccentRGB = RGB(HUDMotion.assistAccentColor)
+    private static let assistPeakRGB = RGB(HUDMotion.assistPeakColor)
 
-    /// 当前色板主题（`.dictation` 默认，`.rewrite` 紫光主题，RW-7 §9.2）。
+    /// 当前色板主题（`.dictation` 默认，`.rewrite` 紫光主题，AS-7 §9.2）。
     var theme: HUDTheme = .dictation
 
     override init(frame: NSRect) {
@@ -393,18 +393,18 @@ final class WaveformView: NSView {
     private func barCGColor(for mode: RollingWaveformModel.Mode, index: Int, energyRatio: CGFloat) -> CGColor {
         let distance = CGFloat(abs(index - RollingWaveformModel.centerIndex))
         let edgeAlpha = max(0.70, 1.0 - distance * 0.065)
-        if theme == .rewrite {
+        if theme == .assist {
             switch mode {
             case .idle, .listening:
                 let mix = min(max(energyRatio * 0.60, 0), 0.60)
-                return Self.rewriteRGB.blended(fraction: mix, to: Self.rewritePeakRGB, alpha: edgeAlpha)
+                return Self.assistRGB.blended(fraction: mix, to: Self.assistPeakRGB, alpha: edgeAlpha)
             case .recognizing:
-                return Self.rewriteAccentRGB.cgColor(alpha: edgeAlpha)
+                return Self.assistAccentRGB.cgColor(alpha: edgeAlpha)
             case .correcting:
                 let progress = CGFloat(index) / CGFloat(max(bars.count - 1, 1))
-                return Self.rewriteRGB.blended(
+                return Self.assistRGB.blended(
                     fraction: progress * 0.85,
-                    to: Self.rewriteAccentRGB,
+                    to: Self.assistAccentRGB,
                     alpha: max(0.76, edgeAlpha)
                 )
             }

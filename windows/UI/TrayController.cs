@@ -32,8 +32,8 @@ internal sealed class TrayController : IDisposable
     public Action<AsrLanguage>? OnChangeLanguage;
     public Action<string>? OnChangeInput;
     public Action<bool>? OnChangeCorrection;
-    public Func<bool>? IsRewriteConfigured;
-    public Action<bool>? OnChangeRewrite;
+    public Func<bool>? IsAssistConfigured;
+    public Action<bool>? OnChangeAssist;
 
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
@@ -46,7 +46,7 @@ internal sealed class TrayController : IDisposable
     private readonly ToolStripMenuItem _languageItem;
     private readonly ToolStripMenuItem _inputItem;
     private readonly ToolStripMenuItem _correctionItem;
-    private readonly ToolStripMenuItem _rewriteItem;
+    private readonly ToolStripMenuItem _assistItem;
     private Icon? _currentIcon;
     private AppState _lastState = AppState.Booting;
     private readonly Icon _appIcon;
@@ -96,10 +96,10 @@ internal sealed class TrayController : IDisposable
         {
             if (CurrentSettings?.Invoke() is { } config) OnChangeCorrection?.Invoke(!config.Llm.Enabled);
         };
-        _rewriteItem = new ToolStripMenuItem(L10n.T("语音改写"));
-        _rewriteItem.Click += (_, _) =>
+        _assistItem = new ToolStripMenuItem(L10n.T("语音改写"));
+        _assistItem.Click += (_, _) =>
         {
-            if (CurrentSettings?.Invoke() is { } config) OnChangeRewrite?.Invoke(!config.Rewrite.Enabled);
+            if (CurrentSettings?.Invoke() is { } config) OnChangeAssist?.Invoke(!config.Assist.Enabled);
         };
 
         _startupItem = new ToolStripMenuItem(L10n.T("开机自启")) { CheckOnClick = true };
@@ -119,14 +119,14 @@ internal sealed class TrayController : IDisposable
             _startupItem.Checked = StartupRegistration.IsEnabled;
             if (CurrentSettings?.Invoke() is not { } config) return;
             var enabled = CanChangeSettings?.Invoke() ?? false;
-            _languageItem.Enabled = _correctionItem.Enabled = _rewriteItem.Enabled = enabled;
+            _languageItem.Enabled = _correctionItem.Enabled = _assistItem.Enabled = enabled;
             _correctionItem.Checked = config.Llm.Enabled;
             _correctionItem.Text = config.Llm.Enabled && config.Llm.TraceLog
                 ? L10n.T("智能纠错（记录中）")
                 : L10n.T("智能纠错");
-            var rewriteConfigured = IsRewriteConfigured?.Invoke() ?? false;
-            _rewriteItem.Checked = config.Rewrite.Enabled;
-            _rewriteItem.Text = !config.Rewrite.Enabled && !rewriteConfigured
+            var assistConfigured = IsAssistConfigured?.Invoke() ?? false;
+            _assistItem.Checked = config.Assist.Enabled;
+            _assistItem.Text = !config.Assist.Enabled && !assistConfigured
                 ? L10n.T("语音改写（在设置中配置）")
                 : L10n.T("语音改写");
             foreach (ToolStripMenuItem item in _languageItem.DropDownItems)
@@ -164,7 +164,7 @@ internal sealed class TrayController : IDisposable
             _languageItem,
             _inputItem,
             _correctionItem,
-            _rewriteItem,
+            _assistItem,
             _copyLastItem,
             historyItem,
             new ToolStripSeparator(),

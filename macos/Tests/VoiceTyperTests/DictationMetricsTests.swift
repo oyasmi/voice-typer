@@ -39,7 +39,7 @@ final class DictationMetricsTests: XCTestCase {
         )
     }
 
-    /// VOC-10 / HINT-7 / RW-8：终稿解码字段与改写扩展字段按顺序追加在末尾；耗时保留一位小数。
+    /// VOC-10 / HINT-7 / AS-8：终稿解码字段与改写扩展字段按顺序追加在末尾；耗时保留一位小数。
     func testDecodeFieldsAppendedAtEnd() {
         var metrics = DictationMetrics(sessionID: 3, mode: .hold, hotkey: .fn, pressedAt: 0)
         metrics.timings.decodeMode = .beam
@@ -59,21 +59,21 @@ final class DictationMetricsTests: XCTestCase {
 
     func testRewriteMetricsFieldsAndOutcomes() {
         var metrics = DictationMetrics(sessionID: 0x2a, mode: .hold, hotkey: .combo, pressedAt: 0)
-        metrics.outcome = .rewriteFailed
-        metrics.intent = .rewrite
+        metrics.outcome = .assistFailed
+        metrics.intent = .selection
         metrics.selectionSource = .accessibility
         metrics.selectionCharCount = 128
         metrics.selectionProbeNanos = 3 * ms
-        metrics.rewriteSource = .model
-        metrics.rewriteFailure = .timeout
+        metrics.assistSource = .model
+        metrics.assistFailure = .timeout
         metrics.selectionReadOnly = false
         metrics.selectionConfidence = .editable
         let line = metrics.summaryLine()
         XCTAssertTrue(line.contains("outcome=rewrite_failed"))
         XCTAssertTrue(line.hasSuffix("intent=rewrite sel_src=ax sel_chars=128 sel_ms=3 rw_source=model rw_fail=timeout sel_ro=0 sel_conf=edit"))
 
-        metrics.outcome = .readOnlyCard
-        metrics.rewriteFailure = nil
+        metrics.outcome = .resultCard
+        metrics.assistFailure = nil
         metrics.selectionReadOnly = true
         metrics.selectionConfidence = .readOnly
         let roLine = metrics.summaryLine()

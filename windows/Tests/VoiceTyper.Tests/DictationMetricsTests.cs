@@ -84,13 +84,13 @@ public class DictationMetricsTests
         var metrics = new DictationMetrics
         {
             SessionId = 0x2a,
-            Outcome = DictationOutcome.RewriteFailed,
-            Intent = DictationIntentKind.Rewrite,
+            Outcome = DictationOutcome.AssistFailed,
+            Intent = DictationIntentKind.Selection,
             SelectionSource = SelectionSource.UiAutomation,
             SelectionCharCount = 128,
             SelectionProbeTicks = Ms(3),
-            RewriteSource = RewriteSourceTag.Model,
-            RewriteFailure = RewriteFailureReason.Timeout,
+            AssistSource = AssistSourceTag.Model,
+            AssistFailure = AssistFailureReason.Timeout,
             SelectionReadOnly = false,
             SelectionConfidence = EditabilityConfidence.Editable,
         };
@@ -98,8 +98,8 @@ public class DictationMetricsTests
         Assert.Contains("outcome=rewrite_failed", line);
         Assert.EndsWith("intent=rewrite sel_src=uia sel_chars=128 sel_ms=3 rw_source=model rw_fail=timeout sel_ro=0 sel_conf=edit", line, StringComparison.Ordinal);
 
-        metrics.Outcome = DictationOutcome.ReadOnlyCard;
-        metrics.RewriteFailure = null;
+        metrics.Outcome = DictationOutcome.ResultCard;
+        metrics.AssistFailure = null;
         metrics.SelectionReadOnly = true;
         metrics.SelectionConfidence = EditabilityConfidence.ReadOnly;
         var roLine = metrics.SummaryLine();

@@ -13,11 +13,11 @@ namespace VoiceTyper.Core;
 /// </summary>
 internal enum SecretReadStatus { Ok, NotSaved, Failed }
 
-/// <summary>双密钥槽隔离（RW-2）：日常校对主槽与改写独立槽分别落盘并使用独立 DPAPI Entropy。</summary>
+/// <summary>双密钥槽隔离（AS-2）：日常校对主槽与改写独立槽分别落盘并使用独立 DPAPI Entropy。</summary>
 internal enum SecretSlot
 {
     LlmCorrection,
-    LlmRewrite,
+    LlmAssist,
 }
 
 /// <summary>
@@ -27,11 +27,11 @@ internal enum SecretSlot
 internal static class SecretStore
 {
     private static readonly byte[] CorrectionEntropy = Encoding.UTF8.GetBytes("com.voicetyper.app.llm_api_key");
-    private static readonly byte[] RewriteEntropy = Encoding.UTF8.GetBytes("com.voicetyper.app.rewrite_llm_api_key");
+    private static readonly byte[] AssistEntropy = Encoding.UTF8.GetBytes("com.voicetyper.app.rewrite_llm_api_key");
 
     private static (string FilePath, byte[] Entropy, string Label) SlotInfo(SecretSlot slot) => slot switch
     {
-        SecretSlot.LlmRewrite => (AppConstants.RewriteSecretFilePath, RewriteEntropy, "rewrite_llm_api_key"),
+        SecretSlot.LlmAssist => (AppConstants.AssistSecretFilePath, AssistEntropy, "rewrite_llm_api_key"),
         _ => (AppConstants.SecretFilePath, CorrectionEntropy, "llm_api_key"),
     };
 

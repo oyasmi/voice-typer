@@ -63,52 +63,52 @@ internal enum DictationOutcome
     StartFailed,
     /// <summary>麦克风还没启动完成就松开了热键：没有录到任何音频。</summary>
     NotReady,
-    /// <summary>专属改写热键触发时未检测到选中文本，或被终端/敏感剪贴板拦截（RW-1 / RW-8）。</summary>
+    /// <summary>专属改写热键触发时未检测到选中文本，或被终端/敏感剪贴板拦截（AS-1 / AS-8）。</summary>
     NoSelection,
     /// <summary>选区字数超出 <c>rewrite.max_selection_chars</c> 上限（INV-5）。</summary>
     SelectionTooLong,
-    /// <summary>触发改写/生成但改写 LLM 配置不完整（RW-1）。</summary>
-    RewriteNotConfigured,
+    /// <summary>触发改写/生成但改写 LLM 配置不完整（AS-1）。</summary>
+    AssistNotConfigured,
     /// <summary>改写/生成 LLM 调用失败或未通过安全校验，原选区保持未动（INV-2）。</summary>
-    RewriteFailed,
-    /// <summary>只读选区解读成功，已通过轻量结果浮卡展示（P0-1 / RW-D15）。</summary>
-    ReadOnlyCard,
+    AssistFailed,
+    /// <summary>只读选区解读成功，已通过轻量结果浮卡展示（P0-1 / AS-D15）。</summary>
+    ResultCard,
 }
 
 internal enum DictationIntentKind
 {
     Dictate,
-    Rewrite,
+    Selection,
     Generate,
 }
 
-internal enum RewriteSourceTag
+internal enum AssistSourceTag
 {
     Reuse,
     Model,
     Custom,
 }
 
-internal static class RewriteMetricsTags
+internal static class AssistMetricsTags
 {
-    public static RewriteSourceTag FromSource(RewriteLlmSource source) => source switch
+    public static AssistSourceTag FromSource(AssistLlmSource source) => source switch
     {
-        RewriteLlmSource.SameProviderModel => RewriteSourceTag.Model,
-        RewriteLlmSource.Custom => RewriteSourceTag.Custom,
-        _ => RewriteSourceTag.Reuse,
+        AssistLlmSource.SameProviderModel => AssistSourceTag.Model,
+        AssistLlmSource.Custom => AssistSourceTag.Custom,
+        _ => AssistSourceTag.Reuse,
     };
 
     public static string ToLogValue(this DictationIntentKind intent) => intent switch
     {
-        DictationIntentKind.Rewrite => "rewrite",
+        DictationIntentKind.Selection => "rewrite",
         DictationIntentKind.Generate => "generate",
         _ => "dictate",
     };
 
-    public static string ToLogValue(this RewriteSourceTag tag) => tag switch
+    public static string ToLogValue(this AssistSourceTag tag) => tag switch
     {
-        RewriteSourceTag.Model => "model",
-        RewriteSourceTag.Custom => "custom",
+        AssistSourceTag.Model => "model",
+        AssistSourceTag.Custom => "custom",
         _ => "reuse",
     };
 }
@@ -162,16 +162,16 @@ internal sealed class DictationMetrics
     /// <summary>本进程是否已成功退出 EcoQoS 节流（见 <see cref="Support.PowerThrottling"/>）。</summary>
     public bool? EcoQosOptedOut;
 
-    // ─── 改写模式零文本度量字段（RW-8 §10.1，严禁任何 string 字段）────────
+    // ─── 改写模式零文本度量字段（AS-8 §10.1，严禁任何 string 字段）────────
     public DictationIntentKind Intent = DictationIntentKind.Dictate;
     public SelectionSource? SelectionSource;
     public int? SelectionCharCount;
     public long? SelectionProbeTicks;
-    public RewriteSourceTag? RewriteSource;
-    public RewriteFailureReason? RewriteFailure;
-    /// <summary>捕获到的选区是否为只读控件（P0-1 / RW-D15）。</summary>
+    public AssistSourceTag? AssistSource;
+    public AssistFailureReason? AssistFailure;
+    /// <summary>捕获到的选区是否为只读控件（P0-1 / AS-D15）。</summary>
     public bool? SelectionReadOnly;
-    /// <summary>选区可编辑性三档置信度（RW-D18，严格零 string）。</summary>
+    /// <summary>选区可编辑性三档置信度（AS-D18，严格零 string）。</summary>
     public EditabilityConfidence? SelectionConfidence;
 
     private static long? Interval(long? from, long? to) => from is { } f && to is { } t && t >= f ? t - f : null;
@@ -193,9 +193,9 @@ internal sealed class DictationMetrics
         DictationOutcome.NotReady => "not_ready",
         DictationOutcome.NoSelection => "no_selection",
         DictationOutcome.SelectionTooLong => "selection_too_long",
-        DictationOutcome.RewriteNotConfigured => "rewrite_not_configured",
-        DictationOutcome.RewriteFailed => "rewrite_failed",
-        DictationOutcome.ReadOnlyCard => "read_only_card",
+        DictationOutcome.AssistNotConfigured => "rewrite_not_configured",
+        DictationOutcome.AssistFailed => "rewrite_failed",
+        DictationOutcome.ResultCard => "read_only_card",
         _ => "failed",
     };
 
@@ -287,13 +287,13 @@ internal sealed class DictationMetrics
             // HINT-7：未启用校对时输出 -，启用校对时输出非负整数。
             ("asr_hints", Timings.LlmResult is null or AsrSessionTimings.LlmOutcome.Off
                 ? "-" : Timings.AsrHintCount.ToString(inv)),
-            // RW-8：改写模式零文本扩展字段，追加在末尾。
+            // AS-8：改写模式零文本扩展字段，追加在末尾。
             ("intent", Intent.ToLogValue()),
             ("sel_src", SelectionSource is { } selSrc ? selSrc.ToMetricsTag() : "-"),
             ("sel_chars", SelectionCharCount is { } selChars ? selChars.ToString(inv) : "-"),
             ("sel_ms", Ms(SelectionProbeTicks)),
-            ("rw_source", RewriteSource is { } rwSrc ? rwSrc.ToLogValue() : "-"),
-            ("rw_fail", RewriteFailure is { } rwFail && rwFail != RewriteFailureReason.None
+            ("rw_source", AssistSource is { } rwSrc ? rwSrc.ToLogValue() : "-"),
+            ("rw_fail", AssistFailure is { } rwFail && rwFail != AssistFailureReason.None
                 ? rwFail.ToCode() : "-"),
             ("sel_ro", SelectionReadOnly is { } selRo ? (selRo ? "1" : "0") : "-"),
             ("sel_conf", SelectionConfidence is { } selConf ? selConf.ToMetricsTag() : "-"),

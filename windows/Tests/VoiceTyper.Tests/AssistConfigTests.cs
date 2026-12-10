@@ -9,14 +9,14 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// 读取跨平台必需共享夹具 <c>Fixtures/rewrite_cases.json</c>（RW-D13），验证 Windows 侧的
+/// 读取跨平台必需共享夹具 <c>Fixtures/assist_cases.json</c>（AS-D13），验证 Windows 侧的
 /// 路由真值表、三档 LLM 解析、XML 组装与防逃逸、输出安全熔断及动态预算与 macOS 完全一致。
 /// </summary>
-public class RewriteConfigTests
+public class AssistConfigTests
 {
     private static JsonDocument LoadFixture()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "rewrite_cases.json");
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "assist_cases.json");
         Assert.True(File.Exists(path), $"缺少必需共享夹具: {path}");
         return JsonDocument.Parse(File.ReadAllText(path));
     }
@@ -32,8 +32,8 @@ public class RewriteConfigTests
         {
             var id = item.GetProperty("id").GetString()!;
             var enabled = item.GetProperty("rewrite_enabled").GetBoolean();
-            var slot = item.GetProperty("slot").GetString() == "rewrite" ? HotkeySlot.Rewrite : HotkeySlot.Dictation;
-            var trigger = RewriteTriggerModeExtensions.Parse(item.GetProperty("trigger").GetString());
+            var slot = item.GetProperty("slot").GetString() == "rewrite" ? HotkeySlot.Assist : HotkeySlot.Dictation;
+            var trigger = AssistTriggerExtensions.Parse(item.GetProperty("trigger").GetString());
             var isSecure = item.GetProperty("is_secure_field").GetBoolean();
             int count = item.TryGetProperty("probe_char_count", out var cntEl) && cntEl.ValueKind == JsonValueKind.Number
                 ? cntEl.GetInt32() : 10;
@@ -41,23 +41,23 @@ public class RewriteConfigTests
             var allowWithout = item.GetProperty("allow_without_selection").GetBoolean();
             var llmConfigured = item.GetProperty("llm_configured").GetBoolean();
 
-            var decision = RewriteTriggerRouter.Route(
+            var decision = AssistTriggerRouter.Route(
                 enabled, trigger, slot, isSecure, probe, allowWithout, llmConfigured);
 
             var expected = item.GetProperty("expected_decision").GetString();
             switch (expected)
             {
                 case "dictate":
-                    Assert.True(decision.Kind == RewriteRouteKind.Dictate, $"case {id}: actual={decision}");
+                    Assert.True(decision.Kind == AssistRouteKind.Dictate, $"case {id}: actual={decision}");
                     break;
                 case "rewrite":
-                    Assert.True(decision.Kind == RewriteRouteKind.Rewrite, $"case {id}: actual={decision}");
+                    Assert.True(decision.Kind == AssistRouteKind.Selection, $"case {id}: actual={decision}");
                     break;
                 case "generate":
-                    Assert.True(decision.Kind == RewriteRouteKind.Generate, $"case {id}: actual={decision}");
+                    Assert.True(decision.Kind == AssistRouteKind.Generate, $"case {id}: actual={decision}");
                     break;
                 case "reject":
-                    Assert.True(decision.Kind == RewriteRouteKind.Reject, $"case {id}: actual={decision}");
+                    Assert.True(decision.Kind == AssistRouteKind.Reject, $"case {id}: actual={decision}");
                     var expectedReason = item.GetProperty("expected_reject_reason").GetString();
                     Assert.Equal(expectedReason, decision.RejectReason.ToCode());
                     break;
@@ -94,17 +94,17 @@ public class RewriteConfigTests
                 BaseUrl = item.GetProperty("correction_base_url").GetString()!,
                 Model = item.GetProperty("correction_model").GetString()!,
             };
-            var rewrite = new RewriteConfig
+            var rewrite = new AssistConfig
             {
                 LlmSource = item.GetProperty("llm_source").GetString()!,
-                Llm = new RewriteLlmConfig
+                Llm = new AssistLlmConfig
                 {
                     BaseUrl = item.GetProperty("rewrite_base_url").GetString()!,
                     Model = item.GetProperty("rewrite_model").GetString()!,
                 },
             };
 
-            var result = RewriteLlmResolver.Resolve(
+            var result = AssistLlmResolver.Resolve(
                 correction,
                 item.GetProperty("correction_key").GetString()!,
                 rewrite,
@@ -154,7 +154,7 @@ public class RewriteConfigTests
             int? maxOutputTokens = item.TryGetProperty("max_output_tokens", out var limitProp) && limitProp.ValueKind == JsonValueKind.Number
                 ? limitProp.GetInt32()
                 : null;
-            var actual = LlmRewriter.UserMessage(
+            var actual = LlmAssistant.UserMessage(
                 mode == "rewrite" ? selectedText : null,
                 instruction,
                 glossary,
@@ -181,7 +181,7 @@ public class RewriteConfigTests
 
             var allowPartialOnLength = item.TryGetProperty("allow_partial_on_length", out var partialProp)
                 && partialProp.ValueKind == JsonValueKind.True;
-            var (ok, cleaned, failReason) = LlmRewriter.ValidateOutput(raw, original, finishReason, allowPartialOnLength);
+            var (ok, cleaned, failReason) = LlmAssistant.ValidateOutput(raw, original, finishReason, allowPartialOnLength);
             bool expectedOk = item.GetProperty("expected_ok").GetBoolean();
             Assert.Equal(expectedOk, ok);
             if (expectedOk)
@@ -202,8 +202,8 @@ public class RewriteConfigTests
         foreach (var item in doc.RootElement.GetProperty("budget_cases").EnumerateArray())
         {
             var mode = item.GetProperty("mode").GetString() == "generate"
-                ? RewriteMode.Generate
-                : RewriteMode.Rewrite;
+                ? AssistTask.Generate
+                : AssistTask.Selection;
             var chars = item.GetProperty("selection_chars").GetInt32();
             var cfgTokens = item.GetProperty("configured_max_tokens").GetInt32();
             var cfgTimeout = item.GetProperty("configured_timeout").GetDouble();
@@ -211,10 +211,10 @@ public class RewriteConfigTests
 
             Assert.Equal(
                 item.GetProperty("expected_max_tokens").GetInt32(),
-                LlmRewriter.EffectiveMaxTokens(cfgTokens, chars, mode));
+                LlmAssistant.EffectiveMaxTokens(cfgTokens, chars, mode));
             Assert.Equal(
                 item.GetProperty("expected_timeout").GetDouble(),
-                LlmRewriter.EffectiveTimeout(cfgTimeout, chars, mode, allowThinking),
+                LlmAssistant.EffectiveTimeout(cfgTimeout, chars, mode, allowThinking),
                 4);
         }
     }
@@ -232,7 +232,7 @@ public class RewriteConfigTests
             var original = item.GetProperty("original").GetString()!;
             var rewritten = item.GetProperty("rewritten").GetString()!;
             var expected = item.GetProperty("expected").GetString()!;
-            var actual = LlmRewriter.RestoreSelectionEnvelope(rewritten, original);
+            var actual = LlmAssistant.RestoreSelectionEnvelope(rewritten, original);
             Assert.Equal(expected, actual);
             Assert.False(string.IsNullOrEmpty(id));
         }

@@ -44,7 +44,7 @@ internal sealed class ConfigStore
             var cfg = _deserializer.Deserialize<AppConfig>(content) ?? new AppConfig();
             cfg.Asr ??= new AsrConfig();
             cfg.Llm ??= new LlmConfig();
-            cfg.Rewrite ??= new RewriteConfig();
+            cfg.Assist ??= new AssistConfig();
             cfg.Hotkey ??= new HotkeyConfig();
             cfg.Audio ??= new AudioConfig();
             cfg.UI ??= new UIConfig();
@@ -110,12 +110,12 @@ internal sealed class ConfigStore
             : "  entries:\n" + string.Join("\n", config.Vocabulary.Entries.Select(e =>
                 $"    - term: {YamlString(e.Term)}\n      aliases: [{string.Join(", ", e.Aliases.Select(YamlString))}]"));
 
-        var rewrite = config.Rewrite ?? new RewriteConfig();
-        var rewriteHotkey = rewrite.Hotkey ?? RewriteConfig.CreateDefaultHotkey();
-        var rewriteLlm = rewrite.Llm ?? new RewriteLlmConfig();
-        var rewriteModifiersBlock = rewriteHotkey.Modifiers.Count == 0
+        var rewrite = config.Assist ?? new AssistConfig();
+        var assistHotkey = rewrite.Hotkey ?? AssistConfig.CreateDefaultHotkey();
+        var assistLlm = rewrite.Llm ?? new AssistLlmConfig();
+        var assistModifiersBlock = assistHotkey.Modifiers.Count == 0
             ? "    modifiers: []"
-            : "    modifiers:\n" + string.Join("\n", rewriteHotkey.Modifiers.Select(m => $"      - {YamlString(m)}"));
+            : "    modifiers:\n" + string.Join("\n", assistHotkey.Modifiers.Select(m => $"      - {YamlString(m)}"));
 
         return string.Join("\n",
             "asr:",
@@ -138,21 +138,21 @@ internal sealed class ConfigStore
             "rewrite:",
             $"  enabled: {YamlBool(rewrite.Enabled)}",
             $"  trigger: {YamlString(rewrite.Trigger)}",
-            $"  allow_without_selection: {YamlBool(rewrite.AllowWithoutSelection)}",
+            $"  allow_without_selection: {YamlBool(rewrite.GenerateWithoutSelection)}",
             $"  max_selection_chars: {rewrite.MaxSelectionChars}",
             "  hotkey:",
-            rewriteModifiersBlock,
-            $"    key: {YamlString(rewriteHotkey.Key)}",
-            $"    mode: {YamlString(rewriteHotkey.Mode)}",
+            assistModifiersBlock,
+            $"    key: {YamlString(assistHotkey.Key)}",
+            $"    mode: {YamlString(assistHotkey.Mode)}",
             $"  llm_source: {YamlString(rewrite.LlmSource)}",
             "  llm:",
-            $"    base_url: {YamlString(rewriteLlm.BaseUrl)}",
-            $"    model: {YamlString(rewriteLlm.Model)}",
-            $"    temperature: {YamlNumber(rewriteLlm.Temperature)}",
-            $"    max_tokens: {rewriteLlm.MaxTokens}",
-            $"    timeout: {YamlNumber(rewriteLlm.Timeout)}",
-            $"    stream: {YamlBool(rewriteLlm.Stream)}",
-            $"    allow_thinking: {YamlBool(rewriteLlm.AllowThinking)}",
+            $"    base_url: {YamlString(assistLlm.BaseUrl)}",
+            $"    model: {YamlString(assistLlm.Model)}",
+            $"    temperature: {YamlNumber(assistLlm.Temperature)}",
+            $"    max_tokens: {assistLlm.MaxTokens}",
+            $"    timeout: {YamlNumber(assistLlm.Timeout)}",
+            $"    stream: {YamlBool(assistLlm.Stream)}",
+            $"    allow_thinking: {YamlBool(assistLlm.AllowThinking)}",
             "hotkey:",
             modifiersBlock,
             $"  key: {YamlString(config.Hotkey.Key)}",

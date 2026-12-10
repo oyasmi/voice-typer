@@ -1,13 +1,13 @@
 import Foundation
 
-/// 改写/生成请求模式（RW-3 / RW-4）。
-enum RewriteMode: String, Equatable, Sendable {
-    case rewrite
+/// 改写/生成请求模式（AS-3 / AS-4）。
+enum AssistTask: String, Equatable, Sendable {
+    case selection = "rewrite"
     case generate
 }
 
-/// 改写失败原因分类（RW-3 §5.3）。严格零文本枚举，可直接进入 `DictationMetrics`。
-enum RewriteFailureReason: String, Equatable, Error, Sendable {
+/// 改写失败原因分类（AS-3 §5.3）。严格零文本枚举，可直接进入 `DictationMetrics`。
+enum AssistFailureReason: String, Equatable, Error, Sendable {
     case timeout
     case cancelled
     case auth
@@ -21,17 +21,17 @@ enum RewriteFailureReason: String, Equatable, Error, Sendable {
     case degenerateLoop = "degenerate_loop"
 }
 
-/// `LLMRewriter` 强类型结果（INV-2：失败时不携带口令原文，调用方严禁覆写原选区）。
-enum RewriteOutcome: Equatable, Sendable {
+/// `LLMAssistant` 强类型结果（INV-2：失败时不携带口令原文，调用方严禁覆写原选区）。
+enum AssistOutcome: Equatable, Sendable {
     case succeeded(text: String, usage: LLMCorrector.TokenUsage?, retriedWithoutThinking: Bool)
-    case failed(reason: RewriteFailureReason)
+    case failed(reason: AssistFailureReason)
 }
 
-/// 选中文本改写与无选区指令生成客户端（RW-3 / RW-4 / INV-2）。
+/// 选中文本改写与无选区指令生成客户端（AS-3 / AS-4 / INV-2）。
 /// 与 `LLMCorrector` 共享底层 `OpenAIChatClient`，但使用独立 Prompt、独立 Few-Shot 与严格失败熔断策略。
-actor LLMRewriter {
+actor LLMAssistant {
     let config: ResolvedLLMConfig
-    private let rewriteSystemPrompt: String
+    private let assistSystemPrompt: String
     private let generateSystemPrompt: String
     private let client: OpenAIChatClient
 
@@ -41,7 +41,7 @@ actor LLMRewriter {
         capabilityStore: any LLMCapabilityStoring = UserDefaultsLLMCapabilityStore.shared
     ) {
         self.config = config
-        self.rewriteSystemPrompt = Self.loadPrompt(resource: "rewrite", fallback: Self.fallbackRewritePrompt)
+        self.assistSystemPrompt = Self.loadPrompt(resource: "assist", fallback: Self.fallbackAssistPrompt)
         self.generateSystemPrompt = Self.loadPrompt(resource: "generate", fallback: Self.fallbackGeneratePrompt)
         let sessionCeiling = max(config.timeout, 90.0)
         self.client = OpenAIChatClient(
@@ -54,15 +54,15 @@ actor LLMRewriter {
 
     // MARK: - 公开执行入口
 
-    func rewrite(
+    func assist(
         selectedText: String,
         instruction: String,
         glossary: [String] = [],
         scene: AppSceneCategory = .general,
         isReadOnly: Bool = false,
         onDelta: (@Sendable (String) -> Void)? = nil
-    ) async -> RewriteOutcome {
-        await rewrite(
+    ) async -> AssistOutcome {
+        await assist(
             selectedText: selectedText,
             instruction: instruction,
             glossary: glossary,
@@ -73,7 +73,7 @@ actor LLMRewriter {
         )
     }
 
-    func rewrite(
+    func assist(
         selectedText: String,
         instruction: String,
         glossary: [String],
@@ -81,9 +81,9 @@ actor LLMRewriter {
         isReadOnly: Bool,
         allowPartialOnLength: Bool,
         onDelta: (@Sendable (String) -> Void)?
-    ) async -> RewriteOutcome {
+    ) async -> AssistOutcome {
         await execute(
-            mode: .rewrite,
+            mode: .selection,
             selectedText: selectedText,
             instruction: instruction,
             glossary: glossary,
@@ -100,7 +100,7 @@ actor LLMRewriter {
         glossary: [String] = [],
         scene: AppSceneCategory = .general,
         onDelta: (@Sendable (String) -> Void)? = nil
-    ) async -> RewriteOutcome {
+    ) async -> AssistOutcome {
         await execute(
             mode: .generate,
             selectedText: nil,
@@ -115,18 +115,18 @@ actor LLMRewriter {
     }
 
     /// 供设置页「测试改写」沙盒使用：抛出可读错误，始终探测新鲜能力状态。
-    func testRewrite(
+    func testAssist(
         selectedText: String,
         instruction: String
     ) async throws -> String {
         let maxTokens = Self.effectiveMaxTokens(
             configured: config.maxTokens,
             selectionCharCount: selectedText.count,
-            mode: .rewrite
+            mode: .selection
         )
         let messages = Self.buildMessages(
-            mode: .rewrite,
-            systemPrompt: rewriteSystemPrompt,
+            mode: .selection,
+            systemPrompt: assistSystemPrompt,
             selectedText: selectedText,
             instruction: instruction,
             glossary: [],
@@ -136,7 +136,7 @@ actor LLMRewriter {
         let timeout = Self.effectiveTimeout(
             configured: config.timeout,
             selectionCharCount: selectedText.count,
-            mode: .rewrite,
+            mode: .selection,
             allowThinking: config.allowThinking
         )
         let request = OpenAIChatRequest(
@@ -165,7 +165,7 @@ actor LLMRewriter {
     }
 
     private func execute(
-        mode: RewriteMode,
+        mode: AssistTask,
         selectedText: String?,
         instruction: String,
         glossary: [String],
@@ -174,9 +174,9 @@ actor LLMRewriter {
         allowPartialOnLength: Bool,
         probeFresh: Bool,
         onDelta: (@Sendable (String) -> Void)?
-    ) async -> RewriteOutcome {
+    ) async -> AssistOutcome {
         let charCount = selectedText?.count ?? 0
-        let systemPrompt = mode == .rewrite ? rewriteSystemPrompt : generateSystemPrompt
+        let systemPrompt = mode == .selection ? assistSystemPrompt : generateSystemPrompt
         let maxTokens = Self.effectiveMaxTokens(
             configured: config.maxTokens,
             selectionCharCount: charCount,
@@ -217,7 +217,7 @@ actor LLMRewriter {
                 previewSanitizer: { raw in Self.sanitizedStreamingPreview(for: raw) },
                 onPreview: onDelta
             )
-            let effectiveAllowPartial = (mode == .rewrite && allowPartialOnLength)
+            let effectiveAllowPartial = (mode == .selection && allowPartialOnLength)
             switch Self.validateOutput(
                 response.content,
                 originalSelectedText: selectedText,
@@ -255,12 +255,12 @@ actor LLMRewriter {
     static func effectiveMaxTokens(
         configured: Int,
         selectionCharCount: Int,
-        mode: RewriteMode
+        mode: AssistTask
     ) -> Int {
         switch mode {
-        case .rewrite:
+        case .selection:
             let scaled = selectionCharCount * 2 + 512
-            return min(RewriteConfig.maxMaxTokens, max(configured, scaled))
+            return min(AssistConfig.maxMaxTokens, max(configured, scaled))
         case .generate:
             return configured
         }
@@ -269,12 +269,12 @@ actor LLMRewriter {
     static func effectiveTimeout(
         configured: TimeInterval,
         selectionCharCount: Int,
-        mode: RewriteMode,
+        mode: AssistTask,
         allowThinking: Bool
     ) -> TimeInterval {
         let base: TimeInterval
         switch mode {
-        case .rewrite:
+        case .selection:
             let scaled = 10.0 + Double(selectionCharCount) / 80.0
             let ceiling = max(configured, 60.0)
             base = min(ceiling, max(configured, scaled))
@@ -369,7 +369,7 @@ actor LLMRewriter {
     }
 
     static func buildMessages(
-        mode: RewriteMode,
+        mode: AssistTask,
         systemPrompt: String,
         selectedText: String?,
         instruction: String,
@@ -379,15 +379,15 @@ actor LLMRewriter {
         maxOutputTokens: Int? = nil
     ) -> [[String: String]] {
         var messages: [[String: String]] = [["role": "system", "content": systemPrompt]]
-        messages.append(contentsOf: mode == .rewrite ? rewriteFewShotMessages : generateFewShotMessages)
+        messages.append(contentsOf: mode == .selection ? assistFewShotMessages : generateFewShotMessages)
         messages.append([
             "role": "user",
             "content": userMessage(
-                selectedText: mode == .rewrite ? selectedText : nil,
+                selectedText: mode == .selection ? selectedText : nil,
                 instruction: instruction,
                 glossary: glossary,
                 scene: scene,
-                isReadOnly: mode == .rewrite && isReadOnly,
+                isReadOnly: mode == .selection && isReadOnly,
                 maxOutputTokens: maxOutputTokens
             ),
         ])
@@ -435,7 +435,7 @@ actor LLMRewriter {
         "<output_limit>", "</output_limit>",
     ]
 
-    static func failureReason(for error: Error) -> RewriteFailureReason {
+    static func failureReason(for error: Error) -> AssistFailureReason {
         if error is CancellationError {
             return .cancelled
         }
@@ -514,7 +514,7 @@ actor LLMRewriter {
         originalSelectedText: String?,
         finishReason: String?,
         allowPartialOnLength: Bool = false
-    ) -> Result<String, RewriteFailureReason> {
+    ) -> Result<String, AssistFailureReason> {
         let hitLengthLimit = (finishReason == "length")
         if hitLengthLimit && !allowPartialOnLength {
             return .failure(.truncated)
@@ -616,7 +616,7 @@ actor LLMRewriter {
         return originalLower.contains("<\(tagName)") || originalLower.contains("</\(tagName)")
     }
 
-    /// 仅对可编辑直接替换路径生效的选区首尾空白/换行「信封还原」与 CRLF 归一（RW-D19）：
+    /// 仅对可编辑直接替换路径生效的选区首尾空白/换行「信封还原」与 CRLF 归一（AS-D19）：
     /// - 还原原选区前导空行，以及当模型输出未带水平缩进时还原首行前导空格/Tab；
     /// - 还原原选区尾部空白/换行序列（如三击选段末尾 `\n`、双击选词末尾空格）；
     /// - 若原选区为纯 `\r\n` 换行风格，将输出中的独立 `\n` 同步归一为 `\r\n`。
@@ -814,11 +814,11 @@ actor LLMRewriter {
         return false
     }
 
-    // MARK: - 固定 Few-Shot（§6.3 / §6.4，与 Windows LlmRewriter.cs 逐字一致）
+    // MARK: - 固定 Few-Shot（§6.3 / §6.4，与 Windows LlmAssistant.cs 逐字一致）
 
     /// 改写模式 12 组正交固定 Few-Shot（含无动词短指令、词表纠偏与占位符保序、轻度校对、
-    /// P0-3 行内片段直接口述替换、P0-1 只读解读、RW-D17 双语起草回复及末位 Prompt 注入防御）。
-    static let rewriteFewShotMessages: [[String: String]] = [
+    /// P0-3 行内片段直接口述替换、P0-1 只读解读、AS-D17 双语起草回复及末位 Prompt 注入防御）。
+    static let assistFewShotMessages: [[String: String]] = [
         // 1. 中译英 + 去指令填充词 + 无动词短指令（与 P0-3 直接替换形成正反边界）
         [
             "role": "user",
@@ -882,7 +882,7 @@ actor LLMRewriter {
             "role": "assistant",
             "content": "/// 将整数夹逼到指定闭区间内；若上下界颠倒则自动交换。\nfunc clamp(_ value: Int, min lo: Int, max hi: Int) -> Int {\n    let lower = Swift.min(lo, hi)\n    let upper = Swift.max(lo, hi)\n    return Swift.min(Swift.max(value, lower), upper)\n}",
         ],
-        // 8. 直接口述替换（P0-3 / RW-D16）：行内片段替换 + 去填充词/自纠 + 对齐无句号边界
+        // 8. 直接口述替换（P0-3 / AS-D16）：行内片段替换 + 去填充词/自纠 + 对齐无句号边界
         [
             "role": "user",
             "content": "<selected_text>\n下周二下午三点在 B 会议室\n</selected_text>\n<instruction>\n呃后天上午十点，不对，下午两点线上腾讯会议。\n</instruction>",
@@ -891,7 +891,7 @@ actor LLMRewriter {
             "role": "assistant",
             "content": "后天下午两点线上腾讯会议",
         ],
-        // 9. 只读选区解读与问答（P0-1 / RW-D15，纯文本浮卡友好）
+        // 9. 只读选区解读与问答（P0-1 / AS-D15，纯文本浮卡友好）
         [
             "role": "user",
             "content": "<selection_mode>readonly</selection_mode>\n<selected_text>\nHTTP 429 Too Many Requests: Rate limit exceeded for model gpt-4.1. Retry-After: 30\n</selected_text>\n<instruction>\n这是什么意思，怎么处理\n</instruction>",
@@ -900,7 +900,7 @@ actor LLMRewriter {
             "role": "assistant",
             "content": "请求触发了接口频率限制（HTTP 429），当前模型为 gpt-4.1。服务端建议等待 30 秒后再重试，或降低并发请求频率。",
         ],
-        // 10. 只读选区 · 中文聊天来信起草委婉回复（RW-D17）
+        // 10. 只读选区 · 中文聊天来信起草委婉回复（AS-D17）
         [
             "role": "user",
             "content": "<scene>chat</scene>\n<selection_mode>readonly</selection_mode>\n<selected_text>\n周六下午我们组里约了一起去爬山聚餐，你有空一起吗？\n</selected_text>\n<instruction>\n委婉回复他我不能参加\n</instruction>",
@@ -909,7 +909,7 @@ actor LLMRewriter {
             "role": "assistant",
             "content": "谢谢邀请！这周六下午我这边有点事抽不开身，这次就先不参加了，祝大家玩得开心，下次再聚！",
         ],
-        // 11. 只读选区 · 英文邮件来信 + 中文口述指令按对方主体语言输出英文回复（RW-D17，对齐 document 语气）
+        // 11. 只读选区 · 英文邮件来信 + 中文口述指令按对方主体语言输出英文回复（AS-D17，对齐 document 语气）
         [
             "role": "user",
             "content": "<scene>document</scene>\n<selection_mode>readonly</selection_mode>\n<selected_text>\nHi, could you share the updated Q4 launch timeline by tomorrow afternoon? We'd like to align with the design team before Friday.\n</selected_text>\n<instruction>\n礼貌回复他明天中午前发过去，顺便说一下设计稿评审已经完成了\n</instruction>",
@@ -959,7 +959,7 @@ actor LLMRewriter {
 
     // MARK: - Prompt 加载
 
-    private static let fallbackRewritePrompt =
+    private static let fallbackAssistPrompt =
         "你是系统级桌面语音编辑助手。严格按照 <instruction> 对 <selected_text> 中的原文进行改写，只输出最终结果正文，严禁输出任何解释或 XML 标签。"
 
     private static let fallbackGeneratePrompt =

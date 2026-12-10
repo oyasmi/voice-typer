@@ -3,7 +3,7 @@ import Foundation
 struct AppConfig: Codable {
     var asr: ASRConfig
     var llm: LLMConfig
-    var rewrite: RewriteConfig
+    var assist: AssistConfig
     var hotkey: HotkeyConfig
     var audio: AudioConfig
     var ui: UIConfig
@@ -12,7 +12,7 @@ struct AppConfig: Codable {
     init(
         asr: ASRConfig = .init(),
         llm: LLMConfig = .init(),
-        rewrite: RewriteConfig = .init(),
+        assist: AssistConfig = .init(),
         hotkey: HotkeyConfig = .init(),
         audio: AudioConfig = .init(),
         ui: UIConfig = .init(),
@@ -20,7 +20,7 @@ struct AppConfig: Codable {
     ) {
         self.asr = asr
         self.llm = llm
-        self.rewrite = rewrite
+        self.assist = assist
         self.hotkey = hotkey
         self.audio = audio
         self.ui = ui
@@ -31,7 +31,7 @@ struct AppConfig: Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.asr = decodeLossy(container, ASRConfig.self, forKey: .asr, default: .init(), field: "asr")
         self.llm = decodeLossy(container, LLMConfig.self, forKey: .llm, default: .init(), field: "llm")
-        self.rewrite = decodeLossy(container, RewriteConfig.self, forKey: .rewrite, default: .init(), field: "rewrite")
+        self.assist = decodeLossy(container, AssistConfig.self, forKey: .assist, default: .init(), field: "rewrite")
         self.hotkey = decodeLossy(container, HotkeyConfig.self, forKey: .hotkey, default: .init(), field: "hotkey")
         self.audio = decodeLossy(container, AudioConfig.self, forKey: .audio, default: .init(), field: "audio")
         self.ui = decodeLossy(container, UIConfig.self, forKey: .ui, default: .init(), field: "ui")
@@ -41,7 +41,7 @@ struct AppConfig: Codable {
     enum CodingKeys: String, CodingKey {
         case asr
         case llm
-        case rewrite
+        case assist = "rewrite"
         case hotkey
         case audio
         case ui
@@ -61,46 +61,46 @@ struct AppConfig: Codable {
         config.llm.traceLogPath = Self.validatedTraceLogPath(config.llm.traceLogPath)
         config.ui.opacity = clamp(config.ui.opacity, 0.1, 1.0, defaultValue: 0.85, field: "ui.opacity")
         config.hotkey = Self.validatedHotkey(config.hotkey)
-        config.rewrite = Self.validatedRewrite(config.rewrite, primaryHotkey: config.hotkey)
+        config.assist = Self.validatedAssist(config.assist, primaryHotkey: config.hotkey)
         config.vocabulary = config.vocabulary.validated()
         return config
     }
 
-    /// 校验 `rewrite:` 段边界与主/专属热键冲突兜底（RW-2 / §4.2）。
-    private static func validatedRewrite(_ rewrite: RewriteConfig, primaryHotkey: HotkeyConfig) -> RewriteConfig {
-        var r = rewrite
+    /// 校验 `rewrite:` 段边界与主/专属热键冲突兜底（AS-2 / §4.2）。
+    private static func validatedAssist(_ assist: AssistConfig, primaryHotkey: HotkeyConfig) -> AssistConfig {
+        var r = assist
         r.maxSelectionChars = clamp(
             r.maxSelectionChars,
-            RewriteConfig.minSelectionChars,
-            RewriteConfig.maxSelectionCharsLimit,
+            AssistConfig.minSelectionChars,
+            AssistConfig.maxSelectionCharsLimit,
             field: "rewrite.max_selection_chars"
         )
         r.llm.temperature = clamp(
             r.llm.temperature,
-            RewriteConfig.minTemperature,
-            RewriteConfig.maxTemperature,
-            defaultValue: RewriteConfig.defaultTemperature,
+            AssistConfig.minTemperature,
+            AssistConfig.maxTemperature,
+            defaultValue: AssistConfig.defaultTemperature,
             field: "rewrite.llm.temperature"
         )
         r.llm.maxTokens = clamp(
             r.llm.maxTokens,
-            RewriteConfig.minMaxTokens,
-            RewriteConfig.maxMaxTokens,
+            AssistConfig.minMaxTokens,
+            AssistConfig.maxMaxTokens,
             field: "rewrite.llm.max_tokens"
         )
         r.llm.timeout = clamp(
             r.llm.timeout,
-            RewriteConfig.minTimeout,
-            RewriteConfig.maxTimeout,
-            defaultValue: RewriteConfig.defaultTimeout,
+            AssistConfig.minTimeout,
+            AssistConfig.maxTimeout,
+            defaultValue: AssistConfig.defaultTimeout,
             field: "rewrite.llm.timeout"
         )
-        r.hotkey = validatedHotkey(r.hotkey, fallback: RewriteConfig.defaultHotkey, fieldPrefix: "rewrite.hotkey")
+        r.hotkey = validatedHotkey(r.hotkey, fallback: AssistConfig.defaultHotkey, fieldPrefix: "rewrite.hotkey")
 
         if r.enabled && r.trigger == .dedicatedHotkey && r.hotkey.conflicts(with: primaryHotkey) {
             let fallback = HotkeyConfig(
-                modifiers: RewriteConfig.defaultHotkey.modifiers,
-                key: RewriteConfig.defaultHotkey.key,
+                modifiers: AssistConfig.defaultHotkey.modifiers,
+                key: AssistConfig.defaultHotkey.key,
                 mode: r.hotkey.mode
             )
             if fallback.conflicts(with: primaryHotkey) {

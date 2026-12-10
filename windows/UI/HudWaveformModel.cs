@@ -2,11 +2,11 @@ using System;
 
 namespace VoiceTyper.UI;
 
-/// <summary>浮窗语义主题（RW-7 §9.2）：常规听写使用默认色板，选中改写 / 指令生成使用 Fluent 紫光色板。</summary>
+/// <summary>浮窗语义主题（AS-7 §9.2）：常规听写使用默认色板，选中改写 / 指令生成使用 Fluent 紫光色板。</summary>
 internal enum HudTheme
 {
     Dictation,
-    Rewrite,
+    Assist,
 }
 
 /// <summary>

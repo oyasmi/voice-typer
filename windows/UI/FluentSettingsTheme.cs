@@ -355,7 +355,7 @@ internal static class FluentSettingsTheme
                 g.DrawLine(pen, cx - sr, cy, cx + sr, cy);
                 break;
 
-            case SetupTab.Rewrite:
+            case SetupTab.Assist:
                 // 魔法棒 / 改写斜笔
                 g.DrawLine(pen, x + w * 0.18f, y + h * 0.82f, x + w * 0.68f, y + h * 0.32f);
                 var sx = x + w * 0.74f;

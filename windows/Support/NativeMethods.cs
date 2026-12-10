@@ -20,7 +20,7 @@ internal static class NativeMethods
     public const int LLKHF_ALTDOWN = 0x20;
     public const int LLKHF_UP = 0x80;
 
-    /// <summary>模拟粘贴（Ctrl+V）与 L2 安全复制（Ctrl+C）的合成事件魔数（RW-6）。</summary>
+    /// <summary>模拟粘贴（Ctrl+V）与 L2 安全复制（Ctrl+C）的合成事件魔数（AS-6）。</summary>
     public static readonly IntPtr SyntheticPasteMagic = new(0x56545041); // "VTPA"
     public static readonly IntPtr SyntheticCopyMagic = new(0x56544350);  // "VTCP"
 

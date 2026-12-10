@@ -129,37 +129,37 @@ public class ConfigParityTests
     public void RewriteSection_DefaultsAndRoundTripsThroughYaml()
     {
         var defaults = new AppConfig();
-        Assert.False(defaults.Rewrite.Enabled);
-        Assert.Equal(RewriteTriggerMode.SharedHotkey, defaults.Rewrite.TriggerValue);
-        Assert.False(defaults.Rewrite.AllowWithoutSelection);
-        Assert.Equal(8000, defaults.Rewrite.MaxSelectionChars);
-        Assert.Equal(RewriteLlmSource.ReuseCorrection, defaults.Rewrite.LlmSourceValue);
-        Assert.Equal(0.3, defaults.Rewrite.Llm.Temperature, 4);
-        Assert.Equal(2048, defaults.Rewrite.Llm.MaxTokens);
-        Assert.Equal(20.0, defaults.Rewrite.Llm.Timeout, 4);
-        Assert.False(defaults.Rewrite.Llm.Stream);
-        Assert.False(defaults.Rewrite.Llm.AllowThinking);
+        Assert.False(defaults.Assist.Enabled);
+        Assert.Equal(AssistTrigger.SharedHotkey, defaults.Assist.TriggerValue);
+        Assert.False(defaults.Assist.GenerateWithoutSelection);
+        Assert.Equal(8000, defaults.Assist.MaxSelectionChars);
+        Assert.Equal(AssistLlmSource.ReuseCorrection, defaults.Assist.LlmSourceValue);
+        Assert.Equal(0.3, defaults.Assist.Llm.Temperature, 4);
+        Assert.Equal(2048, defaults.Assist.Llm.MaxTokens);
+        Assert.Equal(20.0, defaults.Assist.Llm.Timeout, 4);
+        Assert.False(defaults.Assist.Llm.Stream);
+        Assert.False(defaults.Assist.Llm.AllowThinking);
 
-        defaults.Rewrite.Enabled = true;
-        defaults.Rewrite.TriggerValue = RewriteTriggerMode.DedicatedHotkey;
-        defaults.Rewrite.AllowWithoutSelection = true;
-        defaults.Rewrite.MaxSelectionChars = 12000;
-        defaults.Rewrite.LlmSourceValue = RewriteLlmSource.Custom;
-        defaults.Rewrite.Llm.BaseUrl = "https://rw.example.com/v1";
-        defaults.Rewrite.Llm.Model = "gpt-4.1";
-        defaults.Rewrite.Llm.Stream = true;
-        defaults.Rewrite.Llm.AllowThinking = true;
+        defaults.Assist.Enabled = true;
+        defaults.Assist.TriggerValue = AssistTrigger.DedicatedHotkey;
+        defaults.Assist.GenerateWithoutSelection = true;
+        defaults.Assist.MaxSelectionChars = 12000;
+        defaults.Assist.LlmSourceValue = AssistLlmSource.Custom;
+        defaults.Assist.Llm.BaseUrl = "https://rw.example.com/v1";
+        defaults.Assist.Llm.Model = "gpt-4.1";
+        defaults.Assist.Llm.Stream = true;
+        defaults.Assist.Llm.AllowThinking = true;
 
         var back = Parse(Serialize(defaults));
-        Assert.True(back.Rewrite.Enabled);
-        Assert.Equal(RewriteTriggerMode.DedicatedHotkey, back.Rewrite.TriggerValue);
-        Assert.True(back.Rewrite.AllowWithoutSelection);
-        Assert.Equal(12000, back.Rewrite.MaxSelectionChars);
-        Assert.Equal(RewriteLlmSource.Custom, back.Rewrite.LlmSourceValue);
-        Assert.Equal("https://rw.example.com/v1", back.Rewrite.Llm.BaseUrl);
-        Assert.Equal("gpt-4.1", back.Rewrite.Llm.Model);
-        Assert.True(back.Rewrite.Llm.Stream);
-        Assert.True(back.Rewrite.Llm.AllowThinking);
+        Assert.True(back.Assist.Enabled);
+        Assert.Equal(AssistTrigger.DedicatedHotkey, back.Assist.TriggerValue);
+        Assert.True(back.Assist.GenerateWithoutSelection);
+        Assert.Equal(12000, back.Assist.MaxSelectionChars);
+        Assert.Equal(AssistLlmSource.Custom, back.Assist.LlmSourceValue);
+        Assert.Equal("https://rw.example.com/v1", back.Assist.Llm.BaseUrl);
+        Assert.Equal("gpt-4.1", back.Assist.Llm.Model);
+        Assert.True(back.Assist.Llm.Stream);
+        Assert.True(back.Assist.Llm.AllowThinking);
     }
 
 }

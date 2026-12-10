@@ -149,7 +149,7 @@ internal sealed class FluentReadingViewport : Control
 
         int measuredContentH = MeasureCurrentContentHeight(measureClipH);
         int neededWellH = measuredContentH + padVert * 2 + S(4);
-        var (wellHeightPx, didOverflow) = ReadOnlyCardLayout.ResolveBodyHeight(
+        var (wellHeightPx, didOverflow) = ResultCardLayout.ResolveBodyHeight(
             neededWellH,
             minWellHeightPx,
             maxWellHeightPx);

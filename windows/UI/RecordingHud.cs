@@ -58,10 +58,10 @@ internal sealed class RecordingHud : Form
     private static readonly Color RecognizingColor = Color.FromArgb(252, 185, 65);
     private static readonly Color CorrectingStartColor = Color.FromArgb(96, 205, 255);
     private static readonly Color CorrectingEndColor = Color.FromArgb(146, 138, 255);
-    /// <summary>改写/生成模式 Fluent 紫光色板（RW-7 §9.2）。</summary>
-    private static readonly Color RewriteStartColor = Color.FromArgb(177, 123, 255);
-    private static readonly Color RewriteEndColor = Color.FromArgb(143, 117, 255);
-    private static readonly Color RewritePeakColor = Color.FromArgb(243, 232, 255);
+    /// <summary>改写/生成模式 Fluent 紫光色板（AS-7 §9.2）。</summary>
+    private static readonly Color AssistStartColor = Color.FromArgb(177, 123, 255);
+    private static readonly Color AssistEndColor = Color.FromArgb(143, 117, 255);
+    private static readonly Color AssistPeakColor = Color.FromArgb(243, 232, 255);
     private static readonly Color InsertingColor = Color.FromArgb(88, 212, 232);
     private static readonly Color SuccessColor = Color.FromArgb(84, 214, 128);
     private static readonly Color ErrorColor = Color.FromArgb(255, 99, 105);
@@ -202,12 +202,12 @@ internal sealed class RecordingHud : Form
         _isCorrecting = false;
         _widthFloor = 0;
         _glyph = Glyph.None;
-        _accent = theme == HudTheme.Rewrite ? RewriteStartColor : PreparingColor;
+        _accent = theme == HudTheme.Assist ? AssistStartColor : PreparingColor;
         _activeInputDeviceName = null;
         _shortcutBadge = null;
         _preparingStatusText = !string.IsNullOrWhiteSpace(customStatus)
             ? customStatus!
-            : (theme == HudTheme.Rewrite ? L10n.T("麦克风启动中… · 改写") : L10n.T("麦克风启动中…"));
+            : (theme == HudTheme.Assist ? L10n.T("麦克风启动中… · 改写") : L10n.T("麦克风启动中…"));
         SetStatus(_preparingStatusText);
         _waveform.Reset(HudWaveformModel.Mode.Preparing, NowSeconds());
         SetPreviewSource("");
@@ -236,7 +236,7 @@ internal sealed class RecordingHud : Form
         if (!keepAnchor) _widthFloor = 0;
         _startedTimestamp = Stopwatch.GetTimestamp();
         _glyph = Glyph.None;
-        _accent = theme == HudTheme.Rewrite ? RewriteStartColor : RecordingColor;
+        _accent = theme == HudTheme.Assist ? AssistStartColor : RecordingColor;
         _activeInputDeviceName = string.IsNullOrWhiteSpace(inputDeviceName) ? null : inputDeviceName;
         _shortcutBadge = shortcutBadge;
         _recordingStatusText = !string.IsNullOrWhiteSpace(customStatus)
@@ -266,7 +266,7 @@ internal sealed class RecordingHud : Form
         _recognizingStatusText = !string.IsNullOrWhiteSpace(customStatus) ? customStatus! : L10n.T("识别中");
         SetStatus(_recognizingStatusText);
         _shortcutBadge = null;
-        _accent = _theme == HudTheme.Rewrite ? RewriteStartColor : RecognizingColor;
+        _accent = _theme == HudTheme.Assist ? AssistStartColor : RecognizingColor;
         _glyph = Glyph.None;
         _frozenElapsedSeconds = ElapsedRecordingSeconds();
         _waveform.Reset(HudWaveformModel.Mode.Recognizing, NowSeconds());
@@ -282,7 +282,7 @@ internal sealed class RecordingHud : Form
         _isCorrecting = false;
         _phase = Phase.Inserting;
         _shortcutBadge = null;
-        _accent = _theme == HudTheme.Rewrite ? RewriteEndColor : InsertingColor;
+        _accent = _theme == HudTheme.Assist ? AssistEndColor : InsertingColor;
         SetStatus(L10n.T("正在输入…"));
         _waveform.Reset(HudWaveformModel.Mode.Inserting, NowSeconds());
         EnsureFrameLoopRunning();
@@ -307,31 +307,31 @@ internal sealed class RecordingHud : Form
         RelayoutIfVisible();
     }
 
-    /// <summary>改写 / 只读解读 / 生成口令已识别完成、正在等待 LLM 响应（RW-7 §9.2 / RW-D15）：紫光流扫，键帽严格仅显示 <c>[Esc] 取消</c>。</summary>
-    public void SetRewriting(RewriteMode mode, bool isReadOnly = false)
+    /// <summary>改写 / 只读解读 / 生成口令已识别完成、正在等待 LLM 响应（AS-7 §9.2 / AS-D15）：紫光流扫，键帽严格仅显示 <c>[Esc] 取消</c>。</summary>
+    public void SetAssisting(AssistTask mode, bool isReadOnly = false)
     {
         if (SuppressesProgress || _phase != Phase.Recognizing) return;
         CancelWarningRestore();
-        _theme = HudTheme.Rewrite;
+        _theme = HudTheme.Assist;
         _isCorrecting = true;
-        _recognizingStatusText = mode == RewriteMode.Generate
+        _recognizingStatusText = mode == AssistTask.Generate
             ? L10n.T("生成中…")
             : (isReadOnly ? L10n.T("解读中…") : L10n.T("改写中…"));
         SetStatus(_recognizingStatusText);
         _shortcutBadge = new HudShortcutBadge("Esc", L10n.T("取消"));
-        _accent = RewriteStartColor;
+        _accent = AssistStartColor;
         _waveform.Reset(HudWaveformModel.Mode.Correcting, NowSeconds());
         EnsureFrameLoopRunning();
         RelayoutIfVisible();
     }
 
     /// <summary>改写前置门禁拒止短时提示（1.8s，不受「不显示」隐藏，§9.1）。</summary>
-    public void ShowRewriteRejection(string message) =>
+    public void ShowAssistRejection(string message) =>
         ShowTransient(
             L10n.T("改写已跳过"),
             message,
             Glyph.Exclaim,
-            RewriteStartColor,
+            AssistStartColor,
             TimeSpan.FromSeconds(1.8));
 
     public void SetEngineWait(bool waiting)
@@ -439,7 +439,7 @@ internal sealed class RecordingHud : Form
         var hasNote = !string.IsNullOrEmpty(note);
         var accent = hasNote
             ? RecognizingColor
-            : (theme == HudTheme.Rewrite ? RewriteStartColor : SuccessColor);
+            : (theme == HudTheme.Assist ? AssistStartColor : SuccessColor);
         ShowTransient(
             !string.IsNullOrWhiteSpace(customStatus) ? customStatus! : L10n.T("已输入"),
             note ?? "",
@@ -1244,10 +1244,10 @@ internal sealed class RecordingHud : Form
             // u ∈ [0.16, 0.84] 保证 5 个 ColorBlend 节点严格递增且不在文字上重复平铺。
             var textWidth = Math.Max(S(48f), Math.Min(statusRect.Width, g.MeasureString(statusText, _statusFont).Width + S(8f)));
             var u = 0.16f + (float)_shimmerPhase * 0.68f;
-            var baseCol = _theme == HudTheme.Rewrite
+            var baseCol = _theme == HudTheme.Assist
                 ? Color.FromArgb(165, 224, 198, 255)
                 : Color.FromArgb(148, 210, 228, 255);
-            var peakCol = _theme == HudTheme.Rewrite
+            var peakCol = _theme == HudTheme.Assist
                 ? Color.FromArgb(255, 250, 244, 255)
                 : Color.FromArgb(255, 245, 250, 255);
             using var shimmerBrush = new LinearGradientBrush(
@@ -1381,7 +1381,7 @@ internal sealed class RecordingHud : Form
             {
                 var pulse = 0.5 + 0.5 * Math.Sin(_caretBlinkPhase);
                 var alpha = (int)(60 + 170 * pulse);
-                var peak = _theme == HudTheme.Rewrite ? RewritePeakColor : RecordingPeakColor;
+                var peak = _theme == HudTheme.Assist ? AssistPeakColor : RecordingPeakColor;
                 var caretColor = highContrast
                     ? SystemColors.Highlight
                     : Color.FromArgb(alpha, peak.R, peak.G, peak.B);
@@ -1503,19 +1503,19 @@ internal sealed class RecordingHud : Form
     {
         var distance = Math.Abs(index - HudWaveformModel.CenterIndex);
         var edgeAlpha = (int)Math.Round(Math.Max(0.70, 1.0 - distance * 0.065) * 255);
-        if (_theme == HudTheme.Rewrite)
+        if (_theme == HudTheme.Assist)
         {
             return _waveform.CurrentMode switch
             {
-                HudWaveformModel.Mode.Preparing => Color.FromArgb((int)(edgeAlpha * 0.75), RewriteStartColor),
-                HudWaveformModel.Mode.Recording => BlendColor(RewriteStartColor, RewritePeakColor, energyRatio * 0.55f, edgeAlpha),
-                HudWaveformModel.Mode.Recognizing => Color.FromArgb(edgeAlpha, RewriteStartColor),
+                HudWaveformModel.Mode.Preparing => Color.FromArgb((int)(edgeAlpha * 0.75), AssistStartColor),
+                HudWaveformModel.Mode.Recording => BlendColor(AssistStartColor, AssistPeakColor, energyRatio * 0.55f, edgeAlpha),
+                HudWaveformModel.Mode.Recognizing => Color.FromArgb(edgeAlpha, AssistStartColor),
                 HudWaveformModel.Mode.Correcting => BlendColor(
-                    RewriteStartColor,
-                    RewriteEndColor,
+                    AssistStartColor,
+                    AssistEndColor,
                     index / (float)(HudWaveformModel.BarCount - 1) * 0.90f,
                     Math.Max(194, edgeAlpha)),
-                HudWaveformModel.Mode.Inserting => Color.FromArgb(edgeAlpha, RewriteEndColor),
+                HudWaveformModel.Mode.Inserting => Color.FromArgb(edgeAlpha, AssistEndColor),
                 _ => Color.FromArgb(140, 255, 255, 255),
             };
         }

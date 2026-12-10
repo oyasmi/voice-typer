@@ -2,7 +2,7 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
-/// 带槽位归属的热键动作（RW-6 / RW-D11）。
+/// 带槽位归属的热键动作（AS-6 / AS-D11）。
 struct SlottedHotkeyAction: Equatable, Sendable {
     let slot: HotkeySlot
     let action: HotkeyEventFilter.Action
@@ -48,7 +48,7 @@ struct MultiHotkeyEventFilter {
         }
 
         // 若某槽位当前处于物理按住态：优先只路由给活跃槽位，同时对另一槽位仅放行配对 keyUp（防止漏清已吞键码），
-        // 绝不发射另一槽位的 .press（RW-6 跨槽位互斥）。
+        // 绝不发射另一槽位的 .press（AS-6 跨槽位互斥）。
         if let active = activeSlot {
             switch active {
             case .dictation:
@@ -65,18 +65,18 @@ struct MultiHotkeyEventFilter {
                     actions: d.actions.map { SlottedHotkeyAction(slot: .dictation, action: $0) },
                     consume: d.consume
                 )
-            case .rewrite:
+            case .assist:
                 let d = secondary!.handle(input, acceptsCancelWhenInactive: acceptsCancelWhenInactive)
-                updateActiveSlot(slot: .rewrite, actions: d.actions)
+                updateActiveSlot(slot: .assist, actions: d.actions)
                 if case .keyUp = input {
                     let pri = primary.handle(input, acceptsCancelWhenInactive: false)
                     return Decision(
-                        actions: d.actions.map { SlottedHotkeyAction(slot: .rewrite, action: $0) },
+                        actions: d.actions.map { SlottedHotkeyAction(slot: .assist, action: $0) },
                         consume: d.consume || pri.consume
                     )
                 }
                 return Decision(
-                    actions: d.actions.map { SlottedHotkeyAction(slot: .rewrite, action: $0) },
+                    actions: d.actions.map { SlottedHotkeyAction(slot: .assist, action: $0) },
                     consume: d.consume
                 )
             }
@@ -94,9 +94,9 @@ struct MultiHotkeyEventFilter {
 
         // 主槽位未消费/未触发：交给副槽位（此时 Esc 若需取消已由主槽位消费，传 false 避免双发 .cancel）。
         let secDecision = secondary!.handle(input, acceptsCancelWhenInactive: false)
-        updateActiveSlot(slot: .rewrite, actions: secDecision.actions)
+        updateActiveSlot(slot: .assist, actions: secDecision.actions)
         return Decision(
-            actions: secDecision.actions.map { SlottedHotkeyAction(slot: .rewrite, action: $0) },
+            actions: secDecision.actions.map { SlottedHotkeyAction(slot: .assist, action: $0) },
             consume: secDecision.consume
         )
     }
@@ -119,7 +119,7 @@ struct MultiHotkeyEventFilter {
     }
 }
 
-/// 只读选区轻量结果浮卡的安全全局键控过滤器（P0-1 / RW-D15）：
+/// 只读选区轻量结果浮卡的安全全局键控过滤器（P0-1 / AS-D15）：
 /// - 卡片刚展示时武装 `Enter`（`Return` / 小键盘 `Enter`）与 `Esc`：无修饰键按 `Enter` 或 `Esc` 均只关闭卡片（不影响 30s 剪贴板暂存）；
 /// - 一旦用户按下任意其他非修饰键（开始在外部应用打字），立即自动解除 `Enter` 拦截并放行原键，绝不劫持外部回车；
 /// - 严格遵守配对不变量：消费了 `keyDown` 就必须配对消费对应 `keyUp`。
@@ -188,7 +188,7 @@ struct ResultCardKeyFilter {
                 return Decision(action: .dismiss, consume: true)
             }
 
-            // RW-D18：用户按纯 ⌘V 粘贴时放行按键（不消费），同时自动关闭结果浮卡。
+            // AS-D18：用户按纯 ⌘V 粘贴时放行按键（不消费），同时自动关闭结果浮卡。
             if maskedModifiers == CGEventFlags.maskCommand.rawValue,
                keyCode == Int64(kVK_ANSI_V) {
                 isVisible = false

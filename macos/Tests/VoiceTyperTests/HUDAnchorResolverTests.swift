@@ -77,8 +77,8 @@ final class HUDAnchorResolverTests: XCTestCase {
             caretAnchor: nil,
             caretPlacement: .below,
             mouseAnchor: .zero,
-            maxWidthOverride: ReadOnlyResultCardController.maxWidth,
-            maxScreenWidthRatio: ReadOnlyResultCardController.maxScreenWidthRatio
+            maxWidthOverride: ResultCardController.maxWidth,
+            maxScreenWidthRatio: ResultCardController.maxScreenWidthRatio
         )
         XCTAssertEqual(wideCard.width, 640, accuracy: 0.5)
 
@@ -93,8 +93,8 @@ final class HUDAnchorResolverTests: XCTestCase {
             caretAnchor: nil,
             caretPlacement: .below,
             mouseAnchor: lowMouse,
-            maxWidthOverride: ReadOnlyResultCardController.nearCursorMaxWidth,
-            maxScreenWidthRatio: ReadOnlyResultCardController.maxScreenWidthRatio,
+            maxWidthOverride: ResultCardController.nearCursorMaxWidth,
+            maxScreenWidthRatio: ResultCardController.maxScreenWidthRatio,
             flipMouseWhenCramped: true
         )
         XCTAssertEqual(flipped.width, 560, accuracy: 0.5)

@@ -63,7 +63,7 @@
     <Content Include="Resources\correction.md">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Resources\rewrite.md">
+    <Content Include="Resources\assist.md">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="Resources\generate.md">

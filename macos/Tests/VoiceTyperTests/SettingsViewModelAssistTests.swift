@@ -2,11 +2,11 @@ import XCTest
 @testable import VoiceTyper
 
 @MainActor
-final class SettingsViewModelRewriteTests: XCTestCase {
+final class SettingsViewModelAssistTests: XCTestCase {
     private final class InMemoryKeySlots {
         var values: [KeychainStore.SecretSlot: String] = [
             .llmCorrection: "sk-correction",
-            .llmRewrite: "sk-rewrite",
+            .llmAssist: "sk-rewrite",
         ]
         var saveHistory: [(slot: KeychainStore.SecretSlot, value: String)] = []
 
@@ -35,23 +35,23 @@ final class SettingsViewModelRewriteTests: XCTestCase {
         config.llm.model = "gpt-4o-mini"
         vm.load(config: config, launchAtLogin: false)
 
-        XCTAssertFalse(vm.isRewriteDraftDirty)
+        XCTAssertFalse(vm.isAssistDraftDirty)
 
-        vm.rewriteEnabled = true
-        vm.rewriteTrigger = .dedicatedHotkey
-        vm.rewriteAllowWithoutSelection = true
-        vm.rewriteMaxSelectionChars = 5000
-        vm.rewriteLLMSource = .sameProviderModel
-        vm.rewriteLLMModel = "gpt-4.1"
-        XCTAssertTrue(vm.isRewriteDraftDirty)
+        vm.assistEnabled = true
+        vm.assistTrigger = .dedicatedHotkey
+        vm.assistGenerateWithoutSelection = true
+        vm.assistMaxSelectionChars = 5000
+        vm.assistLLMSource = .sameProviderModel
+        vm.assistLLMModel = "gpt-4.1"
+        XCTAssertTrue(vm.isAssistDraftDirty)
 
-        vm.discardRewriteDraft()
-        XCTAssertFalse(vm.isRewriteDraftDirty)
-        XCTAssertFalse(vm.rewriteEnabled)
-        XCTAssertEqual(vm.rewriteTrigger, .sharedHotkey)
-        XCTAssertFalse(vm.rewriteAllowWithoutSelection)
-        XCTAssertEqual(vm.rewriteMaxSelectionChars, RewriteConfig.defaultMaxSelectionChars)
-        XCTAssertEqual(vm.rewriteLLMSource, .reuseCorrection)
+        vm.discardAssistDraft()
+        XCTAssertFalse(vm.isAssistDraftDirty)
+        XCTAssertFalse(vm.assistEnabled)
+        XCTAssertEqual(vm.assistTrigger, .sharedHotkey)
+        XCTAssertFalse(vm.assistGenerateWithoutSelection)
+        XCTAssertEqual(vm.assistMaxSelectionChars, AssistConfig.defaultMaxSelectionChars)
+        XCTAssertEqual(vm.assistLLMSource, .reuseCorrection)
     }
 
     func testRejectsConflictingDedicatedHotkeyOnSave() {
@@ -65,14 +65,14 @@ final class SettingsViewModelRewriteTests: XCTestCase {
         var saveCalled = false
         vm.onSaveConfig = { _ in saveCalled = true }
 
-        vm.rewriteEnabled = true
-        vm.rewriteTrigger = .dedicatedHotkey
-        vm.rewriteHotkeyConfig = HotkeyConfig(modifiers: ["alt", "ctrl"], key: "space", mode: .hold)
-        vm.saveRewriteSettings()
+        vm.assistEnabled = true
+        vm.assistTrigger = .dedicatedHotkey
+        vm.assistHotkeyConfig = HotkeyConfig(modifiers: ["alt", "ctrl"], key: "space", mode: .hold)
+        vm.saveAssistSettings()
 
         XCTAssertFalse(saveCalled, "与主热键冲突的改写专属热键必须拦截保存")
-        XCTAssertEqual(vm.rewriteMessageKind, .error)
-        XCTAssertTrue(vm.rewriteMessage.contains("冲突"))
+        XCTAssertEqual(vm.assistMessageKind, .error)
+        XCTAssertTrue(vm.assistMessage.contains("冲突"))
     }
 
     func testSaveCustomRewriteKeyUsesIndependentSlotAndRollsBackOnYAMLFailure() async {
@@ -82,32 +82,32 @@ final class SettingsViewModelRewriteTests: XCTestCase {
 
         let slots = InMemoryKeySlots()
         slots.values[.llmCorrection] = "sk-corr-original"
-        slots.values[.llmRewrite] = "sk-rw-original"
+        slots.values[.llmAssist] = "sk-rw-original"
 
         let vm = makeViewModel(slots: slots)
         vm.load(config: AppConfig(), launchAtLogin: false)
 
         vm.onSaveConfig = { _ in throw DiskFailure() }
 
-        vm.rewriteEnabled = true
-        vm.rewriteLLMSource = .custom
-        vm.rewriteLLMBaseURL = "https://api.anthropic.com/v1"
-        vm.rewriteLLMModel = "claude-sonnet-4"
-        vm.rewriteLLMAPIKey = "sk-rw-new"
+        vm.assistEnabled = true
+        vm.assistLLMSource = .custom
+        vm.assistLLMBaseURL = "https://api.anthropic.com/v1"
+        vm.assistLLMModel = "claude-sonnet-4"
+        vm.assistLLMAPIKey = "sk-rw-new"
 
-        vm.saveRewriteSettings()
+        vm.saveAssistSettings()
         try? await Task.sleep(nanoseconds: 50_000_000)
 
         XCTAssertEqual(slots.values[.llmCorrection], "sk-corr-original", "绝不能覆盖校对密钥槽")
-        XCTAssertEqual(slots.values[.llmRewrite], "sk-rw-original", "YAML 写盘失败必须回滚改写独立密钥槽")
-        XCTAssertEqual(vm.rewriteMessageKind, .error)
+        XCTAssertEqual(slots.values[.llmAssist], "sk-rw-original", "YAML 写盘失败必须回滚改写独立密钥槽")
+        XCTAssertEqual(vm.assistMessageKind, .error)
     }
 
     func testSaveRewriteSettingsSucceedsAndUpdatesLoadedBaseline() async {
         let slots = InMemoryKeySlots()
         let vm = makeViewModel(slots: slots)
         var base = AppConfig()
-        base.llm.enabled = false // 刻意关闭日常校对，验证 RW-D5 独立运行
+        base.llm.enabled = false // 刻意关闭日常校对，验证 AS-D5 独立运行
         base.llm.baseURL = "https://api.openai.com/v1"
         base.llm.model = "gpt-4o-mini"
         vm.load(config: base, launchAtLogin: false)
@@ -115,23 +115,23 @@ final class SettingsViewModelRewriteTests: XCTestCase {
         var savedConfig: AppConfig?
         vm.onSaveConfig = { updated in savedConfig = updated }
 
-        vm.rewriteEnabled = true
-        vm.rewriteLLMSource = .sameProviderModel
-        vm.rewriteLLMModel = "gpt-4.1"
-        vm.rewriteLLMTemperature = 0.4
-        vm.rewriteMaxSelectionChars = 6000
+        vm.assistEnabled = true
+        vm.assistLLMSource = .sameProviderModel
+        vm.assistLLMModel = "gpt-4.1"
+        vm.assistLLMTemperature = 0.4
+        vm.assistMaxSelectionChars = 6000
 
         var didCallOnSuccess = false
-        vm.saveRewriteSettings { didCallOnSuccess = true }
+        vm.saveAssistSettings { didCallOnSuccess = true }
         try? await Task.sleep(nanoseconds: 50_000_000)
 
         XCTAssertTrue(didCallOnSuccess)
-        XCTAssertFalse(vm.isRewriteDraftDirty)
-        XCTAssertEqual(savedConfig?.rewrite.enabled, true)
-        XCTAssertEqual(savedConfig?.rewrite.llmSource, .sameProviderModel)
-        XCTAssertEqual(savedConfig?.rewrite.llm.model, "gpt-4.1")
-        XCTAssertEqual(savedConfig?.rewrite.maxSelectionChars, 6000)
-        XCTAssertEqual(vm.rewriteMessageKind, .success)
+        XCTAssertFalse(vm.isAssistDraftDirty)
+        XCTAssertEqual(savedConfig?.assist.enabled, true)
+        XCTAssertEqual(savedConfig?.assist.llmSource, .sameProviderModel)
+        XCTAssertEqual(savedConfig?.assist.llm.model, "gpt-4.1")
+        XCTAssertEqual(savedConfig?.assist.maxSelectionChars, 6000)
+        XCTAssertEqual(vm.assistMessageKind, .success)
     }
 
     func testTestLLMRewriteReportsMissingConfigWithoutCallingNetwork() {
@@ -141,16 +141,16 @@ final class SettingsViewModelRewriteTests: XCTestCase {
         vm.load(config: AppConfig(), launchAtLogin: false)
 
         var networkCalled = false
-        vm.onTestLLMRewrite = { _ in
+        vm.onTestLLMAssist = { _ in
             networkCalled = true
             return .success("ok")
         }
 
-        vm.rewriteEnabled = true
-        vm.rewriteLLMSource = .reuseCorrection
-        vm.testLLMRewrite()
+        vm.assistEnabled = true
+        vm.assistLLMSource = .reuseCorrection
+        vm.testLLMAssist()
 
         XCTAssertFalse(networkCalled)
-        XCTAssertEqual(vm.rewriteMessageKind, .error)
+        XCTAssertEqual(vm.assistMessageKind, .error)
     }
 }

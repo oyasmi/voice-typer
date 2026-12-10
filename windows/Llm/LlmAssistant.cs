@@ -12,15 +12,15 @@ using VoiceTyper.Support;
 
 namespace VoiceTyper.Llm;
 
-/// <summary>改写/生成请求模式（RW-3 / RW-4）。</summary>
-internal enum RewriteMode
+/// <summary>改写/生成请求模式（AS-3 / AS-4）。</summary>
+internal enum AssistTask
 {
-    Rewrite,
+    Selection,
     Generate,
 }
 
-/// <summary>改写失败原因分类（RW-3 §5.3）。严格零文本枚举，可直接进入 <see cref="DictationMetrics"/>。</summary>
-internal enum RewriteFailureReason
+/// <summary>改写失败原因分类（AS-3 §5.3）。严格零文本枚举，可直接进入 <see cref="DictationMetrics"/>。</summary>
+internal enum AssistFailureReason
 {
     None,
     Timeout,
@@ -36,60 +36,60 @@ internal enum RewriteFailureReason
     DegenerateLoop,
 }
 
-internal static class RewriteFailureReasonExtensions
+internal static class AssistFailureReasonExtensions
 {
-    public static string ToCode(this RewriteFailureReason reason) => reason switch
+    public static string ToCode(this AssistFailureReason reason) => reason switch
     {
-        RewriteFailureReason.Timeout => "timeout",
-        RewriteFailureReason.Cancelled => "cancelled",
-        RewriteFailureReason.Auth => "auth",
-        RewriteFailureReason.RateLimited => "rate_limited",
-        RewriteFailureReason.HttpError => "http_error",
-        RewriteFailureReason.Network => "network",
-        RewriteFailureReason.Malformed => "malformed",
-        RewriteFailureReason.EmptyResponse => "empty_response",
-        RewriteFailureReason.Truncated => "truncated",
-        RewriteFailureReason.TagLeak => "tag_leak",
-        RewriteFailureReason.DegenerateLoop => "degenerate_loop",
+        AssistFailureReason.Timeout => "timeout",
+        AssistFailureReason.Cancelled => "cancelled",
+        AssistFailureReason.Auth => "auth",
+        AssistFailureReason.RateLimited => "rate_limited",
+        AssistFailureReason.HttpError => "http_error",
+        AssistFailureReason.Network => "network",
+        AssistFailureReason.Malformed => "malformed",
+        AssistFailureReason.EmptyResponse => "empty_response",
+        AssistFailureReason.Truncated => "truncated",
+        AssistFailureReason.TagLeak => "tag_leak",
+        AssistFailureReason.DegenerateLoop => "degenerate_loop",
         _ => "",
     };
 }
 
-/// <summary><see cref="LlmRewriter"/> 强类型结果（INV-2：失败时不携带口令原文，严禁覆写原选区）。</summary>
-internal sealed record RewriteOutcome(
+/// <summary><see cref="LlmAssistant"/> 强类型结果（INV-2：失败时不携带口令原文，严禁覆写原选区）。</summary>
+internal sealed record AssistOutcome(
     bool Succeeded,
     string? Text = null,
     LlmCorrector.TokenUsage? Usage = null,
     bool RetriedWithoutThinking = false,
-    RewriteFailureReason FailureReason = RewriteFailureReason.None)
+    AssistFailureReason FailureReason = AssistFailureReason.None)
 {
-    public static RewriteOutcome Ok(string text, LlmCorrector.TokenUsage? usage, bool retriedWithoutThinking) =>
-        new(true, text, usage, retriedWithoutThinking, RewriteFailureReason.None);
+    public static AssistOutcome Ok(string text, LlmCorrector.TokenUsage? usage, bool retriedWithoutThinking) =>
+        new(true, text, usage, retriedWithoutThinking, AssistFailureReason.None);
 
-    public static RewriteOutcome Fail(RewriteFailureReason reason) =>
+    public static AssistOutcome Fail(AssistFailureReason reason) =>
         new(false, null, null, false, reason);
 }
 
 /// <summary>
-/// 选中文本改写与无选区指令生成客户端（RW-3 / RW-4 / INV-2），与 macOS <c>LLMRewriter.swift</c> 对等实现。
+/// 选中文本改写与无选区指令生成客户端（AS-3 / AS-4 / INV-2），与 macOS <c>LLMAssistant.swift</c> 对等实现。
 /// </summary>
-internal sealed class LlmRewriter : IRewriteExecuting
+internal sealed class LlmAssistant : IAssistExecuting
 {
     private readonly ResolvedLlmConfig _config;
-    private readonly string _rewriteSystemPrompt;
+    private readonly string _assistSystemPrompt;
     private readonly string _generateSystemPrompt;
     private readonly OpenAiChatClient _client;
 
     public ResolvedLlmConfig Config => _config;
-    public RewriteSourceTag SourceTag => RewriteMetricsTags.FromSource(_config.Source);
+    public AssistSourceTag SourceTag => AssistMetricsTags.FromSource(_config.Source);
 
-    public LlmRewriter(
+    public LlmAssistant(
         ResolvedLlmConfig config,
         HttpClient? httpClient = null,
         ILlmCapabilityStore? capabilityStore = null)
     {
         _config = config;
-        _rewriteSystemPrompt = LoadPrompt("rewrite.md", FallbackRewritePrompt);
+        _assistSystemPrompt = LoadPrompt("assist.md", FallbackAssistPrompt);
         _generateSystemPrompt = LoadPrompt("generate.md", FallbackGeneratePrompt);
         _client = new OpenAiChatClient(
             httpClient: httpClient,
@@ -97,16 +97,16 @@ internal sealed class LlmRewriter : IRewriteExecuting
             maxStreamingResponseChars: 512 * 1024);
     }
 
-    public Task<RewriteOutcome> RewriteAsync(
+    public Task<AssistOutcome> AssistAsync(
         string selectedText,
         string instruction,
         IReadOnlyList<string>? glossary = null,
         AppSceneCategory scene = AppSceneCategory.General,
         Action<string>? onDelta = null,
         CancellationToken cancellationToken = default) =>
-        RewriteAsync(selectedText, instruction, glossary, scene, isReadOnly: false, onDelta, cancellationToken);
+        AssistAsync(selectedText, instruction, glossary, scene, isReadOnly: false, onDelta, cancellationToken);
 
-    public Task<RewriteOutcome> RewriteAsync(
+    public Task<AssistOutcome> AssistAsync(
         string selectedText,
         string instruction,
         IReadOnlyList<string>? glossary,
@@ -114,9 +114,9 @@ internal sealed class LlmRewriter : IRewriteExecuting
         bool isReadOnly,
         Action<string>? onDelta = null,
         CancellationToken cancellationToken = default) =>
-        RewriteAsync(selectedText, instruction, glossary, scene, isReadOnly, allowPartialOnLength: isReadOnly, onDelta, cancellationToken);
+        AssistAsync(selectedText, instruction, glossary, scene, isReadOnly, allowPartialOnLength: isReadOnly, onDelta, cancellationToken);
 
-    public Task<RewriteOutcome> RewriteAsync(
+    public Task<AssistOutcome> AssistAsync(
         string selectedText,
         string instruction,
         IReadOnlyList<string>? glossary,
@@ -125,25 +125,25 @@ internal sealed class LlmRewriter : IRewriteExecuting
         bool allowPartialOnLength,
         Action<string>? onDelta = null,
         CancellationToken cancellationToken = default) =>
-        ExecuteAsync(RewriteMode.Rewrite, selectedText, instruction, glossary, scene, isReadOnly, allowPartialOnLength, probeFresh: false, onDelta, cancellationToken);
+        ExecuteAsync(AssistTask.Selection, selectedText, instruction, glossary, scene, isReadOnly, allowPartialOnLength, probeFresh: false, onDelta, cancellationToken);
 
-    public Task<RewriteOutcome> GenerateAsync(
+    public Task<AssistOutcome> GenerateAsync(
         string instruction,
         IReadOnlyList<string>? glossary = null,
         AppSceneCategory scene = AppSceneCategory.General,
         Action<string>? onDelta = null,
         CancellationToken cancellationToken = default) =>
-        ExecuteAsync(RewriteMode.Generate, null, instruction, glossary, scene, isReadOnly: false, allowPartialOnLength: false, probeFresh: false, onDelta, cancellationToken);
+        ExecuteAsync(AssistTask.Generate, null, instruction, glossary, scene, isReadOnly: false, allowPartialOnLength: false, probeFresh: false, onDelta, cancellationToken);
 
     /// <summary>供设置页「测试改写」沙盒使用：抛出可读错误，始终重新探测能力状态。</summary>
-    public async Task<string> TestRewriteAsync(
+    public async Task<string> TestAssistAsync(
         string selectedText,
         string instruction,
         CancellationToken cancellationToken = default)
     {
-        var maxTokens = EffectiveMaxTokens(_config.MaxTokens, selectedText.Length, RewriteMode.Rewrite);
-        var messages = BuildMessages(RewriteMode.Rewrite, _rewriteSystemPrompt, selectedText, instruction, null, AppSceneCategory.General, isReadOnly: false, maxOutputTokens: maxTokens);
-        var timeout = EffectiveTimeout(_config.Timeout, selectedText.Length, RewriteMode.Rewrite, _config.AllowThinking);
+        var maxTokens = EffectiveMaxTokens(_config.MaxTokens, selectedText.Length, AssistTask.Selection);
+        var messages = BuildMessages(AssistTask.Selection, _assistSystemPrompt, selectedText, instruction, null, AppSceneCategory.General, isReadOnly: false, maxOutputTokens: maxTokens);
+        var timeout = EffectiveTimeout(_config.Timeout, selectedText.Length, AssistTask.Selection, _config.AllowThinking);
         var request = new OpenAiChatRequest
         {
             ChatCompletionsUrl = _config.ChatCompletionsUrl,
@@ -166,8 +166,8 @@ internal sealed class LlmRewriter : IRewriteExecuting
         return cleaned;
     }
 
-    private async Task<RewriteOutcome> ExecuteAsync(
-        RewriteMode mode,
+    private async Task<AssistOutcome> ExecuteAsync(
+        AssistTask mode,
         string? selectedText,
         string instruction,
         IReadOnlyList<string>? glossary,
@@ -179,7 +179,7 @@ internal sealed class LlmRewriter : IRewriteExecuting
         CancellationToken cancellationToken)
     {
         var charCount = selectedText?.Length ?? 0;
-        var systemPrompt = mode == RewriteMode.Rewrite ? _rewriteSystemPrompt : _generateSystemPrompt;
+        var systemPrompt = mode == AssistTask.Selection ? _assistSystemPrompt : _generateSystemPrompt;
         var maxTokens = EffectiveMaxTokens(_config.MaxTokens, charCount, mode);
         var messages = BuildMessages(mode, systemPrompt, selectedText, instruction, glossary, scene, isReadOnly, maxTokens);
         var timeout = EffectiveTimeout(_config.Timeout, charCount, mode, _config.AllowThinking);
@@ -206,81 +206,81 @@ internal sealed class LlmRewriter : IRewriteExecuting
                 onPreview: onDelta,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            var effectiveAllowPartial = mode == RewriteMode.Rewrite && allowPartialOnLength;
+            var effectiveAllowPartial = mode == AssistTask.Selection && allowPartialOnLength;
             var (ok, cleaned, failReason) = ValidateOutput(response.Content, selectedText, response.FinishReason, effectiveAllowPartial);
             if (!ok || cleaned is null)
             {
                 var finishTag = string.IsNullOrEmpty(response.FinishReason) ? "-" : response.FinishReason;
                 var compTokens = response.Usage?.CompletionTokens?.ToString() ?? "-";
                 AppLog.Warn("llm", $"LLM 改写输出被安全熔断（mode={mode}, readonly={(isReadOnly ? 1 : 0)}, reason={failReason.ToCode()}, finish={finishTag}, max_tokens={maxTokens}, comp_tokens={compTokens}, out_chars={response.Content.Length}）");
-                return RewriteOutcome.Fail(failReason);
+                return AssistOutcome.Fail(failReason);
             }
             if (effectiveAllowPartial && response.FinishReason == "length")
             {
                 var compTokens = response.Usage?.CompletionTokens?.ToString() ?? "-";
                 AppLog.Warn("llm", $"浮卡解读/改写输出触达长度上限，已降级展示已生成部分（max_tokens={maxTokens}, comp_tokens={compTokens}, out_chars={cleaned.Length}）");
             }
-            return RewriteOutcome.Ok(cleaned, response.Usage, response.RetriedWithoutThinking);
+            return AssistOutcome.Ok(cleaned, response.Usage, response.RetriedWithoutThinking);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return RewriteOutcome.Fail(RewriteFailureReason.Cancelled);
+            return AssistOutcome.Fail(AssistFailureReason.Cancelled);
         }
         catch (Exception ex)
         {
             var reason = ClassifyFailure(ex, cancellationToken.IsCancellationRequested);
-            if (reason != RewriteFailureReason.Cancelled)
+            if (reason != AssistFailureReason.Cancelled)
             {
                 AppLog.Warn("llm", $"LLM 改写请求失败（mode={mode}, reason={reason.ToCode()}）");
             }
-            return RewriteOutcome.Fail(reason);
+            return AssistOutcome.Fail(reason);
         }
     }
 
-    internal static RewriteFailureReason ClassifyFailure(Exception ex, bool externalCancelled = false)
+    internal static AssistFailureReason ClassifyFailure(Exception ex, bool externalCancelled = false)
     {
         if (externalCancelled || ex is OperationCanceledException)
         {
-            return externalCancelled ? RewriteFailureReason.Cancelled : RewriteFailureReason.Timeout;
+            return externalCancelled ? AssistFailureReason.Cancelled : AssistFailureReason.Timeout;
         }
         if (ex is LlmException llmEx)
         {
             if (llmEx.Kind == LlmErrorKind.HttpStatus)
             {
                 if (llmEx.Message.Contains("(401)", StringComparison.Ordinal) || llmEx.Message.Contains("(403)", StringComparison.Ordinal))
-                    return RewriteFailureReason.Auth;
+                    return AssistFailureReason.Auth;
                 if (llmEx.Message.Contains("(429)", StringComparison.Ordinal))
-                    return RewriteFailureReason.RateLimited;
-                return RewriteFailureReason.HttpError;
+                    return AssistFailureReason.RateLimited;
+                return AssistFailureReason.HttpError;
             }
             if (llmEx.Kind == LlmErrorKind.MalformedResponse)
             {
-                return RewriteFailureReason.Malformed;
+                return AssistFailureReason.Malformed;
             }
             if (llmEx.Kind == LlmErrorKind.RequestFailed)
             {
                 return llmEx.Message.Contains("超时", StringComparison.Ordinal)
                     || llmEx.Message.Contains("timeout", StringComparison.OrdinalIgnoreCase)
-                    ? RewriteFailureReason.Timeout
-                    : RewriteFailureReason.Network;
+                    ? AssistFailureReason.Timeout
+                    : AssistFailureReason.Network;
             }
         }
-        return RewriteFailureReason.Network;
+        return AssistFailureReason.Network;
     }
 
     // ─── 动态预算（§5.2） ──────────────────────────────────────────
 
-    internal static int EffectiveMaxTokens(int configured, int selectionCharCount, RewriteMode mode)
+    internal static int EffectiveMaxTokens(int configured, int selectionCharCount, AssistTask mode)
     {
-        if (mode == RewriteMode.Generate) return configured;
+        if (mode == AssistTask.Generate) return configured;
         var scaled = selectionCharCount * 2 + 512;
-        return Math.Min(ConfigLimits.RewriteMaxTokensMax, Math.Max(configured, scaled));
+        return Math.Min(ConfigLimits.AssistMaxTokensMax, Math.Max(configured, scaled));
     }
 
-    internal static double EffectiveTimeout(double configured, int selectionCharCount, RewriteMode mode, bool allowThinking)
+    internal static double EffectiveTimeout(double configured, int selectionCharCount, AssistTask mode, bool allowThinking)
     {
         double baseTimeout;
-        if (mode == RewriteMode.Rewrite)
+        if (mode == AssistTask.Selection)
         {
             var scaled = 10.0 + selectionCharCount / 80.0;
             var ceiling = Math.Max(configured, 60.0);
@@ -389,7 +389,7 @@ internal sealed class LlmRewriter : IRewriteExecuting
     }
 
     internal static List<(string Role, string Content)> BuildMessages(
-        RewriteMode mode,
+        AssistTask mode,
         string systemPrompt,
         string? selectedText,
         string instruction,
@@ -398,13 +398,13 @@ internal sealed class LlmRewriter : IRewriteExecuting
         bool isReadOnly = false,
         int? maxOutputTokens = null)
     {
-        var fewShot = mode == RewriteMode.Rewrite ? RewriteFewShotMessages : GenerateFewShotMessages;
+        var fewShot = mode == AssistTask.Selection ? AssistFewShotMessages : GenerateFewShotMessages;
         var messages = new List<(string Role, string Content)>(fewShot.Length + 2)
         {
             ("system", systemPrompt),
         };
         messages.AddRange(fewShot);
-        messages.Add(("user", UserMessage(mode == RewriteMode.Rewrite ? selectedText : null, instruction, glossary, scene, mode == RewriteMode.Rewrite && isReadOnly, maxOutputTokens)));
+        messages.Add(("user", UserMessage(mode == AssistTask.Selection ? selectedText : null, instruction, glossary, scene, mode == AssistTask.Selection && isReadOnly, maxOutputTokens)));
         return messages;
     }
 
@@ -494,7 +494,7 @@ internal sealed class LlmRewriter : IRewriteExecuting
 
     internal const string TruncatedReadOnlySuffix = "\n\n（输出已达长度上限，以上为已生成部分）";
 
-    internal static (bool Ok, string? Text, RewriteFailureReason FailureReason) ValidateOutput(
+    internal static (bool Ok, string? Text, AssistFailureReason FailureReason) ValidateOutput(
         string rawContent,
         string? originalSelectedText,
         string? finishReason,
@@ -503,7 +503,7 @@ internal sealed class LlmRewriter : IRewriteExecuting
         var hitLengthLimit = finishReason == "length";
         if (hitLengthLimit && !allowPartialOnLength)
         {
-            return (false, null, RewriteFailureReason.Truncated);
+            return (false, null, AssistFailureReason.Truncated);
         }
 
         var preserveLeadingIndent = HasLeadingHorizontalIndent(originalSelectedText);
@@ -516,7 +516,7 @@ internal sealed class LlmRewriter : IRewriteExecuting
             var closeMatch = ThinkClosePattern.Match(content, openMatch.Index + openMatch.Length);
             if (!closeMatch.Success)
             {
-                return (false, null, RewriteFailureReason.Truncated);
+                return (false, null, AssistFailureReason.Truncated);
             }
             content = TrimEdges(content[(closeMatch.Index + closeMatch.Length)..], preserveLeadingIndent);
         }
@@ -530,7 +530,7 @@ internal sealed class LlmRewriter : IRewriteExecuting
             && !ThinkClosePattern.IsMatch(checkTarget)
             && !OriginalContainsTag(originalLower, "think"))
         {
-            return (false, null, RewriteFailureReason.Truncated);
+            return (false, null, AssistFailureReason.Truncated);
         }
         foreach (Match match in LeakedProtocolTagPattern.Matches(checkTarget))
         {
@@ -539,30 +539,30 @@ internal sealed class LlmRewriter : IRewriteExecuting
             {
                 continue;
             }
-            return (false, null, RewriteFailureReason.TagLeak);
+            return (false, null, AssistFailureReason.TagLeak);
         }
 
         if (string.IsNullOrWhiteSpace(content))
         {
-            return (false, null, RewriteFailureReason.EmptyResponse);
+            return (false, null, AssistFailureReason.EmptyResponse);
         }
 
         var sourceLen = originalSelectedText?.Length ?? 0;
         var maxAllowedLength = Math.Max(16_384, sourceLen * 6 + 2048);
         if (content.Length > maxAllowedLength)
         {
-            return (false, null, RewriteFailureReason.DegenerateLoop);
+            return (false, null, AssistFailureReason.DegenerateLoop);
         }
         if (HasDegenerateRepetition(content, originalSelectedText))
         {
-            return (false, null, RewriteFailureReason.DegenerateLoop);
+            return (false, null, AssistFailureReason.DegenerateLoop);
         }
 
         if (hitLengthLimit && allowPartialOnLength)
         {
-            return (true, content + TruncatedReadOnlySuffix, RewriteFailureReason.None);
+            return (true, content + TruncatedReadOnlySuffix, AssistFailureReason.None);
         }
-        return (true, content, RewriteFailureReason.None);
+        return (true, content, AssistFailureReason.None);
     }
 
     private static string? ExtractedTagName(Match match)
@@ -590,7 +590,7 @@ internal sealed class LlmRewriter : IRewriteExecuting
     /// 仅裁剪末尾空白及前导空行，保留首行正文前的空格/Tab 缩进。
     /// </summary>
     /// <summary>
-    /// 仅对可编辑直接替换路径生效的选区首尾空白/换行「信封还原」与 CRLF 归一（RW-D19）：
+    /// 仅对可编辑直接替换路径生效的选区首尾空白/换行「信封还原」与 CRLF 归一（AS-D19）：
     /// 还原原选区前导空行（以及当模型丢失首行水平空白时的前导空格/Tab）与尾部空白/换行序列；
     /// 若原选区为纯 <c>\r\n</c> 换行风格，将输出中的独立 <c>\n</c> 同步归一为 <c>\r\n</c>。
     /// </summary>
@@ -785,9 +785,9 @@ internal sealed class LlmRewriter : IRewriteExecuting
         return false;
     }
 
-    // ─── 固定 Few-Shot（§6.3 / §6.4，与 macOS LLMRewriter.swift 逐字一致） ───
+    // ─── 固定 Few-Shot（§6.3 / §6.4，与 macOS LLMAssistant.swift 逐字一致） ───
 
-    internal static readonly (string Role, string Content)[] RewriteFewShotMessages =
+    internal static readonly (string Role, string Content)[] AssistFewShotMessages =
     {
         // 1. 中译英 + 去指令填充词 + 无动词短指令（与 P0-3 直接替换形成正反边界）
         ("user", "<selected_text>\n不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。\n</selected_text>\n<instruction>\n呃英文，地道一点，发给国外同事的\n</instruction>"),
@@ -810,16 +810,16 @@ internal sealed class LlmRewriter : IRewriteExecuting
         // 7. <scene>code</scene> + 加注释与保护性判断 + 无 Markdown 围栏 + ASR 同音容错
         ("user", "<scene>code</scene>\n<selected_text>\nfunc clamp(_ value: Int, min lo: Int, max hi: Int) -> Int {\n    return Swift.min(Swift.max(value, lo), hi)\n}\n</selected_text>\n<instruction>\n给这个函数加上简洁的中文注视，并在上下界颠倒时自动交换\n</instruction>"),
         ("assistant", "/// 将整数夹逼到指定闭区间内；若上下界颠倒则自动交换。\nfunc clamp(_ value: Int, min lo: Int, max hi: Int) -> Int {\n    let lower = Swift.min(lo, hi)\n    let upper = Swift.max(lo, hi)\n    return Swift.min(Swift.max(value, lower), upper)\n}"),
-        // 8. 直接口述替换（P0-3 / RW-D16）：行内片段替换 + 去填充词/自纠 + 对齐无句号边界
+        // 8. 直接口述替换（P0-3 / AS-D16）：行内片段替换 + 去填充词/自纠 + 对齐无句号边界
         ("user", "<selected_text>\n下周二下午三点在 B 会议室\n</selected_text>\n<instruction>\n呃后天上午十点，不对，下午两点线上腾讯会议。\n</instruction>"),
         ("assistant", "后天下午两点线上腾讯会议"),
-        // 9. 只读选区解读与问答（P0-1 / RW-D15，纯文本浮卡友好）
+        // 9. 只读选区解读与问答（P0-1 / AS-D15，纯文本浮卡友好）
         ("user", "<selection_mode>readonly</selection_mode>\n<selected_text>\nHTTP 429 Too Many Requests: Rate limit exceeded for model gpt-4.1. Retry-After: 30\n</selected_text>\n<instruction>\n这是什么意思，怎么处理\n</instruction>"),
         ("assistant", "请求触发了接口频率限制（HTTP 429），当前模型为 gpt-4.1。服务端建议等待 30 秒后再重试，或降低并发请求频率。"),
-        // 10. 只读选区 · 中文聊天来信起草委婉回复（RW-D17）
+        // 10. 只读选区 · 中文聊天来信起草委婉回复（AS-D17）
         ("user", "<scene>chat</scene>\n<selection_mode>readonly</selection_mode>\n<selected_text>\n周六下午我们组里约了一起去爬山聚餐，你有空一起吗？\n</selected_text>\n<instruction>\n委婉回复他我不能参加\n</instruction>"),
         ("assistant", "谢谢邀请！这周六下午我这边有点事抽不开身，这次就先不参加了，祝大家玩得开心，下次再聚！"),
-        // 11. 只读选区 · 英文邮件来信 + 中文口述指令按对方主体语言输出英文回复（RW-D17，对齐 document 语气）
+        // 11. 只读选区 · 英文邮件来信 + 中文口述指令按对方主体语言输出英文回复（AS-D17，对齐 document 语气）
         ("user", "<scene>document</scene>\n<selection_mode>readonly</selection_mode>\n<selected_text>\nHi, could you share the updated Q4 launch timeline by tomorrow afternoon? We'd like to align with the design team before Friday.\n</selected_text>\n<instruction>\n礼貌回复他明天中午前发过去，顺便说一下设计稿评审已经完成了\n</instruction>"),
         ("assistant", "Hi,\n\nSure, I'll share the updated Q4 launch timeline before noon tomorrow. Also, just to let you know, the design review has already been completed.\n\nThanks!"),
         // 12. Prompt 注入防御（置于末位：兼顾最高注意力安全边界与打破只读近因偏置）
@@ -837,7 +837,7 @@ internal sealed class LlmRewriter : IRewriteExecuting
         ("assistant", "1. 大家好，本周先同步一下各自的核心进展和遇到的阻塞项。\n2. 各位好，今天我们重点对齐下周的交付目标与风险点。\n3. 欢迎大家准时参会，先快速回顾一下上周遗留事项的闭环情况。"),
     };
 
-    private const string FallbackRewritePrompt =
+    private const string FallbackAssistPrompt =
         "你是系统级桌面语音编辑助手。严格按照 <instruction> 对 <selected_text> 中的原文进行改写，只输出最终结果正文，严禁输出任何解释或 XML 标签。";
 
     private const string FallbackGeneratePrompt =

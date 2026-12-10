@@ -39,7 +39,7 @@ internal sealed class TextInsertionService : ITextInserting
 {
     /// <summary>恢复原剪贴板内容前的等待时长；500ms 对部分慢应用偏短（对齐 macOS d572f86）。</summary>
     private static readonly TimeSpan RestoreDelay = TimeSpan.FromSeconds(1);
-    /// <summary>只读选区结果在剪贴板中的默认暂存时长（RW-D15）：方便用户切窗粘贴，到期自动无损恢复原剪贴板。</summary>
+    /// <summary>只读选区结果在剪贴板中的默认暂存时长（AS-D15）：方便用户切窗粘贴，到期自动无损恢复原剪贴板。</summary>
     internal static readonly TimeSpan ReadOnlyClipboardRestoreDelay = TimeSpan.FromSeconds(30);
 
     private CancellationTokenSource? _pendingRestoreCts;
@@ -179,7 +179,7 @@ internal sealed class TextInsertionService : ITextInserting
     public TextInsertionResult Insert(string text, ForegroundTarget expected) =>
         Insert(text, expected.Window, expected.ProcessId);
 
-    /// <summary>改写模式原子替换选区写回（INV-4 / RW-D12）：复用安全剪贴板 + SendInput Ctrl+V 保障一步 Ctrl+Z 撤销。</summary>
+    /// <summary>改写模式原子替换选区写回（INV-4 / AS-D12）：复用安全剪贴板 + SendInput Ctrl+V 保障一步 Ctrl+Z 撤销。</summary>
     public TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected) =>
         Insert(text, expected.Window, expected.ProcessId);
 
@@ -264,7 +264,7 @@ internal sealed class TextInsertionService : ITextInserting
     }
 
     /// <summary>
-    /// 将浮卡解读/改写结果临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板（RW-D15 / RW-D18）：
+    /// 将浮卡解读/改写结果临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板（AS-D15 / AS-D18）：
     /// 复用既有原始快照继承与排除历史标记写入；<paramref name="deferRestoreUntilDismiss"/> 为 true 时在卡片展示期间不启动倒计时，
     /// 待关闭卡片调用 <see cref="ScheduleDeferredClipboardRestore"/> 时再开始 30s 倒计时。
     /// </summary>
@@ -315,7 +315,7 @@ internal sealed class TextInsertionService : ITextInserting
         return true;
     }
 
-    /// <summary>浮卡关闭后启动延迟剪贴板恢复倒计时（RW-D18）；若无待恢复快照或已启动倒计时则为空操作。</summary>
+    /// <summary>浮卡关闭后启动延迟剪贴板恢复倒计时（AS-D18）；若无待恢复快照或已启动倒计时则为空操作。</summary>
     public void ScheduleDeferredClipboardRestore(TimeSpan delay)
     {
         if (_pendingRestoreCts is not null || _pendingRestore is not { } pending) return;

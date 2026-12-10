@@ -115,14 +115,14 @@ final class ConfigStore {
             hotkeyModifiersBlock = "  modifiers:\n\(modifiers)"
         }
 
-        let rewriteHotkeyModifiersBlock: String
-        if config.rewrite.hotkey.modifiers.isEmpty {
-            rewriteHotkeyModifiersBlock = "    modifiers: []"
+        let assistHotkeyModifiersBlock: String
+        if config.assist.hotkey.modifiers.isEmpty {
+            assistHotkeyModifiersBlock = "    modifiers: []"
         } else {
-            let modifiers = config.rewrite.hotkey.modifiers
+            let modifiers = config.assist.hotkey.modifiers
                 .map { "      - \(yamlString($0))" }
                 .joined(separator: "\n")
-            rewriteHotkeyModifiersBlock = "    modifiers:\n\(modifiers)"
+            assistHotkeyModifiersBlock = "    modifiers:\n\(modifiers)"
         }
 
         let vocabularyEntriesBlock: String
@@ -154,23 +154,23 @@ final class ConfigStore {
           trace_log: \(config.llm.traceLog ? "true" : "false")
           trace_log_path: \(yamlString(config.llm.traceLogPath))
         rewrite:
-          enabled: \(config.rewrite.enabled ? "true" : "false")
-          trigger: \(yamlString(config.rewrite.trigger.rawValue))
-          allow_without_selection: \(config.rewrite.allowWithoutSelection ? "true" : "false")
-          max_selection_chars: \(config.rewrite.maxSelectionChars)
+          enabled: \(config.assist.enabled ? "true" : "false")
+          trigger: \(yamlString(config.assist.trigger.rawValue))
+          allow_without_selection: \(config.assist.generateWithoutSelection ? "true" : "false")
+          max_selection_chars: \(config.assist.maxSelectionChars)
           hotkey:
-        \(rewriteHotkeyModifiersBlock)
-            key: \(yamlString(config.rewrite.hotkey.key))
-            mode: \(yamlString(config.rewrite.hotkey.mode.rawValue))
-          llm_source: \(yamlString(config.rewrite.llmSource.rawValue))
+        \(assistHotkeyModifiersBlock)
+            key: \(yamlString(config.assist.hotkey.key))
+            mode: \(yamlString(config.assist.hotkey.mode.rawValue))
+          llm_source: \(yamlString(config.assist.llmSource.rawValue))
           llm:
-            base_url: \(yamlString(config.rewrite.llm.baseURL))
-            model: \(yamlString(config.rewrite.llm.model))
-            temperature: \(yamlNumber(config.rewrite.llm.temperature))
-            max_tokens: \(config.rewrite.llm.maxTokens)
-            timeout: \(yamlNumber(config.rewrite.llm.timeout))
-            stream: \(config.rewrite.llm.stream ? "true" : "false")
-            allow_thinking: \(config.rewrite.llm.allowThinking ? "true" : "false")
+            base_url: \(yamlString(config.assist.llm.baseURL))
+            model: \(yamlString(config.assist.llm.model))
+            temperature: \(yamlNumber(config.assist.llm.temperature))
+            max_tokens: \(config.assist.llm.maxTokens)
+            timeout: \(yamlNumber(config.assist.llm.timeout))
+            stream: \(config.assist.llm.stream ? "true" : "false")
+            allow_thinking: \(config.assist.llm.allowThinking ? "true" : "false")
         hotkey:
         \(hotkeyModifiersBlock)
           key: \(yamlString(config.hotkey.key))

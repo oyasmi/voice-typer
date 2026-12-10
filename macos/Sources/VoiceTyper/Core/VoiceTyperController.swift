@@ -3,30 +3,30 @@ import Foundation
 
 @MainActor
 final class VoiceTyperController {
-    /// 当前会话意图（RW-1 §3.1）。
+    /// 当前会话意图（AS-1 §3.1）。
     enum SessionIntent: Equatable, Sendable {
         case dictate
-        case rewrite(SelectionContext)
+        case selection(SelectionContext)
         case generate
 
         var metricsIntent: DictationMetrics.IntentKind {
             switch self {
             case .dictate: return .dictate
-            case .rewrite: return .rewrite
+            case .selection: return .selection
             case .generate: return .generate
             }
         }
 
-        var isRewriteFamily: Bool {
+        var usesAssistant: Bool {
             switch self {
             case .dictate: return false
-            case .rewrite, .generate: return true
+            case .selection, .generate: return true
             }
         }
 
-        /// 当前会话是否针对只读选区（P0-1 / RW-D15）。
+        /// 当前会话是否针对只读选区（P0-1 / AS-D15）。
         var isReadOnlySelection: Bool {
-            if case .rewrite(let ctx) = self { return ctx.isReadOnly }
+            if case .selection(let ctx) = self { return ctx.isReadOnly }
             return false
         }
     }
@@ -35,8 +35,8 @@ final class VoiceTyperController {
     enum Completion: Equatable {
         /// 已上屏。`note` 是校对回落 / 被跳过的说明（R8-C1/C2），`nil` 表示一切正常。
         case inserted(text: String, note: InsertionNote?)
-        /// 只读选区解读成功：已暂存剪贴板（30 秒后自动恢复）并由轻量结果浮卡展示（P0-1 / RW-D15）。
-        case readOnlyCard(text: String)
+        /// 只读选区解读成功：已暂存剪贴板（30 秒后自动恢复）并由轻量结果浮卡展示（P0-1 / AS-D15）。
+        case resultCard(text: String)
         /// 识别链路跑通但一个字都没有：几乎总是没说话、麦克风静音或选错输入设备（B4）。
         case empty
         /// 用户按 Esc 主动取消。
@@ -62,10 +62,10 @@ final class VoiceTyperController {
         case audioLevel(Float)
         /// 本地识别已出结果、开始等 LLM 校对：浮窗据此把「识别中」改成「校对中」（R6-03）。
         case correctionStarted
-        /// 改写/生成口令已识别完毕、开始调用 `LLMRewriter`（RW-7）。
-        case rewritingStarted(RewriteMode)
-        /// 改写前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板，RW-1）。
-        case rewriteRejected(RewriteRouteDecision.RejectReason, String)
+        /// 改写/生成口令已识别完毕、开始调用 `LLMAssistant`（AS-7）。
+        case assistStarted(AssistTask)
+        /// 改写前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板，AS-1）。
+        case assistRejected(AssistRouteDecision.RejectReason, String)
         /// 引擎未就绪而用户在等待（R8-A1）。
         case engineWait(EngineWaitStage)
         /// 未就绪时按下热键，参数是 `blockedReason`（B3）。
@@ -101,9 +101,9 @@ final class VoiceTyperController {
         /// 只会是 `.recording` 或 `.recognizing`：插入在 `finish(_:)` 里同步完成。
         var phase: DictationPhase = .recording
         var metrics: DictationMetrics
-        /// 是否正在等待 `LLMRewriter` 返回（RW-D10：此时再按热键或 Esc 一律取消，绝不上屏口令）。
-        var isRewriting = false
-        var rewriteTask: Task<Void, Never>?
+        /// 是否正在等待 `LLMAssistant` 返回（AS-D10：此时再按热键或 Esc 一律取消，绝不上屏口令）。
+        var isAssisting = false
+        var assistTask: Task<Void, Never>?
         /// 松键后的补录窗口（R8-D2b）：音频仍在采集，但用户视角已经进入「识别中」。
         var isStoppingCapture = false
         /// 「识别中」状态是否已经对外宣布过（补录时松键即宣布，尾音到达时不再重复）。
@@ -159,15 +159,15 @@ final class VoiceTyperController {
             pendingStop = nil
             cancelSilenceProbes()
             stopStuckKeyWatchdog()
-            rewriteTask?.cancel()
-            rewriteTask = nil
+            assistTask?.cancel()
+            assistTask = nil
         }
     }
 
     private enum Outcome {
         case text(String)
-        case rewriteSucceeded(String, RewriteMode)
-        case rewriteFailed(RewriteFailureReason)
+        case assistSucceeded(String, AssistTask)
+        case assistFailed(AssistFailureReason)
         case failed(String)
         case cancelled
         case discarded
@@ -184,8 +184,8 @@ final class VoiceTyperController {
     private var llmCorrector: LLMCorrector?
     /// 仅供单测注入外部打桩校对器；非 nil 时热更新不会覆盖该测试桩。
     private let hasLLMCorrectorOverride: Bool
-    private var llmRewriter: (any RewriteExecuting)?
-    private let hasLLMRewriterOverride: Bool
+    private var llmAssistant: (any AssistExecuting)?
+    private let hasLLMAssistantOverride: Bool
     /// 独立本机校对效果诊断记录器（TRACE-4）；仅在 `config.llm.traceLog == true` 时启用。
     private let traceLogger: CorrectionTraceLogger?
     /// 由 `config.vocabulary` 编译；词汇变化时通过 `applyConfigInPlace` 原地热更新，无需重启热键监听（P2-1）。
@@ -214,7 +214,7 @@ final class VoiceTyperController {
     private var pendingCaptureTask: Task<Void, Never>?
     private var isCapturingSelection: Bool { pendingCaptureTask != nil }
 
-    /// 当前活跃会话的意图与对应热键配置，供 `AppCoordinator` 驱动紫光 HUD（RW-7）。
+    /// 当前活跃会话的意图与对应热键配置，供 `AppCoordinator` 驱动紫光 HUD（AS-7）。
     var activeSessionIntent: SessionIntent { active?.intent ?? .dictate }
     var activeHotkeyConfig: HotkeyConfig { active?.hotkeyConfig ?? config.hotkey }
     /// 是否存在进行中的会话（听写、改写或生成）。
@@ -255,16 +255,16 @@ final class VoiceTyperController {
 
     /// 全部事件的唯一出口（见 `Event`），保证在主线程触发。
     var onEvent: ((Event) -> Void)?
-    /// 只读选区结果浮卡全局键控回调（P0-1 / RW-D15）。
+    /// 只读选区结果浮卡全局键控回调（P0-1 / AS-D15）。
     var onResultCardDismissRequested: (() -> Void)?
     var onResultCardEnterDisarmed: (() -> Void)?
 
-    /// 同步只读结果浮卡的全局键控状态（P0-1 / RW-D15）。
+    /// 同步只读结果浮卡的全局键控状态（P0-1 / AS-D15）。
     func setResultCardKeyState(visible: Bool, enterArmed: Bool) {
         hotkeyService.setResultCardKeyState(visible: visible, enterArmed: enterArmed)
     }
 
-    /// 浮卡关闭收口（RW-D18）：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。
+    /// 浮卡关闭收口（AS-D18）：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。
     func notifyResultCardDismissed() {
         hotkeyService.setResultCardKeyState(visible: false, enterArmed: false)
         textInsertionService.scheduleDeferredClipboardRestore(after: TextInsertionService.readOnlyClipboardRestoreDelay)
@@ -324,9 +324,9 @@ final class VoiceTyperController {
         selectionCaptureService: SelectionCapturing? = nil,
         focusInspector: FocusInspecting = AXFocusInspector(),
         llmAPIKey: String? = nil,
-        rewriteAPIKey: String? = nil,
+        assistAPIKey: String? = nil,
         llmCorrectorOverride: LLMCorrector? = nil,
-        llmRewriterOverride: (any RewriteExecuting)? = nil,
+        llmAssistantOverride: (any AssistExecuting)? = nil,
         traceLogger: CorrectionTraceLogger? = nil,
         finalizeWatchdogTimeout: @escaping (Double) -> TimeInterval = VoiceTyperController.finalizeWatchdogTimeout(audioSeconds:),
         releaseTailCapture: TimeInterval = VoiceTyperController.defaultReleaseTailCapture,
@@ -371,15 +371,15 @@ final class VoiceTyperController {
             self.llmCorrector = Self.makeLLMCorrector(from: config, apiKey: llmAPIKey)
         }
 
-        if let llmRewriterOverride {
-            self.llmRewriter = llmRewriterOverride
-            self.hasLLMRewriterOverride = true
+        if let llmAssistantOverride {
+            self.llmAssistant = llmAssistantOverride
+            self.hasLLMAssistantOverride = true
         } else {
-            self.hasLLMRewriterOverride = false
-            self.llmRewriter = Self.makeLLMRewriter(
+            self.hasLLMAssistantOverride = false
+            self.llmAssistant = Self.makeLLMAssistant(
                 from: config,
                 correctionKey: llmAPIKey,
-                rewriteKey: rewriteAPIKey
+                assistKey: assistAPIKey
             )
         }
     }
@@ -401,42 +401,42 @@ final class VoiceTyperController {
         ))
     }
 
-    private static func makeLLMRewriter(
+    private static func makeLLMAssistant(
         from config: AppConfig,
         correctionKey: String?,
-        rewriteKey: String?
-    ) -> LLMRewriter? {
-        guard config.rewrite.enabled else { return nil }
+        assistKey: String?
+    ) -> LLMAssistant? {
+        guard config.assist.enabled else { return nil }
         let effectiveCorrectionKey = correctionKey ?? KeychainStore.loadAPIKey(slot: .llmCorrection)
-        let effectiveRewriteKey = rewriteKey ?? KeychainStore.loadAPIKey(slot: .llmRewrite)
-        switch RewriteLLMResolver.resolve(
+        let effectiveAssistKey = assistKey ?? KeychainStore.loadAPIKey(slot: .llmAssist)
+        switch AssistLLMResolver.resolve(
             correction: config.llm,
             correctionKey: effectiveCorrectionKey,
-            rewrite: config.rewrite,
-            rewriteKey: effectiveRewriteKey
+            assist: config.assist,
+            assistKey: effectiveAssistKey
         ) {
         case .success(let resolved):
-            return LLMRewriter(config: resolved)
+            return LLMAssistant(config: resolved)
         case .failure:
             return nil
         }
     }
 
     private var secondaryHotkeyConfig: HotkeyConfig? {
-        (config.rewrite.enabled && config.rewrite.trigger == .dedicatedHotkey) ? config.rewrite.hotkey : nil
+        (config.assist.enabled && config.assist.trigger == .dedicatedHotkey) ? config.assist.hotkey : nil
     }
 
     private func hotkeyConfig(for slot: HotkeySlot) -> HotkeyConfig {
-        slot == .rewrite ? config.rewrite.hotkey : config.hotkey
+        slot == .assist ? config.assist.hotkey : config.hotkey
     }
 
-    /// 原地热更新运行期配置（P2-1 / RW-2）：
+    /// 原地热更新运行期配置（P2-1 / AS-2）：
     /// - 修改音频策略、ASR 语言/卸载参数、自定义词汇、校对或改写 LLM 参数/API Key 时原地生效，**绝不重启 `CGEventTap`**；
     /// - 仅在 `scope.requiresHotkeyRestart` 且当前处于监听态时重启 `hotkeyService`。
     func applyConfigInPlace(
         _ newConfig: AppConfig,
         llmAPIKey: String?,
-        rewriteAPIKey: String? = nil,
+        assistAPIKey: String? = nil,
         scope: ConfigChangeScope
     ) throws {
         let validated = newConfig.validated()
@@ -447,11 +447,11 @@ final class VoiceTyperController {
         if scope.contains(.llm), !hasLLMCorrectorOverride {
             llmCorrector = Self.makeLLMCorrector(from: validated, apiKey: llmAPIKey)
         }
-        if scope.contains(.rewrite), !hasLLMRewriterOverride {
-            llmRewriter = Self.makeLLMRewriter(
+        if scope.contains(.assist), !hasLLMAssistantOverride {
+            llmAssistant = Self.makeLLMAssistant(
                 from: validated,
                 correctionKey: llmAPIKey,
-                rewriteKey: rewriteAPIKey
+                assistKey: assistAPIKey
             )
         }
         if scope.requiresHotkeyRestart, isRunning {
@@ -559,7 +559,7 @@ final class VoiceTyperController {
 
     // MARK: - 录音流程
 
-    /// 热键按下的唯一入口，按槽位与对应 `hotkey.mode` 分发（RW-1 / RW-6）。
+    /// 热键按下的唯一入口，按槽位与对应 `hotkey.mode` 分发（AS-1 / AS-6）。
     private func handleHotkeyPress(slot: HotkeySlot) {
         let pressedAt = now()
         guard isRunning else { return }
@@ -569,16 +569,16 @@ final class VoiceTyperController {
             return
         }
 
-        // 若有活跃会话，另一槽位按下直接忽略（RW-6 单会话独占）。
+        // 若有活跃会话，另一槽位按下直接忽略（AS-6 单会话独占）。
         if let utterance = active, utterance.slot != slot {
             return
         }
 
-        // 等待 LLM 期间再按触发它的热键（RW-D10）：
+        // 等待 LLM 期间再按触发它的热键（AS-D10）：
         // - 常规听写校对中 = 跳过校对直接上屏识别原文（R8-C2）；
         // - 改写/生成 LLM 等待期 = 取消本次改写，原选区保持不变（INV-2：严禁上屏口令！）。
         if let utterance = active, utterance.phase == .recognizing {
-            if utterance.isRewriting {
+            if utterance.isAssisting {
                 if !slotHotkey.isModifierOnly { cancelByUser() }
                 return
             }
@@ -621,7 +621,7 @@ final class VoiceTyperController {
         }
 
         if slotHotkey.isModifierOnly, let utterance = active, utterance.phase == .recognizing {
-            if utterance.isRewriting {
+            if utterance.isAssisting {
                 cancelByUser()
                 return
             }
@@ -683,18 +683,18 @@ final class VoiceTyperController {
         let isSecure = focusInspector.isFocusedElementSecure()
 
         // 关闭改写或独立热键模式下按主热键：0 次选区探测（INV-1 / 规则 #1–#3）。
-        let needsSelectionProbe = config.rewrite.enabled
-            && (slot == .rewrite || config.rewrite.trigger == .sharedHotkey)
+        let needsSelectionProbe = config.assist.enabled
+            && (slot == .assist || config.assist.trigger == .sharedHotkey)
 
         if !needsSelectionProbe {
-            let decision = RewriteTriggerRouter.route(
-                rewriteEnabled: config.rewrite.enabled,
-                trigger: config.rewrite.trigger,
+            let decision = AssistTriggerRouter.route(
+                assistEnabled: config.assist.enabled,
+                trigger: config.assist.trigger,
                 slot: slot,
                 isSecureField: isSecure,
                 probe: .none,
-                allowWithoutSelection: config.rewrite.allowWithoutSelection,
-                llmConfigured: llmRewriter != nil
+                generateWithoutSelection: config.assist.generateWithoutSelection,
+                llmConfigured: llmAssistant != nil
             )
             applyRouteDecision(
                 decision,
@@ -720,7 +720,7 @@ final class VoiceTyperController {
         if slot == .dictation {
             // shared_hotkey：先执行同步 L1 探测（含 Chromium/Electron AX 激活与 Web TextMarker）；
             // 若 L1 未命中但命中安全条件兜底（菜单栏 Copy 可用或已知无 AX 应用），再走异步安全 L2。
-            let l1Result = selectionCaptureService.captureSyncL1(maxChars: config.rewrite.maxSelectionChars)
+            let l1Result = selectionCaptureService.captureSyncL1(maxChars: config.assist.maxSelectionChars)
             if selectionCaptureService.shouldFallbackToClipboardInSharedMode(after: l1Result) {
                 startAsyncClipboardFallbackCapture(
                     slot: slot,
@@ -731,14 +731,14 @@ final class VoiceTyperController {
                 return
             }
             let probeNanos = now() &- probeStartedAt
-            let decision = RewriteTriggerRouter.route(
-                rewriteEnabled: config.rewrite.enabled,
-                trigger: config.rewrite.trigger,
+            let decision = AssistTriggerRouter.route(
+                assistEnabled: config.assist.enabled,
+                trigger: config.assist.trigger,
                 slot: slot,
                 isSecureField: false,
                 probe: l1Result.probeOutcome,
-                allowWithoutSelection: config.rewrite.allowWithoutSelection,
-                llmConfigured: llmRewriter != nil
+                generateWithoutSelection: config.assist.generateWithoutSelection,
+                llmConfigured: llmAssistant != nil
             )
             applyRouteDecision(
                 decision,
@@ -752,18 +752,18 @@ final class VoiceTyperController {
         }
 
         // dedicated_hotkey：L1 命中则直接同步进入；仅 L1 落空时才执行异步 L2 剪贴板兜底并用 generation 防孤儿录音。
-        let l1Result = selectionCaptureService.captureSyncL1(maxChars: config.rewrite.maxSelectionChars)
+        let l1Result = selectionCaptureService.captureSyncL1(maxChars: config.assist.maxSelectionChars)
         switch l1Result {
         case .captured, .oversized, .secureField:
             let probeNanos = now() &- probeStartedAt
-            let decision = RewriteTriggerRouter.route(
-                rewriteEnabled: config.rewrite.enabled,
-                trigger: config.rewrite.trigger,
+            let decision = AssistTriggerRouter.route(
+                assistEnabled: config.assist.enabled,
+                trigger: config.assist.trigger,
                 slot: slot,
                 isSecureField: false,
                 probe: l1Result.probeOutcome,
-                allowWithoutSelection: config.rewrite.allowWithoutSelection,
-                llmConfigured: llmRewriter != nil
+                generateWithoutSelection: config.assist.generateWithoutSelection,
+                llmConfigured: llmAssistant != nil
             )
             applyRouteDecision(
                 decision,
@@ -792,7 +792,7 @@ final class VoiceTyperController {
         pendingCaptureGeneration &+= 1
         let generation = pendingCaptureGeneration
         pendingCaptureSlot = slot
-        let maxChars = config.rewrite.maxSelectionChars
+        let maxChars = config.assist.maxSelectionChars
         pendingCaptureTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let captureResult = await self.selectionCaptureService.capture(
@@ -804,14 +804,14 @@ final class VoiceTyperController {
             self.pendingCaptureTask = nil
             guard self.isRunning, self.active == nil else { return }
             let probeNanos = self.now() &- probeStartedAt
-            let decision = RewriteTriggerRouter.route(
-                rewriteEnabled: self.config.rewrite.enabled,
-                trigger: self.config.rewrite.trigger,
+            let decision = AssistTriggerRouter.route(
+                assistEnabled: self.config.assist.enabled,
+                trigger: self.config.assist.trigger,
                 slot: slot,
                 isSecureField: false,
                 probe: captureResult.probeOutcome,
-                allowWithoutSelection: self.config.rewrite.allowWithoutSelection,
-                llmConfigured: self.llmRewriter != nil
+                generateWithoutSelection: self.config.assist.generateWithoutSelection,
+                llmConfigured: self.llmAssistant != nil
             )
             self.applyRouteDecision(
                 decision,
@@ -825,7 +825,7 @@ final class VoiceTyperController {
     }
 
     private func applyRouteDecision(
-        _ decision: RewriteRouteDecision,
+        _ decision: AssistRouteDecision,
         slot: HotkeySlot,
         captureResult: SelectionCaptureResult,
         probeNanos: UInt64?,
@@ -841,11 +841,11 @@ final class VoiceTyperController {
                 probeNanos: probeNanos,
                 pressedAt: pressedAt
             )
-        case .rewrite:
+        case .selection:
             guard case .captured(let ctx) = captureResult else { return }
             beginDictationSession(
                 slot: slot,
-                intent: .rewrite(ctx),
+                intent: .selection(ctx),
                 probeNanos: probeNanos,
                 pressedAt: pressedAt
             )
@@ -865,7 +865,7 @@ final class VoiceTyperController {
                 }
                 return
             }
-            emitRewriteRejection(
+            emitAssistRejection(
                 reason,
                 slot: slot,
                 captureResult: captureResult,
@@ -875,8 +875,8 @@ final class VoiceTyperController {
         }
     }
 
-    private func emitRewriteRejection(
-        _ reason: RewriteRouteDecision.RejectReason,
+    private func emitAssistRejection(
+        _ reason: AssistRouteDecision.RejectReason,
         slot: HotkeySlot,
         captureResult: SelectionCaptureResult,
         probeNanos: UInt64?,
@@ -889,7 +889,7 @@ final class VoiceTyperController {
             hotkey: slotHotkey.kind,
             pressedAt: pressedAt
         )
-        metrics.intent = .rewrite
+        metrics.intent = .selection
         metrics.selectionProbeNanos = probeNanos
         metrics.selectionSource = captureResult.source
         if case .oversized(let count) = captureResult {
@@ -911,16 +911,16 @@ final class VoiceTyperController {
             detail = L("请先选中需要改写的文本")
         case .selectionTooLong:
             metrics.outcome = .selectionTooLong
-            detail = LF("选中文本超过 %d 字，已跳过改写", config.rewrite.maxSelectionChars)
-        case .rewriteNotConfigured:
-            metrics.outcome = .rewriteNotConfigured
+            detail = LF("选中文本超过 %d 字，已跳过改写", config.assist.maxSelectionChars)
+        case .assistNotConfigured:
+            metrics.outcome = .assistNotConfigured
             detail = L("请先在「改写」设置中配置模型与 API Key")
         case .secureField:
             metrics.outcome = .secureField
             detail = L("当前是密码输入框，VoiceTyper 不会在这里听写")
         }
         metrics.doneAt = now()
-        emit(.rewriteRejected(reason, detail))
+        emit(.assistRejected(reason, detail))
         emit(.metrics(metrics))
     }
 
@@ -1060,7 +1060,7 @@ final class VoiceTyperController {
         finishRecording(captureTail: false)
     }
 
-    /// 用户按 Esc 主动取消（录音中、识别中、改写等待期、L2 捕获期均受理，RW-D10）。
+    /// 用户按 Esc 主动取消（录音中、识别中、改写等待期、L2 捕获期均受理，AS-D10）。
     private func cancelByUser() {
         if isCapturingSelection {
             cancelPendingSelectionCapture()
@@ -1098,8 +1098,8 @@ final class VoiceTyperController {
     ) {
         let frontmostApp = NSWorkspace.shared.frontmostApplication
         let scene = AppSceneCategory.from(bundleIdentifier: frontmostApp?.bundleIdentifier)
-        let isRewrite = intent.isRewriteFamily
-        // RW-D8 / RW-D14：改写/生成模式下跳过日常校对 LLM、不提取 <asr_hints>、不写校对诊断日志。
+        let isRewrite = intent.usesAssistant
+        // AS-D8 / AS-D14：改写/生成模式下跳过日常校对 LLM、不提取 <asr_hints>、不写校对诊断日志。
         let sessionCorrector: LLMCorrector? = isRewrite ? nil : llmCorrector
         let traceEnabled = !isRewrite && config.llm.traceLog && traceLogger != nil
         let session = asrService.makeSession(
@@ -1124,18 +1124,18 @@ final class VoiceTyperController {
         )
         initialMetrics.intent = intent.metricsIntent
         initialMetrics.selectionProbeNanos = probeNanos
-        if case .rewrite(let ctx) = intent {
+        if case .selection(let ctx) = intent {
             initialMetrics.selectionSource = ctx.source
             initialMetrics.selectionCharCount = ctx.charCount
             initialMetrics.selectionReadOnly = ctx.isReadOnly
             initialMetrics.selectionConfidence = ctx.editability
         }
         if isRewrite {
-            initialMetrics.rewriteSource = llmRewriter?.sourceTag
+            initialMetrics.assistSource = llmAssistant?.sourceTag
         }
 
         let expectedPID: pid_t?
-        if case .rewrite(let ctx) = intent, let capturedPID = ctx.frontmostPID {
+        if case .selection(let ctx) = intent, let capturedPID = ctx.frontmostPID {
             expectedPID = capturedPID
         } else {
             expectedPID = frontmostApp?.processIdentifier
@@ -1163,8 +1163,8 @@ final class VoiceTyperController {
         }
         session.onFinal = { [weak self] text in
             guard let self, let utterance = self.activeUtterance(id) else { return }
-            if utterance.intent.isRewriteFamily {
-                self.beginRewritePhase(utterance: utterance, instructionText: text)
+            if utterance.intent.usesAssistant {
+                self.beginAssistPhase(utterance: utterance, instructionText: text)
             } else {
                 self.finish(.text(text))
             }
@@ -1282,9 +1282,9 @@ final class VoiceTyperController {
         }
     }
 
-    // MARK: - 改写/生成 LLM 阶段（RW-3 / INV-2 / RW-D8 / RW-D9 / RW-D10）
+    // MARK: - 改写/生成 LLM 阶段（AS-3 / INV-2 / AS-D8 / AS-D9 / AS-D10）
 
-    private func beginRewritePhase(utterance: Utterance, instructionText: String) {
+    private func beginAssistPhase(utterance: Utterance, instructionText: String) {
         let instruction = instructionText.trimmingCharacters(in: .whitespacesAndNewlines)
         // INV-2：口令为空时绝不调用 LLM，也绝不覆写选区。
         guard !instruction.isEmpty else {
@@ -1292,8 +1292,8 @@ final class VoiceTyperController {
             finish(.text(""))
             return
         }
-        guard let rewriter = llmRewriter else {
-            finish(.rewriteFailed(.auth))
+        guard let assistant = llmAssistant else {
+            finish(.assistFailed(.auth))
             return
         }
         // INV-3：送入云端前再次核验安全输入/密码框。
@@ -1302,13 +1302,13 @@ final class VoiceTyperController {
             return
         }
 
-        let mode: RewriteMode
+        let mode: AssistTask
         let selectedText: String?
         let isReadOnly: Bool
         let allowPartialOnLength: Bool
         switch utterance.intent {
-        case .rewrite(let ctx):
-            mode = .rewrite
+        case .selection(let ctx):
+            mode = .selection
             selectedText = ctx.text
             isReadOnly = ctx.isReadOnly
             allowPartialOnLength = ctx.usesResultCard
@@ -1321,11 +1321,11 @@ final class VoiceTyperController {
             return
         }
 
-        utterance.isRewriting = true
-        utterance.metrics.rewriteSource = rewriter.sourceTag
+        utterance.isAssisting = true
+        utterance.metrics.assistSource = assistant.sourceTag
         utterance.metrics.timings.llmStartedAt = now()
         hotkeyService.acceptsCancelWhenInactive = true
-        emit(.rewritingStarted(mode))
+        emit(.assistStarted(mode))
 
         let id = utterance.id
         // 口令识别阶段已走完本地 ASR 热词偏置与 `VocabularyReplacer` 别名替换；
@@ -1333,21 +1333,21 @@ final class VoiceTyperController {
         let glossary: [String] = []
         let scene = utterance.scene
 
-        utterance.rewriteTask = Task { @MainActor [weak self] in
+        utterance.assistTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let onDelta: @Sendable (String) -> Void = { [weak self] preview in
                 DispatchQueue.main.async { [weak self] in
                     MainActor.assumeIsolated {
                         guard let self, self.activeUtterance(id) != nil else { return }
-                        // RW-D9：改写流式预览原样展示，不经 OutputFormatter 强加空格。
+                        // AS-D9：改写流式预览原样展示，不经 OutputFormatter 强加空格。
                         self.emit(.preview(preview))
                     }
                 }
             }
 
-            let outcome: RewriteOutcome
+            let outcome: AssistOutcome
             if let selectedText {
-                outcome = await rewriter.rewrite(
+                outcome = await assistant.assist(
                     selectedText: selectedText,
                     instruction: instruction,
                     glossary: glossary,
@@ -1357,7 +1357,7 @@ final class VoiceTyperController {
                     onDelta: onDelta
                 )
             } else {
-                outcome = await rewriter.generate(
+                outcome = await assistant.generate(
                     instruction: instruction,
                     glossary: glossary,
                     scene: scene,
@@ -1370,12 +1370,12 @@ final class VoiceTyperController {
             switch outcome {
             case .succeeded(let rewrittenText, _, let retried):
                 current.metrics.timings.llmRetriedWithoutThinking = retried
-                self.finish(.rewriteSucceeded(rewrittenText, mode))
+                self.finish(.assistSucceeded(rewrittenText, mode))
             case .failed(let reason):
                 if reason == .cancelled {
                     self.finish(.cancelled)
                 } else {
-                    self.finish(.rewriteFailed(reason))
+                    self.finish(.assistFailed(reason))
                 }
             }
         }
@@ -1398,7 +1398,7 @@ final class VoiceTyperController {
         let savedLlmEnd = metrics.timings.llmCompletedAt
         let savedLlmRetry = metrics.timings.llmRetriedWithoutThinking
         metrics.timings = sessionTimings
-        if utterance.intent.isRewriteFamily {
+        if utterance.intent.usesAssistant {
             metrics.timings.llmStartedAt = savedLlmStart
             metrics.timings.llmCompletedAt = savedLlmEnd
             metrics.timings.llmRetriedWithoutThinking = savedLlmRetry
@@ -1424,20 +1424,20 @@ final class VoiceTyperController {
                 traceDraft: traceDraft,
                 metrics: &metrics
             )
-        case .rewriteSucceeded(let finalText, let mode):
-            result = handleRewriteSuccess(
+        case .assistSucceeded(let finalText, let mode):
+            result = handleAssistSuccess(
                 finalText,
                 mode: mode,
                 utterance: utterance,
                 metrics: &metrics
             )
-        case .rewriteFailed(let reason):
+        case .assistFailed(let reason):
             // INV-2：改写失败绝不写入选区或把口令原文送入剪贴板。
-            metrics.rewriteFailure = reason
-            emit(.finished(.error(Self.rewriteFailureMessage(for: reason, isReadOnly: utterance.intent.isReadOnlySelection))))
-            result = .rewriteFailed
+            metrics.assistFailure = reason
+            emit(.finished(.error(Self.assistFailureMessage(for: reason, isReadOnly: utterance.intent.isReadOnlySelection))))
+            result = .assistFailed
         case .failed(let message):
-            if utterance.intent.isRewriteFamily {
+            if utterance.intent.usesAssistant {
                 // INV-2：改写口令识别失败时绝不把口令片段粘贴或当成正文。
                 let errMsg = utterance.intent.isReadOnlySelection
                     ? L("解读失败，未修改剪贴板")
@@ -1450,7 +1450,7 @@ final class VoiceTyperController {
         case .cancelled:
             if isRunning {
                 AppLog.audio.info("用户取消录音")
-                if !utterance.intent.isRewriteFamily, !partial.isEmpty {
+                if !utterance.intent.usesAssistant, !partial.isEmpty {
                     emit(.resultAvailable(OutputFormatter.formatForOutput(partial, vocabulary: vocabularyReplacer), .cancelled))
                 }
                 emit(.finished(.cancelled))
@@ -1488,7 +1488,7 @@ final class VoiceTyperController {
         }
     }
 
-    private static func rewriteFailureMessage(for reason: RewriteFailureReason, isReadOnly: Bool = false) -> String {
+    private static func assistFailureMessage(for reason: AssistFailureReason, isReadOnly: Bool = false) -> String {
         if isReadOnly {
             switch reason {
             case .auth:
@@ -1517,27 +1517,27 @@ final class VoiceTyperController {
         }
     }
 
-    /// 改写/生成成功后的安全写回（INV-4 / RW-D9 / RW-D12 / RW-D15）：
+    /// 改写/生成成功后的安全写回（INV-4 / AS-D9 / AS-D12 / AS-D15）：
     /// - 绝不经 `OutputFormatter` 强加空格；
     /// - 只读选区走轻量结果浮卡（不粘贴、不静默覆写剪贴板，仍记入内存历史）；
     /// - 可编辑选区写回前复核密码框、前台 PID 与（macOS L1 可用时的）选区存活，并走 `replaceSelection` 保证单步 `⌘Z` 撤销。
-    private func handleRewriteSuccess(
+    private func handleAssistSuccess(
         _ finalText: String,
-        mode: RewriteMode,
+        mode: AssistTask,
         utterance: Utterance,
         metrics: inout DictationMetrics
     ) -> DictationMetrics.Outcome {
         guard isRunning else { return .discarded }
 
-        if case .rewrite(let ctx) = utterance.intent, ctx.usesResultCard {
+        if case .selection(let ctx) = utterance.intent, ctx.usesResultCard {
             _ = textInsertionService.copyTemporarilyToClipboard(
                 text: finalText,
                 restoreAfter: TextInsertionService.readOnlyClipboardRestoreDelay,
                 deferRestoreUntilDismiss: true
             )
-            emit(.resultAvailable(finalText, .readOnlyResult))
-            emit(.finished(.readOnlyCard(text: finalText)))
-            return .readOnlyCard
+            emit(.resultAvailable(finalText, .resultCard))
+            emit(.finished(.resultCard(text: finalText)))
+            return .resultCard
         }
 
         if focusInspector.isFocusedElementSecure() {
@@ -1547,7 +1547,7 @@ final class VoiceTyperController {
             return .focusChanged
         }
 
-        if case .rewrite(let ctx) = utterance.intent,
+        if case .selection(let ctx) = utterance.intent,
            !selectionCaptureService.isSelectionStillPresent(for: ctx) {
             textInsertionService.copyToClipboard(text: finalText)
             AppLog.app.warning("改写完成但原选区已取消或变化，改为复制到剪贴板")
@@ -1557,8 +1557,8 @@ final class VoiceTyperController {
         }
 
         let insertionText: String
-        if mode == .rewrite, case .rewrite(let ctx) = utterance.intent {
-            insertionText = LLMRewriter.restoreSelectionEnvelope(finalText, original: ctx.text)
+        if mode == .selection, case .selection(let ctx) = utterance.intent {
+            insertionText = LLMAssistant.restoreSelectionEnvelope(finalText, original: ctx.text)
         } else {
             insertionText = finalText
         }
@@ -1566,7 +1566,7 @@ final class VoiceTyperController {
         emit(.phaseChanged(.inserting))
         let insertStartedAt = now()
         let insertResult: TextInsertionResult
-        if mode == .rewrite {
+        if mode == .selection {
             insertResult = textInsertionService.replaceSelection(
                 text: insertionText,
                 expectedFrontmostPID: utterance.expectedFrontmostPID

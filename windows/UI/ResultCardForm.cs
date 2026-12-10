@@ -10,7 +10,7 @@ using static VoiceTyper.Support.NativeMethods;
 namespace VoiceTyper.UI;
 
 /// <summary>
-/// 只读选区语音解读结果的 Fluent 2 Dark 阅读浮卡（P0-1 / RW-D15，阅读排版与滚动条重设计）：
+/// 只读选区语音解读结果的 Fluent 2 Dark 阅读浮卡（P0-1 / AS-D15，阅读排版与滚动条重设计）：
 /// - 与低调紧凑的过程态预览浮窗 <see cref="RecordingHud"/> 解耦：采用 11pt 高对比柔白正文、1.45× 舒展行距、6pt 段距、
 ///   圆角深炭阅读容器（<see cref="FluentReadingViewport"/>）与无箭头极细覆盖式胶囊滚动条；
 /// - 三档自适应宽（460 / 560 / 640 DIP，NearCursor 放宽至 560 DIP）与屏幕工作区 52% 动态高度上限（最高 560 DIP），
@@ -21,14 +21,14 @@ namespace VoiceTyper.UI;
 /// - 独立于 <see cref="RecordingHud"/>，零触碰既有点击穿透与 <c>HudCornerStrategyTests</c> 不变量。
 /// 所有方法必须在 UI 线程调用。
 /// </summary>
-internal sealed class ReadOnlyResultCardForm : Form
+internal sealed class ResultCardForm : Form
 {
     private const int RegionCornerRadiusDip = 10;
 
     // ─── Fluent Design 2 Dark 语义色板（与 RecordingHud 视觉同源）─────────
     private static readonly Color SurfaceTop = Color.FromArgb(42, 43, 48);
     private static readonly Color SurfaceBottom = Color.FromArgb(28, 29, 33);
-    private static readonly Color RewriteAccent = Color.FromArgb(177, 123, 255);
+    private static readonly Color AssistAccent = Color.FromArgb(177, 123, 255);
     private static readonly Color TitleTextColor = Color.FromArgb(220, 224, 234);
     private static readonly Color SecondaryTextColor = Color.FromArgb(148, 152, 164);
 
@@ -52,7 +52,7 @@ internal sealed class ReadOnlyResultCardForm : Form
 
     public bool IsCardVisible => Visible;
 
-    public ReadOnlyResultCardForm(UIConfig config)
+    public ResultCardForm(UIConfig config)
     {
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -165,19 +165,19 @@ internal sealed class ReadOnlyResultCardForm : Form
         int workWidthDip = (int)Math.Floor(wa.Width * 96.0 / Math.Max(96, DeviceDpi));
         int workHeightDip = (int)Math.Floor(wa.Height * 96.0 / Math.Max(96, DeviceDpi));
 
-        int requestedWidthDip = ReadOnlyCardLayout.PreferredWidthDip(text, effectivePlacement);
-        int clampedWidthDip = ReadOnlyCardLayout.ClampCardWidthDip(requestedWidthDip, effectivePlacement, workWidthDip);
+        int requestedWidthDip = ResultCardLayout.PreferredWidthDip(text, effectivePlacement);
+        int clampedWidthDip = ResultCardLayout.ClampCardWidthDip(requestedWidthDip, effectivePlacement, workWidthDip);
         int width = S(clampedWidthDip);
 
-        int padX = S(ReadOnlyCardLayout.PaddingHorizontalDip);
-        int padY = S(ReadOnlyCardLayout.PaddingVerticalDip);
-        int headerH = S(ReadOnlyCardLayout.HeaderHeightDip);
-        int footerH = S(ReadOnlyCardLayout.FooterHeightDip);
-        int gap = S(ReadOnlyCardLayout.SectionGapDip);
+        int padX = S(ResultCardLayout.PaddingHorizontalDip);
+        int padY = S(ResultCardLayout.PaddingVerticalDip);
+        int headerH = S(ResultCardLayout.HeaderHeightDip);
+        int footerH = S(ResultCardLayout.FooterHeightDip);
+        int gap = S(ResultCardLayout.SectionGapDip);
         int bodyWidth = Math.Max(S(180), width - padX * 2);
 
-        int minBodyH = S(ReadOnlyCardLayout.MinBodyHeightDip);
-        int maxBodyH = S(ReadOnlyCardLayout.MaxBodyHeightDip(workHeightDip));
+        int minBodyH = S(ResultCardLayout.MinBodyHeightDip);
+        int maxBodyH = S(ResultCardLayout.MaxBodyHeightDip(workHeightDip));
         var (measuredBodyH, _) = _readingViewport.PrepareContentAndMeasureHeight(text, bodyWidth, minBodyH, maxBodyH);
 
         int totalHeight = padY + headerH + gap + measuredBodyH + gap + footerH + padY;
@@ -193,23 +193,23 @@ internal sealed class ReadOnlyResultCardForm : Form
         _readingViewport.Bounds = new Rectangle(padX, padY + headerH + gap, bodyWidth, measuredBodyH);
         _readingViewport.CommitInnerLayout();
 
-        int margin = S(ReadOnlyCardLayout.ScreenMarginDip);
+        int margin = S(ResultCardLayout.ScreenMarginDip);
         Point loc;
         if (effectivePlacement == HudPlacement.BottomRight)
         {
             loc = new Point(
                 wa.Right - margin - width,
-                wa.Bottom - S(ReadOnlyCardLayout.BottomInsetDip) - totalHeight);
+                wa.Bottom - S(ResultCardLayout.BottomInsetDip) - totalHeight);
         }
         else if (effectivePlacement == HudPlacement.NearCursor)
         {
             var cursor = Cursor.Position;
-            int top = ReadOnlyCardLayout.ResolveNearCursorTop(
+            int top = ResultCardLayout.ResolveNearCursorTop(
                 cursor.Y,
                 totalHeight,
                 wa.Top,
                 wa.Bottom,
-                S(ReadOnlyCardLayout.CursorGapDip),
+                S(ResultCardLayout.CursorGapDip),
                 margin);
             loc = new Point(cursor.X - width / 2, top);
         }
@@ -217,7 +217,7 @@ internal sealed class ReadOnlyResultCardForm : Form
         {
             loc = new Point(
                 wa.Left + (wa.Width - width) / 2,
-                wa.Bottom - S(ReadOnlyCardLayout.BottomInsetDip) - totalHeight);
+                wa.Bottom - S(ResultCardLayout.BottomInsetDip) - totalHeight);
         }
 
         loc.X = Math.Clamp(loc.X, wa.Left + margin, Math.Max(wa.Left + margin, wa.Right - width - margin));
@@ -318,16 +318,16 @@ internal sealed class ReadOnlyResultCardForm : Form
         // 2. 左上角克制紫光径向微光（呼应解读模式主题色，不干扰正文阅读区）
         float glowW = Math.Clamp(Width * 0.42f, S(150f), S(240f));
         float glowH = S(92f);
-        float headerCenterY = S(ReadOnlyCardLayout.PaddingVerticalDip) + S(ReadOnlyCardLayout.HeaderHeightDip) / 2f;
+        float headerCenterY = S(ResultCardLayout.PaddingVerticalDip) + S(ResultCardLayout.HeaderHeightDip) / 2f;
         var glowRect = new RectangleF(-glowW * 0.22f, headerCenterY - glowH / 2f, glowW, glowH);
         using (var glowPath = new GraphicsPath())
         {
             glowPath.AddEllipse(glowRect);
             using var glowBrush = new PathGradientBrush(glowPath)
             {
-                CenterPoint = new PointF(S(ReadOnlyCardLayout.PaddingHorizontalDip + 16f), headerCenterY),
-                CenterColor = Color.FromArgb(26, RewriteAccent.R, RewriteAccent.G, RewriteAccent.B),
-                SurroundColors = new[] { Color.FromArgb(0, RewriteAccent.R, RewriteAccent.G, RewriteAccent.B) },
+                CenterPoint = new PointF(S(ResultCardLayout.PaddingHorizontalDip + 16f), headerCenterY),
+                CenterColor = Color.FromArgb(26, AssistAccent.R, AssistAccent.G, AssistAccent.B),
+                SurroundColors = new[] { Color.FromArgb(0, AssistAccent.R, AssistAccent.G, AssistAccent.B) },
             };
             g.FillPath(glowBrush, glowPath);
         }
@@ -359,15 +359,15 @@ internal sealed class ReadOnlyResultCardForm : Form
 
     private void DrawHeader(Graphics g, bool highContrast)
     {
-        float padX = S(ReadOnlyCardLayout.PaddingHorizontalDip);
-        float padY = S(ReadOnlyCardLayout.PaddingVerticalDip);
-        float headerH = S(ReadOnlyCardLayout.HeaderHeightDip);
+        float padX = S(ResultCardLayout.PaddingHorizontalDip);
+        float padY = S(ResultCardLayout.PaddingVerticalDip);
+        float headerH = S(ResultCardLayout.HeaderHeightDip);
         float centerY = padY + headerH / 2f;
 
         // 左侧 16×16 Fluent 紫光圆徽（带四芒星点缀）
         float badgeSize = S(16f);
         var badgeRect = new RectangleF(padX, centerY - badgeSize / 2f, badgeSize, badgeSize);
-        var accent = highContrast ? SystemColors.Highlight : RewriteAccent;
+        var accent = highContrast ? SystemColors.Highlight : AssistAccent;
 
         if (!highContrast)
         {
@@ -390,9 +390,9 @@ internal sealed class ReadOnlyResultCardForm : Form
 
     private void DrawFooter(Graphics g, bool highContrast)
     {
-        float padX = S(ReadOnlyCardLayout.PaddingHorizontalDip);
-        float footerH = S(ReadOnlyCardLayout.FooterHeightDip);
-        float footerY = _readingViewport.Bottom + S(ReadOnlyCardLayout.SectionGapDip);
+        float padX = S(ResultCardLayout.PaddingHorizontalDip);
+        float footerH = S(ResultCardLayout.FooterHeightDip);
+        float footerY = _readingViewport.Bottom + S(ResultCardLayout.SectionGapDip);
         float centerY = footerY + footerH / 2f;
 
         // 左侧 Fluent 键帽提示（与 RecordingHud 视觉一致）

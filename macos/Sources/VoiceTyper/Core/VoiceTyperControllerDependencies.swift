@@ -9,7 +9,7 @@ protocol HotkeyListening: AnyObject {
     var onRelease: (() -> Void)? { get set }
     var onCancel: (() -> Void)? { get set }
     var onGestureCancelled: (() -> Void)? { get set }
-    /// 双槽位热键回调（RW-6）。默认实现为空，保持单槽测试替身零改动兼容。
+    /// 双槽位热键回调（AS-6）。默认实现为空，保持单槽测试替身零改动兼容。
     var onSlotPress: ((HotkeySlot) -> Void)? { get set }
     var onSlotRelease: ((HotkeySlot) -> Void)? { get set }
     var onSlotGestureCancelled: ((HotkeySlot) -> Void)? { get set }
@@ -19,7 +19,7 @@ protocol HotkeyListening: AnyObject {
     var isActiveTap: Bool { get }
     /// 系统禁用 tap 且重新启用失败时在主线程触发，供上层重新评估权限与恢复监听。
     var onTapInvalidated: (() -> Void)? { get set }
-    /// 只读选区结果浮卡键控回调（P0-1 / RW-D15）。
+    /// 只读选区结果浮卡键控回调（P0-1 / AS-D15）。
     var onResultCardDismiss: (() -> Void)? { get set }
     var onResultCardEnterDisarmed: (() -> Void)? { get set }
     func setResultCardKeyState(visible: Bool, enterArmed: Bool)
@@ -78,18 +78,18 @@ protocol AudioCapturing: AnyObject {
 @MainActor
 protocol TextInserting: AnyObject {
     func insert(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult
-    /// 改写模式原子替换选区（跳过 AX 直走安全剪贴板粘贴以保障一步 `⌘Z` 撤销，INV-4 / RW-D12）。
+    /// 改写模式原子替换选区（跳过 AX 直走安全剪贴板粘贴以保障一步 `⌘Z` 撤销，INV-4 / AS-D12）。
     func replaceSelection(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult
     func copyToClipboard(text: String)
-    /// 将浮卡解读/改写结果临时暂存到剪贴板并在 `restoreAfter` 秒后自动恢复原剪贴板（RW-D15）。
+    /// 将浮卡解读/改写结果临时暂存到剪贴板并在 `restoreAfter` 秒后自动恢复原剪贴板（AS-D15）。
     @discardableResult func copyTemporarilyToClipboard(text: String, restoreAfter: TimeInterval) -> Bool
-    /// 支持卡片关闭后再开始倒计时的剪贴板暂存重载（RW-D18）。
+    /// 支持卡片关闭后再开始倒计时的剪贴板暂存重载（AS-D18）。
     @discardableResult func copyTemporarilyToClipboard(
         text: String,
         restoreAfter: TimeInterval,
         deferRestoreUntilDismiss: Bool
     ) -> Bool
-    /// 浮卡关闭后启动延迟恢复倒计时（RW-D18）。
+    /// 浮卡关闭后启动延迟恢复倒计时（AS-D18）。
     func scheduleDeferredClipboardRestore(after delay: TimeInterval)
     /// 最近一次插入的 AX 回读判定（R8-A3a），稍后在主线程回调；未走 AX 时回调 nil。
     func verifyLastInsertion(_ completion: @escaping (InsertionVerification?) -> Void)
@@ -135,18 +135,18 @@ extension SelectionCapturing {
     func isSelectionStillPresent(for context: SelectionContext) -> Bool { true }
 }
 
-/// 改写/生成执行器抽象（RW-3），供 `VoiceTyperController` 脱离真实网络单测。
-protocol RewriteExecuting: Sendable {
-    var sourceTag: DictationMetrics.RewriteSourceTag { get }
-    func rewrite(
+/// 改写/生成执行器抽象（AS-3），供 `VoiceTyperController` 脱离真实网络单测。
+protocol AssistExecuting: Sendable {
+    var sourceTag: DictationMetrics.AssistSourceTag { get }
+    func assist(
         selectedText: String,
         instruction: String,
         glossary: [String],
         scene: AppSceneCategory,
         isReadOnly: Bool,
         onDelta: (@Sendable (String) -> Void)?
-    ) async -> RewriteOutcome
-    func rewrite(
+    ) async -> AssistOutcome
+    func assist(
         selectedText: String,
         instruction: String,
         glossary: [String],
@@ -154,17 +154,17 @@ protocol RewriteExecuting: Sendable {
         isReadOnly: Bool,
         allowPartialOnLength: Bool,
         onDelta: (@Sendable (String) -> Void)?
-    ) async -> RewriteOutcome
+    ) async -> AssistOutcome
     func generate(
         instruction: String,
         glossary: [String],
         scene: AppSceneCategory,
         onDelta: (@Sendable (String) -> Void)?
-    ) async -> RewriteOutcome
+    ) async -> AssistOutcome
 }
 
-extension RewriteExecuting {
-    func rewrite(
+extension AssistExecuting {
+    func assist(
         selectedText: String,
         instruction: String,
         glossary: [String],
@@ -172,8 +172,8 @@ extension RewriteExecuting {
         isReadOnly: Bool,
         allowPartialOnLength: Bool,
         onDelta: (@Sendable (String) -> Void)?
-    ) async -> RewriteOutcome {
-        await rewrite(
+    ) async -> AssistOutcome {
+        await assist(
             selectedText: selectedText,
             instruction: instruction,
             glossary: glossary,
@@ -183,14 +183,14 @@ extension RewriteExecuting {
         )
     }
 
-    func rewrite(
+    func assist(
         selectedText: String,
         instruction: String,
         glossary: [String],
         scene: AppSceneCategory,
         onDelta: (@Sendable (String) -> Void)?
-    ) async -> RewriteOutcome {
-        await rewrite(
+    ) async -> AssistOutcome {
+        await assist(
             selectedText: selectedText,
             instruction: instruction,
             glossary: glossary,
@@ -201,9 +201,9 @@ extension RewriteExecuting {
     }
 }
 
-extension LLMRewriter: RewriteExecuting {
-    nonisolated var sourceTag: DictationMetrics.RewriteSourceTag {
-        DictationMetrics.RewriteSourceTag(source: config.source)
+extension LLMAssistant: AssistExecuting {
+    nonisolated var sourceTag: DictationMetrics.AssistSourceTag {
+        DictationMetrics.AssistSourceTag(source: config.source)
     }
 }
 
