@@ -7,7 +7,7 @@
 | 对应规格 | [`ASSIST_SPEC.md`](ASSIST_SPEC.md)（已合流 [`ASSIST_MODES_SPEC.md`](ASSIST_MODES_SPEC.md) 的 `AS-D20`–`AS-D29`、`INV-6`） |
 | 基线提交 | `80dda59`（3.6.8） |
 | 目标版本 | **保持 3.6.8**（macOS 与 Windows 双端同步，本次不递增版本号） |
-| 实施节奏 | **Batch 0（前置评测）→ Batch 1（规格合流与 README/文档）→ Batch 2（代码与文件纯改名）→ Batch 3（持久化迁移与独立埋点）→ Batch 4（协议、结果去向、UI 与使用向导）→ Batch 5（3.7.0 发版收口）** |
+| 实施节奏 | **Batch 0（前置评测）→ Batch 1（规格合流与 README/文档）→ Batch 2（代码与文件纯改名）→ Batch 3（持久化迁移与独立埋点）→ Batch 4（协议、结果去向、UI 与使用向导）→ Batch 5（3.6.8 发版收口）** |
 | 读者 | 执行实施的 Coding Agent、代码评审者与真机验收人员 |
 
 ---
@@ -392,12 +392,12 @@ struct DispositionPlan: Equatable, Sendable {
 
 ### 5.2 文档回写与发布说明
 
-- **`macos/CHANGELOG.md` & `windows/CHANGELOG.md`**：保留 3.6.8 及更早条目原文；新增 **3.7.0** 条目，覆盖：
+- **`macos/CHANGELOG.md` & `windows/CHANGELOG.md`**：保留更早版本条目原文；在 **3.6.8** 条目中完整回写：
   - 新增：「一键三用：听写 · 改写 · 回复」模型意图分流、结果去向与可编辑性硬上限（`INV-6`）、续写/补句支持、流式预览默认开启、设置页双样例并行测试、历史记录按模式分类；
   - 改进：全界面/使用向导/README 术语统一为「改写与回复」「结果卡片」、原地替换成功 HUD 撤销键帽、截断结果自动暂存剪贴板；
-  - 迁移告知：明确说明 3.7.0 自动将 `rewrite:` 配置与独立密钥槽向前迁移至 `assist:` / `assist_llm_api_key`，**若回退到 3.6.8 及旧版本需重新开启功能并重填独立 API Key**。
+  - 迁移告知：明确说明升级后自动将早期 3.6.8 预览构建的 `rewrite:` 配置与独立密钥槽向前迁移至 `assist:` / `assist_llm_api_key`，**若回退到未包含本次更新的旧构建需重新开启功能并重填独立 API Key**。
 - **`macos/DEVELOPMENT.md` & `windows/DEVELOPMENT.md`**：更新 `config.yaml` 中 `assist:` 完整字段（含 `stream: true` 默认值与 `generate_without_selection`）、`assist_llm_api_key(.dat)` 密钥槽、`DictationMetrics` 新字段表与独立 `result_card_dismissed` 日志格式说明。
-- **`macos/DESIGN.md` & `windows/DESIGN.md`**：回写 3.7.0 批次实施记录、架构决策（`AS-D20`–`AS-D29`、`INV-6`）与分类清晰的验证证据（严格区分静态检查、交叉编译、自动化测试、CI、离线评测与真机实测）。
+- **`macos/DESIGN.md` & `windows/DESIGN.md`**：回写 3.6.8 本批次实施记录、架构决策（`AS-D20`–`AS-D29`、`INV-6`）与分类清晰的验证证据（严格区分静态检查、交叉编译、自动化测试、CI、离线评测与真机实测）。
 
 ### 5.3 真机验收与 CI 清单
 

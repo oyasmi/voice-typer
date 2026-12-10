@@ -2558,6 +2558,32 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 - **改动**：`UI/OnboardingForm.cs` 欢迎页新增与 macOS 对齐的「同一个热键，三种用法」圆角 Fluent 卡片（`OnboardingModesCard`：抗锯齿矢量图标 + 胶囊徽章 + 原生 `Label` 折行测高），同时将整个四步引导窗接入 `FluentSettingsTheme` 浅/深/高对比度三色板、`ApplyTitleBar`、`FluentButton`、`FluentProgressBar`、顶部 4 枚步骤进度点、可滚动内容区与 `WindowFit` 高 DPI 适配（默认逻辑客户区 `660×540`，保留全部既有步骤逻辑与后台下载进度提示；未提升 `OnboardingRecord.CurrentFlowVersion`）。同步更新 `Strings.en.cs` 并在 `UiFitAndInputTests` 新增 `OnboardingWindowDefaultSize_FitsMainstreamHighDpiScreens`。
 - **验证口径（Linux `.NET 10` 主机）**：`make windows-check`（Release `win-x64`）与测试工程构建均为 **0 警告 / 0 错误**；`LocalizationTests`、`OnboardingModelTests`、`UiFitAndInputTests` **35/35 全部通过**。**Windows 原生 CI 与 Windows 真机（100%/150%/200% DPI、浅/深/高对比度、中英文四步观感）待实测验收**。
 
+---
+
+## 44. 3.6.8「听写 · 改写 · 回复」模式分流、结果去向与全仓术语统一（2026-12-10，与 macOS 同步）
+
+权威规格已合流至 [`macos/docs/ASSIST_SPEC.md`](../macos/docs/ASSIST_SPEC.md)（`AS-1`–`AS-8`、`AS-D1`–`AS-D29`、`INV-1`–`INV-6`）。版本号保持 **3.6.8**。
+
+### 44.1 关键实现（与 macOS 对等）
+
+1. **命名与文件收口**：`RewriteConfig.cs` / `LlmRewriter.cs` / `SetupForm.Rewrite.cs` / `ReadOnlyResultCardForm.cs` / `ReadOnlyCardLayout.cs` / `Resources/rewrite.md` 统一收口为 `AssistConfig.cs` / `LlmAssistant.cs` / `SetupForm.Assist.cs` / `ResultCardForm.cs` / `ResultCardLayout.cs` / `Resources/assist.md`，同步更新 `.csproj` 链接至 `assist_cases.json`。
+2. **四态 `config.yaml` 迁移与 DPAPI 独立密钥槽懒迁移**：`ConfigStore.LoadOrCreate` 精确处理四态（新装默认 `assist.llm.stream = true`，旧 `rewrite:` 保留原 `stream` 与 `allow_without_selection → generate_without_selection` 并原子回写）；`SecretStore.LoadApiKeyResult(SecretSlot.LlmAssist)` 内聚实现 `rewrite_llm_api_key.dat`（旧 Entropy）→ `assist_llm_api_key.dat`（新 Entropy `com.voicetyper.app.assist_llm_api_key`）的写入回读确认后删旧槽逻辑，保存或清除时同步清旧槽。
+3. **`<mode>` 协议、流式前缀触发与 `ResultDisposition.Decide`**：双端逐字节同步 `assist.md` 与 16 组 Few-Shot；新增 `AssistModeParser`、`AssistStreamParser`、`AssistModeFallback.Infer` 与 `ResultDisposition.Decide`；移除 `SelectionContext.UsesResultCard`。选区截断（`finish_reason == "length"`）降级结果卡片并照常暂存剪贴板 30 秒（末尾附 `\n\n（输出过长，内容不完整）`）；生成截断严守 `INV-2` 失败。
+4. **Fluent HUD、结果卡片、设置页、引导页与正交历史**：
+   - `RecordingHud`：`Preparing` 态改 `麦克风启动中…` / `麦克风启动中… · 只读`（清除「改写/解读」模式名），录音态 `已选「…」N 字`（只读追加 `· 只读`），等待期 `处理中…` 收到 `AssistModeResolved` 后实时切 `改写中…` / `回复中…`，原地替换成功带右侧键帽 `[Ctrl+Z] 撤销`（严守 `_useDwmRoundCorners` 与 Region 圆角互斥不变量）。
+   - `ResultCardForm`：接收 `ResultCardPresentation`，按 `DispositionPlan` 展示 4 种标题与 1–2 组键帽（`[Ctrl+V] 粘贴 · [Esc] 关闭` / `[Ctrl+V] 替换原文 · [Esc] 关闭` / `[Enter / Esc] 关闭`）；外部打字仅降级 `EnterOrEscClose`。
+   - `SetupForm.Assist.cs` / `TrayController.cs` / `OnboardingForm.cs`：全面更新为「改写与回复」与「一键三用：听写 · 改写 · 回复」（`OnboardingModeIcon.Reply` 气泡矢量图标 + `OnboardingModeTone.Reply`）；设置页「测试」通过 `Task.WhenAll` 并行发送改写 + 回复双样例；`RecognitionHistory` 拆分为正交 `ResultSource` × `ResultKind` 并同步更新 `RecognitionHistoryForm`。
+   - `DictationMetrics` 升级 `intent=selection`、`as_source`、`as_fail`、`as_mode`、`as_disp`、`as_disp_by` 并移除 `sel_ro`；卡片关闭时独立输出一行零文本 `result_card_dismissed` 事件。
+
+### 44.2 验证状态（2026-12-10 诚实口径）
+
+| 维度 | 状态 | 说明 |
+| --- | --- | --- |
+| Windows `.NET 10` Release 编译（`make windows-check`，Linux 主机） | **已通过** | `VoiceTyper.csproj` Release `win-x64` 构建 **0 警告 / 0 错误** |
+| Windows 纯逻辑 xUnit 测试（Linux 主机，去 `Microsoft.WindowsDesktop.App`） | **已通过（228/228）** | 覆盖 `AssistConfigTests`（`assist_cases.json` 全部 9 组 136 条共享用例）、`LlmAssistantTests`、`AssistControllerTests`（全部 21 条路径）、`LocalizationTests`（零漏翻、零冗余键、占位符全一致）、`DictationMetricsTests`（反射零 string 约束 + `result_card_dismissed`）、`ConfigStoreTests`（四态迁移）、`ConfigParityTests`、`SecretStoreTests`（`MigrateSecretCore`）、`MultiHotkeyTests`、`ResultCardLayoutTests`、`RecognitionHistoryTests`、`VoiceTyperControllerTests`、`SelectionCaptureTests`、`OnboardingModelTests` |
+| Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 Windows runner 执行全量 Fast 套件（含 WinForms STA `SetupFormTests`、`RecognitionHistoryFormTests`、`HudCornerStrategyTests` 及设置页浅/深色中英文预览） |
+| Windows x64 / arm64 真机验收 | **待真机实测** | 按 [`macos/docs/ASSIST_MODES_SPEC.md §12.2`](../macos/docs/ASSIST_MODES_SPEC.md) 12 项清单核验原地替换 + `[Ctrl+Z] 撤销`、可编辑提问出卡片、只读翻译双键帽不拦回车、微信粘贴关窗与 `result_card_dismissed reason=paste`、默认流式状态切换、DPAPI 旧密钥槽懒迁移及高 DPI 观感 |
+
 
 
 

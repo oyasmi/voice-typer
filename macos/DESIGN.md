@@ -1883,3 +1883,34 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 `StreamingRecognitionTests` 把 `speech_zh_en_mixed.wav` 按 200ms 送进真实 `LocalASRSession`，并再用假热键、假采集、假插入走一遍控制器。不打开麦克风、不注册热键、不碰剪贴板。终稿与同一引擎的整段贪心经词汇替换后的文本比较，不和 Python 参考文本比编辑距离。
 
 本机是 Linux，上述 XCTest 没有在这里执行。发版 runner 也还没有跑过加入模型步骤之后的工作流。
+
+---
+
+## 14. 3.6.8「听写 · 改写 · 回复」模式分流、结果去向与全仓术语统一（2026-12-10，双端同步）
+
+权威规格已合流至 [`docs/ASSIST_SPEC.md`](docs/ASSIST_SPEC.md)（吸收 `AS-D20`–`AS-D29` 与 `INV-6`），历史修订与计划分别归档于 [`docs/ASSIST_MODES_SPEC.md`](docs/ASSIST_MODES_SPEC.md)、[`docs/ASSIST_PLAN_3_6.md`](docs/ASSIST_PLAN_3_6.md) 与 [`docs/ASSIST_MODES_PLAN.md`](docs/ASSIST_MODES_PLAN.md)。版本号保持 **3.6.8**。
+
+### 14.1 关键架构变更
+
+1. **命名与文件统一（`AS-D28`）**：原 `RewriteConfig` / `LLMRewriter` / `RewriteSettingsView` / `ReadOnlyResultCardController` / `rewrite.md` / `rewrite_cases.json` 统一收口为 `AssistConfig` / `LLMAssistant` / `AssistSettingsView` / `ResultCardController` / `assist.md` / `assist_cases.json`，并同步更新 `VoiceTyper.xcodeproj/project.pbxproj`；全仓活跃界面、使用引导与中英文 README 统一为「一键三用：听写 · 改写 · 回复」与「结果卡片」，彻底清除「解读」「浮卡」「口令」「原选区」「语音改写」等旧称。
+2. **四态配置迁移、`stream: true` 默认开启与独立密钥槽懒迁移（`AS-D29`）**：
+   - `ConfigStore.loadOrCreate()` 精确区分「仅 `assist:`」「仅 `rewrite:`」「两者共存（以 `assist:` 为准）」「两者皆无（新装默认 `assist.llm.stream = true`）」，自动将旧 `rewrite:` 与 `allow_without_selection` 向前迁移并保留原 `stream` 值，随后原子写回（写回失败仅记 warning 不阻断启动）。
+   - `KeychainStore.loadAPIKeyResult(slot: .llmAssist)` 内聚实现 `rewrite_llm_api_key` → `assist_llm_api_key` 幂等懒迁移（写新槽并逐字节回读确认一致后才删旧槽）；保存或清除独立密钥时同步清理旧槽。
+3. **`<mode>` 协议、流式前缀触发与结果去向裁决（`AS-D21`–`AS-D25` / `INV-6`）**：
+   - 双端 `assist.md` 逐字节一致；`LLMAssistant` 升级至 16 组正交 Few-Shot（含只读翻译 `rewrite`、可编辑代码提问/查语病 `reply`、续写补句 `rewrite` 及末位 `<mode>` 注入防御），`<selection_mode>` 更名为 `<editability>`。
+   - 新增纯函数 `AssistModeParser`、`AssistStreamParser`（首字符非 `<` 零延迟放行，`<` 前缀缓冲上限 48 UTF-16 单元）、保守兜底 `AssistModeFallback.infer` 与唯一去向裁决 `ResultDisposition.decide`；删除 `SelectionContext.usesResultCard`。
+   - 截断处理（`finish_reason == "length"`）：选区任务通过安全校验后降级为结果卡片（`改写 / 回复 · 内容不完整`），末尾附 `\n\n（输出过长，内容不完整）` 并照常暂存剪贴板（关卡后 30 秒自动恢复）且写入历史；无选区生成截断仍严守 `INV-2` 失败。
+4. **HUD、结果卡片、双样例测试、正交历史与独立关闭埋点（`AS-D26` / `AS-D27` / `AS-8`）**：
+   - 录音态 HUD 不再写模式名（`已选「…」N 字` + 只读后缀）；等待期 `处理中…` 在流式解析出 `<mode>` 后实时切换为 `改写中…` / `回复中…`；原地替换成功展示 `已改写` + 右侧键帽 `[⌘Z] 撤销`；失败提示统一中性文案与「原文未修改」。
+   - `ResultCardController` 底栏扩展支持 1–2 组键帽（`[⌘V] 粘贴 · [Esc] 关闭` / `[⌘V] 替换原文 · [Esc] 关闭` / `[Enter / Esc] 关闭`），外部打字仅降级 `enterOrEscClose` 变体。
+   - 设置页「测试」通过 `async let` 并行跑 1 条改写 + 1 条回复样例，展示各自解析模式并在缺失标签时温和提醒；`DictationHistory` 拆分为正交 `source`（`dictate/rewrite/reply/generate`）× `kind`。
+   - `DictationMetrics` 升级 `intent=selection`、`as_source`、`as_fail`、`as_mode`、`as_disp`、`as_disp_by` 并移除 `sel_ro`；卡片关闭时独立输出一行零文本 `result_card_dismissed` 日志，不阻塞会话收尾。
+
+### 14.2 验证状态（2026-12-10 诚实口径，Linux 开发主机）
+
+| 维度 | 状态 | 说明 |
+| --- | --- | --- |
+| 静态语法与契约核验（Linux 主机） | **已通过** | 全部 21 个改动 `.swift` 文件括号/花括号词法平衡通过；`Strings+en.swift` 精确匹配 548/548（0 重复、0 缺失、0 冗余、0 占位符偏差）；`project.pbxproj` 零断链；双端 `assist.md`（6237B）与 `generate.md`（1201B）逐字节一致；活跃界面 0 弃用词残留 |
+| 跨平台共享夹具 `assist_cases.json`（9 组 136 条） | **Windows 对等已跑通** | 同源夹具已在 Linux 上通过 Windows `.NET 10` xUnit 全量验证（136/136 全过，含新增 `assist_mode_parse_cases`、`disposition_cases`、`mode_fallback_cases`） |
+| macOS 原生编译与 XCTest（`xcodebuild test`） | **待 macOS 环境 / CI 运行** | 当前 Linux 主机无 `swift`/`xcodebuild` 工具链，需在 Apple Silicon macOS 或 `release.yml` 原生 runner 上跑通 `make macos-test` |
+| macOS 真机手工验收 | **待真机实测** | 按 [`docs/ASSIST_MODES_SPEC.md §12.2`](docs/ASSIST_MODES_SPEC.md) 12 项清单核验原地改写 + `[⌘Z] 撤销`、可编辑提问出卡片、只读翻译 `改写 · 已复制` 不拦回车、流式 `处理中… → 改写中…/回复中…`、旧配置与 Keychain 懒迁移及使用向导中英文观感 |

@@ -12,12 +12,12 @@
 
 ```
 AppCoordinator（装配与显示状态；就绪判定 ReadinessPolicy、下载编排 ModelDownloadOrchestrator）
-VoiceTyperController（状态机，Idle→Recording→Recognizing→Inserting；支持 Dictate / Rewrite / Generate 三意图）
+VoiceTyperController（状态机，Idle→Recording→Recognizing→Inserting；支持 Dictate / Selection / Generate 三意图）
   ├── HotkeyService（单 HookThread + MultiHotkeyCoordinator 双槽位） / AudioCaptureService
   ├── SelectionCaptureService（原生 COM CUIAutomation8 L1 + 条件/专属安全 L2 Ctrl+C，三档可编辑性置信度）
   ├── TextInsertionService（SendInput 粘贴 / ReplaceSelection 一步撤销 / 30s 剪贴板暂存恢复）
-  ├── ReadOnlyResultCardForm（只读/不确定选区 Fluent 2 深色阅读浮卡 + FluentOverlayScrollBar）
-  ├── Llm/：OpenAiChatClient（共享 HTTP/SSE）← LlmCorrector（日常纠错）/ LlmRewriter（改写/解读/生成）
+  ├── ResultCardForm（Fluent 2 深色结果卡片 + FluentReadingViewport：回复、只读/无法确认选区及截断降级）
+  ├── Llm/：OpenAiChatClient（共享 HTTP/SSE）← LlmCorrector（日常纠错）/ LlmAssistant（改写与回复/生成）
   │     （上述系统依赖均经 IHotkeyListening / IAudioCapturing / ISelectionCapturing / ITextInserting 注入单测）
   └── LocalAsrSession
          └── AsrService（AsrPump 专用串行线程）
@@ -132,9 +132,9 @@ dotnet test
   引擎不可用立即失败、关闭后丢弃迟到回调、词汇替换与解码统计、引擎已就绪时的上限裁剪、校对 500 回落原文。
 - 中英文空格规则读与 macOS 共享的 `text_format_cases.json`（从 `macos/` 链接）；自定义词汇的替换层与束搜索读共享的
   `vocabulary_cases.json`、`ctc_hotword_cases.json`（`VocabularyTests`、`HotwordDecodingTests`）；局部声学备选读
-  `asr_hints_cases.json`（`AcousticHintExtractorTests`）；选区改写/解读路由、三档解析、Prompt 组装、输出熔断与信封还原读
-  `rewrite_cases.json`（`RewriteConfigTests`、`LlmRewriterTests`）。规则变更须先改对应规格文档
-  （`macos/docs/VOCABULARY_SPEC.md`、`macos/docs/ASR_HINTS_SPEC.md`、`macos/docs/REWRITE_MODE_SPEC.md`）。
+  `asr_hints_cases.json`（`AcousticHintExtractorTests`）；改写与回复路由、三档解析、Prompt 组装、输出熔断、信封还原、`<mode>` 解析、结果去向与模式兜底读
+  `assist_cases.json`（`AssistConfigTests`、`LlmAssistantTests`）。规则变更须先改对应规格文档
+  （`macos/docs/VOCABULARY_SPEC.md`、`macos/docs/ASR_HINTS_SPEC.md`、`macos/docs/ASSIST_SPEC.md`）。
 - 涉及热键、麦克风、剪贴板、浮窗的改动，单测之外还要给出手工验证步骤，并区分
   「代码审查通过」与「真机验证通过」。
 - Windows CI 会额外输出设置窗口中英文预览与 TRX 结果，下载该次运行的 `voicetyper-windows-ui-check`
@@ -162,12 +162,12 @@ llm:
   max_tokens: 800
   timeout: 5
   stream: false              # true = 开启 SSE 流式校对进度预览（默认关闭）
-  trace_log: false           # true = 本机独立记录日常纠错诊断日志（默认关闭；绝不记录改写/解读文本）
+  trace_log: false           # true = 本机独立记录日常纠错诊断日志（默认关闭；绝不记录改写与回复文本）
   trace_log_path: ""         # 留空 = %TEMP%\VoiceTyper\correction_trace.jsonl
-rewrite:                     # 选中文本 + 语音指令改写与只读解读（macos/docs/REWRITE_MODE_SPEC.md），与 macOS 同一 schema
+assist:                      # 选中文本改写与回复（macos/docs/ASSIST_SPEC.md），与 macOS 同一 schema；旧 rewrite: 启动时自动向前迁移
   enabled: false             # 默认关闭，关闭时零选区探测开销
   trigger: "shared_hotkey"   # shared_hotkey（L1 UIA + 受控安全 L2）/ dedicated_hotkey（L1 + 安全 L2 Ctrl+C）
-  allow_without_selection: false  # 仅 dedicated_hotkey 生效：无选区时按口述直接生成内容
+  generate_without_selection: false  # 仅 dedicated_hotkey 生效：无选区时按指令直接生成内容（原 allow_without_selection）
   max_selection_chars: 8000  # 500–20000；超限拒止，绝不退回普通听写覆盖文档
   hotkey:
     modifiers: ["ctrl", "alt"]
@@ -175,12 +175,12 @@ rewrite:                     # 选中文本 + 语音指令改写与只读解读�
     mode: "hold"
   llm_source: "reuse_correction"  # reuse_correction / same_provider_model / custom
   llm:
-    base_url: ""             # 独立 API Key 存在独立 DPAPI 密钥槽（rewrite_llm_api_key.dat）
+    base_url: ""             # 独立 API Key 存在独立 DPAPI 密钥槽（assist_llm_api_key.dat；旧 rewrite_llm_api_key.dat 自动懒迁移）
     model: ""
     temperature: 0.3
     max_tokens: 2048
     timeout: 20
-    stream: false
+    stream: true             # 默认开启（老配置迁移保留原值）
     allow_thinking: false
 hotkey:
   modifiers: []
@@ -205,7 +205,7 @@ vocabulary:                  # 自定义词汇，与 macOS 同一 schema（macos
 
 越界或非法的值会在加载 / 保存时夹逼回合法范围并记 warning 日志。整个文件无法解析时回落默认值，原文件另存为同目录的
 `config.yaml.broken`（覆盖上一份）并弹托盘通知；在设置页保存之前原文件不会被改写。API Key 不在配置文件里，用 DPAPI
-（当前用户范围）加密后存 `%APPDATA%\VoiceTyper\llm_api_key.dat`（改写独立密钥槽为 `rewrite_llm_api_key.dat`）。其他本地数据：模型在
+（当前用户范围）加密后存 `%APPDATA%\VoiceTyper\llm_api_key.dat`（改写与回复独立密钥槽为 `assist_llm_api_key.dat`，旧槽 `rewrite_llm_api_key.dat` 自动懒迁移）。其他本地数据：模型在
 `%LOCALAPPDATA%\VoiceTyper\models\`（刻意不放漫游目录），日志在 `%LOCALAPPDATA%\VoiceTyper\logs\`。
 
 ## 日志与耗时摘要
@@ -226,10 +226,12 @@ release_to_finalize=8 asr=310 llm=- llm_result=off insert=24 release_to_done=352
 
 `input=bluetooth*` 的星号表示由「自动」策略从系统默认输入切换而来。行末的 `decode_mode` / `vocab_hits` / `decode_ms`
 是终稿解码方式、实际采用的热词路径命中次数与 CTC 解码耗时（一位小数）。束搜索成功后回退贪心时仍记 `beam`，命中次数为 0。
-末尾的 `asr_hints` 为实际发给 LLM 校对的局部声学备选条数（未启用校对或改写/解读模式下为 `-`）；紧随其后追加改写/解读零文本扩展字段：
-`intent`（`dictate`/`rewrite`/`generate`）、`sel_src`、`sel_chars`、`sel_ms`、`rw_source`（`reuse`/`model`/`custom`）、
-`rw_fail`、`sel_ro`（`0`/`1`）与 `sel_conf`（`editable`/`read_only`/`uncertain`），新增结局枚举含 `no_selection`、
-`selection_too_long`、`rewrite_not_configured`、`rewrite_failed` 与 `read_only_card`。
+末尾的 `asr_hints` 为实际发给 LLM 校对的局部声学备选条数（未启用校对或改写与回复模式下为 `-`）；紧随其后追加改写与回复零文本扩展字段：
+`intent`（`dictate`/`selection`/`generate`）、`sel_src`、`sel_chars`、`sel_ms`、`as_source`（`reuse`/`model`/`custom`）、
+`as_fail`、`sel_conf`（`edit`/`ro`/`unk`）、`as_mode`（`rewrite`/`reply`/`missing`/`-`）、`as_disp`（`replace`/`card`/`insert`/`-`）与
+`as_disp_by`（`mode`/`fallback`/`editability`/`-`），新增结局枚举含 `no_selection`、`selection_too_long`、`assist_not_configured`、
+`assist_failed` 与 `result_card`。结果卡片关闭时另输出独立零文本事件：
+`result_card_dismissed session=<4hex> reason=paste|esc|enter|close|superseded|shutdown dwell_ms=<N> as_mode=rewrite|reply|missing sel_conf=edit|ro|unk trunc=0|1`。
 词汇编译另有一行 `[asr] 词汇已编译：entries=… sequences=… biased=…`；选区探测另有一行严格零文本的 `[selection]` 诊断日志。`key_lag` 至 `hud_ready` 拆解
 「按下热键到可以开口」的耗时，见 [DESIGN.md §18.3](DESIGN.md#183-新增耗时字段)；`final_wait` 等字段见
 [DESIGN.md §23.5](DESIGN.md#235-新增耗时字段)。设置窗口「诊断与帮助」页可查看最近 20 次听写的精简版。
