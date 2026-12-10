@@ -1,6 +1,13 @@
 import AppKit
 import Foundation
 
+/// 结果卡片展示载荷（文本 + 结果去向计划 + 零文本关闭遥测，AS-7 / AS-8）。
+struct ResultCardPresentation: Equatable, Sendable {
+    let text: String
+    let plan: DispositionPlan
+    let telemetry: ResultCardTelemetry
+}
+
 @MainActor
 final class VoiceTyperController {
     /// 当前会话意图（AS-1 §3.1）。
@@ -35,8 +42,8 @@ final class VoiceTyperController {
     enum Completion: Equatable {
         /// 已上屏。`note` 是校对回落 / 被跳过的说明（R8-C1/C2），`nil` 表示一切正常。
         case inserted(text: String, note: InsertionNote?)
-        /// 只读选区解读成功：已暂存剪贴板（30 秒后自动恢复）并由轻量结果浮卡展示（P0-1 / AS-D15）。
-        case resultCard(text: String)
+        /// 结果需由结果卡片展示：已暂存剪贴板（关卡后 30 秒自动恢复），由结果卡片呈现（AS-D15 / AS-D23）。
+        case resultCard(ResultCardPresentation)
         /// 识别链路跑通但一个字都没有：几乎总是没说话、麦克风静音或选错输入设备（B4）。
         case empty
         /// 用户按 Esc 主动取消。
@@ -62,9 +69,11 @@ final class VoiceTyperController {
         case audioLevel(Float)
         /// 本地识别已出结果、开始等 LLM 校对：浮窗据此把「识别中」改成「校对中」（R6-03）。
         case correctionStarted
-        /// 改写/生成口令已识别完毕、开始调用 `LLMAssistant`（AS-7）。
+        /// 改写与回复/生成指令已识别完毕、开始调用 `LLMAssistant`（AS-7）。
         case assistStarted(AssistTask)
-        /// 改写前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板，AS-1）。
+        /// 流式首行 `<mode>` 标签解析完成时触发，供 HUD 从「处理中…」实时切换为「改写中…」/「回复中…」（AS-D26）。
+        case assistModeResolved(AssistMode)
+        /// 改写与回复前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板，AS-1）。
         case assistRejected(AssistRouteDecision.RejectReason, String)
         /// 引擎未就绪而用户在等待（R8-A1）。
         case engineWait(EngineWaitStage)
@@ -72,9 +81,9 @@ final class VoiceTyperController {
         case blocked(String)
         /// 焦点在密码输入框，已拒绝开始听写（R8-B2）。
         case secureFieldRefused
-        /// 值得留存的结果（R8-A2）：已输入、没输进去（已复制）、被取消但有预览、失败 / 超时但有已识别部分。
-        /// 文本是上屏用的格式化文本。
-        case resultAvailable(String, DictationHistory.Kind)
+        /// 值得留存的结果（R8-A2 / AS-7）：已输入、结果卡片、没输进去（已复制）、被取消但有预览、失败 / 超时但有已识别部分。
+        /// 携带正交来源 `source` 与送达态 `kind`。
+        case resultAvailable(String, DictationHistory.Kind, DictationHistory.Source)
         case finished(Completion)
         /// 每段听写恰好一次（`stop()` 收尾的除外），只含数字与枚举。走 AX 插入时要等回读，
         /// 会比 `finished` 晚约 50ms（R8-A3a）。
@@ -166,7 +175,7 @@ final class VoiceTyperController {
 
     private enum Outcome {
         case text(String)
-        case assistSucceeded(String, AssistTask)
+        case assistSucceeded(String, AssistTask, AssistMode?, Bool, String)
         case assistFailed(AssistFailureReason)
         case failed(String)
         case cancelled
@@ -902,19 +911,19 @@ final class VoiceTyperController {
         switch reason {
         case .noSelection:
             metrics.outcome = .noSelection
-            detail = L("请先选中需要改写的文本")
+            detail = L("请先选中文字")
         case .sensitiveClipboard:
             metrics.outcome = .noSelection
-            detail = L("当前剪贴板含受保护内容，已跳过改写")
+            detail = L("当前剪贴板含受保护内容，已跳过")
         case .terminalBlocked:
             metrics.outcome = .noSelection
-            detail = L("请先选中需要改写的文本")
+            detail = L("请先选中文字")
         case .selectionTooLong:
             metrics.outcome = .selectionTooLong
-            detail = LF("选中文本超过 %d 字，已跳过改写", config.assist.maxSelectionChars)
+            detail = LF("选中的文字超过 %d 字，已跳过", config.assist.maxSelectionChars)
         case .assistNotConfigured:
             metrics.outcome = .assistNotConfigured
-            detail = L("请先在「改写」设置中配置模型与 API Key")
+            detail = L("请先在「改写与回复」设置中配置模型与 API Key")
         case .secureField:
             metrics.outcome = .secureField
             detail = L("当前是密码输入框，VoiceTyper 不会在这里听写")
@@ -1303,19 +1312,16 @@ final class VoiceTyperController {
 
         let mode: AssistTask
         let selectedText: String?
-        let isReadOnly: Bool
-        let allowPartialOnLength: Bool
+        let editability: EditabilityConfidence
         switch utterance.intent {
         case .selection(let ctx):
             mode = .selection
             selectedText = ctx.text
-            isReadOnly = ctx.isReadOnly
-            allowPartialOnLength = ctx.usesResultCard
+            editability = ctx.editability
         case .generate:
             mode = .generate
             selectedText = nil
-            isReadOnly = false
-            allowPartialOnLength = false
+            editability = .editable
         case .dictate:
             return
         }
@@ -1327,22 +1333,35 @@ final class VoiceTyperController {
         emit(.assistStarted(mode))
 
         let id = utterance.id
-        // 口令识别阶段已走完本地 ASR 热词偏置与 `VocabularyReplacer` 别名替换；
-        // 不再向改写/解读/生成 LLM 附带个人听写词库 `<glossary>`，避免干扰解读输出或外发无关个人词条。
+        // 指令识别阶段已走完本地 ASR 热词偏置与 `VocabularyReplacer` 别名替换；
+        // 不再向改写与回复/生成 LLM 附带个人听写词库 `<glossary>`，避免干扰输出或外发无关个人词条。
         let glossary: [String] = []
         let scene = utterance.scene
+        let streamEnabled = config.assist.llm.stream
 
         utterance.assistTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let onDelta: @Sendable (String) -> Void = { [weak self] preview in
-                DispatchQueue.main.async { [weak self] in
-                    MainActor.assumeIsolated {
-                        guard let self, self.activeUtterance(id) != nil else { return }
-                        // AS-D9：改写流式预览原样展示，不经 OutputFormatter 强加空格。
-                        self.emit(.preview(preview))
+            let onModeResolved: (@Sendable (AssistMode) -> Void)? = streamEnabled && mode == .selection
+                ? { [weak self] resolvedMode in
+                    DispatchQueue.main.async { [weak self] in
+                        MainActor.assumeIsolated {
+                            guard let self, let current = self.activeUtterance(id), current.isAssisting else { return }
+                            self.emit(.assistModeResolved(resolvedMode))
+                        }
                     }
                 }
-            }
+                : nil
+            let onDelta: (@Sendable (String) -> Void)? = streamEnabled
+                ? { [weak self] preview in
+                    DispatchQueue.main.async { [weak self] in
+                        MainActor.assumeIsolated {
+                            guard let self, let current = self.activeUtterance(id), current.isAssisting else { return }
+                            // AS-D9：改写与回复流式预览原样展示，不经 OutputFormatter 强加空格。
+                            self.emit(.preview(preview))
+                        }
+                    }
+                }
+                : nil
 
             let outcome: AssistOutcome
             if let selectedText {
@@ -1351,8 +1370,8 @@ final class VoiceTyperController {
                     instruction: instruction,
                     glossary: glossary,
                     scene: scene,
-                    isReadOnly: isReadOnly,
-                    allowPartialOnLength: allowPartialOnLength,
+                    editability: editability,
+                    onModeResolved: onModeResolved,
                     onDelta: onDelta
                 )
             } else {
@@ -1365,11 +1384,12 @@ final class VoiceTyperController {
             }
 
             guard let current = self.activeUtterance(id) else { return }
+            current.isAssisting = false
             current.metrics.timings.llmCompletedAt = self.now()
             switch outcome {
-            case .succeeded(let rewrittenText, _, let retried):
+            case .succeeded(let finalText, let parsedMode, let isTruncated, _, let retried):
                 current.metrics.timings.llmRetriedWithoutThinking = retried
-                self.finish(.assistSucceeded(rewrittenText, mode))
+                self.finish(.assistSucceeded(finalText, mode, parsedMode, isTruncated, instruction))
             case .failed(let reason):
                 if reason == .cancelled {
                     self.finish(.cancelled)
@@ -1423,25 +1443,25 @@ final class VoiceTyperController {
                 traceDraft: traceDraft,
                 metrics: &metrics
             )
-        case .assistSucceeded(let finalText, let mode):
+        case .assistSucceeded(let finalText, let task, let parsedMode, let isTruncated, let instruction):
             result = handleAssistSuccess(
                 finalText,
-                mode: mode,
+                task: task,
+                parsedMode: parsedMode,
+                isTruncated: isTruncated,
+                instruction: instruction,
                 utterance: utterance,
                 metrics: &metrics
             )
         case .assistFailed(let reason):
-            // INV-2：改写失败绝不写入选区或把口令原文送入剪贴板。
+            // INV-2：改写与回复失败绝不写入选区或把指令原文送入剪贴板。
             metrics.assistFailure = reason
-            emit(.finished(.error(Self.assistFailureMessage(for: reason, isReadOnly: utterance.intent.isReadOnlySelection))))
+            emit(.finished(.error(Self.assistFailureMessage(for: reason))))
             result = .assistFailed
         case .failed(let message):
             if utterance.intent.usesAssistant {
-                // INV-2：改写口令识别失败时绝不把口令片段粘贴或当成正文。
-                let errMsg = utterance.intent.isReadOnlySelection
-                    ? L("解读失败，未修改剪贴板")
-                    : L("改写失败，原选区未修改")
-                emit(.finished(.error(errMsg)))
+                // INV-2：改写与回复指令识别失败时绝不把指令片段粘贴或当成正文。
+                emit(.finished(.error(L("处理失败，原文未修改"))))
             } else {
                 handleRecognitionFailure(message, partial: partial, timedOut: metrics.timings.finalizeTimedOut)
             }
@@ -1450,7 +1470,7 @@ final class VoiceTyperController {
             if isRunning {
                 AppLog.audio.info("用户取消录音")
                 if !utterance.intent.usesAssistant, !partial.isEmpty {
-                    emit(.resultAvailable(OutputFormatter.formatForOutput(partial, vocabulary: vocabularyReplacer), .cancelled))
+                    emit(.resultAvailable(OutputFormatter.formatForOutput(partial, vocabulary: vocabularyReplacer), .cancelled, .dictate))
                 }
                 emit(.finished(.cancelled))
             }
@@ -1487,117 +1507,159 @@ final class VoiceTyperController {
         }
     }
 
-    private static func assistFailureMessage(for reason: AssistFailureReason, isReadOnly: Bool = false) -> String {
-        if isReadOnly {
-            switch reason {
-            case .auth:
-                return L("解读失败（请检查改写 API Key）")
-            case .timeout:
-                return L("解读超时，请稍后重试")
-            case .truncated:
-                return L("解读输出过长被截断")
-            case .rateLimited:
-                return L("解读请求过于频繁，请稍后重试")
-            default:
-                return L("解读失败，未修改剪贴板")
-            }
-        }
+    private static func assistFailureMessage(for reason: AssistFailureReason) -> String {
         switch reason {
         case .auth:
-            return L("改写失败（请检查改写 API Key），原选区未修改")
+            return L("API Key 无效，原文未修改")
         case .timeout:
-            return L("改写超时，原选区未修改")
+            return L("请求超时，原文未修改")
         case .truncated:
-            return L("改写输出过长被截断，原选区未修改")
+            return L("输出过长被截断，原文未修改")
         case .rateLimited:
-            return L("改写请求过于频繁，原选区未修改")
+            return L("请求过于频繁，原文未修改")
         default:
-            return L("改写失败，原选区未修改")
+            return L("处理失败，原文未修改")
         }
     }
 
-    /// 改写/生成成功后的安全写回（INV-4 / AS-D9 / AS-D12 / AS-D15）：
+    /// 改写与回复 / 生成成功后的安全写回（INV-4 / INV-6 / AS-D9 / AS-D12 / AS-D23）：
     /// - 绝不经 `OutputFormatter` 强加空格；
-    /// - 只读选区走轻量结果浮卡（不粘贴、不静默覆写剪贴板，仍记入内存历史）；
-    /// - 可编辑选区写回前复核密码框、前台 PID 与（macOS L1 可用时的）选区存活，并走 `replaceSelection` 保证单步 `⌘Z` 撤销。
+    /// - 选区任务由 `ResultDisposition.decide` 统一裁决去向：结果卡片暂存剪贴板（关卡后 30 秒自动恢复），原文不动；
+    /// - 原地替换写回前复核密码框、前台 PID 与选区存活，并走 `replaceSelection` 保证单步 `⌘Z` 撤销。
     private func handleAssistSuccess(
         _ finalText: String,
-        mode: AssistTask,
+        task: AssistTask,
+        parsedMode: AssistMode?,
+        isTruncated: Bool,
+        instruction: String,
         utterance: Utterance,
         metrics: inout DictationMetrics
     ) -> DictationMetrics.Outcome {
         guard isRunning else { return .discarded }
 
-        if case .selection(let ctx) = utterance.intent, ctx.usesResultCard {
-            _ = textInsertionService.copyTemporarilyToClipboard(
-                text: finalText,
-                restoreAfter: TextInsertionService.readOnlyClipboardRestoreDelay,
-                deferRestoreUntilDismiss: true
+        if task == .selection, case .selection(let ctx) = utterance.intent {
+            let fallback: AssistMode? = parsedMode == nil ? AssistModeFallback.infer(instruction) : nil
+            let plan = ResultDisposition.decide(
+                editability: ctx.editability,
+                mode: parsedMode,
+                fallback: fallback,
+                isTruncated: isTruncated
             )
-            emit(.resultAvailable(finalText, .resultCard))
-            emit(.finished(.resultCard(text: finalText)))
-            return .resultCard
+            let modeTag: DictationMetrics.AssistModeTag
+            switch parsedMode {
+            case .rewrite: modeTag = .rewrite
+            case .reply: modeTag = .reply
+            case nil: modeTag = .missing
+            }
+            metrics.assistMode = modeTag
+            metrics.assistDisposition = plan.destination
+            metrics.assistDispositionBy = plan.decisionReason
+
+            if plan.destination == .resultCard {
+                let historySource: DictationHistory.Source = plan.effectiveModeForHistory == .reply ? .reply : .rewrite
+                _ = textInsertionService.copyTemporarilyToClipboard(
+                    text: finalText,
+                    restoreAfter: TextInsertionService.readOnlyClipboardRestoreDelay,
+                    deferRestoreUntilDismiss: true
+                )
+                emit(.resultAvailable(finalText, .resultCard, historySource))
+                let telemetry = ResultCardTelemetry(
+                    sessionID: metrics.sessionID,
+                    shownAtNanos: now(),
+                    modeTag: modeTag,
+                    confidence: ctx.editability,
+                    isTruncated: isTruncated
+                )
+                emit(.finished(.resultCard(ResultCardPresentation(text: finalText, plan: plan, telemetry: telemetry))))
+                return .resultCard
+            }
+
+            if focusInspector.isFocusedElementSecure() {
+                textInsertionService.copyToClipboard(text: finalText)
+                emit(.resultAvailable(finalText, .copiedFocusChanged, .rewrite))
+                emit(.finished(.error(L("目标是密码输入框，结果已复制到剪贴板"))))
+                return .focusChanged
+            }
+
+            if !selectionCaptureService.isSelectionStillPresent(for: ctx) {
+                textInsertionService.copyToClipboard(text: finalText)
+                AppLog.app.warning("改写完成但原选区已取消或变化，改为复制到剪贴板")
+                emit(.resultAvailable(finalText, .copiedFocusChanged, .rewrite))
+                emit(.finished(.error(L("选区已变化，结果已复制到剪贴板"))))
+                return .focusChanged
+            }
+
+            let insertionText = LLMAssistant.restoreSelectionEnvelope(finalText, original: ctx.text)
+            emit(.phaseChanged(.inserting))
+            let insertStartedAt = now()
+            let insertResult = textInsertionService.replaceSelection(
+                text: insertionText,
+                expectedFrontmostPID: utterance.expectedFrontmostPID
+            )
+            metrics.insertNanos = now() &- insertStartedAt
+
+            switch insertResult {
+            case .inserted(let path):
+                metrics.insertPath = path
+                emit(.resultAvailable(finalText, .inserted, .rewrite))
+                emit(.finished(.inserted(text: finalText, note: nil)))
+                return .inserted
+            case .focusChanged:
+                textInsertionService.copyToClipboard(text: finalText)
+                AppLog.app.warning("目标窗口已切换，结果已复制到剪贴板")
+                emit(.resultAvailable(finalText, .copiedFocusChanged, .rewrite))
+                emit(.finished(.error(L("目标窗口已切换，结果已复制到剪贴板"))))
+                return .focusChanged
+            case .unconfirmed:
+                textInsertionService.copyToClipboard(text: finalText)
+                emit(.resultAvailable(finalText, .copiedInsertFailed, .rewrite))
+                emit(.finished(.error(L("目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板"))))
+                return .insertFailed
+            case .failed:
+                textInsertionService.copyToClipboard(text: finalText)
+                emit(.resultAvailable(finalText, .copiedInsertFailed, .rewrite))
+                emit(.finished(.error(L("插入失败，已复制到剪贴板，可手动粘贴"))))
+                return .insertFailed
+            }
         }
 
+        // 无选区生成（.generate）
+        metrics.assistDisposition = .insertAtCursor
         if focusInspector.isFocusedElementSecure() {
             textInsertionService.copyToClipboard(text: finalText)
-            emit(.resultAvailable(finalText, .copiedFocusChanged))
+            emit(.resultAvailable(finalText, .copiedFocusChanged, .generate))
             emit(.finished(.error(L("目标是密码输入框，结果已复制到剪贴板"))))
             return .focusChanged
         }
 
-        if case .selection(let ctx) = utterance.intent,
-           !selectionCaptureService.isSelectionStillPresent(for: ctx) {
-            textInsertionService.copyToClipboard(text: finalText)
-            AppLog.app.warning("改写完成但原选区已取消或变化，改为复制到剪贴板")
-            emit(.resultAvailable(finalText, .copiedFocusChanged))
-            emit(.finished(.error(L("选区已取消，改写结果已复制到剪贴板"))))
-            return .focusChanged
-        }
-
-        let insertionText: String
-        if mode == .selection, case .selection(let ctx) = utterance.intent {
-            insertionText = LLMAssistant.restoreSelectionEnvelope(finalText, original: ctx.text)
-        } else {
-            insertionText = finalText
-        }
-
         emit(.phaseChanged(.inserting))
         let insertStartedAt = now()
-        let insertResult: TextInsertionResult
-        if mode == .selection {
-            insertResult = textInsertionService.replaceSelection(
-                text: insertionText,
-                expectedFrontmostPID: utterance.expectedFrontmostPID
-            )
-        } else {
-            insertResult = textInsertionService.insert(
-                text: insertionText,
-                expectedFrontmostPID: utterance.expectedFrontmostPID
-            )
-        }
+        let insertResult = textInsertionService.insert(
+            text: finalText,
+            expectedFrontmostPID: utterance.expectedFrontmostPID
+        )
         metrics.insertNanos = now() &- insertStartedAt
 
         switch insertResult {
         case .inserted(let path):
             metrics.insertPath = path
-            emit(.resultAvailable(finalText, .inserted))
+            emit(.resultAvailable(finalText, .inserted, .generate))
             emit(.finished(.inserted(text: finalText, note: nil)))
             return .inserted
         case .focusChanged:
             textInsertionService.copyToClipboard(text: finalText)
-            AppLog.app.warning("目标窗口已切换，改写结果已复制到剪贴板")
-            emit(.resultAvailable(finalText, .copiedFocusChanged))
-            emit(.finished(.error(L("目标窗口已切换，改写结果已复制到剪贴板"))))
+            AppLog.app.warning("目标窗口已切换，结果已复制到剪贴板")
+            emit(.resultAvailable(finalText, .copiedFocusChanged, .generate))
+            emit(.finished(.error(L("目标窗口已切换，结果已复制到剪贴板"))))
             return .focusChanged
         case .unconfirmed:
             textInsertionService.copyToClipboard(text: finalText)
-            emit(.resultAvailable(finalText, .copiedInsertFailed))
+            emit(.resultAvailable(finalText, .copiedInsertFailed, .generate))
             emit(.finished(.error(L("目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板"))))
             return .insertFailed
         case .failed:
             textInsertionService.copyToClipboard(text: finalText)
-            emit(.resultAvailable(finalText, .copiedInsertFailed))
+            emit(.resultAvailable(finalText, .copiedInsertFailed, .generate))
             emit(.finished(.error(L("插入失败，已复制到剪贴板，可手动粘贴"))))
             return .insertFailed
         }
@@ -1613,10 +1675,10 @@ final class VoiceTyperController {
         let output = OutputFormatter.formatForOutput(partial, vocabulary: vocabularyReplacer)
         if timedOut {
             textInsertionService.copyToClipboard(text: output)
-            emit(.resultAvailable(output, .partialAfterTimeout))
+            emit(.resultAvailable(output, .partialAfterTimeout, .dictate))
             emit(.finished(.error(L("识别超时，已把识别出的部分复制到剪贴板"))))
         } else {
-            emit(.resultAvailable(output, .partialAfterFailure))
+            emit(.resultAvailable(output, .partialAfterFailure, .dictate))
             let base = message.trimmingCharacters(in: CharacterSet(charactersIn: "。.！!，, ").union(.whitespaces))
             emit(.finished(.error(LF("%@。%@", base, L("可在菜单栏「最近结果」里找回已识别的部分")))))
         }
@@ -1649,7 +1711,7 @@ final class VoiceTyperController {
         if focusInspector.isFocusedElementSecure() {
             textInsertionService.copyToClipboard(text: output)
             AppLog.app.warning("目标是密码输入框，插入已取消，改为复制到剪贴板")
-            emit(.resultAvailable(output, .copiedFocusChanged))
+            emit(.resultAvailable(output, .copiedFocusChanged, .dictate))
             emit(.finished(.error(L("目标是密码输入框，结果已复制到剪贴板"))))
             return .focusChanged
         }
@@ -1661,27 +1723,27 @@ final class VoiceTyperController {
         switch insertResult {
         case .inserted(let path):
             metrics.insertPath = path
-            emit(.resultAvailable(output, .inserted))
+            emit(.resultAvailable(output, .inserted, .dictate))
             emit(.finished(.inserted(text: output, note: Self.insertionNote(for: metrics.timings))))
             return .inserted
         case .focusChanged:
             // 录音开始到插入之间前台应用已切换：不写入用户未预期的窗口，只复制到剪贴板。
             textInsertionService.copyToClipboard(text: output)
             AppLog.app.warning("目标窗口已变化，插入已取消，改为复制到剪贴板")
-            emit(.resultAvailable(output, .copiedFocusChanged))
-            emit(.finished(.error(L("目标窗口已变化，结果已复制到剪贴板"))))
+            emit(.resultAvailable(output, .copiedFocusChanged, .dictate))
+            emit(.finished(.error(L("目标窗口已切换，结果已复制到剪贴板"))))
             return .focusChanged
         case .unconfirmed:
             // 写入请求已发出但目标应用没及时回复：文字可能稍后出现，不能再粘贴一遍。
             textInsertionService.copyToClipboard(text: output)
-            emit(.resultAvailable(output, .copiedInsertFailed))
+            emit(.resultAvailable(output, .copiedInsertFailed, .dictate))
             emit(.finished(.error(L("目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板"))))
             return .insertFailed
         case .failed:
             // 插入失败兜底：把结果写入剪贴板，避免长听写内容彻底丢失。
             textInsertionService.copyToClipboard(text: output)
             AppLog.app.error("文本插入失败，已复制到剪贴板")
-            emit(.resultAvailable(output, .copiedInsertFailed))
+            emit(.resultAvailable(output, .copiedInsertFailed, .dictate))
             emit(.finished(.error(L("插入失败，已复制到剪贴板，可手动粘贴"))))
             return .insertFailed
         }

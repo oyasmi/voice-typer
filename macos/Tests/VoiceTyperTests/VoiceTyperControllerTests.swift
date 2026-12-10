@@ -215,7 +215,7 @@ final class VoiceTyperControllerTests: XCTestCase {
                 break
             case .correctionStarted:
                 correctionStartedCount += 1
-            case .assistStarted, .assistRejected:
+            case .assistStarted, .assistModeResolved, .assistRejected:
                 break
             case .engineWait:
                 break
@@ -223,7 +223,7 @@ final class VoiceTyperControllerTests: XCTestCase {
                 blockedReasons.append(reason)
             case .secureFieldRefused:
                 secureRefusals += 1
-            case .resultAvailable(let text, let kind):
+            case .resultAvailable(let text, let kind, _):
                 events.append("result")
                 results.append((text, kind))
             case .finished(let completion):
@@ -234,8 +234,8 @@ final class VoiceTyperControllerTests: XCTestCase {
                     recognizedTexts.append(text)
                     notes.append(note)
                     states.append(.idle)
-                case .resultCard(let text):
-                    recognizedTexts.append(text)
+                case .resultCard(let presentation):
+                    recognizedTexts.append(presentation.text)
                     states.append(.idle)
                 case .empty:
                     emptyRecognitionCount += 1

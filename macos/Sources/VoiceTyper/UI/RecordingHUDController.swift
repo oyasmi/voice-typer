@@ -314,21 +314,15 @@ final class RecordingHUDController: NSWindowController {
         }
     }
 
-    /// 本地识别口令已出结果，正在等 `LLMAssistant` 改写、只读解读或生成（AS-7 / AS-D10 / AS-D15）。
+    /// 本地识别指令已出结果，正在等 `LLMAssistant` 处理或生成（AS-7 / AS-D10 / AS-D26）。
     /// 键帽严格仅显示 `[Esc] 取消`，绝不显示「跳过」。
-    func setAssisting(mode: AssistTask, isReadOnly: Bool = false) {
+    func setAssisting(mode: AssistTask) {
         guard !suppressesProgressHUD else { return }
         guard phase == .recognizing else { return }
         cancelWarningRestore()
         currentTheme = .assist
         waveformView.theme = .assist
-        if mode == .generate {
-            recognizingStatusText = L("生成中…")
-        } else if isReadOnly {
-            recognizingStatusText = L("解读中…")
-        } else {
-            recognizingStatusText = L("改写中…")
-        }
+        recognizingStatusText = mode == .generate ? L("生成中…") : L("处理中…")
         setStatus(recognizingStatusText)
         setShortcutBadge(HUDShortcutBadge(key: "Esc", action: L("取消")))
         widenForHeaderIfNeeded()
@@ -338,10 +332,21 @@ final class RecordingHUDController: NSWindowController {
         startShimmer()
     }
 
-    /// 改写前置拒止（无选区 / 超限 / 未配置 / 敏感剪贴板）的短时浮窗提示（1.8s，不受「不显示」隐藏，§9.1）。
+    /// 流式解析到首行 `<mode>` 标签后，将等待文案从「处理中…」实时更新为「改写中…」/「回复中…」（AS-D26）。
+    func updateAssistMode(_ mode: AssistMode) {
+        guard !suppressesProgressHUD else { return }
+        guard phase == .recognizing, currentTheme == .assist else { return }
+        recognizingStatusText = mode == .reply ? L("回复中…") : L("改写中…")
+        if warningRestoreWorkItem == nil {
+            setStatus(recognizingStatusText)
+            widenForHeaderIfNeeded()
+        }
+    }
+
+    /// 改写与回复前置拒止（无选区 / 超限 / 未配置 / 敏感剪贴板）的短时浮窗提示（1.8s，不受「不显示」隐藏，AS-7）。
     func showAssistRejection(_ message: String) {
         showTransient(
-            status: L("改写已跳过"),
+            status: L("已跳过"),
             message: message,
             glyph: "wand.and.stars",
             color: HUDMotion.assistAccentColor,
@@ -396,8 +401,13 @@ final class RecordingHUDController: NSWindowController {
         waveformView.updateLevel(level)
     }
 
-    /// final 文本插入成功后的一次性反馈（绿色对钩或紫光改写确认），约 0.7s 后淡出。
-    func showSuccess(note: VoiceTyperController.InsertionNote? = nil, customStatus: String? = nil, theme: HUDTheme = .dictation) {
+    /// final 文本插入成功后的一次性反馈（绿色对钩或紫光改写确认），约 0.7s（带撤销键帽时 1.2s）后淡出。
+    func showSuccess(
+        note: VoiceTyperController.InsertionNote? = nil,
+        customStatus: String? = nil,
+        theme: HUDTheme = .dictation,
+        shortcutBadge: HUDShortcutBadge? = nil
+    ) {
         if let note {
             guard !suppressesProgressHUD || note.showsWhenHUDHidden else { return }
             showTransient(
@@ -417,7 +427,8 @@ final class RecordingHUDController: NSWindowController {
             glyph: theme == .assist ? "wand.and.stars" : "checkmark.circle.fill",
             color: theme == .assist ? HUDMotion.assistAccentColor : HUDMotion.successColor,
             expanded: false,
-            autoHideAfter: 0.7
+            autoHideAfter: shortcutBadge != nil ? 1.2 : 0.7,
+            shortcutBadge: shortcutBadge
         )
     }
 
@@ -844,7 +855,8 @@ final class RecordingHUDController: NSWindowController {
         glyph: String,
         color: NSColor,
         expanded: Bool,
-        autoHideAfter: TimeInterval
+        autoHideAfter: TimeInterval,
+        shortcutBadge: HUDShortcutBadge? = nil
     ) {
         ensureUIBuilt()
         cancelAllPendingPhaseTimers(includeRecordingTimer: true)
@@ -854,7 +866,7 @@ final class RecordingHUDController: NSWindowController {
         phase = .transient
 
         setStatus(status)
-        setShortcutBadge(nil)
+        setShortcutBadge(shortcutBadge)
         resetTimeLabel()
         showIndicator(.glyph)
         waveformView.stop()
@@ -873,8 +885,8 @@ final class RecordingHUDController: NSWindowController {
 
         if expanded {
             let desiredWidth = max(
-                Self.targetWidth(status: status, preview: message, badge: nil, position: hudPosition),
-                Self.transientCompactWidth(status: status)
+                Self.targetWidth(status: status, preview: message, badge: shortcutBadge, position: hudPosition),
+                Self.transientCompactWidth(status: status, badge: shortcutBadge)
             )
             let finalWidth = clampedCardWidth(for: desiredWidth)
             currentHudWidth = finalWidth
@@ -887,9 +899,9 @@ final class RecordingHUDController: NSWindowController {
             applyPreviewLineCount(fitted.lineCount, shouldCommitLayout: false)
             isExpanded = true
         } else {
-            // 紧凑确认胶囊（「已输入」「已取消」等）：不再继承 540pt 展开宽度，优雅收敛为小胶囊（HUD-1）。
+            // 紧凑确认胶囊（「已输入」「已改写」「已取消」等）：优雅收敛为小胶囊（HUD-1）。
             widthFloor = 0
-            currentHudWidth = clampedCardWidth(for: Self.transientCompactWidth(status: status))
+            currentHudWidth = clampedCardWidth(for: Self.transientCompactWidth(status: status, badge: shortcutBadge))
             currentFittedPreviewText = ""
             previewLabel.stringValue = message
             previewDidScroll = false
@@ -1552,6 +1564,7 @@ final class ResultCardController: NSWindowController {
     private(set) var currentText: String = ""
     private(set) var isCardVisible = false
     private var activeTelemetry: ResultCardTelemetry?
+    private var keycapKind: ResultCardKeycapKind = .enterOrEscClose
 
     private let shadowView = HUDShadowView()
     private let cardContainer = NSView()
@@ -1563,7 +1576,7 @@ final class ResultCardController: NSWindowController {
     private let foregroundClipView = NSView()
 
     private let glyphView = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: L("解读结果 · 已复制"))
+    private let titleLabel = NSTextField(labelWithString: L("回复 · 已复制"))
     private let closeButton = NSButton(title: "", target: nil, action: nil)
 
     private let bodyContainer = NSView()
@@ -1571,6 +1584,8 @@ final class ResultCardController: NSWindowController {
     private let textView = NSTextView()
     private var bodyHeightConstraint: NSLayoutConstraint?
 
+    private let primaryActionBadge = HUDKeycapBadgeView()
+    private let footerDotLabel = NSTextField(labelWithString: "·")
     private let dismissHintBadge = HUDKeycapBadgeView()
     private let charCountLabel = NSTextField(labelWithString: "")
 
@@ -1611,17 +1626,45 @@ final class ResultCardController: NSWindowController {
         applyAppearance()
     }
 
-    func show(text: String, isUncertain: Bool = false) {
+    func show(presentation: ResultCardPresentation) {
         ensureUIBuilt()
+        let text = presentation.text
         currentText = text
         isCardVisible = true
+        activeTelemetry = presentation.telemetry
+        keycapKind = presentation.plan.cardKeycap ?? .enterOrEscClose
 
-        titleLabel.stringValue = isUncertain ? L("改写结果 · 已复制") : L("解读结果 · 已复制")
+        switch presentation.plan.cardTitle {
+        case .rewriteCopied:
+            titleLabel.stringValue = L("改写 · 已复制")
+        case .rewriteIncomplete:
+            titleLabel.stringValue = L("改写 · 内容不完整")
+        case .replyIncomplete:
+            titleLabel.stringValue = L("回复 · 内容不完整")
+        case .replyCopied, .none:
+            titleLabel.stringValue = L("回复 · 已复制")
+        }
         closeButton.toolTip = L("关闭")
         closeButton.setAccessibilityLabel(L("关闭"))
         charCountLabel.stringValue = LF("%d 字", text.count)
 
-        dismissHintBadge.setBadge(HUDShortcutBadge(key: "Enter / Esc", action: L("关闭")))
+        switch keycapKind {
+        case .pasteAndEscClose:
+            primaryActionBadge.setBadge(HUDShortcutBadge(key: "⌘V", action: L("粘贴")))
+            footerDotLabel.isHidden = false
+            dismissHintBadge.setBadge(HUDShortcutBadge(key: "Esc", action: L("关闭")))
+        case .replaceAndEscClose:
+            primaryActionBadge.setBadge(HUDShortcutBadge(key: "⌘V", action: L("替换原文")))
+            footerDotLabel.isHidden = false
+            dismissHintBadge.setBadge(HUDShortcutBadge(key: "Esc", action: L("关闭")))
+        case .enterOrEscClose:
+            primaryActionBadge.setBadge(nil)
+            footerDotLabel.isHidden = true
+            dismissHintBadge.setBadge(HUDShortcutBadge(
+                key: presentation.plan.enterArmed ? "Enter / Esc" : "Esc",
+                action: L("关闭")
+            ))
+        }
 
         let effectivePosition: HUDPosition = hudPosition == .hidden ? .bottomCenter : hudPosition
         anchorResolver.refresh(for: effectivePosition)
@@ -1712,7 +1755,8 @@ final class ResultCardController: NSWindowController {
     }
 
     func setEnterArmed(_ armed: Bool) {
-        guard isCardVisible else { return }
+        // 仅 enterOrEscClose 变体受外部打字降级，绝不覆写 pasteAndEscClose / replaceAndEscClose（AS-7）。
+        guard isCardVisible, keycapKind == .enterOrEscClose else { return }
         dismissHintBadge.setBadge(HUDShortcutBadge(
             key: armed ? "Enter / Esc" : "Esc",
             action: L("关闭")
@@ -1959,6 +2003,11 @@ final class ResultCardController: NSWindowController {
         scrollView.documentView = textView
         bodyContainer.addSubview(scrollView)
 
+        footerDotLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        footerDotLabel.textColor = RecordingHUDController.timeTextColor
+        footerDotLabel.isHidden = true
+        footerDotLabel.translatesAutoresizingMaskIntoConstraints = false
+
         charCountLabel.font = RecordingHUDController.timeFont
         charCountLabel.textColor = RecordingHUDController.timeTextColor
         charCountLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1967,10 +2016,10 @@ final class ResultCardController: NSWindowController {
         footerSpacer.translatesAutoresizingMaskIntoConstraints = false
         footerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let footerRow = NSStackView(views: [dismissHintBadge, footerSpacer, charCountLabel])
+        let footerRow = NSStackView(views: [primaryActionBadge, footerDotLabel, dismissHintBadge, footerSpacer, charCountLabel])
         footerRow.orientation = .horizontal
         footerRow.alignment = .centerY
-        footerRow.spacing = 10
+        footerRow.spacing = 6
         footerRow.detachesHiddenViews = true
         footerRow.translatesAutoresizingMaskIntoConstraints = false
 
@@ -2056,7 +2105,11 @@ final class ResultCardController: NSWindowController {
             increaseContrast: highContrast
         )
         opticalBorderView.setHighContrast(highContrast)
+        primaryActionBadge.setHighContrast(highContrast)
         dismissHintBadge.setHighContrast(highContrast)
+        footerDotLabel.textColor = highContrast
+            ? RecordingHUDController.highContrastTimeTextColor
+            : RecordingHUDController.timeTextColor
         bodyContainer.layer?.backgroundColor = NSColor(
             white: 0.0,
             alpha: highContrast ? 0.45 : 0.24

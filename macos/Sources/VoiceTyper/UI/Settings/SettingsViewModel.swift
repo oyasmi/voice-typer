@@ -403,17 +403,17 @@ final class SettingsViewModel {
         switch issue {
         case .missingBaseURL:
             return assistLLMSource == .custom
-                ? L("请填写改写服务的 Base URL。")
+                ? L("请填写独立服务的 Base URL。")
                 : L("请先在「识别」页配置智能校对的 Base URL，或切换为「完全独立配置」。")
         case .invalidBaseURL(let error):
             return error.localizedDescription
         case .missingModel:
             return assistLLMSource == .reuseCorrection
                 ? L("请先在「识别」页填写模型名称，或选择「同服务商，仅换用更强模型」。")
-                : L("请填写改写模型名称。")
+                : L("请填写模型名称。")
         case .missingAPIKey:
             return assistLLMSource == .custom
-                ? L("请填写独立的改写 API Key（本机 localhost 服务可留空）。")
+                ? L("请填写独立 API Key（本机 localhost 服务可留空）。")
                 : L("请先在「识别」页填写智能校对 API Key，或切换为「完全独立配置」。")
         }
     }
@@ -439,7 +439,7 @@ final class SettingsViewModel {
             assistMessageKind = .error
             return false
         }
-        assistMessage = L("正在录制改写热键：按下想要的快捷键（Esc 取消，Delete 恢复默认）。")
+        assistMessage = L("正在录制独立热键：按下想要的快捷键（Esc 取消，Delete 恢复默认）。")
         assistMessageKind = .info
         return true
     }
@@ -458,12 +458,12 @@ final class SettingsViewModel {
         _ = onSuspendHotkey?(false)
         let candidate = HotkeyConfig(modifiers: recorded.modifiers, key: recorded.key, mode: assistHotkeyConfig.mode)
         if candidate.conflicts(with: loadedConfig.hotkey) {
-            assistMessage = LF("改写热键不能与主听写热键（%@）冲突。", loadedConfig.hotkey.displayString)
+            assistMessage = LF("独立热键不能与主听写热键（%@）冲突。", loadedConfig.hotkey.displayString)
             assistMessageKind = .error
             return
         }
         assistHotkeyConfig = candidate
-        assistMessage = LF("已捕获改写热键 %@，点击「保存并应用」生效。", candidate.displayString)
+        assistMessage = LF("已捕获独立热键 %@，点击「保存并应用」生效。", candidate.displayString)
         assistMessageKind = .info
     }
 
@@ -502,7 +502,7 @@ final class SettingsViewModel {
             return
         }
         assistBusy = true
-        assistMessage = L("正在测试改写…")
+        assistMessage = L("正在测试…")
         assistMessageKind = .info
         let startedAt = Date()
         Task { [weak self] in
@@ -513,10 +513,10 @@ final class SettingsViewModel {
             self.assistBusy = false
             switch outcome {
             case .success(let output):
-                self.assistMessage = LF("改写测试成功（耗时 %.2f 秒）。返回结果：%@", elapsed, output)
+                self.assistMessage = LF("测试成功（耗时 %.2f 秒）。\n%@", elapsed, output)
                 self.assistMessageKind = .success
             case .failure(let error):
-                self.assistMessage = LF("改写测试失败：%@（耗时 %.2f 秒）。", error.message, elapsed)
+                self.assistMessage = LF("测试失败：%@（耗时 %.2f 秒）。", error.message, elapsed)
                 self.assistMessageKind = .error
             }
         }
@@ -537,7 +537,7 @@ final class SettingsViewModel {
                 return
             }
             if draft.hotkey.conflicts(with: loadedConfig.hotkey) {
-                assistMessage = LF("改写热键不能与主听写热键（%@）冲突，设置未保存。", loadedConfig.hotkey.displayString)
+                assistMessage = LF("独立热键不能与主听写热键（%@）冲突，设置未保存。", loadedConfig.hotkey.displayString)
                 assistMessageKind = .error
                 return
             }
@@ -557,7 +557,7 @@ final class SettingsViewModel {
         }
 
         assistBusy = true
-        assistMessage = L("正在保存并应用改写设置…")
+        assistMessage = L("正在保存并应用改写与回复设置…")
         assistMessageKind = .info
         let assistAPIKey = assistLLMAPIKey
         let shouldTouchAssistKey = (assistAPIKey != loadedAssistAPIKey)
@@ -599,7 +599,7 @@ final class SettingsViewModel {
                 self.assistLLMTimeout = applied.assist.llm.timeout
                 self.assistLLMStream = applied.assist.llm.stream
                 self.assistLLMAllowThinking = applied.assist.llm.allowThinking
-                self.assistMessage = L("改写设置已保存并生效。")
+                self.assistMessage = L("改写与回复设置已保存并生效。")
                 self.assistMessageKind = .success
                 onSuccess?()
             } catch {
@@ -791,7 +791,7 @@ final class SettingsViewModel {
             assistLLMAPIKey = ""
             loadedAssistAPIKey = ""
             if config.assist.enabled && config.assist.llmSource == .custom {
-                assistMessage = L("无法从 Keychain 读取已保存的改写 API Key，请重新填写并保存。")
+                assistMessage = L("无法从 Keychain 读取已保存的独立 API Key，请重新填写并保存。")
                 assistMessageKind = .error
             }
         }
@@ -1058,7 +1058,7 @@ final class SettingsViewModel {
         }
         if loadedConfig.assist.enabled && loadedConfig.assist.trigger == .dedicatedHotkey
             && config.conflicts(with: loadedConfig.assist.hotkey) {
-            hotkeyMessage = LF("主热键不能与改写专属热键（%@）冲突。", loadedConfig.assist.hotkey.displayString)
+            hotkeyMessage = LF("主热键不能与独立热键（%@）冲突。", loadedConfig.assist.hotkey.displayString)
             hotkeyMessageKind = .error
             return
         }

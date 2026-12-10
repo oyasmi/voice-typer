@@ -44,9 +44,10 @@ internal sealed class ResultCardForm : Form
     private readonly StringFormat _titleFormat;
     private readonly StringFormat _measureFormat;
 
-    private string _titleText = L10n.T("解读结果 · 已复制");
+    private string _titleText = L10n.T("回复 · 已复制");
     private string _countText = "";
     private string _currentText = "";
+    private ResultCardKeycapKind _keycapKind = ResultCardKeycapKind.EnterOrEscClose;
     private bool _enterArmed = true;
     private bool _useDwmRoundCorners;
     private HudPlacement _placement = HudPlacement.BottomCenter;
@@ -111,12 +112,20 @@ internal sealed class ResultCardForm : Form
         _placement = config.HudPositionValue;
     }
 
-    public void ShowResult(string text, bool isUncertain = false)
+    public void ShowResult(ResultCardPresentation presentation)
     {
-        _currentText = text ?? string.Empty;
-        _enterArmed = true;
+        _currentText = presentation.Text ?? string.Empty;
+        _keycapKind = presentation.Plan.CardKeycap ?? ResultCardKeycapKind.EnterOrEscClose;
+        _enterArmed = presentation.Plan.EnterArmed;
+        _activeTelemetry = presentation.Telemetry;
 
-        _titleText = isUncertain ? L10n.T("改写结果 · 已复制") : L10n.T("解读结果 · 已复制");
+        _titleText = presentation.Plan.CardTitle switch
+        {
+            ResultCardTitleKind.RewriteCopied => L10n.T("改写 · 已复制"),
+            ResultCardTitleKind.RewriteIncomplete => L10n.T("改写 · 内容不完整"),
+            ResultCardTitleKind.ReplyIncomplete => L10n.T("回复 · 内容不完整"),
+            _ => L10n.T("回复 · 已复制"),
+        };
         _closeButton.AccessibleName = L10n.T("关闭");
         _countText = L10n.F("{0} 字", _currentText.Length);
         AccessibleName = _titleText;
@@ -132,7 +141,8 @@ internal sealed class ResultCardForm : Form
 
     public void SetEnterArmed(bool armed)
     {
-        if (!Visible) return;
+        // 仅 EnterOrEscClose 变体受外部打字降级，绝不覆盖 PasteAndEscClose / ReplaceAndEscClose（AS-7）。
+        if (!Visible || _keycapKind != ResultCardKeycapKind.EnterOrEscClose) return;
         _enterArmed = armed;
         Invalidate();
     }
@@ -406,10 +416,30 @@ internal sealed class ResultCardForm : Form
         float footerY = _readingViewport.Bottom + S(ResultCardLayout.SectionGapDip);
         float centerY = footerY + footerH / 2f;
 
-        // 左侧 Fluent 键帽提示（与 RecordingHud 视觉一致）
-        string keyText = _enterArmed ? "Enter / Esc" : "Esc";
-        string actionText = L10n.T("关闭");
-        DrawKeycapBadge(g, keyText, actionText, padX, centerY, highContrast);
+        // 左侧 Fluent 键帽提示：按结果去向支持 1–2 组键帽（AS-7 / §6.1）。
+        switch (_keycapKind)
+        {
+            case ResultCardKeycapKind.PasteAndEscClose:
+            {
+                float right = DrawKeycapBadge(g, "Ctrl+V", L10n.T("粘贴"), padX, centerY, highContrast);
+                right = DrawFooterDot(g, right, centerY, highContrast);
+                DrawKeycapBadge(g, "Esc", L10n.T("关闭"), right, centerY, highContrast);
+                break;
+            }
+            case ResultCardKeycapKind.ReplaceAndEscClose:
+            {
+                float right = DrawKeycapBadge(g, "Ctrl+V", L10n.T("替换原文"), padX, centerY, highContrast);
+                right = DrawFooterDot(g, right, centerY, highContrast);
+                DrawKeycapBadge(g, "Esc", L10n.T("关闭"), right, centerY, highContrast);
+                break;
+            }
+            default:
+            {
+                string keyText = _enterArmed ? "Enter / Esc" : "Esc";
+                DrawKeycapBadge(g, keyText, L10n.T("关闭"), padX, centerY, highContrast);
+                break;
+            }
+        }
 
         // 右侧等宽字数统计
         if (!string.IsNullOrEmpty(_countText))
@@ -426,7 +456,17 @@ internal sealed class ResultCardForm : Form
         }
     }
 
-    private void DrawKeycapBadge(Graphics g, string keyText, string actionText, float startX, float centerY, bool highContrast)
+    private float DrawFooterDot(Graphics g, float startX, float centerY, bool highContrast)
+    {
+        const string dot = "·";
+        var dotSize = g.MeasureString(dot, _keycapActionFont, PointF.Empty, _measureFormat);
+        float gap = S(6f);
+        using var dotBrush = new SolidBrush(highContrast ? SystemColors.GrayText : SecondaryTextColor);
+        g.DrawString(dot, _keycapActionFont, dotBrush, startX + gap, centerY - dotSize.Height / 2f, _measureFormat);
+        return startX + gap + dotSize.Width + gap;
+    }
+
+    private float DrawKeycapBadge(Graphics g, string keyText, string actionText, float startX, float centerY, bool highContrast)
     {
         var keySize = g.MeasureString(keyText, _keycapKeyFont, PointF.Empty, _measureFormat);
         float keyPadX = S(6f);
@@ -456,8 +496,10 @@ internal sealed class ResultCardForm : Form
         }
 
         var actionSize = g.MeasureString(actionText, _keycapActionFont, PointF.Empty, _measureFormat);
+        float actionX = capRect.Right + S(6f);
         using var actionBrush = new SolidBrush(highContrast ? SystemColors.WindowText : SecondaryTextColor);
-        g.DrawString(actionText, _keycapActionFont, actionBrush, capRect.Right + S(6f), centerY - actionSize.Height / 2f, _measureFormat);
+        g.DrawString(actionText, _keycapActionFont, actionBrush, actionX, centerY - actionSize.Height / 2f, _measureFormat);
+        return actionX + actionSize.Width;
     }
 
     private static void DrawSparkleGlyph(Graphics g, RectangleF rect, Color color)

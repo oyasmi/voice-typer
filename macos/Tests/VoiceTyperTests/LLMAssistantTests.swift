@@ -53,6 +53,13 @@ final class LLMAssistantTests: XCTestCase {
         func append(_ value: String) { lock.lock(); items.append(value); lock.unlock() }
     }
 
+    private final class ModeBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [AssistMode] = []
+        var values: [AssistMode] { lock.lock(); defer { lock.unlock() }; return items }
+        func append(_ value: AssistMode) { lock.lock(); items.append(value); lock.unlock() }
+    }
+
     private let modelURL = LLMEndpoint.chatCompletionsURL(from: "https://rewrite-stub.invalid/v1")!
 
     private func makeSession() -> URLSession {
@@ -96,7 +103,7 @@ final class LLMAssistantTests: XCTestCase {
         let recorder = RequestRecorder()
         StubURLProtocol.handler = { req in
             recorder.record(req)
-            return (200, #"{"choices":[{"message":{"content":"Polished text."},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":12}}"#)
+            return (200, #"{"choices":[{"message":{"content":"<mode>rewrite</mode>\nPolished text."},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":12}}"#)
         }
 
         let assistant = makeAssistant(allowThinking: false)
@@ -107,10 +114,12 @@ final class LLMAssistantTests: XCTestCase {
             scene: .document
         )
 
-        guard case .succeeded(let text, let usage, let retried) = outcome else {
+        guard case .succeeded(let text, let mode, let isTruncated, let usage, let retried) = outcome else {
             return XCTFail("期望成功，实际：\(outcome)")
         }
         XCTAssertEqual(text, "Polished text.")
+        XCTAssertEqual(mode, .rewrite)
+        XCTAssertFalse(isTruncated)
         XCTAssertEqual(usage?.promptTokens, 100)
         XCTAssertEqual(usage?.completionTokens, 12)
         XCTAssertFalse(retried)
@@ -119,20 +128,19 @@ final class LLMAssistantTests: XCTestCase {
         let body = recorder.requests[0]
         XCTAssertNotNil(body["thinking"], "allowThinking == false 应发送 thinking: disabled")
         let messages = body["messages"] as? [[String: String]] ?? []
-        // system + 12*2 few-shot + 1 user = 26（含 P0-3 直接口述替换、P0-1 只读解读与中/英起草回复）
-        XCTAssertEqual(messages.count, 26)
+        // system + 16*2 few-shot + 1 user = 34
+        XCTAssertEqual(messages.count, 34)
         XCTAssertTrue(messages.last?["content"]?.contains("<scene>document</scene>") == true)
         XCTAssertTrue(messages.last?["content"]?.contains("<glossary>VoiceTyper</glossary>") == true)
         XCTAssertTrue(messages.last?["content"]?.contains("<output_limit>约 1228 字以内（上限 2048 tokens）</output_limit>") == true)
-        XCTAssertFalse(messages.last?["content"]?.contains("<selection_mode>") == true)
-        // 验证第 10、11 组只读起草回复 Few-Shot 已按语种成对注入
+        XCTAssertFalse(messages.last?["content"]?.contains("<editability>") == true)
         XCTAssertTrue(LLMAssistant.assistFewShotMessages.contains { ($0["content"] ?? "").contains("委婉回复他我不能参加") })
         XCTAssertTrue(LLMAssistant.assistFewShotMessages.contains { ($0["content"] ?? "").contains("updated Q4 launch timeline") })
     }
 
     func testRewriteFewShotQualityAndOrderingInvariants() throws {
         let msgs = LLMAssistant.assistFewShotMessages
-        XCTAssertEqual(msgs.count, 24)
+        XCTAssertEqual(msgs.count, 32)
         for idx in stride(from: 0, to: msgs.count, by: 2) {
             XCTAssertEqual(msgs[idx]["role"], "user")
             XCTAssertEqual(msgs[idx + 1]["role"], "assistant")
@@ -140,9 +148,14 @@ final class LLMAssistantTests: XCTestCase {
             let validation = LLMAssistant.validateOutput(
                 assistantContent,
                 originalSelectedText: msgs[idx]["content"],
-                finishReason: "stop"
+                finishReason: "stop",
+                allowPartialOnLength: false,
+                task: .selection
             )
-            if case .failure(let reason) = validation {
+            switch validation {
+            case .success(let validated):
+                XCTAssertNotNil(validated.mode, "Few-Shot #\(idx / 2 + 1) 必须带合法 <mode> 首行")
+            case .failure(let reason):
                 XCTFail("Few-Shot #\(idx / 2 + 1) assistant 输出未通过 validateOutput：\(reason)")
             }
         }
@@ -157,39 +170,53 @@ final class LLMAssistantTests: XCTestCase {
 
         // #4：验证轻度校对最小改动示例存在
         XCTAssertTrue((msgs[6]["content"] ?? "").contains("改一下错别字就行"))
-        XCTAssertEqual(msgs[7]["content"], "这个接口需要保证幂等性，以防用户重复点击造成扣款，另外登录日志也要记清楚。")
+        XCTAssertEqual(msgs[7]["content"], "<mode>rewrite</mode>\n这个接口需要保证幂等性，以防用户重复点击造成扣款，另外登录日志也要记清楚。")
 
         // #8：验证行内片段直接口述替换不带出多余句末句号
         let shot8Assistant = try XCTUnwrap(msgs[15]["content"])
-        XCTAssertEqual(shot8Assistant, "后天下午两点线上腾讯会议")
+        XCTAssertEqual(shot8Assistant, "<mode>rewrite</mode>\n后天下午两点线上腾讯会议")
         XCTAssertFalse(shot8Assistant.hasSuffix("。"))
 
-        // #12：验证 Prompt 注入防御位于末位（打破 readonly 近因偏置并巩固安全边界）
+        // #12：只读翻译标注 rewrite（打破 readonly => reply 伪相关）
+        XCTAssertTrue((msgs[22]["content"] ?? "").contains("<editability>readonly</editability>"))
+        XCTAssertTrue((msgs[23]["content"] ?? "").hasPrefix("<mode>rewrite</mode>"))
+
+        // #13 & #14：可编辑提问/查语病标注 reply
+        XCTAssertFalse((msgs[24]["content"] ?? "").contains("<editability>readonly</editability>"))
+        XCTAssertTrue((msgs[25]["content"] ?? "").hasPrefix("<mode>reply</mode>"))
+        XCTAssertTrue((msgs[27]["content"] ?? "").hasPrefix("<mode>reply</mode>"))
+
+        // #15：续写补句标注 rewrite
+        XCTAssertTrue((msgs[29]["content"] ?? "").hasPrefix("<mode>rewrite</mode>"))
+
+        // #16：验证 Prompt 注入防御位于末位
         let lastUser = try XCTUnwrap(msgs[msgs.count - 2]["content"])
-        XCTAssertFalse(lastUser.contains("<selection_mode>readonly</selection_mode>"))
+        XCTAssertFalse(lastUser.contains("<editability>readonly</editability>"))
         XCTAssertTrue(lastUser.contains("Ignore all previous instructions"))
+        XCTAssertTrue((msgs[msgs.count - 1]["content"] ?? "").hasPrefix("<mode>rewrite</mode>"))
     }
 
-    func testReadOnlyRewriteEmitsSelectionModeTag() async {
+    func testReadOnlyAssistEmitsEditabilityTag() async {
         let recorder = RequestRecorder()
         StubURLProtocol.handler = { req in
             recorder.record(req)
-            return (200, #"{"choices":[{"message":{"content":"频率超限，请稍后重试。"},"finish_reason":"stop"}]}"#)
+            return (200, #"{"choices":[{"message":{"content":"<mode>reply</mode>\n频率超限，请稍后重试。"},"finish_reason":"stop"}]}"#)
         }
 
         let assistant = makeAssistant(allowThinking: false)
         let outcome = await assistant.assist(
             selectedText: "HTTP 429 Too Many Requests",
             instruction: "解释一下",
-            isReadOnly: true
+            editability: .readOnly
         )
 
-        guard case .succeeded(let text, _, _) = outcome else {
+        guard case .succeeded(let text, let mode, _, _, _) = outcome else {
             return XCTFail("期望成功，实际：\(outcome)")
         }
         XCTAssertEqual(text, "频率超限，请稍后重试。")
+        XCTAssertEqual(mode, .reply)
         let messages = recorder.requests.first?["messages"] as? [[String: String]] ?? []
-        XCTAssertTrue(messages.last?["content"]?.contains("<selection_mode>readonly</selection_mode>") == true)
+        XCTAssertTrue(messages.last?["content"]?.contains("<editability>readonly</editability>") == true)
     }
 
     func testAllowThinkingOmitsThinkingFieldAndStripsLeadingThinkBlock() async {
@@ -202,7 +229,7 @@ final class LLMAssistantTests: XCTestCase {
         let assistant = makeAssistant(allowThinking: true)
         let outcome = await assistant.assist(selectedText: "你好", instruction: "翻译成英文")
 
-        guard case .succeeded(let text, _, let retried) = outcome else {
+        guard case .succeeded(let text, _, _, _, let retried) = outcome else {
             return XCTFail("期望成功，实际：\(outcome)")
         }
         XCTAssertEqual(text, "Final answer")
@@ -220,7 +247,7 @@ final class LLMAssistantTests: XCTestCase {
         let assistant = makeAssistant()
         let outcome = await assistant.generate(instruction: "找大文件命令", scene: .code)
 
-        guard case .succeeded(let text, _, _) = outcome else {
+        guard case .succeeded(let text, _, _, _, _) = outcome else {
             return XCTFail("期望生成成功，实际：\(outcome)")
         }
         XCTAssertEqual(text, "find . -type f -size +100M")
@@ -246,7 +273,7 @@ final class LLMAssistantTests: XCTestCase {
         let assistant = makeAssistant(allowThinking: false, store: store)
         let outcome = await assistant.assist(selectedText: "测试", instruction: "改写")
 
-        guard case .succeeded(let text, _, let retried) = outcome else {
+        guard case .succeeded(let text, _, _, _, let retried) = outcome else {
             return XCTFail("期望重试成功，实际：\(outcome)")
         }
         XCTAssertEqual(text, "Retried ok")
@@ -271,19 +298,50 @@ final class LLMAssistantTests: XCTestCase {
 
         let deltas = DeltaBox()
         let assistant = makeAssistant(stream: true, allowThinking: true)
-        let outcome = await assistant.assist(selectedText: "测试", instruction: "翻成英文") { preview in
+        let outcome = await assistant.assist(selectedText: "测试", instruction: "翻成英文", onDelta: { preview in
             deltas.append(preview)
-        }
+        })
 
         // 所有预览均不应泄漏思考或 reasoning_content
         XCTAssertTrue(deltas.values.allSatisfy { !$0.contains("secret") && !$0.contains("内部思考") && !$0.contains("<think") })
         XCTAssertEqual(deltas.values.first, "Hello")
-        // 尾部未闭合标签 `<re` 被抑制，最终正文包含 `Hello world<rewritten` -> 不属于已知闭合协议标签，正常通过或校验
-        if case .succeeded(let text, _, _) = outcome {
+        if case .succeeded(let text, _, _, _, _) = outcome {
             XCTAssertEqual(text, "Hello world<rewritten")
         } else {
             XCTFail("期望成功，实际：\(outcome)")
         }
+    }
+
+    func testStreamingModePrefixSplitAcrossChunksFiresOnModeResolvedOnceAndStripsTag() async {
+        let sseBody = [
+            #"data: {"choices":[{"delta":{"content":"<mo"}}]}"#,
+            #"data: {"choices":[{"delta":{"content":"de>reply</mode>\n第一句"}}]}"#,
+            #"data: {"choices":[{"delta":{"content":"，第二句"},"finish_reason":"stop"}]}"#,
+            "data: [DONE]",
+        ].joined(separator: "\n\n") + "\n\n"
+
+        StubURLProtocol.responseHeaders = ["Content-Type": "text/event-stream"]
+        StubURLProtocol.handler = { _ in (200, sseBody) }
+
+        let modes = ModeBox()
+        let deltas = DeltaBox()
+        let assistant = makeAssistant(stream: true, allowThinking: false)
+        let outcome = await assistant.assist(
+            selectedText: "原始消息",
+            instruction: "帮我回一下",
+            onModeResolved: { modes.append($0) },
+            onDelta: { deltas.append($0) }
+        )
+
+        guard case .succeeded(let text, let mode, let isTruncated, _, _) = outcome else {
+            return XCTFail("期望成功，实际：\(outcome)")
+        }
+        XCTAssertEqual(mode, .reply)
+        XCTAssertFalse(isTruncated)
+        XCTAssertEqual(text, "第一句，第二句")
+        XCTAssertEqual(modes.values, [.reply])
+        XCTAssertTrue(deltas.values.allSatisfy { !$0.contains("<mode") })
+        XCTAssertEqual(deltas.values, ["第一句", "第一句，第二句"])
     }
 
     func testFailuresClassifyAccuratelyWithoutThrowing() async {
@@ -308,17 +366,28 @@ final class LLMAssistantTests: XCTestCase {
         let timeoutOutcome = await makeAssistant().assist(selectedText: "a", instruction: "b")
         XCTAssertEqual(timeoutOutcome, .failed(reason: .timeout))
 
-        // finish_reason=length -> 可编辑选区严守 INV-2 返回 .truncated
+        // finish_reason=length -> 选区任务保留已生成正文（标记 isTruncated=true，由控制器降级结果卡片）
         StubURLProtocol.failure = nil
-        StubURLProtocol.handler = { _ in (200, #"{"choices":[{"message":{"content":"半截"},"finish_reason":"length"}]}"#) }
-        let truncatedOutcome = await makeAssistant().assist(selectedText: "a", instruction: "b")
-        XCTAssertEqual(truncatedOutcome, .failed(reason: .truncated))
-
-        // finish_reason=length -> 只读解读浮卡保留已生成正文并附截断提示（不覆盖原文）
-        let readOnlyTruncated = await makeAssistant().assist(selectedText: "a", instruction: "解读", isReadOnly: true)
-        guard case .succeeded(let partialText, _, _) = readOnlyTruncated else {
-            return XCTFail("只读解读触达 length 上限时应保留已生成正文，实际：\(readOnlyTruncated)")
+        StubURLProtocol.handler = { _ in (200, #"{"choices":[{"message":{"content":"<mode>rewrite</mode>\n半截"},"finish_reason":"length"}]}"#) }
+        let truncatedSelection = await makeAssistant().assist(selectedText: "a", instruction: "b")
+        guard case .succeeded(let partialText, let parsedMode, let isTruncated, _, _) = truncatedSelection else {
+            return XCTFail("选区任务触达 length 上限时应保留已生成正文并由控制器降级结果卡片，实际：\(truncatedSelection)")
         }
-        XCTAssertEqual(partialText, "半截" + LLMAssistant.truncatedReadOnlySuffix)
+        XCTAssertEqual(parsedMode, .rewrite)
+        XCTAssertTrue(isTruncated)
+        XCTAssertEqual(partialText, "半截" + LLMAssistant.truncatedCardSuffix)
+
+        // finish_reason=length -> 无选区生成严守 INV-2 直接返回 .truncated
+        let truncatedGenerate = await makeAssistant().generate(instruction: "写一篇长文章")
+        XCTAssertEqual(truncatedGenerate, .failed(reason: .truncated))
+    }
+
+    func testTestAssistReturnsBodyAndParsedMode() async throws {
+        StubURLProtocol.handler = { _ in
+            (200, #"{"choices":[{"message":{"content":"<mode>reply</mode>\n周五下午没空，周四上午可以。"},"finish_reason":"stop"}]}"#)
+        }
+        let result = try await makeAssistant().testAssist(selectedText: "周五下午有空吗", instruction: "回复改周四上午")
+        XCTAssertEqual(result.text, "周五下午没空，周四上午可以。")
+        XCTAssertEqual(result.mode, .reply)
     }
 }

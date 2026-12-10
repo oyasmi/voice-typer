@@ -4,6 +4,7 @@ using System.IO;
 using System.Text.Json;
 using VoiceTyper.Core;
 using VoiceTyper.Llm;
+using VoiceTyper.Services;
 using Xunit;
 
 namespace VoiceTyper.Tests;
@@ -38,7 +39,7 @@ public class AssistConfigTests
             int count = item.TryGetProperty("probe_char_count", out var cntEl) && cntEl.ValueKind == JsonValueKind.Number
                 ? cntEl.GetInt32() : 10;
             var probe = ParseProbe(item.GetProperty("probe").GetString()!, count);
-            var allowWithout = item.GetProperty("allow_without_selection").GetBoolean();
+            var allowWithout = item.GetProperty("generate_without_selection").GetBoolean();
             var llmConfigured = item.GetProperty("llm_configured").GetBoolean();
 
             var decision = AssistTriggerRouter.Route(
@@ -181,12 +182,20 @@ public class AssistConfigTests
 
             var allowPartialOnLength = item.TryGetProperty("allow_partial_on_length", out var partialProp)
                 && partialProp.ValueKind == JsonValueKind.True;
-            var (ok, cleaned, failReason) = LlmAssistant.ValidateOutput(raw, original, finishReason, allowPartialOnLength);
+            var (ok, cleaned, parsedMode, _, failReason) = LlmAssistant.ValidateOutput(raw, original, finishReason, allowPartialOnLength, AssistTask.Selection);
             bool expectedOk = item.GetProperty("expected_ok").GetBoolean();
-            Assert.Equal(expectedOk, ok);
+            var id = item.GetProperty("id").GetString()!;
+            Assert.True(expectedOk == ok, $"case {id}: expectedOk={expectedOk}, actualOk={ok}, fail={failReason}");
             if (expectedOk)
             {
                 Assert.Equal(item.GetProperty("expected_text").GetString(), cleaned);
+                if (item.TryGetProperty("expected_mode", out var modeProp))
+                {
+                    AssistMode? expectedMode = modeProp.ValueKind == JsonValueKind.String
+                        ? ParseAssistMode(modeProp.GetString())
+                        : null;
+                    Assert.Equal(expectedMode, parsedMode);
+                }
             }
             else
             {
@@ -237,4 +246,141 @@ public class AssistConfigTests
             Assert.False(string.IsNullOrEmpty(id));
         }
     }
+
+    [Fact]
+    public void SharedAssistModeParseCases_MatchSpec()
+    {
+        using var doc = LoadFixture();
+        var cases = doc.RootElement.GetProperty("assist_mode_parse_cases");
+        Assert.True(cases.GetArrayLength() >= 18);
+
+        foreach (var item in cases.EnumerateArray())
+        {
+            var id = item.GetProperty("id").GetString()!;
+            var kind = item.GetProperty("kind").GetString()!;
+            var input = item.GetProperty("input").GetString()!;
+            AssistMode? expectedMode = item.GetProperty("expected_mode").ValueKind == JsonValueKind.String
+                ? ParseAssistMode(item.GetProperty("expected_mode").GetString())
+                : null;
+
+            if (kind == "final")
+            {
+                var parsed = AssistModeParser.ParseHeader(input);
+                Assert.True(expectedMode == parsed.Mode, $"case {id}: expected mode={expectedMode}, actual={parsed.Mode}");
+                Assert.Equal(item.GetProperty("expected_body").GetString(), parsed.Body);
+                Assert.Equal(item.GetProperty("expected_stripped_unknown").GetBoolean(), parsed.StrippedUnknownTag);
+            }
+            else if (kind == "stream")
+            {
+                var inspected = AssistStreamParser.Inspect(input);
+                Assert.True(item.GetProperty("expected_decided").GetBoolean() == inspected.IsModeDecided, $"case {id}: decided mismatch");
+                Assert.True(expectedMode == inspected.Mode, $"case {id}: expected mode={expectedMode}, actual={inspected.Mode}");
+                string? expectedPreview = item.GetProperty("expected_preview").ValueKind == JsonValueKind.String
+                    ? item.GetProperty("expected_preview").GetString()
+                    : null;
+                Assert.Equal(expectedPreview, inspected.Preview);
+            }
+            else
+            {
+                Assert.Fail($"未知 assist_mode_parse kind: {kind}");
+            }
+        }
+    }
+
+    [Fact]
+    public void SharedDispositionCases_MatchSpec()
+    {
+        using var doc = LoadFixture();
+        var cases = doc.RootElement.GetProperty("disposition_cases");
+        Assert.True(cases.GetArrayLength() >= 16);
+
+        foreach (var item in cases.EnumerateArray())
+        {
+            var id = item.GetProperty("id").GetString()!;
+            var editability = item.GetProperty("editability").GetString() switch
+            {
+                "editable" => EditabilityConfidence.Editable,
+                "read_only" or "readonly" => EditabilityConfidence.ReadOnly,
+                "uncertain" => EditabilityConfidence.Uncertain,
+                var other => throw new InvalidOperationException($"未知 editability: {other}"),
+            };
+            AssistMode? mode = item.GetProperty("mode").ValueKind == JsonValueKind.String
+                ? ParseAssistMode(item.GetProperty("mode").GetString())
+                : null;
+            AssistMode? fallback = item.GetProperty("fallback").ValueKind == JsonValueKind.String
+                ? ParseAssistMode(item.GetProperty("fallback").GetString())
+                : null;
+            bool isTruncated = item.GetProperty("is_truncated").GetBoolean();
+
+            var plan = ResultDisposition.Decide(editability, mode, fallback, isTruncated);
+
+            var expectedDest = item.GetProperty("expected_destination").GetString() switch
+            {
+                "replace" => ResultDestination.ReplaceInPlace,
+                "card" => ResultDestination.ResultCard,
+                "insert" => ResultDestination.InsertAtCursor,
+                var other => throw new InvalidOperationException($"未知 destination: {other}"),
+            };
+            ResultCardTitleKind? expectedTitle = item.GetProperty("expected_title").ValueKind == JsonValueKind.String
+                ? item.GetProperty("expected_title").GetString() switch
+                {
+                    "rewrite_copied" => ResultCardTitleKind.RewriteCopied,
+                    "reply_copied" => ResultCardTitleKind.ReplyCopied,
+                    "rewrite_incomplete" => ResultCardTitleKind.RewriteIncomplete,
+                    "reply_incomplete" => ResultCardTitleKind.ReplyIncomplete,
+                    var other => throw new InvalidOperationException($"未知 title: {other}"),
+                }
+                : null;
+            ResultCardKeycapKind? expectedKeycap = item.GetProperty("expected_keycap").ValueKind == JsonValueKind.String
+                ? item.GetProperty("expected_keycap").GetString() switch
+                {
+                    "enter_or_esc" => ResultCardKeycapKind.EnterOrEscClose,
+                    "paste_and_esc" => ResultCardKeycapKind.PasteAndEscClose,
+                    "replace_and_esc" => ResultCardKeycapKind.ReplaceAndEscClose,
+                    var other => throw new InvalidOperationException($"未知 keycap: {other}"),
+                }
+                : null;
+            var expectedReason = item.GetProperty("expected_reason").GetString() switch
+            {
+                "mode" => AssistDispositionReason.Mode,
+                "fallback" => AssistDispositionReason.Fallback,
+                "editability" => AssistDispositionReason.Editability,
+                var other => throw new InvalidOperationException($"未知 reason: {other}"),
+            };
+            var expectedHistoryMode = ParseAssistMode(item.GetProperty("expected_history_mode").GetString())!.Value;
+
+            Assert.True(expectedDest == plan.Destination, $"case {id}: dest mismatch");
+            Assert.True(expectedTitle == plan.CardTitle, $"case {id}: title mismatch");
+            Assert.True(expectedKeycap == plan.CardKeycap, $"case {id}: keycap mismatch");
+            Assert.True(item.GetProperty("expected_enter_armed").GetBoolean() == plan.EnterArmed, $"case {id}: enterArmed mismatch");
+            Assert.True(expectedReason == plan.DecisionReason, $"case {id}: reason mismatch");
+            Assert.True(expectedHistoryMode == plan.EffectiveModeForHistory, $"case {id}: historyMode mismatch");
+        }
+    }
+
+    [Fact]
+    public void SharedModeFallbackCases_MatchSpec()
+    {
+        using var doc = LoadFixture();
+        var cases = doc.RootElement.GetProperty("mode_fallback_cases");
+        Assert.True(cases.GetArrayLength() >= 18);
+
+        foreach (var item in cases.EnumerateArray())
+        {
+            var id = item.GetProperty("id").GetString()!;
+            var instruction = item.GetProperty("instruction").GetString()!;
+            AssistMode? expected = item.GetProperty("expected").ValueKind == JsonValueKind.String
+                ? ParseAssistMode(item.GetProperty("expected").GetString())
+                : null;
+            var actual = AssistModeFallback.Infer(instruction);
+            Assert.True(expected == actual, $"case {id}: instruction='{instruction}', expected={expected}, actual={actual}");
+        }
+    }
+
+    private static AssistMode? ParseAssistMode(string? raw) => raw switch
+    {
+        "rewrite" => AssistMode.Rewrite,
+        "reply" => AssistMode.Reply,
+        _ => null,
+    };
 }

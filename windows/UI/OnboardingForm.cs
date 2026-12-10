@@ -14,7 +14,7 @@ namespace VoiceTyper.UI;
 /// <summary>
 /// 首启引导：欢迎 → 麦克风 → 语音模型 → 试一试。对应 macOS 的 <c>OnboardingView</c>。
 ///
-/// 首页采用与 macOS 对齐的「一键三用」卡片（无选区听写 / 可编辑选区改写 / 只读选区解读与回复），
+/// 首页采用与 macOS 对齐的「一键三用：听写 · 改写 · 回复」卡片，
 /// 并统一接入 Win11 Fluent 2 浅/深/高对比度色板、滚动视口与 <see cref="WindowFit"/> 高 DPI 适配。
 /// 最后一步会让用户在窗口自己的输入框里跑一次<b>真实</b>听写（热键 → 麦克风 → 识别 → 文本插入），
 /// 哪一环出问题当场指出。窗口本身只负责呈现 <see cref="OnboardingModel"/> 的状态，不驱动听写：
@@ -515,38 +515,38 @@ internal sealed class OnboardingForm : Form
         PlaceBelow(_bodyLabel, _heroTitleLabel, 4);
         FitHeight(_bodyLabel);
 
-        _welcomeSectionLabel.Text = L10n.T("同一个热键，三种用法");
+        _welcomeSectionLabel.Text = L10n.T("一键三用：听写 · 改写 · 回复");
         PlaceBelow(_welcomeSectionLabel, _bodyLabel, 14);
         FitHeight(_welcomeSectionLabel);
 
         var dictateDetail = _model.HotkeyMode == HotkeyMode.Hold
-            ? L10n.F("按住 {0}，看到浮窗再开口（避免吞掉开头），松开直接写入光标处；说错了随时按 Esc 取消。", _model.HotkeyDisplay)
-            : L10n.F("按一下 {0}，看到浮窗再开口（避免吞掉开头），说完再按一下写入光标处；随时按 Esc 取消。", _model.HotkeyDisplay);
+            ? L10n.F("没有选中文字时，按住 {0} 说话，看到浮窗再开口，松开直接写进光标处；随时按 Esc 取消。", _model.HotkeyDisplay)
+            : L10n.F("没有选中文字时，按一下 {0} 说话，说完再按一下写进光标处；随时按 Esc 取消。", _model.HotkeyDisplay);
 
         _welcomeModesCard.Configure(
             _contentInnerWidth,
             _layoutScale,
             new OnboardingModeItem(
                 OnboardingModeIcon.Mic,
-                L10n.T("无选区 · 听写上屏"),
+                L10n.T("听写"),
                 L10n.T("默认离线"),
                 dictateDetail,
                 OnboardingModeTone.Dictate),
             new OnboardingModeItem(
                 OnboardingModeIcon.Wand,
-                L10n.T("选中可编辑文本 · 原地改写"),
+                L10n.T("改写"),
                 L10n.T("可选 AI"),
-                L10n.T("在文档、输入框或代码里选中文字，按同一热键说出指令（翻译、润色、总结）或直接口述新内容，原地替换并支持 Ctrl+Z 一步撤销。"),
+                L10n.T("选中文字说出要求，得到它的新版本：翻译、润色、改语气、续写，或直接说出新内容。"),
                 OnboardingModeTone.Rewrite),
             new OnboardingModeItem(
-                OnboardingModeIcon.ReadCard,
-                L10n.T("选中只读文本 · 浮卡解读与回复"),
+                OnboardingModeIcon.Reply,
+                L10n.T("回复"),
                 L10n.T("可选 AI"),
-                L10n.T("在网页、PDF、聊天或邮件里选中只读文字，按同一热键提问解读或口述回复意图。绝不覆盖原文，弹出结果浮卡并暂存剪贴板，按 Ctrl+V 粘贴即可。"),
-                OnboardingModeTone.Interpret));
+                L10n.T("选中文字提问或说出回复意图：回答你的提问，或替你回复对方（如问代码含义、总结要点、起草邮件与消息回复）。"),
+                OnboardingModeTone.Reply));
         PlaceBelow(_welcomeModesCard, _welcomeSectionLabel, 6);
 
-        var footnote = L10n.T("选区改写与解读默认关闭，可在「设置 → 语音改写」开启；热键与触发方式可在「设置 → 听写」调整。之后随时可从托盘菜单的「使用引导...」再次打开。");
+        var footnote = L10n.T("可编辑的文字原地替换（可 Ctrl+Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。改写与回复默认关闭，可在「设置 → 改写与回复」开启；之后随时可从托盘菜单的「使用引导...」再次打开。");
         // 模型在首次启动时就已经开始在后台下载：欢迎页就告诉用户，别让他以为还没开始。
         if (_model.DownloadProgress is { } background)
         {
@@ -790,8 +790,8 @@ internal sealed class OnboardingForm : Form
         }
     }
 
-    private enum OnboardingModeIcon { Mic, Wand, ReadCard }
-    private enum OnboardingModeTone { Dictate, Rewrite, Interpret }
+    private enum OnboardingModeIcon { Mic, Wand, Reply }
+    private enum OnboardingModeTone { Dictate, Rewrite, Reply }
     private readonly record struct OnboardingModeItem(
         OnboardingModeIcon Icon,
         string Title,
@@ -1048,10 +1048,14 @@ internal sealed class OnboardingForm : Form
                     g.DrawLine(pen, x + w * 0.27f, y + h * 0.29f, x + w * 0.41f, y + h * 0.29f);
                     break;
 
-                case OnboardingModeIcon.ReadCard:
-                    var r = w * 0.30f;
-                    g.DrawEllipse(pen, x + w * 0.14f, y + h * 0.14f, r * 2f, r * 2f);
-                    g.DrawLine(pen, x + w * 0.65f, y + h * 0.65f, x + w * 0.88f, y + h * 0.88f);
+                case OnboardingModeIcon.Reply:
+                    using (var bubble = FluentSettingsTheme.CreateRoundedRect(
+                        new RectangleF(x + w * 0.12f, y + h * 0.16f, w * 0.76f, h * 0.54f), w * 0.18f))
+                    {
+                        g.DrawPath(pen, bubble);
+                    }
+                    g.DrawLine(pen, x + w * 0.32f, y + h * 0.70f, x + w * 0.22f, y + h * 0.86f);
+                    g.DrawLine(pen, x + w * 0.22f, y + h * 0.86f, x + w * 0.48f, y + h * 0.70f);
                     break;
             }
         }

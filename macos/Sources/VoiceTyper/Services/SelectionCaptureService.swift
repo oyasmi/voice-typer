@@ -11,9 +11,9 @@ enum SelectionSource: String, Equatable, Sendable {
 }
 
 /// 选区可编辑性三档置信度（AS-D18）：
-/// - `editable`：存在明确正向可编辑信号，可直接替换；
-/// - `readOnly`：存在明确只读信号，走解读浮卡（附 `<selection_mode>readonly</selection_mode>`）；
-/// - `uncertain`：无正向可编辑信号也无只读信号（如自绘应用 L2 捕获），走安全浮卡避免空粘贴吞结果。
+/// - `editable`：存在明确正向可编辑信号；
+/// - `readOnly`：存在明确只读信号（附 `<editability>readonly</editability>`）；
+/// - `uncertain`：无正向可编辑信号也无只读信号（如自绘应用 L2 捕获）。
 enum EditabilityConfidence: String, Equatable, Sendable {
     case editable = "edit"
     case readOnly = "ro"
@@ -33,11 +33,8 @@ struct SelectionContext: Equatable, Sendable {
     /// 选区可编辑性三档置信度（AS-D18）。
     let editability: EditabilityConfidence
 
-    /// 是否确认只读控件（P0-1 / AS-D15）。
+    /// 是否确认只读控件（P0-1 / AS-D15，仅用于 `<editability>` 与 HUD 只读后缀；结果去向由 `ResultDisposition.decide` 裁决）。
     var isReadOnly: Bool { editability == .readOnly }
-
-    /// 完成后是否走安全阅读浮卡（确认只读或不确定均不盲目覆盖原文，AS-D18）。
-    var usesResultCard: Bool { editability != .editable }
 
     init(
         text: String,

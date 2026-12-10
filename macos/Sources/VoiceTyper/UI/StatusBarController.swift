@@ -56,7 +56,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let microphoneMenuItem = NSMenuItem(title: L("麦克风"), action: nil, keyEquivalent: "")
     private let microphoneSubmenu = NSMenu()
     private let llmMenuItem = NSMenuItem(title: L("智能校对"), action: #selector(handleToggleLLM), keyEquivalent: "")
-    private let assistMenuItem = NSMenuItem(title: L("语音改写"), action: #selector(handleToggleAssist), keyEquivalent: "")
+    private let assistMenuItem = NSMenuItem(title: L("改写与回复"), action: #selector(handleToggleAssist), keyEquivalent: "")
     private let setupMenuItem = NSMenuItem(title: L("权限与设置…"), action: #selector(handleOpenSetup), keyEquivalent: ",")
     private let onboardingMenuItem = NSMenuItem(title: L("使用引导…"), action: #selector(handleOpenOnboarding), keyEquivalent: "")
     private let checkUpdatesMenuItem = NSMenuItem(title: L("检查更新…"), action: #selector(handleCheckForUpdates), keyEquivalent: "")
@@ -419,8 +419,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         llmMenuItem.isEnabled = state.llmConfigured && !state.isBusy
         assistMenuItem.state = state.assistEnabled ? .on : .off
         assistMenuItem.title = state.assistConfigured
-            ? L("语音改写")
-            : L("语音改写（在设置中配置）")
+            ? L("改写与回复")
+            : L("改写与回复（在设置中配置）")
         assistMenuItem.isEnabled = !state.isBusy
         languageMenuItem.isEnabled = !state.isBusy
         microphoneMenuItem.isEnabled = !state.isBusy

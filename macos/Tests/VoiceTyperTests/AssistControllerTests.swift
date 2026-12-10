@@ -186,9 +186,10 @@ final class AssistControllerTests: XCTestCase {
     }
 
     private actor FakeAssistant: AssistExecuting {
-        private(set) var assistCalls: [(selected: String, instruction: String, glossary: [String], scene: AppSceneCategory, isReadOnly: Bool)] = []
+        private(set) var assistCalls: [(selected: String, instruction: String, glossary: [String], scene: AppSceneCategory, editability: EditabilityConfidence)] = []
         private(set) var generateCalls: [(instruction: String, glossary: [String], scene: AppSceneCategory)] = []
-        var outcome: AssistOutcome = .succeeded(text: "rewritten", usage: nil, retriedWithoutThinking: false)
+        var outcome: AssistOutcome = .succeeded(text: "rewritten", mode: .rewrite, isTruncated: false, usage: nil, retriedWithoutThinking: false)
+        var streamEmitMode: AssistMode?
         var suspendUntilCancelled = false
         private var startedContinuation: CheckedContinuation<Void, Never>?
 
@@ -196,6 +197,10 @@ final class AssistControllerTests: XCTestCase {
 
         func setOutcome(_ newOutcome: AssistOutcome) {
             outcome = newOutcome
+        }
+
+        func setStreamEmitMode(_ mode: AssistMode?) {
+            streamEmitMode = mode
         }
 
         func setSuspendUntilCancelled(_ value: Bool) {
@@ -210,17 +215,22 @@ final class AssistControllerTests: XCTestCase {
         }
 
         func assist(
-        selectedText: String,
+            selectedText: String,
             instruction: String,
             glossary: [String],
             scene: AppSceneCategory,
-            isReadOnly: Bool,
+            editability: EditabilityConfidence,
+            onModeResolved: (@Sendable (AssistMode) -> Void)?,
             onDelta: (@Sendable (String) -> Void)?
         ) async -> AssistOutcome {
-            assistCalls.append((selectedText, instruction, glossary, scene, isReadOnly))
+            assistCalls.append((selectedText, instruction, glossary, scene, editability))
             let waiter = startedContinuation
             startedContinuation = nil
             waiter?.resume()
+
+            if let resolved = streamEmitMode {
+                onModeResolved?(resolved)
+            }
 
             if suspendUntilCancelled {
                 while !Task.isCancelled {
@@ -301,8 +311,9 @@ final class AssistControllerTests: XCTestCase {
         var completions: [VoiceTyperController.Completion] = []
         var metrics: [DictationMetrics] = []
         var rejections: [(AssistRouteDecision.RejectReason, String)] = []
-        var historyRecorded: [(String, DictationHistory.Kind)] = []
+        var historyRecorded: [(String, DictationHistory.Kind, DictationHistory.Source)] = []
         var assistStartedTasks: [AssistTask] = []
+        var resolvedModes: [AssistMode] = []
 
         func record(_ event: VoiceTyperController.Event) {
             events.append(event)
@@ -313,10 +324,12 @@ final class AssistControllerTests: XCTestCase {
                 metrics.append(m)
             case .assistRejected(let reason, let detail):
                 rejections.append((reason, detail))
-            case .resultAvailable(let text, let kind):
-                historyRecorded.append((text, kind))
+            case .resultAvailable(let text, let kind, let source):
+                historyRecorded.append((text, kind, source))
             case .assistStarted(let mode):
                 assistStartedTasks.append(mode)
+            case .assistModeResolved(let mode):
+                resolvedModes.append(mode)
             default:
                 break
             }
@@ -459,7 +472,7 @@ final class AssistControllerTests: XCTestCase {
         h.selection.syncL1Result = .captured(ctx)
         h.engine.setText("改成中文注释")
         // 故意返回带「中文English」紧邻的结果，验证改写跳过 OutputFormatter（不被强插中英空格）
-        await h.assistant.setOutcome(.succeeded(text: "// 你好World", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "// 你好World", mode: .rewrite, isTruncated: false, usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.dictation)
         XCTAssertEqual(h.controller.activeSessionIntent, .selection(ctx))
@@ -545,7 +558,7 @@ final class AssistControllerTests: XCTestCase {
         }
         h.selection.asyncResult = .none
         h.engine.setText("写一个查找大文件的命令")
-        await h.assistant.setOutcome(.succeeded(text: "find . -size +100M", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "find . -size +100M", mode: nil, isTruncated: false, usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.assist)
         await waitForCondition { h.controller.activeSessionIntent == .generate }
@@ -679,7 +692,7 @@ final class AssistControllerTests: XCTestCase {
         h.selection.syncL1Result = .captured(ctx)
         h.selection.selectionStillPresent = false
         h.engine.setText("改成英文")
-        await h.assistant.setOutcome(.succeeded(text: "Selection that was cleared", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "Selection that was cleared", mode: .rewrite, isTruncated: false, usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.dictation)
         feedSpeech(h)
@@ -737,14 +750,20 @@ final class AssistControllerTests: XCTestCase {
         let ctx = SelectionContext(text: "HTTP 429 Too Many Requests", source: .accessibility, frontmostPID: 42, isReadOnly: true)
         h.selection.syncL1Result = .captured(ctx)
         h.engine.setText("这是什么意思")
-        await h.assistant.setOutcome(.succeeded(text: "请求触发频率限制，请稍后重试。", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "请求触发频率限制，请稍后重试。", mode: .reply, isTruncated: false, usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.dictation)
         feedSpeech(h)
         h.hotkey.release(.dictation)
         await waitForCondition { h.recorder.completions.count == 1 }
 
-        XCTAssertEqual(h.recorder.completions.last, .resultCard(text: "请求触发频率限制，请稍后重试。"))
+        if case .resultCard(let presentation) = h.recorder.completions.last {
+            XCTAssertEqual(presentation.text, "请求触发频率限制，请稍后重试。")
+            XCTAssertEqual(presentation.plan.cardTitle, .replyCopied)
+            XCTAssertTrue(presentation.plan.enterArmed)
+        } else {
+            XCTFail("应返回 .resultCard，实际：\(String(describing: h.recorder.completions.last))")
+        }
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty, "只读选区绝不能执行粘贴覆盖")
         XCTAssertTrue(h.insertion.insertedTexts.isEmpty, "只读选区绝不能执行普通插入")
         XCTAssertTrue(h.insertion.copiedTexts.isEmpty, "只读选区应走 30s 临时暂存而非永久覆盖剪贴板")
@@ -753,21 +772,22 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertEqual(h.insertion.temporaryCopies.first?.restoreAfter, TextInsertionService.readOnlyClipboardRestoreDelay)
         XCTAssertEqual(h.recorder.historyRecorded.last?.0, "请求触发频率限制，请稍后重试。")
         XCTAssertEqual(h.recorder.historyRecorded.last?.1, .resultCard)
+        XCTAssertEqual(h.recorder.historyRecorded.last?.2, .reply)
         let calls = await h.assistant.assistCalls
         XCTAssertEqual(calls.count, 1)
-        XCTAssertEqual(calls.first?.isReadOnly, true)
+        XCTAssertEqual(calls.first?.editability, .readOnly)
         XCTAssertEqual(h.recorder.metrics.last?.outcome, .resultCard)
         XCTAssertEqual(h.recorder.metrics.last?.selectionConfidence, .readOnly)
         XCTAssertTrue(h.recorder.metrics.last?.summaryLine().contains("sel_conf=ro") == true)
 
-        // 只读选区失败时（INV-2）：绝不弹结果浮卡、不写剪贴板
+        // 只读选区失败时（INV-2）：绝不弹结果卡片、不写剪贴板
         await h.assistant.setOutcome(.failed(reason: .timeout))
         h.hotkey.press(.dictation)
         feedSpeech(h)
         h.hotkey.release(.dictation)
         await waitForCondition { h.recorder.completions.count == 2 }
         if case .error(let msg) = h.recorder.completions.last {
-            XCTAssertTrue(msg.contains("解读超时"))
+            XCTAssertTrue(msg.contains("请求超时，原文未修改"))
         } else {
             XCTFail("只读选区失败应返回 .error，实际：\(String(describing: h.recorder.completions.last))")
         }
@@ -792,7 +812,7 @@ final class AssistControllerTests: XCTestCase {
         let roCtx = SelectionContext(text: "周六下午去爬山吗？", source: .clipboard, frontmostPID: 77, isReadOnly: true)
         h.selection.asyncResult = .captured(roCtx)
         h.engine.setText("委婉拒绝他")
-        await h.assistant.setOutcome(.succeeded(text: "谢谢邀请，周六有点事去不了啦。", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "谢谢邀请，周六有点事去不了啦。", mode: .reply, isTruncated: false, usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.dictation)
         await waitForCondition { h.audio.startCallCount == 1 }
@@ -800,7 +820,11 @@ final class AssistControllerTests: XCTestCase {
         h.hotkey.release(.dictation)
         await waitForCondition { h.recorder.completions.count == 1 }
 
-        XCTAssertEqual(h.recorder.completions.last, .resultCard(text: "谢谢邀请，周六有点事去不了啦。"))
+        if case .resultCard(let presentation) = h.recorder.completions.last {
+            XCTAssertEqual(presentation.text, "谢谢邀请，周六有点事去不了啦。")
+        } else {
+            XCTFail("期望 .resultCard")
+        }
         XCTAssertEqual(h.recorder.metrics.last?.selectionSource, .clipboard)
         XCTAssertEqual(h.recorder.metrics.last?.selectionConfidence, .readOnly)
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
@@ -849,7 +873,7 @@ final class AssistControllerTests: XCTestCase {
         let roCtx = SelectionContext(text: "这是一段网页说明", source: .accessibility, frontmostPID: 42, isReadOnly: true)
         h.selection.syncL1Result = .captured(roCtx)
         h.engine.setText("发给河南音看，帮我总结一下")
-        await h.assistant.setOutcome(.succeeded(text: "核心摘要", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "核心摘要", mode: .reply, isTruncated: false, usage: nil, retriedWithoutThinking: false))
         h.hotkey.press(.assist)
         feedSpeech(h)
         h.hotkey.release(.assist)
@@ -859,7 +883,7 @@ final class AssistControllerTests: XCTestCase {
         let rwCtx = SelectionContext(text: "旧文案", source: .accessibility, frontmostPID: 42, isReadOnly: false)
         h.selection.syncL1Result = .captured(rwCtx)
         h.engine.setText("改成发给艾米的语气")
-        await h.assistant.setOutcome(.succeeded(text: "新文案", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "新文案", mode: .rewrite, isTruncated: false, usage: nil, retriedWithoutThinking: false))
         h.hotkey.press(.assist)
         feedSpeech(h)
         h.hotkey.release(.assist)
@@ -869,7 +893,7 @@ final class AssistControllerTests: XCTestCase {
         h.selection.syncL1Result = .none
         h.selection.asyncResult = .none
         h.engine.setText("帮我给河南音写个回复")
-        await h.assistant.setOutcome(.succeeded(text: "你好贺娜英", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "你好贺娜英", mode: nil, isTruncated: false, usage: nil, retriedWithoutThinking: false))
         h.hotkey.press(.assist)
         await waitForCondition { h.audio.startCallCount == 3 }
         feedSpeech(h)
@@ -905,7 +929,7 @@ final class AssistControllerTests: XCTestCase {
         )
         h.selection.syncL1Result = .captured(uncertainCtx)
         h.engine.setText("改委婉一点")
-        await h.assistant.setOutcome(.succeeded(text: "委婉版本", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "委婉版本", mode: .rewrite, isTruncated: false, usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.dictation)
         feedSpeech(h)
@@ -913,9 +937,16 @@ final class AssistControllerTests: XCTestCase {
         await waitForCondition { h.recorder.completions.count == 1 }
 
         let callsAfterUncertain = await h.assistant.assistCalls
-        XCTAssertEqual(callsAfterUncertain.first?.isReadOnly, false, "uncertain 不应向 LLM 发送 readonly 标签")
+        XCTAssertEqual(callsAfterUncertain.first?.editability, .uncertain, "uncertain 不应向 LLM 发送 readonly 标签")
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty, "uncertain 绝不盲目覆盖原文")
-        XCTAssertEqual(h.recorder.completions.last, .resultCard(text: "委婉版本"))
+        if case .resultCard(let presentation) = h.recorder.completions.last {
+            XCTAssertEqual(presentation.text, "委婉版本")
+            XCTAssertEqual(presentation.plan.cardTitle, .rewriteCopied)
+            XCTAssertEqual(presentation.plan.cardKeycap, .replaceAndEscClose)
+            XCTAssertFalse(presentation.plan.enterArmed)
+        } else {
+            XCTFail("期望 .resultCard")
+        }
         XCTAssertEqual(h.insertion.deferredTemporaryCopyFlags.last, true)
         XCTAssertEqual(h.recorder.metrics.last?.selectionConfidence, .uncertain)
 
@@ -933,7 +964,7 @@ final class AssistControllerTests: XCTestCase {
         )
         h.selection.syncL1Result = .captured(editableCtx)
         h.engine.setText("翻译成英文")
-        await h.assistant.setOutcome(.succeeded(text: "This is a paragraph.", usage: nil, retriedWithoutThinking: false))
+        await h.assistant.setOutcome(.succeeded(text: "This is a paragraph.", mode: .rewrite, isTruncated: false, usage: nil, retriedWithoutThinking: false))
 
         h.hotkey.press(.dictation)
         feedSpeech(h)
@@ -942,5 +973,93 @@ final class AssistControllerTests: XCTestCase {
 
         XCTAssertEqual(h.insertion.replacedTexts, ["This is a paragraph.\n"])
         XCTAssertEqual(h.recorder.metrics.last?.selectionConfidence, .editable)
+    }
+
+    /// #17: 可编辑选区 + Reply 模式 → 走结果卡片不覆写原文，历史记 (.resultCard, .reply)，度量记 as_mode=reply as_disp=card as_disp_by=mode。
+    func test17_EditableSelectionWithReplyModeRoutesToResultCardWithoutOverwriting() async throws {
+        let h = try await makeHarness { cfg in
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
+        }
+        let ctx = SelectionContext(text: "func foo() -> Int { 42 }", source: .accessibility, frontmostPID: 42, editability: .editable)
+        h.selection.syncL1Result = .captured(ctx)
+        h.engine.setText("这个函数是干嘛的")
+        await h.assistant.setOutcome(.succeeded(text: "该函数固定返回 42。", mode: .reply, isTruncated: false, usage: nil, retriedWithoutThinking: false))
+
+        h.hotkey.press(.dictation)
+        feedSpeech(h)
+        h.hotkey.release(.dictation)
+        await waitForCondition { h.recorder.completions.count == 1 }
+
+        XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
+        if case .resultCard(let presentation) = h.recorder.completions.last {
+            XCTAssertEqual(presentation.text, "该函数固定返回 42。")
+            XCTAssertEqual(presentation.plan.cardTitle, .replyCopied)
+            XCTAssertEqual(presentation.plan.cardKeycap, .enterOrEscClose)
+            XCTAssertTrue(presentation.plan.enterArmed)
+        } else {
+            XCTFail("期望 .resultCard")
+        }
+        let line = h.recorder.metrics.last?.summaryLine() ?? ""
+        XCTAssertTrue(line.contains("as_mode=reply"))
+        XCTAssertTrue(line.contains("as_disp=card"))
+        XCTAssertTrue(line.contains("as_disp_by=mode"))
+        XCTAssertEqual(h.recorder.historyRecorded.last?.1, .resultCard)
+        XCTAssertEqual(h.recorder.historyRecorded.last?.2, .reply)
+    }
+
+    /// #18: 可编辑选区 + 模式缺失 + 提问指令 → 本地兜底判 Reply 走结果卡片，不覆写原文。
+    func test18_EditableSelectionMissingModeWithQuestionFallbackRoutesToCard() async throws {
+        let h = try await makeHarness { cfg in
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
+        }
+        let ctx = SelectionContext(text: "TimeoutError: 504", source: .accessibility, frontmostPID: 42, editability: .editable)
+        h.selection.syncL1Result = .captured(ctx)
+        h.engine.setText("这个报错是什么意思？")
+        await h.assistant.setOutcome(.succeeded(text: "网关超时错误。", mode: nil, isTruncated: false, usage: nil, retriedWithoutThinking: false))
+
+        h.hotkey.press(.dictation)
+        feedSpeech(h)
+        h.hotkey.release(.dictation)
+        await waitForCondition { h.recorder.completions.count == 1 }
+
+        XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
+        let line = h.recorder.metrics.last?.summaryLine() ?? ""
+        XCTAssertTrue(line.contains("as_mode=missing"))
+        XCTAssertTrue(line.contains("as_disp=card"))
+        XCTAssertTrue(line.contains("as_disp_by=fallback"))
+    }
+
+    /// #19: 可编辑选区 + 截断 → 拒绝覆写原文（INV-2），降级结果卡片并暂存剪贴板；流式模式回调转发到 .assistModeResolved。
+    func test19_TruncatedEditableRewriteDegradesToCardAndForwardsStreamingMode() async throws {
+        let h = try await makeHarness { cfg in
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
+            cfg.assist.llm.stream = true
+        }
+        let ctx = SelectionContext(text: "长文原文", source: .accessibility, frontmostPID: 42, editability: .editable)
+        h.selection.syncL1Result = .captured(ctx)
+        h.engine.setText("翻译成英文")
+        let truncatedText = "Half translated" + LLMAssistant.truncatedCardSuffix
+        await h.assistant.setStreamEmitMode(.rewrite)
+        await h.assistant.setOutcome(.succeeded(text: truncatedText, mode: .rewrite, isTruncated: true, usage: nil, retriedWithoutThinking: false))
+
+        h.hotkey.press(.dictation)
+        feedSpeech(h)
+        h.hotkey.release(.dictation)
+        await waitForCondition { h.recorder.completions.count == 1 }
+
+        XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
+        XCTAssertEqual(h.recorder.resolvedModes, [.rewrite])
+        if case .resultCard(let presentation) = h.recorder.completions.last {
+            XCTAssertEqual(presentation.plan.cardTitle, .rewriteIncomplete)
+            XCTAssertEqual(presentation.plan.cardKeycap, .pasteAndEscClose)
+            XCTAssertFalse(presentation.plan.enterArmed)
+            XCTAssertTrue(presentation.telemetry.isTruncated)
+        } else {
+            XCTFail("期望 .resultCard")
+        }
+        XCTAssertEqual(h.insertion.temporaryCopies.last?.text, truncatedText)
     }
 }

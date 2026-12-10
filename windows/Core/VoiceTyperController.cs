@@ -10,6 +10,12 @@ using VoiceTyper.Support;
 
 namespace VoiceTyper.Core;
 
+/// <summary>结果卡片展示载荷（文本 + 结果去向计划 + 零文本关闭遥测，AS-7 / AS-8）。</summary>
+internal sealed record ResultCardPresentation(
+    string Text,
+    DispositionPlan Plan,
+    ResultCardTelemetry Telemetry);
+
 /// <summary>
 /// 中央状态机。串起热键 → 录音 → 本地 ASR → 文本插入。所有公共方法和事件回调都在 UI 线程上完成。
 /// 逻辑对应 <c>macos/Sources/VoiceTyper/Core/VoiceTyperController.swift</c>。
@@ -75,12 +81,14 @@ internal sealed class VoiceTyperController : IDisposable
     /// </summary>
     private sealed record PendingInsert(string Text, ForegroundTarget Target, DictationMetrics Metrics, long FirstAttemptAt,
         int Attempt, int BackupAttempt = 0, long? BackupWaitStartedAt = null, bool WaitingForBackup = false,
-        long? ModifierWaitStartedAt = null, bool IsRewriteReplace = false);
+        long? ModifierWaitStartedAt = null, bool IsRewriteReplace = false,
+        RecognitionHistory.ResultSource HistorySource = RecognitionHistory.ResultSource.Dictate,
+        string? HistoryText = null);
 
     private abstract record Outcome
     {
         public sealed record Text(string Value) : Outcome;
-        public sealed record AssistSucceeded(string Value, AssistTask Mode) : Outcome;
+        public sealed record AssistSucceeded(string Value, AssistTask Mode, AssistMode? ParsedMode, bool IsTruncated, string Instruction) : Outcome;
         public sealed record AssistFailed(AssistFailureReason Reason) : Outcome;
         public sealed record Failed(string Message) : Outcome;
         public sealed record Cancelled : Outcome;
@@ -146,9 +154,11 @@ internal sealed class VoiceTyperController : IDisposable
     public Action<string>? BlockedAttempt;
     /// <summary>ASR 已出结果、开始等待 LLM 纠错。UI 据此把"识别中"改成"纠错中"。</summary>
     public Action? CorrectionStarted;
-    /// <summary>改写/生成口令已识别完毕、开始等待 <see cref="IAssistExecuting"/> 返回（AS-7）。</summary>
+    /// <summary>改写与回复/生成指令已识别完毕、开始等待 <see cref="IAssistExecuting"/> 返回（AS-7）。</summary>
     public Action<AssistTask>? AssistStarted;
-    /// <summary>改写前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板 / 终端黑名单，AS-1）。</summary>
+    /// <summary>流式首行 <c>&lt;mode&gt;</c> 标签解析完成时触发，供 HUD 从「处理中…」实时切为「改写中…」/「回复中…」（AS-D26）。</summary>
+    public Action<AssistMode>? AssistModeResolved;
+    /// <summary>改写与回复前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板 / 终端黑名单，AS-1）。</summary>
     public Action<AssistRejectReason, string>? AssistRejected;
     /// <summary>松键后引擎仍在加载：true = 值得告诉用户"在等模型加载"，false = 等待结束。</summary>
     public Action<bool>? EngineWait;
@@ -167,10 +177,12 @@ internal sealed class VoiceTyperController : IDisposable
     public Action<string>? FinalTextReady;
     /// <summary>取消或失败留下的部分结果，仅供内存历史，不触发自动粘贴。</summary>
     public Action<string, RecognitionHistory.ResultKind>? PartialTextReady;
+    /// <summary>带正交来源与去向的最近结果记录（供内存历史展示，绝不落日志）。</summary>
+    public Action<string, RecognitionHistory.ResultSource, RecognitionHistory.ResultKind>? HistoryEntryReady;
     /// <summary>每次听写收尾时恰好触发一次（<see cref="Stop"/> 除外），内容只含数字与枚举。</summary>
     public Action<DictationMetrics>? MetricsReported;
-    /// <summary>只读选区解读成功时触发：已暂存剪贴板 30 秒并由轻量结果浮卡展示（P0-1 / AS-D15）。</summary>
-    public Action<string>? ResultCardReady;
+    /// <summary>结果需由结果卡片展示时触发：已暂存剪贴板 30 秒，交由结果卡片呈现（AS-D15 / AS-D23）。</summary>
+    public Action<ResultCardPresentation>? ResultCardReady;
     public Action<ResultCardDismissReason>? ResultCardDismissRequested;
     public Action? ResultCardEnterDisarmed;
 
@@ -834,19 +846,19 @@ internal sealed class VoiceTyperController : IDisposable
         {
             AssistRejectReason.SelectionTooLong => (
                 DictationOutcome.SelectionTooLong,
-                L10n.F("选中文本超过 {0} 字，已跳过改写", _config.Assist.MaxSelectionChars)),
+                L10n.F("选中的文字超过 {0} 字，已跳过", _config.Assist.MaxSelectionChars)),
             AssistRejectReason.AssistNotConfigured => (
                 DictationOutcome.AssistNotConfigured,
-                L10n.T("请先在「语音改写」设置中配置模型与 API Key")),
+                L10n.T("请先在「改写与回复」设置中配置模型与 API Key")),
             AssistRejectReason.SensitiveClipboard => (
                 DictationOutcome.NoSelection,
-                L10n.T("当前剪贴板含受保护内容，已跳过改写")),
+                L10n.T("当前剪贴板含受保护内容，已跳过")),
             AssistRejectReason.TerminalBlocked => (
                 DictationOutcome.NoSelection,
-                L10n.T("当前终端窗口不支持剪贴板读取选区，已跳过改写")),
+                L10n.T("当前终端窗口不支持剪贴板读取选区，已跳过")),
             _ => (
                 DictationOutcome.NoSelection,
-                L10n.T("请先选中需要改写的文本")),
+                L10n.T("请先选中文字")),
         };
 
         var slotHotkey = HotkeyConfigFor(slot);
@@ -1180,12 +1192,20 @@ internal sealed class VoiceTyperController : IDisposable
         AssistStarted?.Invoke(mode);
 
         var selectedText = utterance.Intent is SessionIntent.Selection rw ? rw.Context.Text : null;
-        var isReadOnly = utterance.Intent.IsReadOnlySelection;
-        var allowPartialOnLength = utterance.Intent is SessionIntent.Selection rwCard && rwCard.Context.UsesResultCard;
-        // 口令识别阶段已走完本地 ASR 热词偏置与 VocabularyReplacer 别名替换；
-        // 不再向改写/解读/生成 LLM 附带个人听写词库 <glossary>，避免干扰解读输出或外发无关个人词条。
+        var editability = utterance.Intent is SessionIntent.Selection rwEdit ? rwEdit.Context.Editability : EditabilityConfidence.Editable;
+        // 指令识别阶段已走完本地 ASR 热词偏置与 VocabularyReplacer 别名替换；
+        // 不再向改写与回复/生成 LLM 附带个人听写词库 <glossary>，避免干扰输出或外发无关个人词条。
         IReadOnlyList<string> glossary = Array.Empty<string>();
         var scene = utterance.Scene;
+        Action<AssistMode>? onModeResolved = _config.Assist.Llm.Stream && mode == AssistTask.Selection
+            ? resolvedMode => _post(() =>
+            {
+                if (ReferenceEquals(_active, utterance) && utterance.IsAssisting)
+                {
+                    AssistModeResolved?.Invoke(resolvedMode);
+                }
+            })
+            : null;
         Action<string>? onDelta = _config.Assist.Llm.Stream
             ? delta => _post(() =>
             {
@@ -1202,7 +1222,7 @@ internal sealed class VoiceTyperController : IDisposable
             try
             {
                 outcome = mode == AssistTask.Selection
-                    ? await assistant.AssistAsync(selectedText!, instruction, glossary, scene, isReadOnly, allowPartialOnLength, onDelta, cts.Token).ConfigureAwait(false)
+                    ? await assistant.AssistAsync(selectedText!, instruction, glossary, scene, editability, onModeResolved, onDelta, cts.Token).ConfigureAwait(false)
                     : await assistant.GenerateAsync(instruction, glossary, scene, onDelta, cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -1211,7 +1231,7 @@ internal sealed class VoiceTyperController : IDisposable
             }
             catch (Exception ex)
             {
-                AppLog.Warn("controller", $"改写执行未捕获异常: {ex.GetType().Name}");
+                AppLog.Warn("controller", $"改写与回复执行未捕获异常: {ex.GetType().Name}");
                 outcome = AssistOutcome.Fail(AssistFailureReason.Network);
             }
 
@@ -1223,7 +1243,7 @@ internal sealed class VoiceTyperController : IDisposable
                 utterance.Metrics.Timings.LlmCompletedAt = completedAt;
                 if (outcome.Succeeded && !string.IsNullOrEmpty(outcome.Text))
                 {
-                    Finish(new Outcome.AssistSucceeded(outcome.Text, mode));
+                    Finish(new Outcome.AssistSucceeded(outcome.Text, mode, outcome.Mode, outcome.IsTruncated, instruction));
                 }
                 else if (outcome.FailureReason == AssistFailureReason.Cancelled)
                 {
@@ -1237,28 +1257,14 @@ internal sealed class VoiceTyperController : IDisposable
         });
     }
 
-    private static string AssistFailureMessage(AssistFailureReason reason, bool isReadOnly = false)
+    private static string AssistFailureMessage(AssistFailureReason reason) => reason switch
     {
-        if (isReadOnly)
-        {
-            return reason switch
-            {
-                AssistFailureReason.Auth => L10n.T("解读失败（请检查改写 API Key）"),
-                AssistFailureReason.Timeout => L10n.T("解读超时，请稍后重试"),
-                AssistFailureReason.Truncated => L10n.T("解读输出过长被截断"),
-                AssistFailureReason.RateLimited => L10n.T("解读请求过于频繁，请稍后重试"),
-                _ => L10n.T("解读失败，未修改剪贴板"),
-            };
-        }
-        return reason switch
-        {
-            AssistFailureReason.Auth => L10n.T("改写失败（请检查改写 API Key），原选区未修改"),
-            AssistFailureReason.Timeout => L10n.T("改写超时，原选区未修改"),
-            AssistFailureReason.Truncated => L10n.T("改写输出过长被截断，原选区未修改"),
-            AssistFailureReason.RateLimited => L10n.T("改写请求过于频繁，原选区未修改"),
-            _ => L10n.T("改写失败，原选区未修改"),
-        };
-    }
+        AssistFailureReason.Auth => L10n.T("API Key 无效，原文未修改"),
+        AssistFailureReason.Timeout => L10n.T("请求超时，原文未修改"),
+        AssistFailureReason.Truncated => L10n.T("输出过长被截断，原文未修改"),
+        AssistFailureReason.RateLimited => L10n.T("请求过于频繁，原文未修改"),
+        _ => L10n.T("处理失败，原文未修改"),
+    };
 
     // ─── 唯一收尾入口 ─────────────────────────────────────────────
 
@@ -1298,16 +1304,16 @@ internal sealed class VoiceTyperController : IDisposable
                 if (HandleFinalText(text.Value, utterance.Target, traceDraft, metrics) is not { } inserted) return;
                 result = inserted;
                 break;
-            case Outcome.AssistSucceeded rewritten:
-                // 改写 / 生成结果跳过 OutputFormatter（保留代码缩进与格式）；只读或不确定选区走安全浮卡不粘贴（AS-D18）。
+            case Outcome.AssistSucceeded assisted:
+                // 改写与回复 / 生成结果跳过 OutputFormatter（保留代码缩进与格式）；去向统一由 ResultDisposition.Decide 裁决（AS-D23 / INV-6）。
                 var assistContext = utterance.Intent is SessionIntent.Selection rwIntent ? rwIntent.Context : null;
-                if (HandleAssistFinalText(rewritten.Value, rewritten.Mode, assistContext, utterance.Target, metrics) is not { } rwInserted) return;
+                if (HandleAssistFinalText(assisted, assistContext, utterance.Target, metrics) is not { } rwInserted) return;
                 result = rwInserted;
                 break;
             case Outcome.AssistFailed rwFailed:
-                // INV-2：改写失败绝不写入口令原文，绝不修改选区。
+                // INV-2：改写与回复失败绝不写入指令原文，绝不修改选区。
                 metrics.AssistFailure = rwFailed.Reason;
-                StateChanged?.Invoke(AppStateInfo.ErrorWith(AssistFailureMessage(rwFailed.Reason, utterance.Intent.IsReadOnlySelection)));
+                StateChanged?.Invoke(AppStateInfo.ErrorWith(AssistFailureMessage(rwFailed.Reason)));
                 result = DictationOutcome.AssistFailed;
                 break;
             case Outcome.Failed failed:
@@ -1370,7 +1376,11 @@ internal sealed class VoiceTyperController : IDisposable
     private void RetainPartial(string text, RecognitionHistory.ResultKind kind)
     {
         if (!string.IsNullOrWhiteSpace(text))
-            PartialTextReady?.Invoke(OutputFormatter.FormatForOutput(text.Trim(), _vocabulary), kind);
+        {
+            var formatted = OutputFormatter.FormatForOutput(text.Trim(), _vocabulary);
+            PartialTextReady?.Invoke(formatted, kind);
+            HistoryEntryReady?.Invoke(formatted, RecognitionHistory.ResultSource.Dictate, kind);
+        }
     }
 
     private void CompleteMetrics(DictationMetrics metrics, DictationOutcome result)
@@ -1410,41 +1420,85 @@ internal sealed class VoiceTyperController : IDisposable
     }
 
     private DictationOutcome? HandleAssistFinalText(
-        string rewrittenText,
-        AssistTask mode,
+        Outcome.AssistSucceeded assisted,
         SelectionContext? assistContext,
         ForegroundTarget target,
         DictationMetrics metrics)
     {
         if (!_isRunning) return DictationOutcome.Discarded;
-        FinalTextReady?.Invoke(rewrittenText);
-        if (assistContext is { UsesResultCard: true })
+        var finalText = assisted.Value;
+        FinalTextReady?.Invoke(finalText);
+
+        if (assisted.Mode == AssistTask.Selection && assistContext is not null)
         {
-            _text.DiscardPreparedBackup();
-            _text.CopyTemporarilyToClipboard(rewrittenText, TextInsertionService.ReadOnlyClipboardRestoreDelay, deferRestoreUntilDismiss: true);
-            StateChanged?.Invoke(AppStateInfo.Idle);
-            ResultCardReady?.Invoke(rewrittenText);
-            return DictationOutcome.ResultCard;
+            var fallback = assisted.ParsedMode is null
+                ? AssistModeFallback.Infer(assisted.Instruction)
+                : (AssistMode?)null;
+            var plan = ResultDisposition.Decide(assistContext.Editability, assisted.ParsedMode, fallback, assisted.IsTruncated);
+
+            metrics.AssistMode = assisted.ParsedMode switch
+            {
+                AssistMode.Rewrite => AssistModeTag.Rewrite,
+                AssistMode.Reply => AssistModeTag.Reply,
+                _ => AssistModeTag.Missing,
+            };
+            metrics.AssistDisposition = plan.Destination;
+            metrics.AssistDispositionBy = plan.DecisionReason;
+
+            if (plan.Destination == ResultDestination.ResultCard)
+            {
+                var historySource = plan.EffectiveModeForHistory == AssistMode.Reply
+                    ? RecognitionHistory.ResultSource.Reply
+                    : RecognitionHistory.ResultSource.Rewrite;
+                _text.DiscardPreparedBackup();
+                _text.CopyTemporarilyToClipboard(finalText, TextInsertionService.ReadOnlyClipboardRestoreDelay, deferRestoreUntilDismiss: true);
+                HistoryEntryReady?.Invoke(finalText, historySource, RecognitionHistory.ResultKind.ResultCard);
+                StateChanged?.Invoke(AppStateInfo.Idle);
+                var telemetry = new ResultCardTelemetry(
+                    metrics.SessionId,
+                    _now(),
+                    metrics.AssistMode.Value,
+                    assistContext.Editability,
+                    assisted.IsTruncated);
+                ResultCardReady?.Invoke(new ResultCardPresentation(finalText, plan, telemetry));
+                return DictationOutcome.ResultCard;
+            }
+
+            if (_selectionCapture?.IsSelectionStillPresent(assistContext) == false)
+            {
+                _text.DiscardPreparedBackup();
+                _text.CopyToClipboard(finalText);
+                HistoryEntryReady?.Invoke(finalText, RecognitionHistory.ResultSource.Rewrite, RecognitionHistory.ResultKind.CopiedFallback);
+                AppLog.Warn("controller", "改写完成但原选区已取消或变化，改为复制到剪贴板");
+                StateChanged?.Invoke(AppStateInfo.ErrorWith(L10n.T("选区已变化，结果已复制到剪贴板")));
+                return DictationOutcome.FocusChanged;
+            }
+
+            var insertionText = LlmAssistant.RestoreSelectionEnvelope(finalText, assistContext.Text);
+            StateChanged?.Invoke(AppStateInfo.Inserting);
+            return TryInsertFinalText(new PendingInsert(
+                insertionText,
+                target,
+                metrics,
+                _now(),
+                Attempt: 0,
+                IsRewriteReplace: true,
+                HistorySource: RecognitionHistory.ResultSource.Rewrite,
+                HistoryText: finalText));
         }
-        if (mode == AssistTask.Selection && assistContext is not null && _selectionCapture?.IsSelectionStillPresent(assistContext) == false)
-        {
-            _text.DiscardPreparedBackup();
-            _text.CopyToClipboard(rewrittenText);
-            AppLog.Warn("controller", "改写完成但原选区已取消或变化，改为复制到剪贴板");
-            StateChanged?.Invoke(AppStateInfo.ErrorWith(L10n.T("选区已取消，改写结果已复制到剪贴板")));
-            return DictationOutcome.FocusChanged;
-        }
-        var insertionText = mode == AssistTask.Selection && assistContext is not null
-            ? LlmAssistant.RestoreSelectionEnvelope(rewrittenText, assistContext.Text)
-            : rewrittenText;
+
+        // 无选区生成（Generate）
+        metrics.AssistDisposition = ResultDestination.InsertAtCursor;
         StateChanged?.Invoke(AppStateInfo.Inserting);
         return TryInsertFinalText(new PendingInsert(
-            insertionText,
+            finalText,
             target,
             metrics,
             _now(),
             Attempt: 0,
-            IsRewriteReplace: mode == AssistTask.Selection));
+            IsRewriteReplace: false,
+            HistorySource: RecognitionHistory.ResultSource.Generate,
+            HistoryText: finalText));
     }
 
     /// <summary>拼装并异步投递独立本机诊断记录（TRACE-3 / TRACE-4）；关闭时直接返回、零开销。</summary>
@@ -1571,16 +1625,19 @@ internal sealed class VoiceTyperController : IDisposable
             ? Math.Max(0, (attempt.ModifierWaitStartedAt ?? finishedAt) - backupSince) : 0;
         metrics.ModifierWaitTicks = attempt.ModifierWaitStartedAt is { } modifierSince ? finishedAt - modifierSince : 0;
 
+        var historyText = attempt.HistoryText ?? trimmed;
         switch (result)
         {
             case TextInsertionResult.BackupPending:
                 // 备份始终读不出来：不碰剪贴板（用户原内容还在），结果仍可从托盘菜单找回。
                 _text.DiscardPreparedBackup();
+                HistoryEntryReady?.Invoke(historyText, attempt.HistorySource, RecognitionHistory.ResultKind.CopiedFallback);
                 AppLog.Error("controller", "剪贴板备份等待超时，未自动粘贴");
                 StateChanged?.Invoke(AppStateInfo.ErrorWith(L10n.T("读取剪贴板超时，未自动粘贴。可在托盘菜单中复制上一次识别结果。")));
                 return DictationOutcome.InsertFailed;
 
             case TextInsertionResult.Inserted:
+                HistoryEntryReady?.Invoke(historyText, attempt.HistorySource, RecognitionHistory.ResultKind.Final);
                 RecognizedText?.Invoke(trimmed);
                 if (metrics.Timings.LlmResult == AsrSessionTimings.LlmOutcome.FellBack) InsertedWithCorrectionFallback?.Invoke();
                 StateChanged?.Invoke(AppStateInfo.Idle);
@@ -1588,13 +1645,15 @@ internal sealed class VoiceTyperController : IDisposable
 
             case TextInsertionResult.FocusChanged:
                 // 录音开始到插入之间前台窗口已切换：不写入用户未预期的窗口，只复制到剪贴板。
+                HistoryEntryReady?.Invoke(historyText, attempt.HistorySource, RecognitionHistory.ResultKind.CopiedFallback);
                 AppLog.Warn("controller", "目标窗口已变化，插入已取消，改为复制到剪贴板");
                 StateChanged?.Invoke(AppStateInfo.ErrorWith(_text.CopyToClipboard(trimmed)
-                    ? L10n.T("目标窗口已变化，结果已复制到剪贴板，可手动粘贴")
+                    ? L10n.T("目标窗口已切换，结果已复制到剪贴板")
                     : L10n.T("目标窗口已变化，且复制到剪贴板也失败了，请重新听写")));
                 return DictationOutcome.FocusChanged;
 
             case TextInsertionResult.ModifiersHeld:
+                HistoryEntryReady?.Invoke(historyText, attempt.HistorySource, RecognitionHistory.ResultKind.CopiedFallback);
                 AppLog.Warn("controller", "检测到修饰键被按住，未自动粘贴，改为复制到剪贴板");
                 StateChanged?.Invoke(AppStateInfo.ErrorWith(_text.CopyToClipboard(trimmed)
                     ? L10n.T("检测到有修饰键按住，未自动粘贴，结果已复制到剪贴板")
@@ -1603,6 +1662,7 @@ internal sealed class VoiceTyperController : IDisposable
 
             default:
                 // 插入失败兜底：把结果写入剪贴板，避免长听写内容彻底丢失。
+                HistoryEntryReady?.Invoke(historyText, attempt.HistorySource, RecognitionHistory.ResultKind.CopiedFallback);
                 var copied = _text.CopyToClipboard(trimmed);
                 string reason;
                 if (!copied)
@@ -1654,6 +1714,7 @@ internal sealed class VoiceTyperController : IDisposable
 
     private void FinishPendingByClipboard(PendingInsert pending)
     {
+        HistoryEntryReady?.Invoke(pending.HistoryText ?? pending.Text, pending.HistorySource, RecognitionHistory.ResultKind.CopiedFallback);
         var copied = _text.CopyToClipboard(pending.Text);
         AppLog.Warn("controller", copied ? "推迟的插入被打断，结果已复制到剪贴板" : "推迟的插入被打断，且复制到剪贴板失败");
         if (pending.WaitingForBackup)

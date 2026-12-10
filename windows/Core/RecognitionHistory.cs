@@ -10,15 +10,24 @@ internal sealed class RecognitionHistory
     public const int Capacity = 20;
     private readonly List<Entry> _entries = new();
 
-    internal enum ResultKind { Final, Cancelled, Partial }
-    internal sealed record Entry(DateTime Time, string Text, ResultKind Kind = ResultKind.Final);
+    internal enum ResultSource { Dictate, Rewrite, Reply, Generate }
+    internal enum ResultKind { Final, ResultCard, CopiedFallback, Cancelled, Partial }
+    internal sealed record Entry(
+        DateTime Time,
+        string Text,
+        ResultKind Kind = ResultKind.Final,
+        ResultSource Source = ResultSource.Dictate);
 
     public string? LatestText => _entries.Count == 0 ? null : _entries[^1].Text;
 
-    public void Add(DateTime localTime, string text, ResultKind kind = ResultKind.Final)
+    public void Add(
+        DateTime localTime,
+        string text,
+        ResultKind kind = ResultKind.Final,
+        ResultSource source = ResultSource.Dictate)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
-        _entries.Add(new Entry(localTime, text, kind));
+        _entries.Add(new Entry(localTime, text, kind, source));
         if (_entries.Count > Capacity) _entries.RemoveAt(0);
     }
 

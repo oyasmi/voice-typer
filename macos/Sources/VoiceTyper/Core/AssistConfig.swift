@@ -492,3 +492,206 @@ enum AssistTriggerRouter {
         }
     }
 }
+
+/// 用户意图驱动的使用模式（AS-D20 / AS-D21），对应模型首行 `<mode>` 标签。
+enum AssistMode: String, Equatable, Sendable {
+    case rewrite
+    case reply
+
+    var metricsTag: DictationMetrics.AssistModeTag {
+        switch self {
+        case .rewrite: return .rewrite
+        case .reply: return .reply
+        }
+    }
+}
+
+/// 结果卡片标题语义变体（AS-D23 / §8.3）。
+enum ResultCardTitleKind: String, Equatable, Sendable {
+    case rewriteCopied = "rewrite_copied"
+    case replyCopied = "reply_copied"
+    case rewriteIncomplete = "rewrite_incomplete"
+    case replyIncomplete = "reply_incomplete"
+}
+
+/// 结果卡片底栏键帽变体（AS-D23 / §6.1）。
+enum ResultCardKeycapKind: String, Equatable, Sendable {
+    /// `[Enter / Esc] 关闭`（`enterArmed = true`）。
+    case enterOrEscClose = "enter_or_esc"
+    /// `[⌘V] 粘贴 · [Esc] 关闭`（`enterArmed = false`）。
+    case pasteAndEscClose = "paste_and_esc"
+    /// `[⌘V] 替换原文 · [Esc] 关闭`（`enterArmed = false`）。
+    case replaceAndEscClose = "replace_and_esc"
+}
+
+/// 由 `ResultDisposition.decide` 唯一产出的完整执行与展示方案。
+struct DispositionPlan: Equatable, Sendable {
+    let destination: DictationMetrics.ResultDestination
+    let cardTitle: ResultCardTitleKind?
+    let cardKeycap: ResultCardKeycapKind?
+    let enterArmed: Bool
+    let decisionReason: DictationMetrics.AssistDispositionReason
+    let effectiveModeForHistory: AssistMode
+}
+
+/// 本地保守模式兜底（AS-D24 / §5.6）：仅在模型缺失 `<mode>` 标签时调用，
+/// 只返回 `.reply` 或 `nil`（宁可漏判，不可误判）。
+enum AssistModeFallback {
+    private static let chineseRewriteVerbs = [
+        "改成", "改为", "改写", "翻译", "翻成", "润色", "缩写", "精简",
+        "扩写", "续写", "重构", "整理成", "转成", "加注释", "改错别字", "修正标点",
+    ]
+
+    private static let englishRewriteVerbPattern = try! NSRegularExpression(
+        pattern: "\\b(translate|rewrite|polish|rephrase)\\b",
+        options: [.caseInsensitive]
+    )
+
+    private static let chineseQuestionPrefixes = [
+        "什么", "为什么", "怎么", "是不是", "有没有", "能不能", "对不对",
+    ]
+
+    private static let englishQuestionPrefixes = [
+        "what is ", "what does ", "why ",
+    ]
+
+    private static let chineseReplyPhrases = [
+        "什么意思", "解释", "讲讲", "帮我回", "回复他", "回复她", "回他", "回她", "回一下",
+    ]
+
+    private static let englishReplyPhrases = [
+        "explain ", "reply to ",
+    ]
+
+    private static let trailingPunctuation: Set<Character> = [
+        "。", ".", "！", "!", "，", ",", "、", "；", ";", "？", "?",
+    ]
+
+    static func infer(_ instruction: String) -> AssistMode? {
+        let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // 1. 明确改写动词优先让位
+        for verb in chineseRewriteVerbs where trimmed.contains(verb) {
+            return nil
+        }
+        let fullRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        if englishRewriteVerbPattern.firstMatch(in: trimmed, range: fullRange) != nil {
+            return nil
+        }
+
+        // 2a. 末尾问号，或去末尾标点后以「吗 / 呢」结尾
+        if trimmed.hasSuffix("？") || trimmed.hasSuffix("?") {
+            return .reply
+        }
+        var stripped = trimmed
+        while let last = stripped.last, trailingPunctuation.contains(last) {
+            stripped.removeLast()
+        }
+        if stripped.hasSuffix("吗") || stripped.hasSuffix("呢") {
+            return .reply
+        }
+
+        // 2b. 高精度疑问前缀
+        for prefix in chineseQuestionPrefixes where trimmed.hasPrefix(prefix) {
+            return .reply
+        }
+        let lowered = trimmed.lowercased()
+        for prefix in englishQuestionPrefixes where lowered.hasPrefix(prefix) {
+            return .reply
+        }
+
+        // 2c. 高精度问答 / 起草回复短语
+        for phrase in chineseReplyPhrases where trimmed.contains(phrase) {
+            return .reply
+        }
+        for phrase in englishReplyPhrases where lowered.contains(phrase) {
+            return .reply
+        }
+
+        return nil
+    }
+}
+
+/// 结果去向判定纯函数（AS-D23 / INV-6 / §6.1–§6.2）：
+/// 可编辑性是硬上限；模式只能从原地替换降级为结果卡片，永不反向升级。
+enum ResultDisposition {
+    static func decide(
+        editability: EditabilityConfidence,
+        mode: AssistMode?,
+        fallback: AssistMode?,
+        isTruncated: Bool = false
+    ) -> DispositionPlan {
+        switch editability {
+        case .editable:
+            if mode == .rewrite {
+                return isTruncated
+                    ? DispositionPlan(destination: .resultCard, cardTitle: .rewriteIncomplete, cardKeycap: .pasteAndEscClose, enterArmed: false, decisionReason: .mode, effectiveModeForHistory: .rewrite)
+                    : DispositionPlan(destination: .replaceInPlace, cardTitle: nil, cardKeycap: nil, enterArmed: false, decisionReason: .mode, effectiveModeForHistory: .rewrite)
+            }
+            if mode == .reply {
+                return DispositionPlan(
+                    destination: .resultCard,
+                    cardTitle: isTruncated ? .replyIncomplete : .replyCopied,
+                    cardKeycap: .enterOrEscClose,
+                    enterArmed: true,
+                    decisionReason: .mode,
+                    effectiveModeForHistory: .reply
+                )
+            }
+            if fallback == .reply {
+                return DispositionPlan(
+                    destination: .resultCard,
+                    cardTitle: isTruncated ? .replyIncomplete : .replyCopied,
+                    cardKeycap: .enterOrEscClose,
+                    enterArmed: true,
+                    decisionReason: .fallback,
+                    effectiveModeForHistory: .reply
+                )
+            }
+            return isTruncated
+                ? DispositionPlan(destination: .resultCard, cardTitle: .rewriteIncomplete, cardKeycap: .pasteAndEscClose, enterArmed: false, decisionReason: .editability, effectiveModeForHistory: .rewrite)
+                : DispositionPlan(destination: .replaceInPlace, cardTitle: nil, cardKeycap: nil, enterArmed: false, decisionReason: .editability, effectiveModeForHistory: .rewrite)
+
+        case .readOnly:
+            if mode == .rewrite {
+                return DispositionPlan(
+                    destination: .resultCard,
+                    cardTitle: isTruncated ? .rewriteIncomplete : .rewriteCopied,
+                    cardKeycap: .pasteAndEscClose,
+                    enterArmed: false,
+                    decisionReason: .editability,
+                    effectiveModeForHistory: .rewrite
+                )
+            }
+            return DispositionPlan(
+                destination: .resultCard,
+                cardTitle: isTruncated ? .replyIncomplete : .replyCopied,
+                cardKeycap: .enterOrEscClose,
+                enterArmed: true,
+                decisionReason: .editability,
+                effectiveModeForHistory: .reply
+            )
+
+        case .uncertain:
+            if mode == .rewrite {
+                return DispositionPlan(
+                    destination: .resultCard,
+                    cardTitle: isTruncated ? .rewriteIncomplete : .rewriteCopied,
+                    cardKeycap: .replaceAndEscClose,
+                    enterArmed: false,
+                    decisionReason: .editability,
+                    effectiveModeForHistory: .rewrite
+                )
+            }
+            return DispositionPlan(
+                destination: .resultCard,
+                cardTitle: isTruncated ? .replyIncomplete : .replyCopied,
+                cardKeycap: .enterOrEscClose,
+                enterArmed: true,
+                decisionReason: .editability,
+                effectiveModeForHistory: .reply
+            )
+        }
+    }
+}

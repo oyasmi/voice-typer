@@ -15,7 +15,7 @@ enum SetupTab: Int, CaseIterable {
         switch self {
         case .permissions: return L("权限")
         case .recognition: return L("识别")
-        case .assist: return L("改写")
+        case .assist: return L("改写与回复")
         case .vocabulary: return L("词汇")
         case .general: return L("通用")
         }
@@ -199,9 +199,9 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         guard llmDirty || assistDirty else { return true }
         let alert = NSAlert()
         if llmDirty && assistDirty {
-            alert.messageText = L("智能校对与语音改写有未保存的更改")
+            alert.messageText = L("智能校对与改写与回复有未保存的更改")
         } else if assistDirty {
-            alert.messageText = L("语音改写有未保存的更改")
+            alert.messageText = L("改写与回复有未保存的更改")
         } else {
             alert.messageText = L("智能校对有未保存的更改")
         }

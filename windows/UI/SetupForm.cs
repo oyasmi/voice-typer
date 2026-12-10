@@ -671,7 +671,7 @@ internal sealed partial class SetupForm : Form
         if (!_isRecordingHotkey) return;
         _isRecordingHotkey = false;
         _recordHotkeyButton.Text = L10n.T("录制热键");
-        _recordAssistHotkeyButton.Text = L10n.T("录制改写热键");
+        _recordAssistHotkeyButton.Text = L10n.T("录制独立热键");
         _recordingAssistHotkey = false;
         OnEndHotkeyRecording?.Invoke();
     }

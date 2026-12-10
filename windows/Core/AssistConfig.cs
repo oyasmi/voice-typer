@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using VoiceTyper.Llm;
+using VoiceTyper.Services;
 using VoiceTyper.Support;
 using YamlDotNet.Serialization;
 
@@ -523,5 +525,231 @@ internal static class AssistTriggerRouter
                     : AssistRouteDecision.Reject(AssistRejectReason.AssistNotConfigured))
                 : AssistRouteDecision.Reject(AssistRejectReason.NoSelection),
         };
+    }
+}
+
+/// <summary>用户意图驱动的使用模式（AS-D20 / AS-D21），对应模型首行 <c>&lt;mode&gt;</c> 标签。</summary>
+internal enum AssistMode
+{
+    Rewrite,
+    Reply,
+}
+
+internal static class AssistModeExtensions
+{
+    public static AssistModeTag ToMetricsTag(this AssistMode? mode) => mode switch
+    {
+        AssistMode.Rewrite => AssistModeTag.Rewrite,
+        AssistMode.Reply => AssistModeTag.Reply,
+        _ => AssistModeTag.Missing,
+    };
+
+    public static string ToProtocolValue(this AssistMode mode) => mode switch
+    {
+        AssistMode.Reply => "reply",
+        _ => "rewrite",
+    };
+}
+
+/// <summary>结果卡片标题语义变体（AS-D23 / §8.3）。</summary>
+internal enum ResultCardTitleKind
+{
+    RewriteCopied,
+    ReplyCopied,
+    RewriteIncomplete,
+    ReplyIncomplete,
+}
+
+/// <summary>结果卡片底栏键帽变体（AS-D23 / §6.1）。</summary>
+internal enum ResultCardKeycapKind
+{
+    /// <summary><c>[Enter / Esc] 关闭</c>（<c>enterArmed = true</c>）。</summary>
+    EnterOrEscClose,
+    /// <summary><c>[Ctrl+V] 粘贴 · [Esc] 关闭</c>（<c>enterArmed = false</c>）。</summary>
+    PasteAndEscClose,
+    /// <summary><c>[Ctrl+V] 替换原文 · [Esc] 关闭</c>（<c>enterArmed = false</c>）。</summary>
+    ReplaceAndEscClose,
+}
+
+/// <summary>由 <see cref="ResultDisposition.Decide"/> 唯一产出的完整执行与展示方案。</summary>
+internal sealed record DispositionPlan(
+    ResultDestination Destination,
+    ResultCardTitleKind? CardTitle,
+    ResultCardKeycapKind? CardKeycap,
+    bool EnterArmed,
+    AssistDispositionReason DecisionReason,
+    AssistMode EffectiveModeForHistory);
+
+/// <summary>
+/// 本地保守模式兜底（AS-D24 / §5.6）：仅在模型缺失 <c>&lt;mode&gt;</c> 标签时调用，
+/// 只返回 <see cref="AssistMode.Reply"/> 或 <c>null</c>（宁可漏判，不可误判）。
+/// </summary>
+internal static class AssistModeFallback
+{
+    private static readonly string[] ChineseRewriteVerbs =
+    {
+        "改成", "改为", "改写", "翻译", "翻成", "润色", "缩写", "精简",
+        "扩写", "续写", "重构", "整理成", "转成", "加注释", "改错别字", "修正标点",
+    };
+
+    private static readonly Regex EnglishRewriteVerbPattern = new(
+        @"\b(translate|rewrite|polish|rephrase)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly string[] ChineseQuestionPrefixes =
+    {
+        "什么", "为什么", "怎么", "是不是", "有没有", "能不能", "对不对",
+    };
+
+    private static readonly string[] EnglishQuestionPrefixes =
+    {
+        "what is ", "what does ", "why ",
+    };
+
+    private static readonly string[] ChineseReplyPhrases =
+    {
+        "什么意思", "解释", "讲讲", "帮我回", "回复他", "回复她", "回他", "回她", "回一下",
+    };
+
+    private static readonly string[] EnglishReplyPhrases =
+    {
+        "explain ", "reply to ",
+    };
+
+    private static readonly char[] TrailingPunctuation =
+        { '。', '.', '！', '!', '，', ',', '、', '；', ';', '？', '?' };
+
+    public static AssistMode? Infer(string? instruction)
+    {
+        var trimmed = (instruction ?? "").Trim();
+        if (trimmed.Length == 0) return null;
+
+        // 1. 明确改写动词优先让位
+        foreach (var verb in ChineseRewriteVerbs)
+        {
+            if (trimmed.Contains(verb, StringComparison.Ordinal)) return null;
+        }
+        if (EnglishRewriteVerbPattern.IsMatch(trimmed)) return null;
+
+        // 2a. 末尾问号，或去末尾标点后以「吗 / 呢」结尾
+        if (trimmed.EndsWith('？') || trimmed.EndsWith('?'))
+        {
+            return AssistMode.Reply;
+        }
+        var stripped = trimmed.TrimEnd(TrailingPunctuation);
+        if (stripped.EndsWith('吗') || stripped.EndsWith('呢'))
+        {
+            return AssistMode.Reply;
+        }
+
+        // 2b. 高精度疑问前缀
+        foreach (var prefix in ChineseQuestionPrefixes)
+        {
+            if (trimmed.StartsWith(prefix, StringComparison.Ordinal)) return AssistMode.Reply;
+        }
+        var lowered = trimmed.ToLowerInvariant();
+        foreach (var prefix in EnglishQuestionPrefixes)
+        {
+            if (lowered.StartsWith(prefix, StringComparison.Ordinal)) return AssistMode.Reply;
+        }
+
+        // 2c. 高精度问答 / 起草回复短语
+        foreach (var phrase in ChineseReplyPhrases)
+        {
+            if (trimmed.Contains(phrase, StringComparison.Ordinal)) return AssistMode.Reply;
+        }
+        foreach (var phrase in EnglishReplyPhrases)
+        {
+            if (lowered.Contains(phrase, StringComparison.Ordinal)) return AssistMode.Reply;
+        }
+
+        return null;
+    }
+}
+
+/// <summary>
+/// 结果去向判定纯函数（AS-D23 / INV-6 / §6.1–§6.2）：
+/// 可编辑性是硬上限；模式只能从原地替换降级为结果卡片，永不反向升级。
+/// </summary>
+internal static class ResultDisposition
+{
+    public static DispositionPlan Decide(
+        EditabilityConfidence editability,
+        AssistMode? mode,
+        AssistMode? fallback,
+        bool isTruncated = false)
+    {
+        switch (editability)
+        {
+            case EditabilityConfidence.Editable:
+                if (mode == AssistMode.Rewrite)
+                {
+                    return isTruncated
+                        ? new DispositionPlan(ResultDestination.ResultCard, ResultCardTitleKind.RewriteIncomplete, ResultCardKeycapKind.PasteAndEscClose, false, AssistDispositionReason.Mode, AssistMode.Rewrite)
+                        : new DispositionPlan(ResultDestination.ReplaceInPlace, null, null, false, AssistDispositionReason.Mode, AssistMode.Rewrite);
+                }
+                if (mode == AssistMode.Reply)
+                {
+                    return new DispositionPlan(
+                        ResultDestination.ResultCard,
+                        isTruncated ? ResultCardTitleKind.ReplyIncomplete : ResultCardTitleKind.ReplyCopied,
+                        ResultCardKeycapKind.EnterOrEscClose,
+                        true,
+                        AssistDispositionReason.Mode,
+                        AssistMode.Reply);
+                }
+                // mode == null (missing)
+                if (fallback == AssistMode.Reply)
+                {
+                    return new DispositionPlan(
+                        ResultDestination.ResultCard,
+                        isTruncated ? ResultCardTitleKind.ReplyIncomplete : ResultCardTitleKind.ReplyCopied,
+                        ResultCardKeycapKind.EnterOrEscClose,
+                        true,
+                        AssistDispositionReason.Fallback,
+                        AssistMode.Reply);
+                }
+                return isTruncated
+                    ? new DispositionPlan(ResultDestination.ResultCard, ResultCardTitleKind.RewriteIncomplete, ResultCardKeycapKind.PasteAndEscClose, false, AssistDispositionReason.Editability, AssistMode.Rewrite)
+                    : new DispositionPlan(ResultDestination.ReplaceInPlace, null, null, false, AssistDispositionReason.Editability, AssistMode.Rewrite);
+
+            case EditabilityConfidence.ReadOnly:
+                if (mode == AssistMode.Rewrite)
+                {
+                    return new DispositionPlan(
+                        ResultDestination.ResultCard,
+                        isTruncated ? ResultCardTitleKind.RewriteIncomplete : ResultCardTitleKind.RewriteCopied,
+                        ResultCardKeycapKind.PasteAndEscClose,
+                        false,
+                        AssistDispositionReason.Editability,
+                        AssistMode.Rewrite);
+                }
+                return new DispositionPlan(
+                    ResultDestination.ResultCard,
+                    isTruncated ? ResultCardTitleKind.ReplyIncomplete : ResultCardTitleKind.ReplyCopied,
+                    ResultCardKeycapKind.EnterOrEscClose,
+                    true,
+                    AssistDispositionReason.Editability,
+                    AssistMode.Reply);
+
+            default: // EditabilityConfidence.Uncertain
+                if (mode == AssistMode.Rewrite)
+                {
+                    return new DispositionPlan(
+                        ResultDestination.ResultCard,
+                        isTruncated ? ResultCardTitleKind.RewriteIncomplete : ResultCardTitleKind.RewriteCopied,
+                        ResultCardKeycapKind.ReplaceAndEscClose,
+                        false,
+                        AssistDispositionReason.Editability,
+                        AssistMode.Rewrite);
+                }
+                return new DispositionPlan(
+                    ResultDestination.ResultCard,
+                    isTruncated ? ResultCardTitleKind.ReplyIncomplete : ResultCardTitleKind.ReplyCopied,
+                    ResultCardKeycapKind.EnterOrEscClose,
+                    true,
+                    AssistDispositionReason.Editability,
+                    AssistMode.Reply);
+        }
     }
 }

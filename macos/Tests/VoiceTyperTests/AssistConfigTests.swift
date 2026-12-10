@@ -2,8 +2,8 @@ import XCTest
 import Yams
 @testable import VoiceTyper
 
-/// 覆盖 `REWRITE_MODE_SPEC.md` §3.2（16 行路由真值表）、§4（配置解析与热更新作用域）、
-/// §5.2（动态预算）、§6.1（XML 组装与防逃逸）、§5.3（输出安全熔断），全部由共享夹具 `assist_cases.json` 驱动。
+/// 覆盖 `ASSIST_SPEC.md` 路由真值表、三档模型解析、动态预算、XML 组装与防逃逸、输出安全熔断、
+/// 首行 `<mode>` 终稿与流式解析、结果去向裁决表及本地模式兜底，全部由共享夹具 `assist_cases.json` 驱动。
 final class AssistConfigTests: XCTestCase {
     // MARK: - 共享夹具模型
 
@@ -15,6 +15,9 @@ final class AssistConfigTests: XCTestCase {
         let output_validation_cases: [OutputValidationCase]
         let budget_cases: [BudgetCase]
         let envelope_restore_cases: [EnvelopeRestoreCase]
+        let assist_mode_parse_cases: [AssistModeParseCase]
+        let disposition_cases: [DispositionCase]
+        let mode_fallback_cases: [ModeFallbackCase]
     }
 
     private struct RoutingCase: Decodable {
@@ -25,7 +28,7 @@ final class AssistConfigTests: XCTestCase {
         let is_secure_field: Bool
         let probe: String
         let probe_char_count: Int?
-        let allow_without_selection: Bool
+        let generate_without_selection: Bool
         let llm_configured: Bool
         let expected_decision: String
         let expected_reject_reason: String?
@@ -68,6 +71,7 @@ final class AssistConfigTests: XCTestCase {
         let allow_partial_on_length: Bool?
         let expected_ok: Bool
         let expected_text: String?
+        let expected_mode: String?
         let expected_failure: String?
     }
 
@@ -89,6 +93,37 @@ final class AssistConfigTests: XCTestCase {
         let expected: String
     }
 
+    private struct AssistModeParseCase: Decodable {
+        let id: String
+        let kind: String
+        let input: String
+        let expected_mode: String?
+        let expected_body: String?
+        let expected_stripped_unknown: Bool?
+        let expected_decided: Bool?
+        let expected_preview: String?
+    }
+
+    private struct DispositionCase: Decodable {
+        let id: String
+        let editability: String
+        let mode: String?
+        let fallback: String?
+        let is_truncated: Bool
+        let expected_destination: String
+        let expected_title: String?
+        let expected_keycap: String?
+        let expected_enter_armed: Bool
+        let expected_reason: String
+        let expected_history_mode: String
+    }
+
+    private struct ModeFallbackCase: Decodable {
+        let id: String
+        let instruction: String
+        let expected: String?
+    }
+
     private func loadFixture() throws -> AssistFixture {
         let url = try XCTUnwrap(
             Bundle(for: type(of: self)).url(forResource: "assist_cases", withExtension: "json"),
@@ -105,7 +140,7 @@ final class AssistConfigTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(fixture.routing_cases.count, 16)
 
         for item in fixture.routing_cases {
-            let slot = try XCTUnwrap(HotkeySlot(rawValue: item.slot), "未知 slot: \(item.slot)")
+            let slot: HotkeySlot = (item.slot == "rewrite" || item.slot == "assist") ? .assist : .dictation
             let trigger = try XCTUnwrap(AssistTrigger(rawValue: item.trigger), "未知 trigger: \(item.trigger)")
             let probe = parseProbe(item.probe, count: item.probe_char_count ?? 10)
             let decision = AssistTriggerRouter.route(
@@ -114,7 +149,7 @@ final class AssistConfigTests: XCTestCase {
                 slot: slot,
                 isSecureField: item.is_secure_field,
                 probe: probe,
-                generateWithoutSelection: item.allow_without_selection,
+                generateWithoutSelection: item.generate_without_selection,
                 llmConfigured: item.llm_configured
             )
 
@@ -226,14 +261,23 @@ final class AssistConfigTests: XCTestCase {
                 item.raw_content,
                 originalSelectedText: item.original_selected_text,
                 finishReason: item.finish_reason,
-                allowPartialOnLength: item.allow_partial_on_length ?? false
+                allowPartialOnLength: item.allow_partial_on_length ?? false,
+                task: .selection
             )
             if item.expected_ok {
-                guard case .success(let cleaned) = result else {
+                guard case .success(let validated) = result else {
                     XCTFail("case \(item.id) 应通过校验，实际失败：\(result)")
                     continue
                 }
-                XCTAssertEqual(cleaned, item.expected_text, "case \(item.id)")
+                XCTAssertEqual(validated.text, item.expected_text, "case \(item.id)")
+                if let expectedModeRaw = item.expected_mode {
+                    XCTAssertEqual(validated.mode, AssistMode(rawValue: expectedModeRaw), "case \(item.id)")
+                } else {
+                    // 注意：部分未显式标注 expected_mode 的旧用例输入不含 <mode>，解析结果自然为 nil。
+                    if !item.raw_content.contains("<mode>") {
+                        XCTAssertNil(validated.mode, "case \(item.id)")
+                    }
+                }
             } else {
                 guard case .failure(let reason) = result else {
                     XCTFail("case \(item.id) 应被拒止，实际返回：\(result)")
@@ -251,7 +295,7 @@ final class AssistConfigTests: XCTestCase {
         XCTAssertFalse(fixture.budget_cases.isEmpty)
 
         for item in fixture.budget_cases {
-            let mode = try XCTUnwrap(AssistTask(rawValue: item.mode))
+            let mode: AssistTask = item.mode == "generate" ? .generate : .selection
             let maxTokens = LLMAssistant.effectiveMaxTokens(
                 configured: item.configured_max_tokens,
                 selectionCharCount: item.selection_chars,
@@ -277,6 +321,83 @@ final class AssistConfigTests: XCTestCase {
         for item in fixture.envelope_restore_cases {
             let actual = LLMAssistant.restoreSelectionEnvelope(item.rewritten, original: item.original)
             XCTAssertEqual(actual, item.expected, "case \(item.id)")
+        }
+    }
+
+    // MARK: - 5.6 首行 <mode> 终稿与流式前缀解析（AS-D21）
+
+    func testSharedAssistModeParseCases() throws {
+        let fixture = try loadFixture()
+        XCTAssertGreaterThanOrEqual(fixture.assist_mode_parse_cases.count, 18)
+
+        for item in fixture.assist_mode_parse_cases {
+            let expectedMode = item.expected_mode.flatMap { AssistMode(rawValue: $0) }
+            if item.kind == "final" {
+                let parsed = AssistModeParser.parseHeader(item.input)
+                XCTAssertEqual(parsed.mode, expectedMode, "case \(item.id)")
+                XCTAssertEqual(parsed.body, item.expected_body, "case \(item.id)")
+                XCTAssertEqual(parsed.strippedUnknownTag, item.expected_stripped_unknown, "case \(item.id)")
+            } else if item.kind == "stream" {
+                let inspected = AssistStreamParser.inspect(item.input)
+                XCTAssertEqual(inspected.isModeDecided, item.expected_decided, "case \(item.id)")
+                XCTAssertEqual(inspected.mode, expectedMode, "case \(item.id)")
+                XCTAssertEqual(inspected.preview, item.expected_preview, "case \(item.id)")
+            } else {
+                XCTFail("未知 assist_mode_parse kind: \(item.kind)")
+            }
+        }
+    }
+
+    // MARK: - 5.7 结果去向与截断判定表（AS-D23 / INV-6）
+
+    func testSharedDispositionCases() throws {
+        let fixture = try loadFixture()
+        XCTAssertGreaterThanOrEqual(fixture.disposition_cases.count, 16)
+
+        for item in fixture.disposition_cases {
+            let editability: EditabilityConfidence
+            switch item.editability {
+            case "editable": editability = .editable
+            case "read_only", "readonly": editability = .readOnly
+            case "uncertain": editability = .uncertain
+            default:
+                XCTFail("未知 editability: \(item.editability)")
+                continue
+            }
+            let mode = item.mode.flatMap { AssistMode(rawValue: $0) }
+            let fallback = item.fallback.flatMap { AssistMode(rawValue: $0) }
+            let plan = ResultDisposition.decide(
+                editability: editability,
+                mode: mode,
+                fallback: fallback,
+                isTruncated: item.is_truncated
+            )
+
+            let expectedDest = try XCTUnwrap(DictationMetrics.ResultDestination(rawValue: item.expected_destination))
+            let expectedTitle = item.expected_title.flatMap { ResultCardTitleKind(rawValue: $0) }
+            let expectedKeycap = item.expected_keycap.flatMap { ResultCardKeycapKind(rawValue: $0) }
+            let expectedReason = try XCTUnwrap(DictationMetrics.AssistDispositionReason(rawValue: item.expected_reason))
+            let expectedHistoryMode = try XCTUnwrap(AssistMode(rawValue: item.expected_history_mode))
+
+            XCTAssertEqual(plan.destination, expectedDest, "case \(item.id)")
+            XCTAssertEqual(plan.cardTitle, expectedTitle, "case \(item.id)")
+            XCTAssertEqual(plan.cardKeycap, expectedKeycap, "case \(item.id)")
+            XCTAssertEqual(plan.enterArmed, item.expected_enter_armed, "case \(item.id)")
+            XCTAssertEqual(plan.decisionReason, expectedReason, "case \(item.id)")
+            XCTAssertEqual(plan.effectiveModeForHistory, expectedHistoryMode, "case \(item.id)")
+        }
+    }
+
+    // MARK: - 5.8 本地保守兜底模式推断（AS-D24）
+
+    func testSharedModeFallbackCases() throws {
+        let fixture = try loadFixture()
+        XCTAssertGreaterThanOrEqual(fixture.mode_fallback_cases.count, 18)
+
+        for item in fixture.mode_fallback_cases {
+            let expected = item.expected.flatMap { AssistMode(rawValue: $0) }
+            let actual = AssistModeFallback.infer(item.instruction)
+            XCTAssertEqual(actual, expected, "case \(item.id)")
         }
     }
 

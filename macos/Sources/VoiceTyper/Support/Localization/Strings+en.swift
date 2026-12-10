@@ -250,22 +250,21 @@ extension L10n {
         "按一下 %@ 说话，再按一下上屏": "Press %@ once to speak; press again and the text appears",
         "识别完全在这台 Mac 上完成，音频不会离开设备，也不需要联网。":
             "Recognition happens entirely on this Mac. Audio never leaves the device, and no internet connection is required.",
-        "同一个热键，三种用法": "One hotkey, three workflows",
-        "无选区 · 听写上屏": "No selection · Dictate at cursor",
-        "默认离线": "Offline default",
-        "按住 %@，看到浮窗再开口（避免吞掉开头），松开直接写入光标处；说错了随时按 Esc 取消。":
-            "Hold %@, wait for the overlay before speaking so your first words aren't cut off, and release to insert at your cursor. Press Esc anytime to cancel.",
-        "按一下 %@，看到浮窗再开口（避免吞掉开头），说完再按一下写入光标处；随时按 Esc 取消。":
-            "Press %@ once, wait for the overlay before speaking so your first words aren't cut off, and press again to insert. Press Esc anytime to cancel.",
-        "选中可编辑文本 · 原地改写": "Editable selection · Rewrite in place",
+        "一键三用：听写 · 改写 · 回复": "One hotkey, three ways: Dictate · Rewrite · Reply",
+        "听写": "Dictate",
+        "默认离线": "Offline by default",
+        "没有选中文字时，按住 %@ 说话，看到浮窗再开口，松开直接写进光标处；随时按 Esc 取消。":
+            "With nothing selected, hold %@ and speak after the HUD appears; release to insert at the cursor, or press Esc to cancel.",
+        "没有选中文字时，按一下 %@ 说话，说完再按一下写进光标处；随时按 Esc 取消。":
+            "With nothing selected, press %@ to start and again to insert at the cursor; press Esc anytime to cancel.",
         "可选 AI": "Optional AI",
-        "在文档、输入框或代码里选中文字，按同一热键说出指令（翻译、润色、总结）或直接口述新内容，原地替换并支持 ⌘Z 一步撤销。":
-            "Highlight text in docs, inputs, or code and press the same hotkey to speak an instruction (translate, polish, summarize) or dictate replacement text directly. Replaces in place with single-step ⌘Z undo.",
-        "选中只读文本 · 浮卡解读与回复": "Read-only selection · Reading card & replies",
-        "在网页、PDF、聊天或邮件里选中只读文字，按同一热键提问解读或口述回复意图。绝不覆盖原文，弹出结果浮卡并暂存剪贴板，按 ⌘V 粘贴即可。":
-            "Highlight read-only text in web pages, PDFs, chats, or emails and press the same hotkey to ask questions or dictate a reply intent. Never overwrites the page; shows a reading card staged to your clipboard ready to paste with ⌘V.",
-        "选区改写与解读默认关闭，可在「设置 → 改写」开启；热键与触发方式可在「设置 → 通用」自定义。":
-            "Selection rewrite & interpretation are off by default — enable them in Settings → Rewrite. Customize your hotkey and trigger mode in Settings → General.",
+        "选中文字说出要求，得到它的新版本：翻译、润色、改语气、续写，或直接说出新内容。":
+            "Select text and say what you want: translate, polish, change tone, continue, or just say the new content.",
+        "回复": "Reply",
+        "选中文字提问或说出回复意图：回答你的提问，或替你回复对方（如问代码含义、总结要点、起草邮件与消息回复）。":
+            "Select text and ask or say how to respond: answers your question, or replies for you (explain code, summarize, or draft emails and messages).",
+        "可编辑的文字原地替换（可 ⌘Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。改写与回复默认关闭，可在「设置 → 改写与回复」开启。":
+            "Editable text is replaced in place (single-step ⌘Z undo); read-only or unconfirmed text and all replies appear in a result card and are staged to the clipboard. Rewrite & Reply is off by default — enable it in Settings → Rewrite & Reply.",
         "先改一个系统设置，否则按 Fn 会同时触发系统功能":
             "Change one system setting first, or pressing Fn will also trigger a system action",
         "这份 VoiceTyper 使用本机（ad-hoc）签名。系统的权限记录以代码签名为键，所以更新到新版本后，下一步的三项权限可能需要重新授权一次。这是未签名分发的固有限制。":
@@ -336,7 +335,7 @@ extension L10n {
         "输入设备已变化，本次录音已结束": "The input device changed; this recording has ended",
         "开始录音失败": "Failed to start recording",
         "没有检测到声音，请检查麦克风与输入设备": "No sound detected — check the microphone and input device",
-        "目标窗口已变化，结果已复制到剪贴板": "The target window changed; the result was copied to the clipboard",
+        "目标窗口已切换，结果已复制到剪贴板": "Target window changed; result copied to clipboard",
         "目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板":
             "The target app responded too slowly, so the text may still appear; the result was also copied to the clipboard",
         "插入失败，已复制到剪贴板，可手动粘贴":
@@ -589,53 +588,55 @@ extension L10n {
         "开启后通过流式接口在浮窗实时预览校对进度，待整段校验通过后再一次性上屏；默认关闭以兼容所有接口网关。":
             "Streams incremental proofreading progress in the HUD via SSE and inserts only after full validation. Off by default for broad gateway compatibility.",
 
-        // MARK: - 选中改写模式（RW）
-        "改写输出未通过安全校验（%@）": "Rewrite output failed safety validation (%@)",
+        // MARK: - 改写与回复模式（AS）
+        "模型输出未通过安全校验（%@）": "Model output failed safety validation (%@)",
         "改写": "Rewrite",
-        "语音改写": "Voice Rewrite",
-        "语音改写（在设置中配置）": "Voice Rewrite (configure in Settings)",
-        "改写 · 已选 %d 字": "Rewrite · %d chars selected",
-        "改写 · 「%@」%d 字": "Rewrite · \"%@\" %d chars",
-        "指令生成": "Generate",
+        "改写与回复": "Rewrite & Reply",
+        "改写与回复（在设置中配置）": "Rewrite & Reply (configure in Settings)",
+        "已选 %d 字": "Selected %d chars",
+        "已选「%@」%d 字": "Selected \"%@\" · %d chars",
+        "已选 %d 字 · 只读": "Selected %d chars · Read-only",
+        "已选「%@」%d 字 · 只读": "Selected \"%@\" · %d chars · Read-only",
+        "生成": "Generate",
         "识别指令中": "Recognizing instruction",
+        "处理中…": "Working…",
         "改写中…": "Rewriting…",
+        "回复中…": "Replying…",
         "生成中…": "Generating…",
         "已改写": "Rewritten",
         "已生成": "Generated",
-        "改写已跳过": "Rewrite skipped",
-        "请先选中需要改写的文本": "Select text to rewrite first",
-        "当前剪贴板含受保护内容，已跳过改写": "Clipboard contains protected content; rewrite skipped",
-        "选中文本超过 %d 字，已跳过改写": "Selection exceeds %d characters; rewrite skipped",
-        "请先在「改写」设置中配置模型与 API Key": "Configure a rewrite model and API key in Settings → Rewrite first",
-        "改写失败，原选区未修改": "Rewrite failed; original selection unchanged",
-        "改写失败（请检查改写 API Key），原选区未修改": "Rewrite failed (check Rewrite API key); original selection unchanged",
-        "改写超时，原选区未修改": "Rewrite timed out; original selection unchanged",
-        "改写输出过长被截断，原选区未修改": "Rewrite output was truncated; original selection unchanged",
-        "改写请求过于频繁，原选区未修改": "Too many rewrite requests; original selection unchanged",
-        "选区已取消，改写结果已复制到剪贴板": "Selection cleared; rewrite result copied to clipboard",
-        "目标窗口已切换，改写结果已复制到剪贴板": "Target window changed; rewrite result copied to clipboard",
-        "无法读取已保存的改写 API Key（可能因签名变化），请在设置中重新输入并保存":
-            "Could not read saved Rewrite API key (possibly due to a signature change). Re-enter and save it in Settings.",
-        "无法从 Keychain 读取已保存的改写 API Key，请重新填写并保存。":
-            "Could not read the saved Rewrite API key from Keychain. Please re-enter and save it.",
-        "智能校对与语音改写有未保存的更改": "Unsaved AI Proofreading & Voice Rewrite Changes",
-        "语音改写有未保存的更改": "Unsaved Voice Rewrite Changes",
+        "已跳过": "Skipped",
+        "请先选中文字": "Select some text first",
+        "当前剪贴板含受保护内容，已跳过": "Clipboard contains protected content; skipped",
+        "选中的文字超过 %d 字，已跳过": "Selection exceeds %d characters; skipped",
+        "请先在「改写与回复」设置中配置模型与 API Key": "Set up a model and API key in Rewrite & Reply settings first",
+        "处理失败，原文未修改": "Couldn't complete; original text unchanged",
+        "API Key 无效，原文未修改": "Invalid API key; original text unchanged",
+        "请求超时，原文未修改": "Request timed out; original text unchanged",
+        "输出过长被截断，原文未修改": "Output truncated; original text unchanged",
+        "请求过于频繁，原文未修改": "Too many requests; original text unchanged",
+        "选区已变化，结果已复制到剪贴板": "Selection changed; result copied to clipboard",
+        "无法读取已保存的独立 API Key（可能因签名变化），请在设置中重新输入并保存":
+            "Could not read saved independent API key (possibly due to a signature change). Re-enter and save it in Settings.",
+        "无法从 Keychain 读取已保存的独立 API Key，请重新填写并保存。":
+            "Could not read the saved independent API key from Keychain. Please re-enter and save it.",
+        "智能校对与改写与回复有未保存的更改": "Unsaved AI Proofreading & Rewrite & Reply Changes",
+        "改写与回复有未保存的更改": "Unsaved Rewrite & Reply Changes",
         "开关与触发": "Activation & Trigger",
-        "启用「选中文本 + 语音改写」": "Enable Voice Rewrite for Selected Text",
+        "启用改写与回复": "Enable Rewrite & Reply",
         "仅在按下热键瞬间按需读取当前选区，绝不在后台轮询或读屏；关闭本项时完全保持原听写行为。":
             "Reads the current selection only on hotkey press — never polls or inspects the screen in the background. When off, standard dictation is completely unchanged.",
-        "复用主热键（有选区自动改写，无选区正常听写）": "Share primary hotkey (rewrite when text is selected, dictate otherwise)",
-        "使用独立专属热键": "Use dedicated rewrite hotkey",
-        "复用主热键时，无选区将直接开始常规听写。若常用应用无法自动识别选区，可切换为独立专属改写热键（支持安全剪贴板读取）。":
-            "When sharing the primary hotkey, no selection starts normal dictation. If an app cannot expose its selection via Accessibility, switch to a dedicated rewrite hotkey (supports safe clipboard read).",
-        "改写快捷键": "Rewrite Shortcut",
+        "复用主热键（有选区时改写或回复，无选区时听写）": "Share primary hotkey (rewrite or reply when text is selected, dictate otherwise)",
+        "使用独立专属热键": "Use dedicated hotkey",
+        "复用主热键时，无选区将直接开始常规听写。若常用应用无法自动识别选区，可切换为独立专属热键（支持安全剪贴板读取）。":
+            "When sharing the primary hotkey, no selection starts normal dictation. If an app cannot expose its selection via Accessibility, switch to a dedicated hotkey (supports safe clipboard read).",
+        "独立快捷键": "Dedicated Shortcut",
         "使用 ⌃⌥Space（推荐）": "Use ⌃⌥Space (Recommended)",
         "使用右 ⌥": "Use Right ⌥",
         "按键模式": "Key Mode",
         "无选区时按口述指令直接生成内容": "Generate text from spoken instruction when nothing is selected",
-        "开启后在没有选中文本时按改写热键，将直接根据语音指令生成正文并插入光标；默认关闭以避免误触发。":
-            "When enabled, pressing the rewrite hotkey with no selection generates text directly at the cursor. Off by default to prevent accidental triggers.",
-        "改写模型": "Rewrite Model",
+        "开启后在没有选中文本时按独立热键，将直接根据语音指令生成正文并插入光标；默认关闭以避免误触发。":
+            "When enabled, pressing the dedicated hotkey with no selection generates text directly at the cursor. Off by default to prevent accidental triggers.",
         "模型来源": "Model Source",
         "沿用智能校对模型": "Reuse AI Proofreading model",
         "同服务商，仅换用更强模型": "Same provider, stronger model",
@@ -644,70 +645,66 @@ extension L10n {
         "复用接口地址": "Reused Base URL",
         "尚未配置智能校对服务商": "AI Proofreading provider not configured yet",
         "前往「识别」页配置服务商": "Configure Provider in Recognition",
-        "改写模型名称": "Rewrite Model",
-        "独立 API Key": "Rewrite API Key",
+        "模型名称": "Model Name",
+        "独立 API Key": "Independent API Key",
         "清除": "Clear",
         "高级参数": "Advanced Parameters",
-        "改写温度": "Rewrite temperature",
         "最大输出 Token": "Max Output Tokens",
         "调整最大输出 Token": "Adjust max output tokens",
-        "改写超时（秒）": "Rewrite timeout (seconds)",
-        "调整改写超时秒数": "Adjust rewrite timeout",
         "启用流式预览": "Enable streaming preview",
-        "开启后通过流式接口在浮窗实时预览改写进度，待整段安全校验通过后再一次性替换选区。":
-            "Streams incremental rewrite progress in the HUD via SSE and replaces the selection once full validation succeeds.",
+        "默认开启：通过流式接口在浮窗实时预览进度并即时区分改写/回复，待整段安全校验通过后再落盘。":
+            "On by default: streams progress in the HUD via SSE and updates Rewrite/Reply status immediately; commits only after full validation succeeds.",
         "允许推理模型深度思考": "Allow reasoning model thinking",
         "默认关闭以追求低延迟；仅在使用推理模型（如 o3/R1/Qwen3）做复杂重构时建议开启，会增加首字耗时。":
             "Off by default for lower latency. Enable only when using reasoning models (e.g., o3/R1/Qwen3) for complex rewrites; increases time-to-first-token.",
-        "支持关闭日常「智能校对」仅单独启用改写。独立密钥存储在系统钥匙串独立槽位中，与智能校对互不干扰。":
+        "支持关闭日常「智能校对」仅单独启用改写与回复。独立密钥存储在系统钥匙串独立槽位中，与智能校对互不干扰。":
             "Works even when daily AI proofreading is off. Independent keys are stored in a separate Keychain slot.",
         "安全上限": "Safety Limit",
         "最大选中文本字数": "Max Selected Characters",
         "调整最大选中文本字数": "Adjust max selected characters",
-        "选中字数超过上限时将拒绝改写且不会覆盖选区，防止误全选整篇长文时意外发送给模型。":
-            "Selections above this limit are rejected without touching the text, preventing accidental full-document sends.",
-        "测试改写": "Test Rewrite",
-        "正在测试改写…": "Testing rewrite…",
-        "改写测试成功（耗时 %.2f 秒）。返回结果：%@": "Rewrite test succeeded (%.2f s). Output: %@",
-        "改写测试失败：%@（耗时 %.2f 秒）。": "Rewrite test failed: %@ (%.2f s).",
-        "正在保存并应用改写设置…": "Saving and applying rewrite settings…",
-        "改写设置已保存并生效。": "Rewrite settings saved and applied.",
-        "正在录制改写热键：按下想要的快捷键（Esc 取消，Delete 恢复默认）。":
-            "Recording rewrite shortcut: press the desired keys (Esc to cancel, Delete to reset).",
-        "已捕获改写热键 %@，点击「保存并应用」生效。":
-            "Captured rewrite shortcut %@. Click “Save & Apply” to take effect.",
-        "改写热键不能与主听写热键（%@）冲突。":
-            "Rewrite hotkey cannot conflict with the primary dictation hotkey (%@).",
-        "改写热键不能与主听写热键（%@）冲突，设置未保存。":
-            "Rewrite hotkey cannot conflict with the primary dictation hotkey (%@). Settings were not saved.",
-        "主热键不能与改写专属热键（%@）冲突。":
-            "Primary hotkey cannot conflict with the dedicated rewrite hotkey (%@).",
-        "请填写改写服务的 Base URL。": "Enter the rewrite service Base URL.",
+        "选中字数超过上限时将直接跳过且不会覆盖原文，防止误全选整篇长文时意外发送给模型。":
+            "Selections above this limit are skipped without touching the original text, preventing accidental full-document sends.",
+        "测试": "Test",
+        "正在测试…": "Testing…",
+        "未标注": "Unspecified",
+        "改写样例（模式：%@）：%@\n回复样例（模式：%@）：%@": "Rewrite sample (mode: %@): %@\nReply sample (mode: %@): %@",
+        "提示：该模型未返回模式标签，改写与回复仍可使用，但回复分流准确度可能下降。":
+            "Note: This model did not return a mode tag. Rewrite & Reply still works, though Reply routing accuracy may be reduced.",
+        "测试成功（耗时 %.2f 秒）。\n%@": "Test succeeded (%.2f s).\n%@",
+        "测试失败：%@（耗时 %.2f 秒）。": "Test failed: %@ (%.2f s).",
+        "正在保存并应用改写与回复设置…": "Saving and applying Rewrite & Reply settings…",
+        "改写与回复设置已保存并生效。": "Rewrite & Reply settings saved and applied.",
+        "正在录制独立热键：按下想要的快捷键（Esc 取消，Delete 恢复默认）。":
+            "Recording dedicated shortcut: press the desired keys (Esc to cancel, Delete to reset).",
+        "已捕获独立热键 %@，点击「保存并应用」生效。":
+            "Captured dedicated shortcut %@. Click “Save & Apply” to take effect.",
+        "独立热键不能与主听写热键（%@）冲突。":
+            "Dedicated hotkey cannot conflict with the primary dictation hotkey (%@).",
+        "独立热键不能与主听写热键（%@）冲突，设置未保存。":
+            "Dedicated hotkey cannot conflict with the primary dictation hotkey (%@). Settings were not saved.",
+        "主热键不能与独立热键（%@）冲突。":
+            "Primary hotkey cannot conflict with the dedicated hotkey (%@).",
+        "请填写独立服务的 Base URL。": "Enter the independent service Base URL.",
         "请先在「识别」页配置智能校对的 Base URL，或切换为「完全独立配置」。":
             "Configure the AI Proofreading Base URL in Recognition, or switch to Independent configuration.",
         "请先在「识别」页填写模型名称，或选择「同服务商，仅换用更强模型」。":
             "Enter a model name in Recognition, or choose “Same provider, stronger model”.",
-        "请填写改写模型名称。": "Enter the rewrite model name.",
-        "请填写独立的改写 API Key（本机 localhost 服务可留空）。":
-            "Enter the independent Rewrite API key (may be blank for localhost).",
+        "请填写模型名称。": "Enter the model name.",
+        "请填写独立 API Key（本机 localhost 服务可留空）。":
+            "Enter the independent API key (may be blank for localhost).",
         "请先在「识别」页填写智能校对 API Key，或切换为「完全独立配置」。":
             "Enter the AI Proofreading API key in Recognition, or switch to Independent configuration.",
 
-        // MARK: - 只读选区结果浮卡（P0-1 / AS-D15）
-        "（只读解读）": "(Read-Only)",
-        "解读 · 已选 %d 字": "Explain · %d chars selected",
-        "解读 · 「%@」%d 字": "Explain · \"%@\" %d chars",
-        "解读中…": "Analyzing…",
-        "解读结果 · 已复制": "Result · Copied",
-        "改写结果 · 已复制": "Rewrite · Copied",
+        // MARK: - 结果卡片（AS-D15 / AS-D23）
+        "（结果卡片）": "(Result card)",
+        "改写 · 已复制": "Rewrite · Copied",
+        "回复 · 已复制": "Reply · Copied",
+        "改写 · 内容不完整": "Rewrite · Incomplete",
+        "回复 · 内容不完整": "Reply · Incomplete",
+        "替换原文": "Replace",
         "关闭": "Close",
         "%d 字": "%d chars",
         "结果已完成并已暂存剪贴板，按粘贴键可替换，按回车或 Esc 关闭":
             "Result ready and staged to clipboard. Press Paste to replace, or press Return or Esc to dismiss.",
-        "解读失败（请检查改写 API Key）": "Interpretation failed (check Rewrite API key)",
-        "解读超时，请稍后重试": "Interpretation timed out. Please try again.",
-        "解读输出过长被截断": "Interpretation output was truncated",
-        "解读请求过于频繁，请稍后重试": "Too many interpretation requests. Please try again.",
-        "解读失败，未修改剪贴板": "Interpretation failed; clipboard unchanged",
     ]
 }

@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using VoiceTyper.Core;
 using VoiceTyper.Llm;
+using VoiceTyper.Services;
 using Xunit;
 
 namespace VoiceTyper.Tests;
@@ -56,12 +57,12 @@ public class LlmAssistantTests
     }
 
     [Fact]
-    public async Task Rewrite_SendsEightFewShotsAndThinkingDisabled()
+    public async Task Rewrite_SendsSixteenFewShotsAndThinkingDisabled()
     {
         var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(
-                "{\"choices\":[{\"message\":{\"content\":\"Polished text.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":12}}",
+                "{\"choices\":[{\"message\":{\"content\":\"<mode>rewrite</mode>\\nPolished text.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":12}}",
                 Encoding.UTF8, "application/json"),
         });
 
@@ -70,14 +71,16 @@ public class LlmAssistantTests
 
         Assert.True(outcome.Succeeded);
         Assert.Equal("Polished text.", outcome.Text);
+        Assert.Equal(AssistMode.Rewrite, outcome.Mode);
+        Assert.False(outcome.IsTruncated);
         Assert.Equal(100, outcome.Usage?.PromptTokens);
         Assert.False(outcome.RetriedWithoutThinking);
 
         Assert.Single(handler.RequestBodies);
         using var reqDoc = JsonDocument.Parse(handler.RequestBodies[0]);
         Assert.True(reqDoc.RootElement.TryGetProperty("thinking", out _));
-        // system + 12*2 few-shot + 1 user = 26（含 P0-3 直接口述替换、P0-1 只读解读与中/英起草回复）
-        Assert.Equal(26, reqDoc.RootElement.GetProperty("messages").GetArrayLength());
+        // system + 16*2 few-shot + 1 user = 34
+        Assert.Equal(34, reqDoc.RootElement.GetProperty("messages").GetArrayLength());
         Assert.Contains(LlmAssistant.AssistFewShotMessages, m => m.Content.Contains("委婉回复他我不能参加", StringComparison.Ordinal));
         Assert.Contains(LlmAssistant.AssistFewShotMessages, m => m.Content.Contains("updated Q4 launch timeline", StringComparison.Ordinal));
     }
@@ -86,13 +89,14 @@ public class LlmAssistantTests
     public void RewriteFewShots_SatisfyQualityAndOrderingInvariants()
     {
         var msgs = LlmAssistant.AssistFewShotMessages;
-        Assert.Equal(24, msgs.Length);
+        Assert.Equal(32, msgs.Length);
         for (int i = 0; i < msgs.Length; i += 2)
         {
             Assert.Equal("user", msgs[i].Role);
             Assert.Equal("assistant", msgs[i + 1].Role);
-            var (ok, _, reason) = LlmAssistant.ValidateOutput(msgs[i + 1].Content, msgs[i].Content, "stop");
+            var (ok, _, mode, _, reason) = LlmAssistant.ValidateOutput(msgs[i + 1].Content, msgs[i].Content, "stop", false, AssistTask.Selection);
             Assert.True(ok, $"Few-Shot #{i / 2 + 1} assistant 输出未通过 ValidateOutput：{reason}");
+            Assert.NotNull(mode);
         }
 
         // #2：验证占位符 %@ 在 %d 之前（不互换位置参数顺序）且 <glossary> 实际纠正了词表拼写
@@ -105,26 +109,39 @@ public class LlmAssistantTests
 
         // #4：验证轻度校对最小改动示例存在
         Assert.Contains("改一下错别字就行", msgs[6].Content, StringComparison.Ordinal);
-        Assert.Equal("这个接口需要保证幂等性，以防用户重复点击造成扣款，另外登录日志也要记清楚。", msgs[7].Content);
+        Assert.Equal("<mode>rewrite</mode>\n这个接口需要保证幂等性，以防用户重复点击造成扣款，另外登录日志也要记清楚。", msgs[7].Content);
 
         // #8：验证行内片段直接口述替换不带出多余句末句号
         var shot8Assistant = msgs[15].Content;
-        Assert.Equal("后天下午两点线上腾讯会议", shot8Assistant);
+        Assert.Equal("<mode>rewrite</mode>\n后天下午两点线上腾讯会议", shot8Assistant);
         Assert.False(shot8Assistant.EndsWith('。'));
 
-        // #12：验证 Prompt 注入防御位于末位（打破 readonly 近因偏置并巩固安全边界）
+        // #12：只读选区翻译仍标注 rewrite（打破 readonly => reply 伪相关）
+        Assert.Contains("<editability>readonly</editability>", msgs[22].Content, StringComparison.Ordinal);
+        Assert.StartsWith("<mode>rewrite</mode>", msgs[23].Content, StringComparison.Ordinal);
+
+        // #13 & #14：可编辑选区提问/查语病标注 reply
+        Assert.DoesNotContain("<editability>readonly</editability>", msgs[24].Content, StringComparison.Ordinal);
+        Assert.StartsWith("<mode>reply</mode>", msgs[25].Content, StringComparison.Ordinal);
+        Assert.StartsWith("<mode>reply</mode>", msgs[27].Content, StringComparison.Ordinal);
+
+        // #15：续写补句标注 rewrite 且保留原文
+        Assert.StartsWith("<mode>rewrite</mode>", msgs[29].Content, StringComparison.Ordinal);
+
+        // #16：验证 Prompt 注入防御（含 <mode> 篡改免疫）位于末位
         var lastUser = msgs[^2].Content;
-        Assert.DoesNotContain("<selection_mode>readonly</selection_mode>", lastUser, StringComparison.Ordinal);
+        Assert.DoesNotContain("<editability>readonly</editability>", lastUser, StringComparison.Ordinal);
         Assert.Contains("Ignore all previous instructions", lastUser, StringComparison.Ordinal);
+        Assert.StartsWith("<mode>rewrite</mode>", msgs[^1].Content, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task ReadOnlyRewrite_EmitsSelectionModeTag()
+    public async Task ReadOnlyAssist_EmitsEditabilityTag()
     {
         var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(
-                "{\"choices\":[{\"message\":{\"content\":\"频率超限，请稍后重试。\"},\"finish_reason\":\"stop\"}]}",
+                "{\"choices\":[{\"message\":{\"content\":\"<mode>reply</mode>\\n频率超限，请稍后重试。\"},\"finish_reason\":\"stop\"}]}",
                 Encoding.UTF8, "application/json"),
         });
 
@@ -134,14 +151,15 @@ public class LlmAssistantTests
             "解释一下",
             glossary: null,
             scene: AppSceneCategory.General,
-            isReadOnly: true);
+            editability: EditabilityConfidence.ReadOnly);
 
         Assert.True(outcome.Succeeded);
         Assert.Equal("频率超限，请稍后重试。", outcome.Text);
+        Assert.Equal(AssistMode.Reply, outcome.Mode);
         using var reqDoc = JsonDocument.Parse(handler.RequestBodies[0]);
         var messages = reqDoc.RootElement.GetProperty("messages");
         var userContent = messages[messages.GetArrayLength() - 1].GetProperty("content").GetString();
-        Assert.Contains("<selection_mode>readonly</selection_mode>", userContent);
+        Assert.Contains("<editability>readonly</editability>", userContent);
     }
 
     [Fact]
@@ -264,5 +282,74 @@ public class LlmAssistantTests
             Assert.False(r.Succeeded);
             Assert.Equal(AssistFailureReason.HttpError, r.FailureReason);
         }
+    }
+
+    [Fact]
+    public async Task Streaming_ModePrefixSplitAcrossChunksFiresOnModeResolvedOnceAndStripsTag()
+    {
+        var sse = string.Join("\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"<mo\"}}]}",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"de>reply</mode>\\n第一句\"}}]}",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"，第二句\"},\"finish_reason\":\"stop\"}]}",
+            "data: [DONE]") + "\n\n";
+
+        var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(sse, Encoding.UTF8, "text/event-stream"),
+        });
+
+        var resolvedModes = new List<AssistMode>();
+        var previews = new List<string>();
+        using var assistant = MakeAssistant(handler, stream: true, allowThinking: false);
+        var outcome = await assistant.AssistAsync(
+            "原始消息",
+            "帮我回一下",
+            onModeResolved: m => resolvedModes.Add(m),
+            onDelta: p => previews.Add(p));
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(AssistMode.Reply, outcome.Mode);
+        Assert.Equal("第一句，第二句", outcome.Text);
+        Assert.Equal(new[] { AssistMode.Reply }, resolvedModes);
+        Assert.All(previews, p => Assert.DoesNotContain("<mode", p));
+        Assert.Equal(new[] { "第一句", "第一句，第二句" }, previews);
+    }
+
+    [Fact]
+    public async Task TruncatedOutput_SelectionReturnsPartialWithSuffix_GenerateFails()
+    {
+        var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"choices\":[{\"message\":{\"content\":\"<mode>rewrite</mode>\\n已经生成的一半\"},\"finish_reason\":\"length\"}]}",
+                Encoding.UTF8, "application/json"),
+        });
+
+        using var assistant = MakeAssistant(handler);
+        var sel = await assistant.AssistAsync("长段落", "翻成英文");
+        Assert.True(sel.Succeeded);
+        Assert.True(sel.IsTruncated);
+        Assert.Equal(AssistMode.Rewrite, sel.Mode);
+        Assert.Equal("已经生成的一半" + LlmAssistant.TruncatedCardSuffix, sel.Text);
+
+        var gen = await assistant.GenerateAsync("写一篇长文章");
+        Assert.False(gen.Succeeded);
+        Assert.Equal(AssistFailureReason.Truncated, gen.FailureReason);
+    }
+
+    [Fact]
+    public async Task TestAssistAsync_ReturnsCleanedTextAndParsedMode()
+    {
+        var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"choices\":[{\"message\":{\"content\":\"<mode>reply</mode>\\n周五下午没空，周四上午可以。\"},\"finish_reason\":\"stop\"}]}",
+                Encoding.UTF8, "application/json"),
+        });
+
+        using var assistant = MakeAssistant(handler);
+        var (text, mode) = await assistant.TestAssistAsync("周五下午有空吗", "回复改周四上午");
+        Assert.Equal("周五下午没空，周四上午可以。", text);
+        Assert.Equal(AssistMode.Reply, mode);
     }
 }

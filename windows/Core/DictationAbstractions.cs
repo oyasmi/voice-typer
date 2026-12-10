@@ -117,7 +117,7 @@ internal interface ISelectionCapturing
     bool IsSelectionStillPresent(SelectionContext context) => true;
 }
 
-/// <summary>改写/生成执行器抽象（AS-3），供控制器脱离真实网络单测。</summary>
+/// <summary>改写与回复 / 生成执行器抽象（AS-3），供控制器脱离真实网络单测。</summary>
 internal interface IAssistExecuting : IDisposable
 {
     AssistSourceTag SourceTag { get; }
@@ -126,27 +126,10 @@ internal interface IAssistExecuting : IDisposable
         string instruction,
         IReadOnlyList<string>? glossary = null,
         AppSceneCategory scene = AppSceneCategory.General,
+        EditabilityConfidence editability = EditabilityConfidence.Editable,
+        Action<AssistMode>? onModeResolved = null,
         Action<string>? onDelta = null,
         CancellationToken cancellationToken = default);
-    Task<AssistOutcome> AssistAsync(
-        string selectedText,
-        string instruction,
-        IReadOnlyList<string>? glossary,
-        AppSceneCategory scene,
-        bool isReadOnly,
-        Action<string>? onDelta = null,
-        CancellationToken cancellationToken = default) =>
-        AssistAsync(selectedText, instruction, glossary, scene, onDelta, cancellationToken);
-    Task<AssistOutcome> AssistAsync(
-        string selectedText,
-        string instruction,
-        IReadOnlyList<string>? glossary,
-        AppSceneCategory scene,
-        bool isReadOnly,
-        bool allowPartialOnLength,
-        Action<string>? onDelta = null,
-        CancellationToken cancellationToken = default) =>
-        AssistAsync(selectedText, instruction, glossary, scene, isReadOnly, onDelta, cancellationToken);
     Task<AssistOutcome> GenerateAsync(
         string instruction,
         IReadOnlyList<string>? glossary = null,

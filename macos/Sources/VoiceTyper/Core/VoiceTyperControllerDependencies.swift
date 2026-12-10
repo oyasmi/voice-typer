@@ -135,7 +135,7 @@ extension SelectionCapturing {
     func isSelectionStillPresent(for context: SelectionContext) -> Bool { true }
 }
 
-/// 改写/生成执行器抽象（AS-3），供 `VoiceTyperController` 脱离真实网络单测。
+/// 改写与回复 / 生成执行器抽象（AS-3），供 `VoiceTyperController` 脱离真实网络单测。
 protocol AssistExecuting: Sendable {
     var sourceTag: DictationMetrics.AssistSourceTag { get }
     func assist(
@@ -143,16 +143,8 @@ protocol AssistExecuting: Sendable {
         instruction: String,
         glossary: [String],
         scene: AppSceneCategory,
-        isReadOnly: Bool,
-        onDelta: (@Sendable (String) -> Void)?
-    ) async -> AssistOutcome
-    func assist(
-        selectedText: String,
-        instruction: String,
-        glossary: [String],
-        scene: AppSceneCategory,
-        isReadOnly: Bool,
-        allowPartialOnLength: Bool,
+        editability: EditabilityConfidence,
+        onModeResolved: (@Sendable (AssistMode) -> Void)?,
         onDelta: (@Sendable (String) -> Void)?
     ) async -> AssistOutcome
     func generate(
@@ -169,8 +161,6 @@ extension AssistExecuting {
         instruction: String,
         glossary: [String],
         scene: AppSceneCategory,
-        isReadOnly: Bool,
-        allowPartialOnLength: Bool,
         onDelta: (@Sendable (String) -> Void)?
     ) async -> AssistOutcome {
         await assist(
@@ -178,24 +168,8 @@ extension AssistExecuting {
             instruction: instruction,
             glossary: glossary,
             scene: scene,
-            isReadOnly: isReadOnly,
-            onDelta: onDelta
-        )
-    }
-
-    func assist(
-        selectedText: String,
-        instruction: String,
-        glossary: [String],
-        scene: AppSceneCategory,
-        onDelta: (@Sendable (String) -> Void)?
-    ) async -> AssistOutcome {
-        await assist(
-            selectedText: selectedText,
-            instruction: instruction,
-            glossary: glossary,
-            scene: scene,
-            isReadOnly: false,
+            editability: .editable,
+            onModeResolved: nil,
             onDelta: onDelta
         )
     }

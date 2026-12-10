@@ -323,10 +323,13 @@ extension RecordingHUDController {
         return min(max(total, compactWidthRange.lowerBound), compactWidthRange.upperBound)
     }
 
-    /// 紧凑一次性提示（「已输入」「已取消」「已复制到剪贴板」「背景预览」等）的实测小胶囊宽度。
-    static func transientCompactWidth(status: String) -> CGFloat {
+    /// 紧凑一次性提示（「已输入」「已改写」「已取消」「已复制到剪贴板」「背景预览」等）的实测小胶囊宽度。
+    static func transientCompactWidth(status: String, badge: HUDShortcutBadge? = nil) -> CGFloat {
         let statusWidth = ceil((status as NSString).size(withAttributes: [.font: statusFont]).width) + labelTextPadding
-        let content = glyphSize + topRowSpacing + statusWidth
+        var content = glyphSize + topRowSpacing + statusWidth
+        if let badge {
+            content += topRowSpacing + HUDKeycapBadgeView.measuredWidth(for: badge)
+        }
         let total = content + contentHorizontalInset * 2 + 4
         return min(max(total, transientCompactWidthRange.lowerBound), transientCompactWidthRange.upperBound)
     }

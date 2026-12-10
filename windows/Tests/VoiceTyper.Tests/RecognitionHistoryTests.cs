@@ -70,4 +70,21 @@ public class RecognitionHistoryTests
         Assert.Equal(new[] { "后说", "先说" }, history.NewestFirst().Select(e => e.Text));
         Assert.Equal("先说\r\n后说", history.AllText());
     }
+
+    [Fact]
+    public void OrthogonalSourceAndDeliveryKind_ArePreservedPerEntry()
+    {
+        var history = new RecognitionHistory();
+        history.Add(DateTime.Now, "听写内容", RecognitionHistory.ResultKind.Final, RecognitionHistory.ResultSource.Dictate);
+        history.Add(DateTime.Now, "改写内容", RecognitionHistory.ResultKind.CopiedFallback, RecognitionHistory.ResultSource.Rewrite);
+        history.Add(DateTime.Now, "回复内容", RecognitionHistory.ResultKind.ResultCard, RecognitionHistory.ResultSource.Reply);
+        history.Add(DateTime.Now, "生成内容", RecognitionHistory.ResultKind.Final, RecognitionHistory.ResultSource.Generate);
+
+        var items = history.NewestFirst();
+        Assert.Equal(4, items.Count);
+        Assert.Equal((RecognitionHistory.ResultSource.Generate, RecognitionHistory.ResultKind.Final), (items[0].Source, items[0].Kind));
+        Assert.Equal((RecognitionHistory.ResultSource.Reply, RecognitionHistory.ResultKind.ResultCard), (items[1].Source, items[1].Kind));
+        Assert.Equal((RecognitionHistory.ResultSource.Rewrite, RecognitionHistory.ResultKind.CopiedFallback), (items[2].Source, items[2].Kind));
+        Assert.Equal((RecognitionHistory.ResultSource.Dictate, RecognitionHistory.ResultKind.Final), (items[3].Source, items[3].Kind));
+    }
 }

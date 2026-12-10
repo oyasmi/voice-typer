@@ -298,12 +298,12 @@ internal sealed class AppCoordinator : IDisposable
                 if (!HotkeyService.IsSupportedKey(draft.Assist.Hotkey.Key)
                     || (!ModifierHotkeys.IsModifierOnlyKey(draft.Assist.Hotkey.Key) && draft.Assist.Hotkey.Modifiers.Count == 0))
                 {
-                    throw new InvalidOperationException(L10n.T("请为语音改写设置有效的专属快捷键；组合键至少需要一个修饰键。"));
+                    throw new InvalidOperationException(L10n.T("请为改写与回复设置有效的专属快捷键；组合键至少需要一个修饰键。"));
                 }
                 if (draft.Assist.Hotkey.ConflictsWith(draft.Hotkey))
                 {
                     throw new InvalidOperationException(
-                        L10n.F("改写热键不能与主听写热键（{0}）冲突。", draft.Hotkey.DisplayString));
+                        L10n.F("独立热键不能与主听写热键（{0}）冲突。", draft.Hotkey.DisplayString));
                 }
             }
             var (corrStatus, existingCorrKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection);
@@ -347,7 +347,7 @@ internal sealed class AppCoordinator : IDisposable
         {
             if (keyChanged && prevCorrKeyResult.Status != SecretReadStatus.Failed)
                 SecretStore.SaveApiKey(prevCorrKeyResult.ApiKey, SecretSlot.LlmCorrection);
-            throw new InvalidOperationException(L10n.T("改写 API Key 写入失败，请重试（配置尚未保存）"));
+            throw new InvalidOperationException(L10n.T("独立 API Key 写入失败，请重试（配置尚未保存）"));
         }
 
         try
@@ -385,16 +385,16 @@ internal sealed class AppCoordinator : IDisposable
     internal static string AssistConfigIssueMessage(AssistResolveResult result, AssistLlmSource source) => result.Issue switch
     {
         AssistConfigIssueKind.MissingBaseUrl => source == AssistLlmSource.Custom
-            ? L10n.T("请填写改写服务的 Base URL。")
+            ? L10n.T("请填写独立服务的 Base URL。")
             : L10n.T("请先在「智能纠错」页配置服务地址，或切换为「完全独立配置」。"),
         AssistConfigIssueKind.InvalidBaseUrl => result.DetailMessage ?? L10n.T("Base URL 无法解析为合法请求地址。"),
         AssistConfigIssueKind.MissingModel => source == AssistLlmSource.ReuseCorrection
             ? L10n.T("请先在「智能纠错」页填写模型名称，或选择「同服务商，仅换用更强模型」。")
-            : L10n.T("请填写改写模型名称。"),
+            : L10n.T("请填写模型名称。"),
         AssistConfigIssueKind.MissingApiKey => source == AssistLlmSource.Custom
-            ? L10n.T("请填写独立的改写 API Key（本机 localhost 服务可留空）。")
+            ? L10n.T("请填写独立 API Key（本机 localhost 服务可留空）。")
             : L10n.T("请先在「智能纠错」页填写 API Key，或切换为「完全独立配置」。"),
-        _ => L10n.T("改写模型配置不完整。"),
+        _ => L10n.T("模型配置不完整。"),
     };
 
     private static bool AsrConfigEquals(AsrConfig a, AsrConfig b) =>
@@ -739,7 +739,7 @@ internal sealed class AppCoordinator : IDisposable
                     if (previous.State == AppState.Inserting)
                     {
                         if (finishedIntent is VoiceTyperController.SessionIntent.Selection)
-                            _hud?.ShowSuccess(successNote, L10n.T("已改写"), HudTheme.Assist);
+                            _hud?.ShowSuccess(successNote, L10n.T("已改写"), HudTheme.Assist, new HudShortcutBadge("Ctrl+Z", L10n.T("撤销")));
                         else if (finishedIntent is VoiceTyperController.SessionIntent.Generate)
                             _hud?.ShowSuccess(successNote, L10n.T("已生成"), HudTheme.Assist);
                         else
@@ -772,21 +772,20 @@ internal sealed class AppCoordinator : IDisposable
         controller.PreviewUpdate = preview => _hud?.ShowPreview(preview);
         controller.PreviewWarning = message => _hud?.FlashWarning(message);
         controller.CorrectionStarted = () => _hud?.SetCorrecting(_config.Hotkey.DisplayString);
-        controller.AssistStarted = mode => _hud?.SetAssisting(mode, _activeIntent.IsReadOnlySelection);
+        controller.AssistStarted = mode => _hud?.SetAssisting(mode);
+        controller.AssistModeResolved = mode => _hud?.UpdateAssistMode(mode);
         controller.AssistRejected = (_, detail) =>
         {
             DismissResultCardIfVisible();
             _hud?.ShowAssistRejection(detail);
         };
-        controller.ResultCardReady = text =>
+        controller.ResultCardReady = presentation =>
         {
-            bool isUncertain = _activeIntent is VoiceTyperController.SessionIntent.Selection rw
-                && rw.Context.Editability == EditabilityConfidence.Uncertain;
-            AppLog.Info("coordinator", $"结果浮卡展示完成 chars={text.Length} uncertain={(isUncertain ? 1 : 0)}");
+            AppLog.Info("coordinator", $"结果卡片展示完成 chars={presentation.Text.Length} mode={presentation.Telemetry.ModeTag.ToLogValue()} conf={presentation.Telemetry.Confidence.ToMetricsTag()}");
             _hud?.HideHud();
             _resultCard?.ApplyConfig(_config.UI);
-            _resultCard?.ShowResult(text, isUncertain);
-            controller.SetResultCardKeyState(true, true);
+            _resultCard?.ShowResult(presentation);
+            controller.SetResultCardKeyState(true, presentation.Plan.EnterArmed);
         };
         controller.ResultCardDismissRequested = reason => _resultCard?.DismissCard(reason);
         controller.ResultCardEnterDisarmed = () => _resultCard?.SetEnterArmed(false);
@@ -809,10 +808,10 @@ internal sealed class AppCoordinator : IDisposable
             _hud?.ShowNoSpeech();
             ForwardToOnboarding(new OnboardingDictationEvent.EmptyResult());
         };
-        controller.PartialTextReady = (text, kind) =>
+        controller.HistoryEntryReady = (text, source, kind) =>
         {
-            _recognitionHistory.Add(DateTime.Now, text, kind);
-            _tray.SetLastResultAvailable(true);
+            _recognitionHistory.Add(DateTime.Now, text, kind, source);
+            _tray.SetLastResultAvailable(_recognitionHistory.LatestText is not null);
             _recognitionHistoryForm?.RefreshEntries();
         };
         controller.InsertedWithCorrectionFallback = () =>
@@ -825,12 +824,6 @@ internal sealed class AppCoordinator : IDisposable
             ForwardToOnboarding(new OnboardingDictationEvent.Inserted(text ?? ""));
         };
         // 摘要只含数字与枚举（DictationMetrics 禁止承载用户文本），可以放心落日志。
-        controller.FinalTextReady = text =>
-        {
-            _recognitionHistory.Add(DateTime.Now, text);
-            _tray.SetLastResultAvailable(_recognitionHistory.LatestText is not null);
-            _recognitionHistoryForm?.RefreshEntries();
-        };
         controller.MetricsReported = metrics =>
         {
             AppLog.Info("metrics", metrics.SummaryLine());
@@ -865,7 +858,7 @@ internal sealed class AppCoordinator : IDisposable
         CancelPendingHudShow();
         var activeHotkey = controller.ActiveHotkeyConfig;
         var theme = _activeIntent.UsesAssistant ? HudTheme.Assist : HudTheme.Dictation;
-        string? preparingStatus = _activeIntent.IsReadOnlySelection ? L10n.T("麦克风启动中… · 解读") : null;
+        string? preparingStatus = _activeIntent.IsReadOnlySelection ? L10n.T("麦克风启动中… · 只读") : null;
         if (!activeHotkey.IsModifierOnly)
         {
             _hud?.ShowPreparing(theme, preparingStatus);
@@ -895,12 +888,12 @@ internal sealed class AppCoordinator : IDisposable
         {
             VoiceTyperController.SessionIntent.Selection rw => SelectionContext.HudSnippet(rw.Context.Text) is { } snippet
                 ? (rw.Context.IsReadOnly
-                    ? L10n.F("解读 · 「{0}」{1} 字", snippet, rw.Context.CharCount)
-                    : L10n.F("改写 · 「{0}」{1} 字", snippet, rw.Context.CharCount))
+                    ? L10n.F("已选「{0}」{1} 字 · 只读", snippet, rw.Context.CharCount)
+                    : L10n.F("已选「{0}」{1} 字", snippet, rw.Context.CharCount))
                 : (rw.Context.IsReadOnly
-                    ? L10n.F("解读 · 已选 {0} 字", rw.Context.CharCount)
-                    : L10n.F("改写 · 已选 {0} 字", rw.Context.CharCount)),
-            VoiceTyperController.SessionIntent.Generate => L10n.T("指令生成"),
+                    ? L10n.F("已选 {0} 字 · 只读", rw.Context.CharCount)
+                    : L10n.F("已选 {0} 字", rw.Context.CharCount)),
+            VoiceTyperController.SessionIntent.Generate => L10n.T("生成"),
             _ => null,
         };
         _hud?.ShowRecording(controller.RecordingInputDeviceName, device?.SwitchedByAuto ?? false, badge, theme, customStatus);
@@ -1090,23 +1083,49 @@ internal sealed class AppCoordinator : IDisposable
         }
     }
 
-    /// <summary>设置页「测试改写」沙盒：固定中文样例选区 + 翻译口令，不接触真实前台选区。</summary>
+    /// <summary>设置页「测试」沙盒：并行发 1 条改写样例 + 1 条回复样例，不接触真实前台选区（AS-7 §8.5）。</summary>
     private async Task<LlmTestResult> TestLlmAssistAsync(ResolvedLlmConfig resolved)
     {
         using var assistant = new LlmAssistant(resolved, capabilityStore: FileLlmCapabilityStore.Shared);
-        const string sampleSelected = "不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。";
-        const string sampleInstruction = "翻译成自然地道的英文";
+        const string rewriteSelected = "不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。";
+        const string rewriteInstruction = "翻译成自然地道的英文";
+        const string replySelected = "周五下午三点你有空一起过一下上线清单吗？";
+        const string replyInstruction = "帮我回一下，周五下午没空，改周四上午可以";
+
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
-            var output = await assistant.TestAssistAsync(sampleSelected, sampleInstruction).ConfigureAwait(true);
+            var rewriteTask = assistant.TestAssistAsync(rewriteSelected, rewriteInstruction);
+            var replyTask = assistant.TestAssistAsync(replySelected, replyInstruction);
+            await Task.WhenAll(rewriteTask, replyTask).ConfigureAwait(true);
+            var rewriteRes = await rewriteTask.ConfigureAwait(true);
+            var replyRes = await replyTask.ConfigureAwait(true);
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds;
-            return new LlmTestResult(true, L10n.F("改写测试成功（耗时 {0:F2} 秒）。返回结果：{1}", elapsed, output));
+
+            static string ModeLabel(AssistMode? mode) => mode switch
+            {
+                AssistMode.Rewrite => L10n.T("改写"),
+                AssistMode.Reply => L10n.T("回复"),
+                _ => L10n.T("未标注"),
+            };
+
+            var message = L10n.F(
+                "测试成功（耗时 {0:F2} 秒）。\n改写样例（模式：{1}）：{2}\n回复样例（模式：{3}）：{4}",
+                elapsed,
+                ModeLabel(rewriteRes.Mode),
+                rewriteRes.Text,
+                ModeLabel(replyRes.Mode),
+                replyRes.Text);
+            if (rewriteRes.Mode is null || replyRes.Mode is null)
+            {
+                message += "\n" + L10n.T("提示：该模型未返回模式标签，改写与回复仍可使用，但回复分流准确度可能下降。");
+            }
+            return new LlmTestResult(true, message);
         }
         catch (Exception ex)
         {
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds;
-            return new LlmTestResult(false, L10n.F("改写测试失败：{0}（耗时 {1:F2} 秒）。", ex.Message, elapsed));
+            return new LlmTestResult(false, L10n.F("测试失败：{0}（耗时 {1:F2} 秒）。", ex.Message, elapsed));
         }
     }
 

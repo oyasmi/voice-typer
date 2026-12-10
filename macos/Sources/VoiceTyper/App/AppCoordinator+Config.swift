@@ -96,7 +96,7 @@ extension AppCoordinator {
                 DispatchQueue.main.async { [weak self] in
                     MainActor.assumeIsolated {
                         self?.recordingHUDController?.showError(
-                            L("无法读取已保存的改写 API Key（可能因签名变化），请在设置中重新输入并保存")
+                            L("无法读取已保存的独立 API Key（可能因签名变化），请在设置中重新输入并保存")
                         )
                     }
                 }

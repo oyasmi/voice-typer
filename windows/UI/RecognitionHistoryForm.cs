@@ -58,13 +58,22 @@ internal sealed class RecognitionHistoryForm : Form
             {
                 var preview = entry.Text.ReplaceLineEndings(" ").Replace('\t', ' ');
                 if (preview.Length > 120) preview = preview[..120] + "…";
+                var sourceTag = entry.Source switch
+                {
+                    RecognitionHistory.ResultSource.Rewrite => L10n.T("改写"),
+                    RecognitionHistory.ResultSource.Reply => L10n.T("回复"),
+                    RecognitionHistory.ResultSource.Generate => L10n.T("生成"),
+                    _ => L10n.T("听写"),
+                };
                 var suffix = entry.Kind switch
                 {
+                    RecognitionHistory.ResultKind.ResultCard => L10n.T("（结果卡片）"),
+                    RecognitionHistory.ResultKind.CopiedFallback => L10n.T("（未输入）"),
                     RecognitionHistory.ResultKind.Cancelled => L10n.T("（已取消）"),
                     RecognitionHistory.ResultKind.Partial => L10n.T("（部分结果）"),
                     _ => "",
                 };
-                e.Value = $"{entry.Time:MM-dd HH:mm:ss}  {preview}{suffix}";
+                e.Value = $"{entry.Time:MM-dd HH:mm:ss}  [{sourceTag}] {preview}{suffix}";
             }
         };
         _entries.SelectedIndexChanged += (_, _) => ShowSelection();

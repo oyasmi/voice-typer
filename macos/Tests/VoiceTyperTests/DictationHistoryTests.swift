@@ -59,22 +59,38 @@ final class DictationHistoryTests: XCTestCase {
 
     // MARK: - 菜单标题
 
-    private func entry(_ text: String, _ kind: DictationHistory.Kind) -> DictationHistory.Entry {
-        DictationHistory.Entry(id: UUID(), text: text, createdAt: Date(), kind: kind)
+    private func entry(
+        _ text: String,
+        _ kind: DictationHistory.Kind,
+        _ source: DictationHistory.Source = .dictate
+    ) -> DictationHistory.Entry {
+        DictationHistory.Entry(id: UUID(), text: text, createdAt: Date(), kind: kind, source: source)
     }
 
     func testMenuTitleFlattensNewlinesAndTruncatesTo30Characters() {
         let long = String(repeating: "字", count: 45)
         XCTAssertEqual(
             DictationHistory.menuTitle(for: entry(long, .inserted)),
-            String(repeating: "字", count: 30) + "…"
+            "[听写] " + String(repeating: "字", count: 30) + "…"
         )
-        XCTAssertEqual(DictationHistory.menuTitle(for: entry("第一行\n第二行", .inserted)), "第一行 第二行")
+        XCTAssertEqual(DictationHistory.menuTitle(for: entry("第一行\n第二行", .inserted)), "[听写] 第一行 第二行")
         XCTAssertEqual(
             DictationHistory.menuTitle(for: entry(String(repeating: "字", count: 30), .inserted)),
-            String(repeating: "字", count: 30),
+            "[听写] " + String(repeating: "字", count: 30),
             "恰好 30 个字符不加省略号"
         )
+    }
+
+    func testOrthogonalSourceAndKindMenuTitles() {
+        let history = DictationHistory()
+        history.record("改写文本", kind: .copiedFocusChanged, source: .rewrite)
+        history.record("回复内容", kind: .resultCard, source: .reply)
+        history.record("生成文本", kind: .inserted, source: .generate)
+
+        XCTAssertEqual(history.entries.count, 3)
+        XCTAssertEqual(DictationHistory.menuTitle(for: history.entries[0]), "[生成] 生成文本")
+        XCTAssertEqual(DictationHistory.menuTitle(for: history.entries[1]), "[回复] 回复内容（结果卡片）")
+        XCTAssertEqual(DictationHistory.menuTitle(for: history.entries[2]), "[改写] 改写文本（未输入）")
     }
 
 }

@@ -96,7 +96,7 @@ internal sealed class TrayController : IDisposable
         {
             if (CurrentSettings?.Invoke() is { } config) OnChangeCorrection?.Invoke(!config.Llm.Enabled);
         };
-        _assistItem = new ToolStripMenuItem(L10n.T("语音改写"));
+        _assistItem = new ToolStripMenuItem(L10n.T("改写与回复"));
         _assistItem.Click += (_, _) =>
         {
             if (CurrentSettings?.Invoke() is { } config) OnChangeAssist?.Invoke(!config.Assist.Enabled);
@@ -127,8 +127,8 @@ internal sealed class TrayController : IDisposable
             var assistConfigured = IsAssistConfigured?.Invoke() ?? false;
             _assistItem.Checked = config.Assist.Enabled;
             _assistItem.Text = !config.Assist.Enabled && !assistConfigured
-                ? L10n.T("语音改写（在设置中配置）")
-                : L10n.T("语音改写");
+                ? L10n.T("改写与回复（在设置中配置）")
+                : L10n.T("改写与回复");
             foreach (ToolStripMenuItem item in _languageItem.DropDownItems)
                 item.Checked = (AsrLanguage)item.Tag! == config.Asr.LanguageValue;
             foreach (ToolStripItem item in _inputItem.DropDownItems)

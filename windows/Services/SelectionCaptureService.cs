@@ -88,11 +88,8 @@ internal sealed record SelectionContext
     public ForegroundTarget Target { get; init; }
     public EditabilityConfidence Editability { get; init; }
 
-    /// <summary>是否确认只读控件（P0-1 / AS-D15）。</summary>
+    /// <summary>是否确认只读控件（P0-1 / AS-D15，仅用于拼装 <c>&lt;editability&gt;</c> 与 HUD 只读后缀；结果去向统一由 <see cref="ResultDisposition"/> 裁决）。</summary>
     public bool IsReadOnly => Editability == EditabilityConfidence.ReadOnly;
-
-    /// <summary>完成后是否走安全阅读浮卡（确认只读或不确定均不盲目覆盖原文，AS-D18）。</summary>
-    public bool UsesResultCard => Editability != EditabilityConfidence.Editable;
 
     public SelectionContext(
         string Text,

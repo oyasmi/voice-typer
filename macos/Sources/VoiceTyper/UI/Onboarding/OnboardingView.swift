@@ -129,7 +129,7 @@ struct OnboardingView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text(L("同一个热键，三种用法"))
+                Text(L("一键三用：听写 · 改写 · 回复"))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
 
@@ -137,36 +137,36 @@ struct OnboardingView: View {
                     welcomeModeRow(
                         symbol: "mic.fill",
                         tint: .accentColor,
-                        title: L("无选区 · 听写上屏"),
+                        title: L("听写"),
                         badge: L("默认离线"),
                         badgeTint: .green,
                         detail: vm.hotkeyMode == .hold
-                            ? LF("按住 %@，看到浮窗再开口（避免吞掉开头），松开直接写入光标处；说错了随时按 Esc 取消。", vm.hotkeyDisplay)
-                            : LF("按一下 %@，看到浮窗再开口（避免吞掉开头），说完再按一下写入光标处；随时按 Esc 取消。", vm.hotkeyDisplay)
+                            ? LF("没有选中文字时，按住 %@ 说话，看到浮窗再开口，松开直接写进光标处；随时按 Esc 取消。", vm.hotkeyDisplay)
+                            : LF("没有选中文字时，按一下 %@ 说话，说完再按一下写进光标处；随时按 Esc 取消。", vm.hotkeyDisplay)
                     )
                     Divider()
                     welcomeModeRow(
                         symbol: "wand.and.stars",
                         tint: .purple,
-                        title: L("选中可编辑文本 · 原地改写"),
+                        title: L("改写"),
                         badge: L("可选 AI"),
                         badgeTint: .purple,
-                        detail: L("在文档、输入框或代码里选中文字，按同一热键说出指令（翻译、润色、总结）或直接口述新内容，原地替换并支持 ⌘Z 一步撤销。")
+                        detail: L("选中文字说出要求，得到它的新版本：翻译、润色、改语气、续写，或直接说出新内容。")
                     )
                     Divider()
                     welcomeModeRow(
-                        symbol: "text.magnifyingglass",
+                        symbol: "bubble.left.and.bubble.right.fill",
                         tint: .indigo,
-                        title: L("选中只读文本 · 浮卡解读与回复"),
+                        title: L("回复"),
                         badge: L("可选 AI"),
                         badgeTint: .indigo,
-                        detail: L("在网页、PDF、聊天或邮件里选中只读文字，按同一热键提问解读或口述回复意图。绝不覆盖原文，弹出结果浮卡并暂存剪贴板，按 ⌘V 粘贴即可。")
+                        detail: L("选中文字提问或说出回复意图：回答你的提问，或替你回复对方（如问代码含义、总结要点、起草邮件与消息回复）。")
                     )
                 }
                 .padding(12)
                 .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
 
-                Text(L("选区改写与解读默认关闭，可在「设置 → 改写」开启；热键与触发方式可在「设置 → 通用」自定义。"))
+                Text(L("可编辑的文字原地替换（可 ⌘Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。改写与回复默认关闭，可在「设置 → 改写与回复」开启。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -997,14 +997,37 @@ final class AppCoordinator {
         }
     }
 
-    /// 设置页「测试改写」沙盒：固定中文样例选区 + 翻译口令，不接触真实前台选区。
+    /// 设置页「测试」沙盒：并行发 1 条改写样例 + 1 条回复样例，不接触真实前台选区（AS-7 §8.5）。
     private func testLLMAssist(resolvedConfig: ResolvedLLMConfig) async -> Result<String, SimpleMessageError> {
         let assistant = LLMAssistant(config: resolvedConfig)
-        let sampleSelected = "不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。"
-        let sampleInstruction = "翻译成自然地道的英文"
+        let rewriteSelected = "不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。"
+        let rewriteInstruction = "翻译成自然地道的英文"
+        let replySelected = "周五下午三点你有空一起过一下上线清单吗？"
+        let replyInstruction = "帮我回一下，周五下午没空，改周四上午可以"
         do {
-            let output = try await assistant.testAssist(selectedText: sampleSelected, instruction: sampleInstruction)
-            return .success(output)
+            async let rewriteCall = assistant.testAssist(selectedText: rewriteSelected, instruction: rewriteInstruction)
+            async let replyCall = assistant.testAssist(selectedText: replySelected, instruction: replyInstruction)
+            let (rewriteRes, replyRes) = try await (rewriteCall, replyCall)
+
+            func modeLabel(_ mode: AssistMode?) -> String {
+                switch mode {
+                case .rewrite: return L("改写")
+                case .reply: return L("回复")
+                case nil: return L("未标注")
+                }
+            }
+
+            var message = LF(
+                "改写样例（模式：%@）：%@\n回复样例（模式：%@）：%@",
+                modeLabel(rewriteRes.mode),
+                rewriteRes.text,
+                modeLabel(replyRes.mode),
+                replyRes.text
+            )
+            if rewriteRes.mode == nil || replyRes.mode == nil {
+                message += "\n" + L("提示：该模型未返回模式标签，改写与回复仍可使用，但回复分流准确度可能下降。")
+            }
+            return .success(message)
         } catch {
             return .failure(SimpleMessageError(message: error.localizedDescription))
         }
@@ -1091,15 +1114,15 @@ final class AppCoordinator {
         case .selection(let ctx):
             if let snippet = SelectionContext.hudSnippet(for: ctx.text) {
                 customStatus = ctx.isReadOnly
-                    ? LF("解读 · 「%@」%d 字", snippet, ctx.charCount)
-                    : LF("改写 · 「%@」%d 字", snippet, ctx.charCount)
+                    ? LF("已选「%@」%d 字 · 只读", snippet, ctx.charCount)
+                    : LF("已选「%@」%d 字", snippet, ctx.charCount)
             } else {
                 customStatus = ctx.isReadOnly
-                    ? LF("解读 · 已选 %d 字", ctx.charCount)
-                    : LF("改写 · 已选 %d 字", ctx.charCount)
+                    ? LF("已选 %d 字 · 只读", ctx.charCount)
+                    : LF("已选 %d 字", ctx.charCount)
             }
         case .generate:
-            customStatus = L("指令生成")
+            customStatus = L("生成")
         }
         guard activeHotkey.isModifierOnly else {
             recordingHUDController?.showHUD(
@@ -1171,7 +1194,9 @@ final class AppCoordinator {
             // 菜单栏保持「识别中」：细分到底在等本地推理还是网络是 HUD 的职责。
             recordingHUDController?.setCorrecting(hotkeyDisplay: config.hotkey.displayString)
         case .assistStarted(let mode):
-            recordingHUDController?.setAssisting(mode: mode, isReadOnly: activeDictationIntent.isReadOnlySelection)
+            recordingHUDController?.setAssisting(mode: mode)
+        case .assistModeResolved(let mode):
+            recordingHUDController?.updateAssistMode(mode)
         case .assistRejected(_, let detail):
             dismissResultCardIfVisible()
             recordingHUDController?.showAssistRejection(detail)
@@ -1182,8 +1207,8 @@ final class AppCoordinator {
         case .secureFieldRefused:
             recordingHUDController?.showSecureFieldRefusal()
             forwardToOnboarding(.blocked(L("当前是密码输入框，VoiceTyper 不会在这里听写")))
-        case .resultAvailable(let text, let kind):
-            dictationHistory.record(text, kind: kind)
+        case .resultAvailable(let text, let kind, let source):
+            dictationHistory.record(text, kind: kind, source: source)
         case .finished(let completion):
             handleDictationFinished(completion)
         case .metrics(let metrics):
@@ -1211,25 +1236,24 @@ final class AppCoordinator {
             case .dictate:
                 recordingHUDController?.showSuccess(note: note)
             case .selection:
-                recordingHUDController?.showSuccess(note: note, customStatus: L("已改写"), theme: .assist)
+                recordingHUDController?.showSuccess(
+                    note: note,
+                    customStatus: L("已改写"),
+                    theme: .assist,
+                    shortcutBadge: HUDShortcutBadge(key: "⌘Z", action: L("撤销"))
+                )
             case .generate:
                 recordingHUDController?.showSuccess(note: note, customStatus: L("已生成"), theme: .assist)
             }
             forwardToOnboarding(.inserted(text))
-        case .resultCard(let text):
+        case .resultCard(let presentation):
             clearDictationError()
-            let isUncertain: Bool
-            if case .selection(let ctx) = finishedIntent {
-                isUncertain = ctx.editability == .uncertain
-            } else {
-                isUncertain = false
-            }
-            AppLog.app.info("结果浮卡展示完成 chars=\(text.count, privacy: .public) uncertain=\(isUncertain ? 1 : 0, privacy: .public)")
+            AppLog.app.info("结果卡片展示完成 chars=\(presentation.text.count, privacy: .public) mode=\(presentation.telemetry.modeTag.rawValue, privacy: .public) conf=\(presentation.telemetry.confidence.rawValue, privacy: .public)")
             recordingHUDController?.hideHUD()
             let card = ensureResultCard()
             card.updateConfig(config.ui)
-            card.show(text: text, isUncertain: isUncertain)
-            voiceTyperController?.setResultCardKeyState(visible: true, enterArmed: true)
+            card.show(presentation: presentation)
+            voiceTyperController?.setResultCardKeyState(visible: true, enterArmed: presentation.plan.enterArmed)
         case .empty:
             // 识别跑通但一个字都没有：给一个明确的、指向输入设备的提示（B4）。
             clearDictationError()

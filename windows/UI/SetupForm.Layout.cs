@@ -88,7 +88,7 @@ internal sealed partial class SetupForm
         AddNavigation(sidebar, SetupTab.Recognition, L10n.T("语音模型"));
         AddNavigation(sidebar, SetupTab.Vocabulary, L10n.T("词汇"));
         AddNavigation(sidebar, SetupTab.Correction, L10n.T("智能纠错"));
-        AddNavigation(sidebar, SetupTab.Assist, L10n.T("语音改写"));
+        AddNavigation(sidebar, SetupTab.Assist, L10n.T("改写与回复"));
 
         Add(sidebar, new FluentDivider());
 
@@ -863,13 +863,13 @@ internal sealed partial class SetupForm
                 || (!ModifierHotkeys.IsModifierOnlyKey(draft.Assist.Hotkey.Key) && draft.Assist.Hotkey.Modifiers.Count == 0))
             {
                 ShowSettingsPage(SetupTab.Assist);
-                SetMessage(_generalMessage, L10n.T("请为语音改写设置有效的专属快捷键；组合键至少需要一个修饰键。"), MessageTone.Danger);
+                SetMessage(_generalMessage, L10n.T("请为改写与回复设置有效的专属快捷键；组合键至少需要一个修饰键。"), MessageTone.Danger);
                 return;
             }
             if (draft.Assist.Hotkey.ConflictsWith(draft.Hotkey))
             {
                 ShowSettingsPage(SetupTab.Assist);
-                SetMessage(_generalMessage, L10n.F("改写热键不能与主听写热键（{0}）冲突。", draft.Hotkey.DisplayString), MessageTone.Danger);
+                SetMessage(_generalMessage, L10n.F("独立热键不能与主听写热键（{0}）冲突。", draft.Hotkey.DisplayString), MessageTone.Danger);
                 return;
             }
         }

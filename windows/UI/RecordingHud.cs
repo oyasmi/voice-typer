@@ -207,7 +207,7 @@ internal sealed class RecordingHud : Form
         _shortcutBadge = null;
         _preparingStatusText = !string.IsNullOrWhiteSpace(customStatus)
             ? customStatus!
-            : (theme == HudTheme.Assist ? L10n.T("麦克风启动中… · 改写") : L10n.T("麦克风启动中…"));
+            : L10n.T("麦克风启动中…");
         SetStatus(_preparingStatusText);
         _waveform.Reset(HudWaveformModel.Mode.Preparing, NowSeconds());
         SetPreviewSource("");
@@ -307,8 +307,8 @@ internal sealed class RecordingHud : Form
         RelayoutIfVisible();
     }
 
-    /// <summary>改写 / 只读解读 / 生成口令已识别完成、正在等待 LLM 响应（AS-7 §9.2 / AS-D15）：紫光流扫，键帽严格仅显示 <c>[Esc] 取消</c>。</summary>
-    public void SetAssisting(AssistTask mode, bool isReadOnly = false)
+    /// <summary>改写与回复 / 生成指令已识别完成、正在等待 LLM 响应（AS-7 / AS-D26）：紫光流扫，键帽严格仅显示 <c>[Esc] 取消</c>。</summary>
+    public void SetAssisting(AssistTask mode)
     {
         if (SuppressesProgress || _phase != Phase.Recognizing) return;
         CancelWarningRestore();
@@ -316,7 +316,7 @@ internal sealed class RecordingHud : Form
         _isCorrecting = true;
         _recognizingStatusText = mode == AssistTask.Generate
             ? L10n.T("生成中…")
-            : (isReadOnly ? L10n.T("解读中…") : L10n.T("改写中…"));
+            : L10n.T("处理中…");
         SetStatus(_recognizingStatusText);
         _shortcutBadge = new HudShortcutBadge("Esc", L10n.T("取消"));
         _accent = AssistStartColor;
@@ -325,10 +325,24 @@ internal sealed class RecordingHud : Form
         RelayoutIfVisible();
     }
 
-    /// <summary>改写前置门禁拒止短时提示（1.8s，不受「不显示」隐藏，§9.1）。</summary>
+    /// <summary>流式解析到首行 <c>&lt;mode&gt;</c> 标签后，将等待文案从「处理中…」实时更新为「改写中…」/「回复中…」（AS-D26）。</summary>
+    public void UpdateAssistMode(AssistMode mode)
+    {
+        if (SuppressesProgress || _phase != Phase.Recognizing || _theme != HudTheme.Assist) return;
+        _recognizingStatusText = mode == AssistMode.Reply
+            ? L10n.T("回复中…")
+            : L10n.T("改写中…");
+        if (!_statusWarning)
+        {
+            SetStatus(_recognizingStatusText);
+        }
+        RelayoutIfVisible();
+    }
+
+    /// <summary>改写与回复前置门禁拒止短时提示（1.8s，不受「不显示」隐藏，AS-7）。</summary>
     public void ShowAssistRejection(string message) =>
         ShowTransient(
-            L10n.T("改写已跳过"),
+            L10n.T("已跳过"),
             message,
             Glyph.Exclaim,
             AssistStartColor,
@@ -433,7 +447,11 @@ internal sealed class RecordingHud : Form
         _waveform.IngestLevel(level);
     }
 
-    public void ShowSuccess(string? note = null, string? customStatus = null, HudTheme theme = HudTheme.Dictation)
+    public void ShowSuccess(
+        string? note = null,
+        string? customStatus = null,
+        HudTheme theme = HudTheme.Dictation,
+        HudShortcutBadge? shortcutBadge = null)
     {
         if (SuppressesProgress) return;
         var hasNote = !string.IsNullOrEmpty(note);
@@ -445,7 +463,8 @@ internal sealed class RecordingHud : Form
             note ?? "",
             Glyph.Check,
             accent,
-            TimeSpan.FromSeconds(hasNote ? 1.8 : 0.7));
+            TimeSpan.FromSeconds(hasNote ? 1.8 : (shortcutBadge is not null ? 1.2 : 0.7)),
+            shortcutBadge);
     }
 
     public void ShowError(string message) =>
@@ -569,7 +588,13 @@ internal sealed class RecordingHud : Form
         }
     }
 
-    private void ShowTransient(string status, string message, Glyph glyph, Color accent, TimeSpan autoHideAfter)
+    private void ShowTransient(
+        string status,
+        string message,
+        Glyph glyph,
+        Color accent,
+        TimeSpan autoHideAfter,
+        HudShortcutBadge? shortcutBadge = null)
     {
         ResetTimers();
         _waveform.Reset(HudWaveformModel.Mode.Idle, NowSeconds());
@@ -578,7 +603,7 @@ internal sealed class RecordingHud : Form
         _phase = Phase.Transient;
         _isCorrecting = false;
         _pendingPaintReady = null;
-        _shortcutBadge = null;
+        _shortcutBadge = shortcutBadge;
         _glyph = glyph;
         _accent = accent;
         // 无正文的单行确认（「已输入」「已取消」等）重置宽度下限，优雅收敛回紧凑确认条（WHUD-1）。

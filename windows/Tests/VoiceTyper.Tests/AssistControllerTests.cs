@@ -213,38 +213,36 @@ public class AssistControllerTests
     private sealed class FakeAssistant : IAssistExecuting
     {
         public AssistSourceTag SourceTag => AssistSourceTag.Reuse;
-        public AssistOutcome NextOutcome = AssistOutcome.Ok("rewritten", null, false);
+        public AssistOutcome NextOutcome = AssistOutcome.Ok("rewritten", null, false, AssistMode.Rewrite, false);
+        public AssistMode? StreamEmitMode;
         public bool SuspendUntilCancelled;
         public int AssistCalls { get; private set; }
         public int GenerateCalls { get; private set; }
-        public bool? LastIsReadOnly { get; private set; }
+        public EditabilityConfidence? LastEditability { get; private set; }
+        public bool LastIsReadOnly => LastEditability == EditabilityConfidence.ReadOnly;
         public IReadOnlyList<string>? LastGlossary { get; private set; }
         public string? LastInstruction { get; private set; }
         public TaskCompletionSource<bool> StartedSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task<AssistOutcome> AssistAsync(
+        public async Task<AssistOutcome> AssistAsync(
             string selectedText,
             string instruction,
             IReadOnlyList<string>? glossary = null,
             AppSceneCategory scene = AppSceneCategory.General,
-            Action<string>? onDelta = null,
-            CancellationToken cancellationToken = default) =>
-            AssistAsync(selectedText, instruction, glossary, scene, isReadOnly: false, onDelta, cancellationToken);
-
-        public async Task<AssistOutcome> AssistAsync(
-            string selectedText,
-            string instruction,
-            IReadOnlyList<string>? glossary,
-            AppSceneCategory scene,
-            bool isReadOnly,
+            EditabilityConfidence editability = EditabilityConfidence.Editable,
+            Action<AssistMode>? onModeResolved = null,
             Action<string>? onDelta = null,
             CancellationToken cancellationToken = default)
         {
             AssistCalls++;
-            LastIsReadOnly = isReadOnly;
+            LastEditability = editability;
             LastGlossary = glossary;
             LastInstruction = instruction;
             StartedSignal.TrySetResult(true);
+            if (StreamEmitMode is { } resolvedMode)
+            {
+                onModeResolved?.Invoke(resolvedMode);
+            }
             if (SuspendUntilCancelled)
             {
                 try { await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false); }
@@ -300,8 +298,11 @@ public class AssistControllerTests
         public readonly List<DictationMetrics> Metrics = new();
         public readonly List<(AssistRejectReason Reason, string Message)> Rejections = new();
         public readonly List<string> FinalTexts = new();
+        public readonly List<ResultCardPresentation> ResultCardPresentations = new();
         public readonly List<string> ResultCards = new();
         public readonly List<AssistTask> AssistTasks = new();
+        public readonly List<AssistMode> ResolvedModes = new();
+        public readonly List<(string Text, RecognitionHistory.ResultSource Source, RecognitionHistory.ResultKind Kind)> HistoryEntries = new();
         public readonly List<AppStateInfo> States = new();
         public int CancelledCount;
         public int EmptyCount;
@@ -346,8 +347,14 @@ public class AssistControllerTests
         h.Controller.MetricsReported = m => h.Metrics.Add(m);
         h.Controller.AssistRejected = (r, msg) => h.Rejections.Add((r, msg));
         h.Controller.FinalTextReady = s => h.FinalTexts.Add(s);
-        h.Controller.ResultCardReady = s => h.ResultCards.Add(s);
+        h.Controller.ResultCardReady = p =>
+        {
+            h.ResultCardPresentations.Add(p);
+            h.ResultCards.Add(p.Text);
+        };
         h.Controller.AssistStarted = mode => h.AssistTasks.Add(mode);
+        h.Controller.AssistModeResolved = mode => h.ResolvedModes.Add(mode);
+        h.Controller.HistoryEntryReady = (t, src, kind) => h.HistoryEntries.Add((t, src, kind));
         h.Controller.StateChanged = st => h.States.Add(st);
         h.Controller.Cancelled = () => h.CancelledCount++;
         h.Controller.EmptyRecognition = () => h.EmptyCount++;
@@ -729,7 +736,7 @@ public class AssistControllerTests
         Assert.Empty(h.Text.Copied);
         Assert.Single(h.Text.TemporaryCopies);
         Assert.Equal(DictationOutcome.AssistFailed, h.Metrics[^1].Outcome);
-        Assert.Contains("解读超时", h.States[^1].Message ?? "");
+        Assert.Contains("请求超时，原文未修改", h.States[^1].Message ?? "");
     }
 
     /// 路径 14：配置个人词汇表后，改写 / 只读解读 / 生成均不再向 LLM 外发 &lt;glossary&gt;，仅保留本地口令别名替换。
@@ -908,5 +915,129 @@ public class AssistControllerTests
         Assert.Single(h.Text.Replaced); // 未增加新替换
         Assert.Contains("润色结果", h.Text.Copied);
         Assert.Equal(DictationOutcome.FocusChanged, h.Metrics[^1].Outcome);
+    }
+
+    /// 路径 18：可编辑选区 + 模型返回 Reply 模式 → 走结果卡片不覆写原文，历史记 (Reply, ResultCard)，度量记 as_mode=reply as_disp=card as_disp_by=mode。
+    [Fact]
+    public async Task Path18_EditableSelectionWithReplyModeRoutesToResultCardWithoutOverwriting()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
+        });
+        var ctx = new SelectionContext("func foo() { return 42 }", 24, SelectionSource.UiAutomation, h.Text.CurrentTarget, Editability: EditabilityConfidence.Editable);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
+        h.Sessions.NextFinalText = "这个函数是干嘛的";
+        h.Assistant.NextOutcome = AssistOutcome.Ok("该函数固定返回 42。", null, false, AssistMode.Reply, false);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+
+        Assert.Empty(h.Text.Replaced);
+        Assert.Empty(h.Text.Inserted);
+        Assert.Single(h.ResultCardPresentations);
+        var pres = h.ResultCardPresentations[0];
+        Assert.Equal("该函数固定返回 42。", pres.Text);
+        Assert.Equal(ResultCardTitleKind.ReplyCopied, pres.Plan.CardTitle);
+        Assert.Equal(ResultCardKeycapKind.EnterOrEscClose, pres.Plan.CardKeycap);
+        Assert.True(pres.Plan.EnterArmed);
+        Assert.Equal(DictationOutcome.ResultCard, h.Metrics[^1].Outcome);
+        var line = h.Metrics[^1].SummaryLine();
+        Assert.Contains("as_mode=reply", line);
+        Assert.Contains("as_disp=card", line);
+        Assert.Contains("as_disp_by=mode", line);
+        Assert.Contains(h.HistoryEntries, e => e.Source == RecognitionHistory.ResultSource.Reply && e.Kind == RecognitionHistory.ResultKind.ResultCard);
+    }
+
+    /// 路径 19：可编辑选区 + 模式缺失 + 提问指令 → 本地兜底判 Reply 走结果卡片，不覆写原文。
+    [Fact]
+    public async Task Path19_EditableSelectionMissingModeWithQuestionFallbackRoutesToCard()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
+        });
+        var ctx = new SelectionContext("TimeoutError: 504", 17, SelectionSource.UiAutomation, h.Text.CurrentTarget, Editability: EditabilityConfidence.Editable);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
+        h.Sessions.NextFinalText = "这个报错是什么意思？";
+        h.Assistant.NextOutcome = AssistOutcome.Ok("网关超时错误。", null, false, mode: null, isTruncated: false);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+
+        Assert.Empty(h.Text.Replaced);
+        Assert.Single(h.ResultCardPresentations);
+        var line = h.Metrics[^1].SummaryLine();
+        Assert.Contains("as_mode=missing", line);
+        Assert.Contains("as_disp=card", line);
+        Assert.Contains("as_disp_by=fallback", line);
+    }
+
+    /// 路径 20：可编辑选区 + Rewrite 模式 + 截断 → 拒绝覆写原文（INV-2），降级为结果卡片并照常暂存剪贴板。
+    [Fact]
+    public async Task Path20_TruncatedEditableRewriteDegradesToCardAndStagesClipboard()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
+        });
+        var ctx = new SelectionContext("长文原文", 4, SelectionSource.UiAutomation, h.Text.CurrentTarget, Editability: EditabilityConfidence.Editable);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
+        h.Sessions.NextFinalText = "翻译成英文";
+        var truncatedBody = "Half translated" + LlmAssistant.TruncatedCardSuffix;
+        h.Assistant.NextOutcome = AssistOutcome.Ok(truncatedBody, null, false, AssistMode.Rewrite, isTruncated: true);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+
+        Assert.Empty(h.Text.Replaced);
+        Assert.Single(h.ResultCardPresentations);
+        var pres = h.ResultCardPresentations[0];
+        Assert.Equal(ResultCardTitleKind.RewriteIncomplete, pres.Plan.CardTitle);
+        Assert.Equal(ResultCardKeycapKind.PasteAndEscClose, pres.Plan.CardKeycap);
+        Assert.False(pres.Plan.EnterArmed);
+        Assert.True(pres.Telemetry.IsTruncated);
+        Assert.Single(h.Text.TemporaryCopies);
+        Assert.Equal(truncatedBody, h.Text.TemporaryCopies[0].Text);
+        Assert.Contains(h.HistoryEntries, e => e.Source == RecognitionHistory.ResultSource.Rewrite && e.Kind == RecognitionHistory.ResultKind.ResultCard);
+    }
+
+    /// 路径 21：流式模式解析回调转发到 AssistModeResolved；只读选区 + Rewrite 模式 → 卡片标题「改写 · 已复制」+ 不拦截 Enter。
+    [Fact]
+    public async Task Path21_StreamingModeResolvedForwardedAndReadOnlyRewriteUsesPasteKeycap()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
+            cfg.Assist.Llm.Stream = true;
+        });
+        var ctx = new SelectionContext("Read-only paragraph", 19, SelectionSource.UiAutomation, h.Text.CurrentTarget, Editability: EditabilityConfidence.ReadOnly);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
+        h.Sessions.NextFinalText = "翻译成中文";
+        h.Assistant.StreamEmitMode = AssistMode.Rewrite;
+        h.Assistant.NextOutcome = AssistOutcome.Ok("只读段落", null, false, AssistMode.Rewrite, isTruncated: false);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+
+        Assert.Equal(new[] { AssistMode.Rewrite }, h.ResolvedModes);
+        Assert.Single(h.ResultCardPresentations);
+        var pres = h.ResultCardPresentations[0];
+        Assert.Equal(ResultCardTitleKind.RewriteCopied, pres.Plan.CardTitle);
+        Assert.Equal(ResultCardKeycapKind.PasteAndEscClose, pres.Plan.CardKeycap);
+        Assert.False(pres.Plan.EnterArmed);
+        Assert.Contains("as_disp_by=editability", h.Metrics[^1].SummaryLine());
     }
 }

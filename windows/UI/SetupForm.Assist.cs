@@ -13,7 +13,7 @@ using VoiceTyper.Support;
 namespace VoiceTyper.UI;
 
 /// <summary>
-/// 设置窗口「语音改写」页（AS-7 §9.3）：三段式信息架构（开关与触发 / 三档改写模型与沙盒测试 / 安全上限）。
+/// 设置窗口「改写与回复」页（AS-7）：三段式信息架构（开关与触发 / 三档模型与并行测试 / 安全上限）。
 /// 复用 <see cref="SetupForm"/> 统一的 Fluent 卡片、字段、折叠区、DPI 缩放、常用服务商预设与底部统一保存事务。
 /// </summary>
 internal sealed partial class SetupForm
@@ -62,13 +62,13 @@ internal sealed partial class SetupForm
     {
         var page = Page(
             SetupTab.Assist,
-            L10n.T("语音改写"),
-            L10n.T("选中任意文本后说出修改指令，由大模型直接改写并替换原选区（支持 Ctrl+Z 一步撤销）。"));
+            L10n.T("改写与回复"),
+            L10n.T("选中文字说出指令即可改写或回复：可编辑文字原地替换（支持 Ctrl+Z 一步撤销），只读或无法确认的文字与所有回复展示在结果卡片中并暂存剪贴板。"));
 
         // 1. 开关与触发方式
         var triggerCard = Card(page, L10n.T("开关与触发"));
         AddToggleField(triggerCard,
-            L10n.T("启用「选中文本 + 语音改写」"),
+            L10n.T("启用改写与回复"),
             L10n.T("仅在按下热键瞬间按需读取当前选区，绝不在后台轮询或读屏；关闭本项时完全保持原听写行为。"),
             _assistEnabledCheck);
 
@@ -77,11 +77,11 @@ internal sealed partial class SetupForm
         ConfigureCombo(_assistTriggerCombo, Enum.GetValues<AssistTrigger>(), value => (AssistTrigger)value switch
         {
             AssistTrigger.DedicatedHotkey => L10n.T("使用独立专属热键"),
-            _ => L10n.T("复用主热键（有选区自动改写，无选区正常听写）"),
+            _ => L10n.T("复用主热键（有选区时改写或回复，无选区时听写）"),
         });
-        AddField(triggerBody, L10n.T("触发方式"), L10n.T("选择复用主听写热键或独立改写热键。"), _assistTriggerCombo, fullWidth: true);
+        AddField(triggerBody, L10n.T("触发方式"), L10n.T("选择复用主听写热键或独立热键。"), _assistTriggerCombo, fullWidth: true);
 
-        _assistSharedHintLabel.Text = L10n.T("复用主热键时，无选区将直接开始常规听写。若常用应用无法自动识别选区，可切换为独立专属改写热键（支持安全剪贴板读取）。");
+        _assistSharedHintLabel.Text = L10n.T("复用主热键时，无选区将直接开始常规听写。若常用应用无法自动识别选区，可切换为独立专属热键（支持安全剪贴板读取）。");
         StyleLabel(_assistSharedHintLabel, MessageTone.Muted, 8.75f);
         Add(triggerBody, _assistSharedHintLabel);
 
@@ -94,7 +94,7 @@ internal sealed partial class SetupForm
         SetLabelTone(_rwHotkeyPreview, MessageTone.Accent);
         rwBadge.Controls.Add(_rwHotkeyPreview);
 
-        StyleButton(_recordAssistHotkeyButton, L10n.T("录制改写热键"), primary: true);
+        StyleButton(_recordAssistHotkeyButton, L10n.T("录制独立热键"), primary: true);
         _recordAssistHotkeyButton.Click += (_, _) => ToggleHotkeyRecording(forAssist: true);
         StyleButton(_useCtrlAltSpaceButton, L10n.T("使用 Ctrl + Alt + Space"));
         _useCtrlAltSpaceButton.Click += (_, _) => ApplyAssistHotkeyPreset(ctrl: true, alt: true, shift: false, key: "space");
@@ -127,24 +127,24 @@ internal sealed partial class SetupForm
         Add(rwManual, rwModifiers);
         _rwHotkeyKey.TextChanged += (_, _) => UpdateAssistHotkeyPreview();
         AddField(rwManual, L10n.T("主键"), L10n.T("字母、数字、F1–F12、Space 或 Tab。"), _rwHotkeyKey);
-        AddDisclosure(_assistDedicatedPanel, L10n.T("手动编辑改写快捷键"), rwManual);
+        AddDisclosure(_assistDedicatedPanel, L10n.T("手动编辑独立快捷键"), rwManual);
 
         AddToggleField(_assistDedicatedPanel,
             L10n.T("无选区时按口述指令直接生成内容"),
-            L10n.T("开启后在没有选中文本时按改写热键，将直接根据语音指令生成正文并插入光标；默认关闭以避免误触发。"),
+            L10n.T("开启后在没有选中文本时按独立热键，将直接根据语音指令生成正文并插入光标；默认关闭以避免误触发。"),
             _assistGenerateWithoutSelectionCheck);
         Add(triggerBody, _assistDedicatedPanel);
         Add(triggerCard, triggerBody);
 
-        // 2. 改写模型配置
-        var modelCard = Card(_assistModelCardHost, L10n.T("改写模型"));
+        // 2. 模型配置
+        var modelCard = Card(_assistModelCardHost, L10n.T("模型"));
         ConfigureCombo(_assistSourceCombo, Enum.GetValues<AssistLlmSource>(), value => (AssistLlmSource)value switch
         {
             AssistLlmSource.SameProviderModel => L10n.T("同服务商，仅换用更强模型"),
             AssistLlmSource.Custom => L10n.T("完全独立配置（独立地址、密钥与模型）"),
             _ => L10n.T("沿用智能校对模型"),
         });
-        AddField(modelCard, L10n.T("模型来源"), L10n.T("支持关闭日常「智能纠错」仅单独启用改写；独立密钥单独加密保存。"), _assistSourceCombo, fullWidth: true);
+        AddField(modelCard, L10n.T("模型来源"), L10n.T("支持关闭日常「智能纠错」仅单独启用改写与回复；独立密钥单独加密保存。"), _assistSourceCombo, fullWidth: true);
 
         StyleLabel(_assistSharedSummaryLabel, MessageTone.Muted, 8.75f);
         Add(_assistSharedSummaryPanel, _assistSharedSummaryLabel);
@@ -163,7 +163,7 @@ internal sealed partial class SetupForm
         AddField(_assistCustomUrlPanel, L10n.T("常用服务商预设"), L10n.T("一键填入服务地址与推荐模型；独立 API Key 需自行填写。"), rwPresetBtn);
 
         _assistBaseUrlField.PlaceholderText = "https://api.openai.com/v1";
-        AddField(_assistCustomUrlPanel, L10n.T("服务地址"), L10n.T("独立改写服务的 OpenAI 兼容 API 地址。"), _assistBaseUrlField, fullWidth: true);
+        AddField(_assistCustomUrlPanel, L10n.T("服务地址"), L10n.T("独立服务的 OpenAI 兼容 API 地址。"), _assistBaseUrlField, fullWidth: true);
         var rwSecretRow = new SecretInputRow(_assistApiKeyField, L10n.T("显示"), L10n.T("隐藏"));
         AddField(_assistCustomUrlPanel, L10n.T("独立 API Key"), L10n.T("使用独立 DPAPI 密钥槽加密保存，与智能纠错互不干扰。"), rwSecretRow, fullWidth: true);
         StyleButton(_assistClearApiKeyButton, L10n.T("清除独立 API Key"));
@@ -172,7 +172,7 @@ internal sealed partial class SetupForm
         Add(modelCard, _assistCustomUrlPanel);
 
         _assistModelField.PlaceholderText = "gpt-4.1 / qwen-max / claude-sonnet-4";
-        AddField(_assistModelNamePanel, L10n.T("改写模型名称"), L10n.T("可填更强指令遵循模型（如 gpt-4.1 / qwen-max / claude-sonnet-4）。"), _assistModelField, fullWidth: true);
+        AddField(_assistModelNamePanel, L10n.T("模型名称"), L10n.T("可填更强指令遵循模型（如 gpt-4.1 / qwen-max / claude-sonnet-4）。"), _assistModelField, fullWidth: true);
         Add(modelCard, _assistModelNamePanel);
 
         var rwAdvanced = Stack();
@@ -181,18 +181,18 @@ internal sealed partial class SetupForm
             v => v.ToString("0.00", CultureInfo.InvariantCulture));
         ConfigureNumber(_assistMaxTokensField, ConfigLimits.AssistMaxTokensMin, ConfigLimits.AssistMaxTokensMax, 0, 256);
         ConfigureNumber(_assistTimeoutField, ConfigLimits.AssistTimeoutSecondsMinDecimal, ConfigLimits.AssistTimeoutSecondsMaxDecimal, 0, 5);
-        AddField(rwAdvanced, L10n.T("温度"), L10n.T("默认 0.3，兼顾改写自然度与指令遵循稳定度。"), _assistTemperatureField);
+        AddField(rwAdvanced, L10n.T("温度"), L10n.T("默认 0.3，兼顾输出自然度与指令遵循稳定度。"), _assistTemperatureField);
         AddField(rwAdvanced, L10n.T("最大输出 Token"), L10n.T("默认 2048；较长选区会自动按选区字数放大上限。"), _assistMaxTokensField);
         AddField(rwAdvanced, L10n.T("超时（秒）"), L10n.T("默认 20 秒；长选区与推理模型会自动放宽上限。"), _assistTimeoutField);
         AddToggleField(rwAdvanced, L10n.T("启用流式预览"),
-            L10n.T("开启后通过流式接口在浮窗实时预览改写进度，待整段安全校验通过后再一次性替换选区。"),
+            L10n.T("默认开启：通过流式接口在浮窗实时预览进度并即时区分改写/回复，待整段安全校验通过后再落盘。"),
             _assistStreamCheck);
         AddToggleField(rwAdvanced, L10n.T("允许推理模型深度思考"),
             L10n.T("默认关闭以追求低延迟；仅在使用推理模型（如 o3/R1/Qwen3）做复杂重构时建议开启，会增加首字耗时。"),
             _assistAllowThinkingCheck);
         AddDisclosure(modelCard, L10n.T("高级参数"), rwAdvanced);
 
-        StyleButton(_assistTestButton, L10n.T("测试改写"));
+        StyleButton(_assistTestButton, L10n.T("测试"));
         _assistTestButton.Click += async (_, _) => await HandleTestLlmAssist();
         Add(modelCard, ButtonRow(_assistTestButton));
         StyleLabel(_assistMessage, MessageTone.Muted, 8.75f);
@@ -206,7 +206,7 @@ internal sealed partial class SetupForm
         AddField(
             safetyCard,
             L10n.T("最大选中文本字数"),
-            L10n.T("选中字数超过上限时将拒绝改写且不会覆盖选区，防止误全选整篇长文时意外发送给模型。"),
+            L10n.T("选中字数超过上限时将直接跳过且不会覆盖原文，防止误全选整篇长文时意外发送给模型。"),
             _assistMaxSelectionCharsField);
         Add(page, _assistSafetyCardHost);
 
@@ -318,7 +318,7 @@ internal sealed partial class SetupForm
         _loadedAssistApiKey = rwKey;
         if (rwKeyStatus == SecretReadStatus.Failed && rw.Enabled && rw.LlmSourceValue == AssistLlmSource.Custom)
         {
-            SetMessage(_assistMessage, L10n.T("无法读取已保存的改写 API Key，请重新填写并保存。"), MessageTone.Danger);
+            SetMessage(_assistMessage, L10n.T("无法读取已保存的独立 API Key，请重新填写并保存。"), MessageTone.Danger);
         }
         else
         {
@@ -379,7 +379,7 @@ internal sealed partial class SetupForm
         }
 
         _assistTestButton.Enabled = false;
-        SetMessage(_assistMessage, L10n.T("正在测试改写..."), MessageTone.Muted);
+        SetMessage(_assistMessage, L10n.T("正在测试..."), MessageTone.Muted);
         try
         {
             var result = await OnTestLlmAssist(resolved.Config).ConfigureAwait(true);
@@ -387,7 +387,7 @@ internal sealed partial class SetupForm
         }
         catch (Exception ex)
         {
-            SetMessage(_assistMessage, L10n.F("改写测试失败：{0}", ex.Message), MessageTone.Danger);
+            SetMessage(_assistMessage, L10n.F("测试失败：{0}", ex.Message), MessageTone.Danger);
         }
         finally
         {
