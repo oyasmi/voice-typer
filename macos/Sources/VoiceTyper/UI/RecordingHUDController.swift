@@ -1504,26 +1504,48 @@ final class RecordingHUDController: NSWindowController {
     }
 }
 
-// MARK: - 只读选区轻量结果浮卡（P0-1 / RW-D15）
+// MARK: - 只读选区阅读结果浮卡（P0-1 / RW-D15，阅读排版增强）
 
-/// 只读选区语音解读结果的轻量展示浮卡（P0-1 / RW-D15）：
+/// 只读选区语音解读结果的阅读展示浮卡（P0-1 / RW-D15）：
+/// - 视觉上与低调紧凑的过程态预览胶囊解耦：采用 15pt 高对比柔白正文、1.45× 舒展行距与段距、圆角深色阅读底衬，
+///   以及三档自适应宽（最高 640pt）+ 屏幕比例动态高度上限（最高 560pt），让绝大多数解读一屏完整呈现无需滚动；
 /// - 沿用 `HUDPanel` + `HUDSurfaceFactory` 磨砂/液态玻璃材质与紫光氛围微光，绝不对 `NSVisualEffectView` 做 transform；
-/// - 保持 `.nonactivatingPanel` 不抢前台焦点，但开启鼠标交互支持长文滚动、自由划选与点击「关闭」；
+/// - 保持 `.nonactivatingPanel` 不抢前台焦点，强制原生 `.overlay` 细滚动条（外接鼠标也不退化为传统宽灰轨），
+///   支持长文滚动、自由划选与点击「关闭」；
 /// - 出卡前结果已由控制器自动暂存剪贴板 30 秒，按 `Enter`、`Esc` 或点击 `×` 均只关闭卡片且不影响剪贴板暂存；
 /// - 配合 `ResultCardKeyFilter` 在外部开始打字时自动解除 `Enter` 拦截，绝不劫持外部回车。
 @MainActor
 final class ReadOnlyResultCardController: NSWindowController {
-    private static let minWidth: CGFloat = 420
-    private static let maxWidth: CGFloat = 540
-    private static let minBodyHeight: CGFloat = 42
-    private static let maxBodyHeight: CGFloat = 228
-    private static let headerHeight: CGFloat = 28
-    private static let footerHeight: CGFloat = 22
-    private static let verticalInset: CGFloat = 12
-    private static let horizontalInset: CGFloat = 14
-    private static let sectionSpacing: CGFloat = 8
-    private static let cornerRadius: CGFloat = RecordingHUDController.expandedCornerRadius
-    private static let bodyFont = NSFont.systemFont(ofSize: 13.5, weight: .regular)
+    static let minWidth: CGFloat = 440
+    static let shortWidth: CGFloat = 460
+    static let mediumWidth: CGFloat = 560
+    static let maxWidth: CGFloat = 640
+    static let nearCursorMaxWidth: CGFloat = 560
+    static let maxScreenWidthRatio: CGFloat = 0.56
+
+    static let minBodyHeight: CGFloat = 52
+    static let defaultMaxBodyHeight: CGFloat = 440
+    static let minMaxBodyHeightCap: CGFloat = 280
+    static let maxBodyHeightCap: CGFloat = 560
+    static let maxScreenHeightRatio: CGFloat = 0.52
+
+    static let headerHeight: CGFloat = 28
+    static let footerHeight: CGFloat = 22
+    static let verticalInset: CGFloat = 14
+    static let horizontalInset: CGFloat = 16
+    static let sectionSpacing: CGFloat = 10
+    static let chromeHeight: CGFloat = verticalInset * 2 + headerHeight + sectionSpacing * 2 + footerHeight
+    static let cornerRadius: CGFloat = RecordingHUDController.expandedCornerRadius
+    static let bodyContainerCornerRadius: CGFloat = 10
+    static let bodyTextInset = NSSize(width: 12, height: 10)
+    static let bodyLineFragmentPadding: CGFloat = 2
+
+    static let bodyFont = NSFont.systemFont(ofSize: 15, weight: .regular)
+    static let bodyLineSpacing: CGFloat = 6
+    static let bodyParagraphSpacing: CGFloat = 8
+    static let bodyTextColor = NSColor(white: 0.96, alpha: 1.0)
+    static let highContrastBodyTextColor = NSColor.white
+    static let minCardOpacity: Double = 0.94
 
     var onDismiss: (() -> Void)?
 
@@ -1543,6 +1565,7 @@ final class ReadOnlyResultCardController: NSWindowController {
     private let titleLabel = NSTextField(labelWithString: L("解读结果 · 已复制（30s）"))
     private let closeButton = NSButton(title: "", target: nil, action: nil)
 
+    private let bodyContainer = NSView()
     private let scrollView = NSScrollView()
     private let textView = NSTextView()
     private var bodyHeightConstraint: NSLayoutConstraint?
@@ -1556,7 +1579,7 @@ final class ReadOnlyResultCardController: NSWindowController {
     private var hasBuiltUI = false
 
     convenience init(config: UIConfig) {
-        let initialCard = NSRect(x: 0, y: 0, width: Self.minWidth, height: 140)
+        let initialCard = NSRect(x: 0, y: 0, width: Self.shortWidth, height: 160)
         let panel = HUDPanel(
             contentRect: RecordingHUDController.windowFrame(forCardFrame: initialCard),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -1602,34 +1625,41 @@ final class ReadOnlyResultCardController: NSWindowController {
         let effectivePosition: HUDPosition = hudPosition == .hidden ? .bottomCenter : hudPosition
         anchorResolver.refresh(for: effectivePosition)
 
+        let screenVisibleHeight = anchorResolver.targetScreen()?.visibleFrame.height
+        let widthCap = Self.maxWidth(for: effectivePosition)
         let cardWidth = anchorResolver.clampedCardWidth(
             for: Self.preferredWidth(for: text, position: effectivePosition),
-            position: effectivePosition
+            position: effectivePosition,
+            maxWidthOverride: widthCap,
+            maxScreenWidthRatio: Self.maxScreenWidthRatio
         )
-        let bodyWidth = max(120, cardWidth - Self.horizontalInset * 2 - 8)
-        let bodyHeight = Self.measuredBodyHeight(for: text, width: bodyWidth)
-        bodyHeightConstraint?.constant = bodyHeight
-
-        let textAreaWidth = max(120, cardWidth - Self.horizontalInset * 2)
-        textView.frame = NSRect(x: 0, y: 0, width: textAreaWidth, height: bodyHeight)
-        textView.textContainer?.containerSize = NSSize(width: textAreaWidth, height: CGFloat.greatestFiniteMagnitude)
-
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
-        paragraph.lineBreakMode = .byWordWrapping
-        let attributed = NSAttributedString(
-            string: text,
-            attributes: [
-                .font: Self.bodyFont,
-                .foregroundColor: NSColor.labelColor,
-                .paragraphStyle: paragraph,
-            ]
+        let scrollViewWidth = max(160, cardWidth - Self.horizontalInset * 2)
+        let dynamicMaxBodyHeight = Self.maxBodyHeight(forScreenVisibleHeight: screenVisibleHeight)
+        let bodyLayout = Self.measuredBodyLayout(
+            for: text,
+            scrollViewWidth: scrollViewWidth,
+            maxBodyHeight: dynamicMaxBodyHeight
         )
-        textView.textStorage?.setAttributedString(attributed)
+        bodyHeightConstraint?.constant = bodyLayout.height
+
+        let containerWidth = max(120, scrollViewWidth - Self.bodyTextInset.width * 2)
+        textView.frame = NSRect(x: 0, y: 0, width: scrollViewWidth, height: bodyLayout.height)
+        textView.textContainer?.containerSize = NSSize(width: containerWidth, height: CGFloat.greatestFiniteMagnitude)
+        applyBodyText(text)
         textView.scrollToBeginningOfDocument(nil)
 
-        let cardHeight = Self.verticalInset * 2 + Self.headerHeight + Self.sectionSpacing + bodyHeight + Self.sectionSpacing + Self.footerHeight
-        let metrics = anchorResolver.layoutMetrics(for: cardWidth, height: cardHeight, position: effectivePosition)
+        let cardHeight = Self.chromeHeight + bodyLayout.height
+        if effectivePosition == .nearCursor {
+            anchorResolver.updateCaretPlacement(forCardHeight: cardHeight)
+        }
+        let metrics = anchorResolver.layoutMetrics(
+            for: cardWidth,
+            height: cardHeight,
+            position: effectivePosition,
+            maxWidthOverride: widthCap,
+            maxScreenWidthRatio: Self.maxScreenWidthRatio,
+            flipMouseWhenCramped: true
+        )
         let cardFrame = NSRect(origin: metrics.origin, size: NSSize(width: metrics.width, height: cardHeight))
         let endWindowFrame = RecordingHUDController.windowFrame(forCardFrame: cardFrame)
 
@@ -1651,6 +1681,7 @@ final class ReadOnlyResultCardController: NSWindowController {
         window.alphaValue = 0
         window.orderFrontRegardless()
 
+        let shouldFlashScrollers = bodyLayout.didOverflow
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = reduceMotion ? HUDMotion.reducedMotionDuration : HUDMotion.presentDuration
             ctx.timingFunction = reduceMotion
@@ -1660,6 +1691,11 @@ final class ReadOnlyResultCardController: NSWindowController {
                 window.animator().setFrame(endWindowFrame, display: true)
             }
             window.animator().alphaValue = 1
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isCardVisible, shouldFlashScrollers else { return }
+                self.scrollView.flashScrollers()
+            }
         }
 
         if let app = NSApp {
@@ -1727,28 +1763,91 @@ final class ReadOnlyResultCardController: NSWindowController {
         }
     }
 
-    // MARK: - 排版辅助
+    // MARK: - 阅读排版纯函数（与 Windows ReadOnlyCardLayout 对齐）
 
-    static func preferredWidth(for text: String, position: HUDPosition) -> CGFloat {
-        let cap = min(maxWidth, RecordingHUDController.maximumWidth(for: position))
-        let hasLongLines = text.count > 60 || text.contains("\n")
-        return hasLongLines ? cap : min(max(minWidth, 440), cap)
+    static func maxWidth(for position: HUDPosition) -> CGFloat {
+        position == .nearCursor ? nearCursorMaxWidth : maxWidth
     }
 
-    static func measuredBodyHeight(for text: String, width: CGFloat) -> CGFloat {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
-        paragraph.lineBreakMode = .byWordWrapping
-        let rect = (text as NSString).boundingRect(
-            with: CGSize(width: max(80, width), height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: bodyFont, .paragraphStyle: paragraph]
+    static func preferredWidth(for text: String, position: HUDPosition) -> CGFloat {
+        let cap = maxWidth(for: position)
+        let newlineCount = text.reduce(0) { $0 + ($1 == "\n" ? 1 : 0) }
+        if text.count > 180 || newlineCount >= 4 {
+            return cap
+        }
+        if text.count > 50 || newlineCount >= 1 {
+            return min(mediumWidth, cap)
+        }
+        return min(max(minWidth, shortWidth), cap)
+    }
+
+    static func maxBodyHeight(forScreenVisibleHeight screenVisibleHeight: CGFloat?) -> CGFloat {
+        guard let screenVisibleHeight, screenVisibleHeight > 0 else {
+            return defaultMaxBodyHeight
+        }
+        let ratioBudget = floor(screenVisibleHeight * maxScreenHeightRatio) - chromeHeight
+        let preferredCap = min(max(ratioBudget, minMaxBodyHeightCap), maxBodyHeightCap)
+        let screenSafetyCap = max(
+            minBodyHeight,
+            floor(screenVisibleHeight - RecordingHUDController.screenMargin * 2 - chromeHeight)
         )
-        let needed = ceil(rect.height) + 12
-        return min(max(needed, minBodyHeight), maxBodyHeight)
+        return min(preferredCap, screenSafetyCap)
+    }
+
+    static func makeBodyParagraphStyle() -> NSParagraphStyle {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = bodyLineSpacing
+        paragraph.paragraphSpacing = bodyParagraphSpacing
+        paragraph.lineBreakMode = .byWordWrapping
+        return paragraph
+    }
+
+    static func measuredBodyLayout(
+        for text: String,
+        scrollViewWidth: CGFloat,
+        maxBodyHeight: CGFloat
+    ) -> (height: CGFloat, didOverflow: Bool) {
+        let containerWidth = max(120, scrollViewWidth - bodyTextInset.width * 2)
+        let storage = NSTextStorage(
+            string: text,
+            attributes: [
+                .font: bodyFont,
+                .paragraphStyle: makeBodyParagraphStyle(),
+            ]
+        )
+        let container = NSTextContainer(size: NSSize(width: containerWidth, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = bodyLineFragmentPadding
+        let layoutManager = NSLayoutManager()
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+        layoutManager.ensureLayout(for: container)
+
+        let usedHeight = ceil(layoutManager.usedRect(for: container).height)
+        let needed = usedHeight + bodyTextInset.height * 2 + 4
+        let clampedMax = max(minBodyHeight, maxBodyHeight)
+        let didOverflow = needed > clampedMax
+        let height = min(max(needed, minBodyHeight), clampedMax)
+        return (height, didOverflow)
+    }
+
+    static func measuredBodyHeight(for text: String, width: CGFloat, maxBodyHeight: CGFloat = defaultMaxBodyHeight) -> CGFloat {
+        measuredBodyLayout(for: text, scrollViewWidth: width, maxBodyHeight: maxBodyHeight).height
     }
 
     // MARK: - UI 构建与按钮回调
+
+    private func applyBodyText(_ text: String) {
+        let textColor = HUDMotion.increaseContrast ? Self.highContrastBodyTextColor : Self.bodyTextColor
+        let attributed = NSAttributedString(
+            string: text,
+            attributes: [
+                .font: Self.bodyFont,
+                .foregroundColor: textColor,
+                .paragraphStyle: Self.makeBodyParagraphStyle(),
+            ]
+        )
+        textView.textStorage?.setAttributedString(attributed)
+    }
 
     private func ensureUIBuilt() {
         guard !hasBuiltUI else { return }
@@ -1815,25 +1914,37 @@ final class ReadOnlyResultCardController: NSWindowController {
         headerRow.spacing = 8
         headerRow.translatesAutoresizingMaskIntoConstraints = false
 
+        // 圆角深色阅读底衬：无论背后是纯白网页还是深色 IDE，均保证稳定清晰的阅读对比度。
+        bodyContainer.wantsLayer = true
+        bodyContainer.layer?.cornerRadius = Self.bodyContainerCornerRadius
+        bodyContainer.layer?.cornerCurve = .continuous
+        bodyContainer.layer?.masksToBounds = true
+        bodyContainer.layer?.borderWidth = 0.75
+        bodyContainer.translatesAutoresizingMaskIntoConstraints = false
+
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
+        // 锁定原生覆盖式深色细滚动条，外接鼠标或系统设为「始终显示滚动条」时也不退化成宽灰传统轨。
+        scrollView.scrollerStyle = .overlay
+        scrollView.scrollerKnobStyle = .light
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = false
-        textView.textContainerInset = NSSize(width: 2, height: 4)
+        textView.textContainerInset = Self.bodyTextInset
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.lineFragmentPadding = 2
+        textView.textContainer?.lineFragmentPadding = Self.bodyLineFragmentPadding
         scrollView.documentView = textView
+        bodyContainer.addSubview(scrollView)
 
         charCountLabel.font = RecordingHUDController.timeFont
         charCountLabel.textColor = RecordingHUDController.timeTextColor
@@ -1858,10 +1969,10 @@ final class ReadOnlyResultCardController: NSWindowController {
         cardContainer.addSubview(opticalBorderView)
 
         foregroundClipView.addSubview(headerRow)
-        foregroundClipView.addSubview(scrollView)
+        foregroundClipView.addSubview(bodyContainer)
         foregroundClipView.addSubview(footerRow)
 
-        let bodyHeight = scrollView.heightAnchor.constraint(equalToConstant: Self.minBodyHeight)
+        let bodyHeight = bodyContainer.heightAnchor.constraint(equalToConstant: Self.minBodyHeight)
         bodyHeightConstraint = bodyHeight
 
         NSLayoutConstraint.activate([
@@ -1905,14 +2016,19 @@ final class ReadOnlyResultCardController: NSWindowController {
             headerRow.topAnchor.constraint(equalTo: foregroundClipView.topAnchor, constant: Self.verticalInset),
             headerRow.heightAnchor.constraint(equalToConstant: Self.headerHeight),
 
-            scrollView.leadingAnchor.constraint(equalTo: foregroundClipView.leadingAnchor, constant: Self.horizontalInset),
-            scrollView.trailingAnchor.constraint(equalTo: foregroundClipView.trailingAnchor, constant: -Self.horizontalInset),
-            scrollView.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: Self.sectionSpacing),
+            bodyContainer.leadingAnchor.constraint(equalTo: foregroundClipView.leadingAnchor, constant: Self.horizontalInset),
+            bodyContainer.trailingAnchor.constraint(equalTo: foregroundClipView.trailingAnchor, constant: -Self.horizontalInset),
+            bodyContainer.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: Self.sectionSpacing),
             bodyHeight,
+
+            scrollView.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
 
             footerRow.leadingAnchor.constraint(equalTo: foregroundClipView.leadingAnchor, constant: Self.horizontalInset),
             footerRow.trailingAnchor.constraint(equalTo: foregroundClipView.trailingAnchor, constant: -Self.horizontalInset),
-            footerRow.topAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: Self.sectionSpacing),
+            footerRow.topAnchor.constraint(equalTo: bodyContainer.bottomAnchor, constant: Self.sectionSpacing),
             footerRow.heightAnchor.constraint(equalToConstant: Self.footerHeight),
         ])
 
@@ -1922,18 +2038,29 @@ final class ReadOnlyResultCardController: NSWindowController {
     private func applyAppearance() {
         let highContrast = HUDMotion.increaseContrast
         surface.updateAppearance(
-            opacity: max(hudOpacity, 0.85),
+            opacity: max(hudOpacity, Self.minCardOpacity),
             reduceTransparency: HUDMotion.reduceTransparency,
             increaseContrast: highContrast
         )
         opticalBorderView.setHighContrast(highContrast)
         dismissHintBadge.setHighContrast(highContrast)
+        bodyContainer.layer?.backgroundColor = NSColor(
+            white: 0.0,
+            alpha: highContrast ? 0.45 : 0.24
+        ).cgColor
+        bodyContainer.layer?.borderColor = NSColor(
+            white: 1.0,
+            alpha: highContrast ? 0.36 : 0.08
+        ).cgColor
         titleLabel.textColor = highContrast
             ? RecordingHUDController.highContrastStatusTextColor
             : RecordingHUDController.statusTextColor
         charCountLabel.textColor = highContrast
             ? RecordingHUDController.highContrastTimeTextColor
             : RecordingHUDController.timeTextColor
+        if isCardVisible, !currentText.isEmpty {
+            applyBodyText(currentText)
+        }
     }
 
     @objc private func handleCloseClicked() {

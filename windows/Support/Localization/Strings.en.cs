@@ -647,8 +647,6 @@ internal static partial class L10n
         ["解读中…"] = "Analyzing…",
         ["解读结果 · 已复制（30s）"] = "Result · Copied (30s)",
         ["{0} 字"] = "{0} chars",
-        ["Enter / Esc 关闭"] = "Enter / Esc Close",
-        ["Esc 关闭"] = "Esc Close",
         ["解读失败（请检查改写 API Key）"] = "Interpretation failed (check Rewrite API key)",
         ["解读超时，请稍后重试"] = "Interpretation timed out. Please try again.",
         ["解读输出过长被截断"] = "Interpretation output was truncated",

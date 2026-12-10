@@ -1830,6 +1830,10 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
         - 修复 `hasEditableAncestor` 在起点本身就是 `AXWebArea` 时越界爬入 Edge 浏览器外壳容器、将已判为 `sig=readOnly` 的网页选区错误翻转为 `ro=0`（误入改写模式）的缺陷（新增纯逻辑门禁 `shouldTraverseAncestorsForEditable` 锁死起点边界）。
         - 修复 `validateOutput`（双端同步）正文残余 `<think` 子串误杀：改为精确匹配 `<think(?:\s[^>]*)?>`（不再误伤 `<thinking>`），并在非首部残余协议标签检查中剔除反引号行内代码引用且豁免原选区已自带的标签，根除 `finish=stop` 正常输出因讨论 `<think>` / `<thinking>` 被误报 `reason=truncated` 的假阳性。
         - **改写 / 解读 / 生成停止外发个人词汇表（双端同步）**：`VoiceTyperController`（macOS / Windows）不再向 `LLMRewriter` 传递 `vocabularyReplacer.terms`（口令已由本地 ASR 热词偏置与别名替换处理；日常听写 `LLMCorrector` 保持不变），彻底消除轻量模型在解读结尾附加“配置词汇未出现不必处理”的干扰并收窄隐私外发面（协议层与 `rewrite_cases.json` 仍保留可选 `<glossary>` 支持，双端新增控制器回归单测）。
+      - **只读解读结果浮卡阅读模式与滚动条优化（2026-12-10，双端同步）**：
+        - **背景**：实机使用反馈解读结果浮卡沿用过程态预览的低调排版（`13.5pt` + `.vibrantDark` `labelColor` 在浅色背景透色发灰）、固定 `228pt` 矮高限制与 `nearCursor` 420pt 窄宽导致频出滚动条，Windows 端更因原生 `TextBox` 暴露 17px 宽白带箭头滚动条。
+        - **macOS 改动**：`ReadOnlyResultCardController`（`RecordingHUDController.swift`）升级为独立阅读排版——正文改为 `15pt Regular` 高对比柔白（`white 0.96`，高对比度 `1.0`）、`lineSpacing = 6pt` / `paragraphSpacing = 8pt`、圆角深色阅读底衬（`R=10pt`、`black@0.24` + `white@0.08` 细边）与底面遮光下限 `0.94`；宽度按内容三档自适应（`460 / 560 / 640pt`，`nearCursor` 放宽至 `560pt`），最大正文高按屏幕 `visibleFrame.height * 0.52` 动态夹逼在 `280–560pt`，由 `NSLayoutManager` 精确测高并在真正溢出时 `flashScrollers()`；强制 `scrollView.scrollerStyle = .overlay` + `.light`（外接鼠标不退化为 `.legacy` 宽灰轨）；`HUDAnchorResolver` 补齐可选 `maxWidthOverride` / `maxScreenWidthRatio` / `flipMouseWhenCramped` / `updateCaretPlacement(forCardHeight:)`（零改动过程态 HUD 默认行为）；新增 `HUDLayoutTests` 与 `HUDAnchorResolverTests` 回归用例。
+        - **验证口径（Linux 主机）**：Swift 文件完成括号配对与 `Strings+en.swift` 543/543 零缺失静态核验；macOS 原生 `xcodebuild test` 与 Retina 真机观感验收待在 macOS 环境执行。
     - **Windows 同步评估**：`<output_limit>` 协议、双端 `rewrite.md`/`generate.md`、`LlmRewriter.cs` 只读截断降级与 `rewrite_cases.json` / `RewriteConfigTests.cs` 已同步对齐（待 Windows CI 编译与单测验证）；AX 探测与菜单栏优化属 macOS 专属适配层。
 
 #### 二、验证状态（诚实口径）

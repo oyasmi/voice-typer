@@ -64,4 +64,21 @@ public class NativeLayoutTests
     {
         Assert.Equal(12, Marshal.SizeOf<NativeMethods.PROCESS_POWER_THROTTLING_STATE>());
     }
+
+    [Fact]
+    public void ScrollInfo_MatchesNativeSize()
+    {
+        Assert.Equal(28, Marshal.SizeOf<NativeMethods.SCROLLINFO>());
+    }
+
+    [Fact]
+    public void ParaFormat2_MatchesNativeSizeAndOffsets()
+    {
+        // richedit.h PARAFORMAT2（pshpack4）：固定 188 字节。
+        Assert.Equal(188, Marshal.SizeOf<NativeMethods.PARAFORMAT2>());
+        Assert.Equal(28, (int)Marshal.OffsetOf<NativeMethods.PARAFORMAT2>(nameof(NativeMethods.PARAFORMAT2.rgxTabs)));
+        Assert.Equal(156, (int)Marshal.OffsetOf<NativeMethods.PARAFORMAT2>(nameof(NativeMethods.PARAFORMAT2.dySpaceBefore)));
+        Assert.Equal(164, (int)Marshal.OffsetOf<NativeMethods.PARAFORMAT2>(nameof(NativeMethods.PARAFORMAT2.dyLineSpacing)));
+        Assert.Equal(170, (int)Marshal.OffsetOf<NativeMethods.PARAFORMAT2>(nameof(NativeMethods.PARAFORMAT2.bLineSpacingRule)));
+    }
 }

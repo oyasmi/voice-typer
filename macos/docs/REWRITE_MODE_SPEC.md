@@ -688,10 +688,12 @@ internal enum HotkeySlot { Dictation, Rewrite }
      - 成功产出后**绝不调用 `replaceSelection` / 模拟粘贴**，写入内存历史（macOS `DictationHistory.Kind.readOnlyResult` / Windows `RecognitionHistory`，超过 30 秒后仍可从菜单栏/托盘找回）；
      - 同步调用 `TextInsertionService.copyTemporarilyToClipboard(text:restoreAfter: 30.0)` / `CopyTemporarilyToClipboard(text, TimeSpan.FromSeconds(30))`：复用既有 `PendingRestore` 原始快照继承逻辑与临时/排除历史标记写入（不刷脏剪贴板历史工具），30 秒到期时校验 `changeCount` / `ClipboardSequenceNumber` 与正文均未变化后自动无损恢复用户原剪贴板；若期间用户手动复制新内容则绝不回滚覆盖；若 30 秒内再次听写/改写或应用退出，由既有继承与 `flushPendingRestore` 机制干净收口；
      - 与常规粘贴保持一致，不做敏感剪贴板跳过分支，也不设「永久写入剪贴板」语义。
-   - **极简结果浮卡与统一关闭键控（`ResultCardKeyFilter`）**：
-     - 隐藏过程 HUD 并在同屏位置展开轻量浮卡（非抢焦点，可滚动、可划选文本），标题显示 `解读结果 · 已复制（30s）`，右侧仅保留 `×` 关闭按钮（**不设「复制」按钮**）；
-     - 卡片刚展示时 `Enter` 与 `Esc` 均**只执行关闭卡片**（底部提示 `Enter / Esc 关闭`），**绝不影响剪贴板里的 30 秒暂存内容**，方便用户关掉遮挡浮卡后直接切换窗口 `⌘V` / `Ctrl+V` 粘贴；
-     - **外部打字防劫持**：用户一旦按下任意其他非修饰键（开始在其他应用打字），立即自动解除 `Enter` 拦截并放行原键（底部收缩为 `Esc 关闭`），严格配对消费已吞按键的 `keyUp`；再次按下听写/改写热键时同步关闭卡片。
+   - **极简阅读结果浮卡与统一关闭键控（`ResultCardKeyFilter`）**：
+     - 隐藏过程 HUD 并在同屏位置展开**高清晰深色阅读浮卡**（与低调紧凑的过程态预览胶囊视觉解耦：非抢焦点、可滚动、可划选文本），标题显示 `解读结果 · 已复制（30s）`，右侧仅保留 `×` 关闭按钮（**不设「复制」按钮**）；
+     - **阅读排版与自适应尺寸（双端对齐）**：正文字号放大为 macOS `15pt` / Windows `11pt` 高对比柔白（行高约 `1.45×` + 明确段距）并包裹圆角深色阅读底衬（macOS 卡片遮光下限抬升至 `0.94`）；宽度按内容体量三档自适应（`460 / 560 / 640 pt/DIP`，`nearCursor` 放宽至 `560 pt/DIP` 且近底自动翻转至光标上方）；正文最大高度按屏幕工作区高度动态计算（约 `52%` 屏高、夹逼 `280–560 pt/DIP`），绝大多数解读一屏直出无需滚动；
+     - **协调滚动条**：macOS 强制原生 `.overlay` + `.light` 细滚动条并在溢出时轻闪提示；Windows 升级为 `FluentReadingViewport`（`RichTextBox` 裁剪隐藏 Win32 宽白原生滚动条 + `PARAFORMAT2` 行距段距 + 自定义无箭头极细胶囊 `FluentOverlayScrollBar`，未溢出彻底隐藏，静止 `3px`、悬停/滚动平滑扩至 `6px`，拖拽拦截 `WM_MOUSEACTIVATE` 不抢前台焦点）；
+     - 卡片刚展示时 `Enter` 与 `Esc` 均**只执行关闭卡片**（底部 Fluent 键帽提示 `[Enter / Esc] 关闭`），**绝不影响剪贴板里的 30 秒暂存内容**，方便用户关掉遮挡浮卡后直接切换窗口 `⌘V` / `Ctrl+V` 粘贴；
+     - **外部打字防劫持**：用户一旦按下任意其他非修饰键（开始在其他应用打字），立即自动解除 `Enter` 拦截并放行原键（底部收缩为 `[Esc] 关闭`），严格配对消费已吞按键的 `keyUp`；再次按下听写/改写热键时同步关闭卡片。
    - **零文本度量扩展**：`DictationMetrics.Outcome` 新增 `read_only_card`；摘要末尾追加 `sel_ro=`（`1` / `0` / `-`，严格 `Bool?` 零 `String`）。
 
 ### 12.2 P0-3 与只读起草回复 Prompt / Few-Shot 统一精炼（`RW-D16` / `RW-D17`）

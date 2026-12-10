@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.Windows.Forms;
 using VoiceTyper.Core;
 using VoiceTyper.Support;
@@ -9,43 +10,44 @@ using static VoiceTyper.Support.NativeMethods;
 namespace VoiceTyper.UI;
 
 /// <summary>
-/// 只读选区语音解读结果的轻量展示浮卡（P0-1 / RW-D15）：
-/// - 采用 Fluent Design 2 Dark 视觉语言与紫光语境色，不抢前台焦点（<c>WS_EX_NOACTIVATE</c>），
-///   但保留鼠标交互（不加 <c>WS_EX_TRANSPARENT</c>），支持长文滚动、划选文本与点击「关闭」；
+/// 只读选区语音解读结果的 Fluent 2 Dark 阅读浮卡（P0-1 / RW-D15，阅读排版与滚动条重设计）：
+/// - 与低调紧凑的过程态预览浮窗 <see cref="RecordingHud"/> 解耦：采用 11pt 高对比柔白正文、1.45× 舒展行距、6pt 段距、
+///   圆角深炭阅读容器（<see cref="FluentReadingViewport"/>）与无箭头极细覆盖式胶囊滚动条；
+/// - 三档自适应宽（460 / 560 / 640 DIP，NearCursor 放宽至 560 DIP）与屏幕工作区 52% 动态高度上限（最高 560 DIP），
+///   让绝大多数解读一屏完整展示无需滚动；
+/// - 保持完全不透明（非 <c>WS_EX_LAYERED</c>）以直享 Win11 原生 DWM 平滑圆角与阴影，Win10 自动回退 Region 圆角双层描边；
+/// - 保持 <c>WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE</c> 不抢前台焦点，不加 <c>WS_EX_TRANSPARENT</c> 以支持滚轮、划选与点击关闭；
 /// - 出卡前结果已由控制器自动暂存剪贴板 30 秒，按 <c>Enter</c>、<c>Esc</c> 或点击 <c>×</c> 均只关闭卡片且不影响暂存；
-/// - 配合 <see cref="Services.ResultCardKeyFilter"/> 在外部开始打字时自动解除 <c>Enter</c> 拦截；
 /// - 独立于 <see cref="RecordingHud"/>，零触碰既有点击穿透与 <c>HudCornerStrategyTests</c> 不变量。
 /// 所有方法必须在 UI 线程调用。
 /// </summary>
 internal sealed class ReadOnlyResultCardForm : Form
 {
-    private const int MinWidthDip = 420;
-    private const int MaxWidthDip = 540;
-    private const int MinBodyHeightDip = 52;
-    private const int MaxBodyHeightDip = 228;
-    private const int PaddingDip = 14;
-    private const int HeaderHeightDip = 28;
-    private const int FooterHeightDip = 22;
-    private const int SectionGapDip = 8;
-    private const int BottomInsetDip = 20;
-    private const int ScreenMarginDip = 16;
+    private const int RegionCornerRadiusDip = 10;
 
-    private static readonly Color SurfaceColor = Color.FromArgb(30, 31, 36);
-    private static readonly Color BodySurfaceColor = Color.FromArgb(24, 25, 29);
-    private static readonly Color BorderColor = Color.FromArgb(78, 80, 92);
+    // ─── Fluent Design 2 Dark 语义色板（与 RecordingHud 视觉同源）─────────
+    private static readonly Color SurfaceTop = Color.FromArgb(42, 43, 48);
+    private static readonly Color SurfaceBottom = Color.FromArgb(28, 29, 33);
     private static readonly Color RewriteAccent = Color.FromArgb(177, 123, 255);
-    private static readonly Color PrimaryText = Color.FromArgb(242, 244, 248);
-    private static readonly Color SecondaryText = Color.FromArgb(172, 176, 186);
+    private static readonly Color TitleTextColor = Color.FromArgb(220, 224, 234);
+    private static readonly Color SecondaryTextColor = Color.FromArgb(148, 152, 164);
 
     public Action? OnDismissRequested;
 
-    private readonly Label _titleLabel;
-    private readonly Button _closeButton;
-    private readonly TextBox _bodyTextBox;
-    private readonly Label _hintLabel;
-    private readonly Label _countLabel;
+    private readonly FluentReadingViewport _readingViewport;
+    private readonly CardCloseButton _closeButton;
+    private readonly Font _titleFont;
+    private readonly Font _countFont;
+    private readonly Font _keycapKeyFont;
+    private readonly Font _keycapActionFont;
+    private readonly StringFormat _titleFormat;
+    private readonly StringFormat _measureFormat;
 
+    private string _titleText = L10n.T("解读结果 · 已复制（30s）");
+    private string _countText = "";
+    private string _currentText = "";
     private bool _enterArmed = true;
+    private bool _useDwmRoundCorners;
     private HudPlacement _placement = HudPlacement.BottomCenter;
 
     public bool IsCardVisible => Visible;
@@ -57,68 +59,33 @@ internal sealed class ReadOnlyResultCardForm : Form
         ShowInTaskbar = false;
         TopMost = true;
         DoubleBuffered = true;
-        BackColor = SystemInformation.HighContrast ? SystemColors.Window : SurfaceColor;
-        ForeColor = SystemInformation.HighContrast ? SystemColors.WindowText : PrimaryText;
+        BackColor = SystemInformation.HighContrast ? SystemColors.Window : SurfaceBottom;
+        ForeColor = SystemInformation.HighContrast ? SystemColors.WindowText : TitleTextColor;
         _placement = config.HudPositionValue;
 
-        _titleLabel = new Label
-        {
-            AutoSize = true,
-            Font = UiFonts.Get(9.5f, bold: true),
-            ForeColor = SystemInformation.HighContrast ? SystemColors.Highlight : RewriteAccent,
-            BackColor = Color.Transparent,
-            Text = L10n.T("解读结果 · 已复制（30s）"),
-        };
+        _titleFont = UiFonts.Get(9.5f, bold: true);
+        _countFont = new Font("Consolas", 8.5f, FontStyle.Regular);
+        _keycapKeyFont = UiFonts.Get(8.0f, bold: true);
+        _keycapActionFont = UiFonts.Get(8.25f);
 
-        _closeButton = new Button
+        _titleFormat = (StringFormat)StringFormat.GenericDefault.Clone();
+        _titleFormat.Trimming = StringTrimming.EllipsisCharacter;
+        _titleFormat.FormatFlags |= StringFormatFlags.NoWrap;
+        _titleFormat.LineAlignment = StringAlignment.Center;
+
+        _measureFormat = (StringFormat)StringFormat.GenericTypographic.Clone();
+        _measureFormat.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap;
+
+        _closeButton = new CardCloseButton
         {
-            FlatStyle = FlatStyle.Flat,
-            Font = UiFonts.Get(9f, bold: true),
-            ForeColor = SystemInformation.HighContrast ? SystemColors.ControlText : SecondaryText,
-            BackColor = Color.Transparent,
-            Text = "×",
-            Cursor = Cursors.Hand,
-            TabStop = false,
             AccessibleName = L10n.T("关闭"),
         };
-        _closeButton.FlatAppearance.BorderSize = 0;
         _closeButton.Click += (_, _) => DismissCard();
 
-        _bodyTextBox = new TextBox
-        {
-            Multiline = true,
-            ReadOnly = true,
-            BorderStyle = BorderStyle.None,
-            ScrollBars = ScrollBars.Vertical,
-            WordWrap = true,
-            Font = UiFonts.Get(10f),
-            BackColor = SystemInformation.HighContrast ? SystemColors.Window : BodySurfaceColor,
-            ForeColor = SystemInformation.HighContrast ? SystemColors.WindowText : PrimaryText,
-            TabStop = false,
-        };
+        _readingViewport = new FluentReadingViewport();
 
-        _hintLabel = new Label
-        {
-            AutoSize = true,
-            Font = UiFonts.Get(8.25f),
-            ForeColor = SystemInformation.HighContrast ? SystemColors.GrayText : SecondaryText,
-            BackColor = Color.Transparent,
-        };
-
-        _countLabel = new Label
-        {
-            AutoSize = true,
-            Font = UiFonts.Get(8.25f),
-            ForeColor = SystemInformation.HighContrast ? SystemColors.GrayText : SecondaryText,
-            BackColor = Color.Transparent,
-            TextAlign = ContentAlignment.MiddleRight,
-        };
-
-        Controls.Add(_titleLabel);
         Controls.Add(_closeButton);
-        Controls.Add(_bodyTextBox);
-        Controls.Add(_hintLabel);
-        Controls.Add(_countLabel);
+        Controls.Add(_readingViewport);
 
         HandleCreated += (_, _) => ApplyWindowCorners();
     }
@@ -136,6 +103,7 @@ internal sealed class ReadOnlyResultCardForm : Form
     }
 
     private int S(int dip) => (int)Math.Round(dip * DeviceDpi / 96.0);
+    private float S(float dip) => dip * DeviceDpi / 96f;
 
     public void ApplyConfig(UIConfig config)
     {
@@ -144,22 +112,20 @@ internal sealed class ReadOnlyResultCardForm : Form
 
     public void ShowResult(string text)
     {
+        _currentText = text ?? string.Empty;
         _enterArmed = true;
 
-        _titleLabel.Text = L10n.T("解读结果 · 已复制（30s）");
+        _titleText = L10n.T("解读结果 · 已复制（30s）");
         _closeButton.AccessibleName = L10n.T("关闭");
-        _countLabel.Text = L10n.F("{0} 字", text.Length);
-        UpdateHintText();
+        _countText = L10n.F("{0} 字", _currentText.Length);
+        AccessibleName = _titleText;
 
-        _bodyTextBox.Text = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", Environment.NewLine, StringComparison.Ordinal);
-        _bodyTextBox.SelectionStart = 0;
-        _bodyTextBox.SelectionLength = 0;
-
-        LayoutAndPosition(text);
+        LayoutAndPosition(_currentText);
         if (!Visible)
         {
             Show();
         }
+        _readingViewport.ScrollToTop();
         Invalidate();
     }
 
@@ -167,7 +133,7 @@ internal sealed class ReadOnlyResultCardForm : Form
     {
         if (!Visible) return;
         _enterArmed = armed;
-        UpdateHintText();
+        Invalidate();
     }
 
     public void DismissCard(bool notifyDismiss = true)
@@ -180,11 +146,14 @@ internal sealed class ReadOnlyResultCardForm : Form
         }
     }
 
-    private void UpdateHintText()
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
-        _hintLabel.Text = _enterArmed
-            ? L10n.T("Enter / Esc 关闭")
-            : L10n.T("Esc 关闭");
+        base.OnDpiChanged(e);
+        if (Visible && !string.IsNullOrEmpty(_currentText))
+        {
+            LayoutAndPosition(_currentText);
+            Invalidate();
+        }
     }
 
     private void LayoutAndPosition(string text)
@@ -193,62 +162,64 @@ internal sealed class ReadOnlyResultCardForm : Form
         var wa = screen.WorkingArea;
         var effectivePlacement = _placement == HudPlacement.Hidden ? HudPlacement.BottomCenter : _placement;
 
-        int maxAllowedWidth = Math.Min(S(MaxWidthDip), (int)(wa.Width * 0.5));
-        int minWidth = Math.Min(S(MinWidthDip), maxAllowedWidth);
-        int width = (text.Length > 60 || text.Contains('\n'))
-            ? maxAllowedWidth
-            : Math.Clamp(S(440), minWidth, maxAllowedWidth);
+        int workWidthDip = (int)Math.Floor(wa.Width * 96.0 / Math.Max(96, DeviceDpi));
+        int workHeightDip = (int)Math.Floor(wa.Height * 96.0 / Math.Max(96, DeviceDpi));
 
-        int pad = S(PaddingDip);
-        int headerH = S(HeaderHeightDip);
-        int footerH = S(FooterHeightDip);
-        int gap = S(SectionGapDip);
-        int bodyWidth = Math.Max(S(160), width - pad * 2);
+        int requestedWidthDip = ReadOnlyCardLayout.PreferredWidthDip(text, effectivePlacement);
+        int clampedWidthDip = ReadOnlyCardLayout.ClampCardWidthDip(requestedWidthDip, effectivePlacement, workWidthDip);
+        int width = S(clampedWidthDip);
 
-        int measuredBodyH;
-        using (var g = CreateGraphics())
-        {
-            var measured = TextRenderer.MeasureText(
-                g,
-                _bodyTextBox.Text,
-                _bodyTextBox.Font,
-                new Size(Math.Max(S(120), bodyWidth - S(22)), int.MaxValue),
-                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
-            measuredBodyH = Math.Clamp(measured.Height + S(14), S(MinBodyHeightDip), S(MaxBodyHeightDip));
-        }
+        int padX = S(ReadOnlyCardLayout.PaddingHorizontalDip);
+        int padY = S(ReadOnlyCardLayout.PaddingVerticalDip);
+        int headerH = S(ReadOnlyCardLayout.HeaderHeightDip);
+        int footerH = S(ReadOnlyCardLayout.FooterHeightDip);
+        int gap = S(ReadOnlyCardLayout.SectionGapDip);
+        int bodyWidth = Math.Max(S(180), width - padX * 2);
 
-        int totalHeight = pad + headerH + gap + measuredBodyH + gap + footerH + pad;
+        int minBodyH = S(ReadOnlyCardLayout.MinBodyHeightDip);
+        int maxBodyH = S(ReadOnlyCardLayout.MaxBodyHeightDip(workHeightDip));
+        var (measuredBodyH, _) = _readingViewport.PrepareContentAndMeasureHeight(text, bodyWidth, minBodyH, maxBodyH);
+
+        int totalHeight = padY + headerH + gap + measuredBodyH + gap + footerH + padY;
         Size = new Size(width, totalHeight);
 
-        int closeW = S(26);
-        int btnH = S(24);
-        _closeButton.Bounds = new Rectangle(width - pad - closeW, pad + (headerH - btnH) / 2, closeW, btnH);
-        _titleLabel.Location = new Point(pad, pad + (headerH - _titleLabel.Height) / 2);
+        int closeSize = S(26);
+        _closeButton.Bounds = new Rectangle(
+            width - padX - closeSize,
+            padY + (headerH - closeSize) / 2,
+            closeSize,
+            closeSize);
 
-        _bodyTextBox.Bounds = new Rectangle(pad, pad + headerH + gap, bodyWidth, measuredBodyH);
+        _readingViewport.Bounds = new Rectangle(padX, padY + headerH + gap, bodyWidth, measuredBodyH);
+        _readingViewport.CommitInnerLayout();
 
-        int footerY = _bodyTextBox.Bottom + gap;
-        _hintLabel.Location = new Point(pad, footerY + Math.Max(0, (footerH - _hintLabel.Height) / 2));
-        _countLabel.Location = new Point(
-            width - pad - _countLabel.PreferredWidth,
-            footerY + Math.Max(0, (footerH - _countLabel.Height) / 2));
-
+        int margin = S(ReadOnlyCardLayout.ScreenMarginDip);
         Point loc;
         if (effectivePlacement == HudPlacement.BottomRight)
         {
-            loc = new Point(wa.Right - S(ScreenMarginDip) - width, wa.Bottom - S(BottomInsetDip) - totalHeight);
+            loc = new Point(
+                wa.Right - margin - width,
+                wa.Bottom - S(ReadOnlyCardLayout.BottomInsetDip) - totalHeight);
         }
         else if (effectivePlacement == HudPlacement.NearCursor)
         {
             var cursor = Cursor.Position;
-            loc = new Point(cursor.X - width / 2, cursor.Y + S(20));
+            int top = ReadOnlyCardLayout.ResolveNearCursorTop(
+                cursor.Y,
+                totalHeight,
+                wa.Top,
+                wa.Bottom,
+                S(ReadOnlyCardLayout.CursorGapDip),
+                margin);
+            loc = new Point(cursor.X - width / 2, top);
         }
         else
         {
-            loc = new Point(wa.Left + (wa.Width - width) / 2, wa.Bottom - S(BottomInsetDip) - totalHeight);
+            loc = new Point(
+                wa.Left + (wa.Width - width) / 2,
+                wa.Bottom - S(ReadOnlyCardLayout.BottomInsetDip) - totalHeight);
         }
 
-        int margin = S(ScreenMarginDip);
         loc.X = Math.Clamp(loc.X, wa.Left + margin, Math.Max(wa.Left + margin, wa.Right - width - margin));
         loc.Y = Math.Clamp(loc.Y, wa.Top + margin, Math.Max(wa.Top + margin, wa.Bottom - totalHeight - margin));
         Location = loc;
@@ -281,6 +252,7 @@ internal sealed class ReadOnlyResultCardForm : Form
             int pref = DWMWCP_ROUND;
             if (DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int)) == 0)
             {
+                _useDwmRoundCorners = true;
                 Region?.Dispose();
                 Region = null;
                 return;
@@ -291,15 +263,9 @@ internal sealed class ReadOnlyResultCardForm : Form
             // Win10 回退 Region 圆角。
         }
 
+        _useDwmRoundCorners = false;
         if (Width <= 0 || Height <= 0) return;
-        int radius = S(10);
-        int d = radius * 2;
-        using var path = new GraphicsPath();
-        path.AddArc(0, 0, d, d, 180, 90);
-        path.AddArc(Width - d, 0, d, d, 270, 90);
-        path.AddArc(Width - d, Height - d, d, d, 0, 90);
-        path.AddArc(0, Height - d, d, d, 90, 90);
-        path.CloseFigure();
+        using var path = BuildRoundedPath(new RectangleF(0, 0, Width, Height), S(RegionCornerRadiusDip));
         var old = Region;
         Region = new Region(path);
         old?.Dispose();
@@ -308,8 +274,218 @@ internal sealed class ReadOnlyResultCardForm : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        using var pen = new Pen(SystemInformation.HighContrast ? SystemColors.WindowFrame : BorderColor, 1f);
-        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+        bool highContrast = SystemInformation.HighContrast;
+        DrawSurface(g, highContrast);
+        DrawHeader(g, highContrast);
+        DrawFooter(g, highContrast);
+    }
+
+    private void DrawSurface(Graphics g, bool highContrast)
+    {
+        var rect = new RectangleF(0, 0, Width, Height);
+        if (highContrast)
+        {
+            g.Clear(SystemColors.Window);
+            using var hcBorder = new Pen(SystemColors.Highlight, Math.Max(1f, S(1.5f)));
+            var hcRect = new RectangleF(0.75f, 0.75f, Width - 1.5f, Height - 1.5f);
+            if (_useDwmRoundCorners)
+            {
+                g.DrawRectangle(hcBorder, hcRect.X, hcRect.Y, hcRect.Width, hcRect.Height);
+            }
+            else
+            {
+                using var hcPath = BuildRoundedPath(hcRect, S(RegionCornerRadiusDip - 0.5f));
+                g.DrawPath(hcBorder, hcPath);
+            }
+            return;
+        }
+
+        // 1. Fluent Smoke 纵深微渐变面（与 RecordingHud 同源）
+        using (var bgBrush = new LinearGradientBrush(
+            new PointF(0, 0),
+            new PointF(0, Math.Max(1f, Height)),
+            SurfaceTop,
+            SurfaceBottom))
+        {
+            g.FillRectangle(bgBrush, rect);
+        }
+
+        // 2. 左上角克制紫光径向微光（呼应解读模式主题色，不干扰正文阅读区）
+        float glowW = Math.Clamp(Width * 0.42f, S(150f), S(240f));
+        float glowH = S(92f);
+        float headerCenterY = S(ReadOnlyCardLayout.PaddingVerticalDip) + S(ReadOnlyCardLayout.HeaderHeightDip) / 2f;
+        var glowRect = new RectangleF(-glowW * 0.22f, headerCenterY - glowH / 2f, glowW, glowH);
+        using (var glowPath = new GraphicsPath())
+        {
+            glowPath.AddEllipse(glowRect);
+            using var glowBrush = new PathGradientBrush(glowPath)
+            {
+                CenterPoint = new PointF(S(ReadOnlyCardLayout.PaddingHorizontalDip + 16f), headerCenterY),
+                CenterColor = Color.FromArgb(26, RewriteAccent.R, RewriteAccent.G, RewriteAccent.B),
+                SurroundColors = new[] { Color.FromArgb(0, RewriteAccent.R, RewriteAccent.G, RewriteAccent.B) },
+            };
+            g.FillPath(glowBrush, glowPath);
+        }
+
+        // 3. 双路径圆角光学描边：Win11 DWM 圆角补顶光细线；Win10 Region 补圆角外暗内亮双层边。
+        if (!_useDwmRoundCorners)
+        {
+            float radius = S(RegionCornerRadiusDip);
+            using (var outerPen = new Pen(Color.FromArgb(115, 0, 0, 0), 1f))
+            using (var outerPath = BuildRoundedPath(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), radius))
+            {
+                g.DrawPath(outerPen, outerPath);
+            }
+            using var innerGrad = new LinearGradientBrush(
+                new PointF(0, 0),
+                new PointF(0, Math.Max(1f, Height)),
+                Color.FromArgb(60, 255, 255, 255),
+                Color.FromArgb(16, 255, 255, 255));
+            using var innerPen = new Pen(innerGrad, 1f);
+            using var innerPath = BuildRoundedPath(new RectangleF(1.5f, 1.5f, Width - 3f, Height - 3f), Math.Max(1f, radius - 1f));
+            g.DrawPath(innerPen, innerPath);
+        }
+        else
+        {
+            using var topGlowPen = new Pen(Color.FromArgb(32, 255, 255, 255), 1f);
+            g.DrawLine(topGlowPen, S(6f), 0.5f, Math.Max(S(6f), Width - S(6f)), 0.5f);
+        }
+    }
+
+    private void DrawHeader(Graphics g, bool highContrast)
+    {
+        float padX = S(ReadOnlyCardLayout.PaddingHorizontalDip);
+        float padY = S(ReadOnlyCardLayout.PaddingVerticalDip);
+        float headerH = S(ReadOnlyCardLayout.HeaderHeightDip);
+        float centerY = padY + headerH / 2f;
+
+        // 左侧 16×16 Fluent 紫光圆徽（带四芒星点缀）
+        float badgeSize = S(16f);
+        var badgeRect = new RectangleF(padX, centerY - badgeSize / 2f, badgeSize, badgeSize);
+        var accent = highContrast ? SystemColors.Highlight : RewriteAccent;
+
+        if (!highContrast)
+        {
+            var halo = RectangleF.Inflate(badgeRect, S(2.5f), S(2.5f));
+            using var haloBrush = new SolidBrush(Color.FromArgb(36, accent.R, accent.G, accent.B));
+            g.FillEllipse(haloBrush, halo);
+        }
+        using (var badgeBrush = new SolidBrush(accent))
+        {
+            g.FillEllipse(badgeBrush, badgeRect);
+        }
+        DrawSparkleGlyph(g, badgeRect, highContrast ? SystemColors.HighlightText : Color.FromArgb(245, 255, 255, 255));
+
+        float titleX = badgeRect.Right + S(9f);
+        float titleRight = Math.Max(titleX, _closeButton.Left - S(8f));
+        var titleRect = new RectangleF(titleX, padY, Math.Max(0, titleRight - titleX), headerH);
+        using var titleBrush = new SolidBrush(highContrast ? SystemColors.WindowText : TitleTextColor);
+        g.DrawString(_titleText, _titleFont, titleBrush, titleRect, _titleFormat);
+    }
+
+    private void DrawFooter(Graphics g, bool highContrast)
+    {
+        float padX = S(ReadOnlyCardLayout.PaddingHorizontalDip);
+        float footerH = S(ReadOnlyCardLayout.FooterHeightDip);
+        float footerY = _readingViewport.Bottom + S(ReadOnlyCardLayout.SectionGapDip);
+        float centerY = footerY + footerH / 2f;
+
+        // 左侧 Fluent 键帽提示（与 RecordingHud 视觉一致）
+        string keyText = _enterArmed ? "Enter / Esc" : "Esc";
+        string actionText = L10n.T("关闭");
+        DrawKeycapBadge(g, keyText, actionText, padX, centerY, highContrast);
+
+        // 右侧等宽字数统计
+        if (!string.IsNullOrEmpty(_countText))
+        {
+            var countSize = g.MeasureString(_countText, _countFont, PointF.Empty, _measureFormat);
+            using var countBrush = new SolidBrush(highContrast ? SystemColors.GrayText : SecondaryTextColor);
+            g.DrawString(
+                _countText,
+                _countFont,
+                countBrush,
+                Width - padX - countSize.Width,
+                centerY - countSize.Height / 2f,
+                _measureFormat);
+        }
+    }
+
+    private void DrawKeycapBadge(Graphics g, string keyText, string actionText, float startX, float centerY, bool highContrast)
+    {
+        var keySize = g.MeasureString(keyText, _keycapKeyFont, PointF.Empty, _measureFormat);
+        float keyPadX = S(6f);
+        float capHeight = S(18f);
+        float capWidth = keySize.Width + keyPadX * 2;
+        var capRect = new RectangleF(startX, centerY - capHeight / 2f, capWidth, capHeight);
+        float radius = S(4f);
+
+        using (var capPath = BuildRoundedPath(capRect, radius))
+        {
+            using var fillBrush = new SolidBrush(highContrast ? SystemColors.Window : Color.FromArgb(24, 255, 255, 255));
+            g.FillPath(fillBrush, capPath);
+
+            using var borderPen = new Pen(highContrast ? SystemColors.WindowText : Color.FromArgb(52, 255, 255, 255), 1f);
+            g.DrawPath(borderPen, capPath);
+        }
+
+        if (!highContrast)
+        {
+            using var bevelPen = new Pen(Color.FromArgb(38, 255, 255, 255), 1f);
+            g.DrawLine(bevelPen, capRect.X + radius, capRect.Bottom - 0.5f, capRect.Right - radius, capRect.Bottom - 0.5f);
+        }
+
+        using (var keyBrush = new SolidBrush(highContrast ? SystemColors.WindowText : Color.FromArgb(220, 255, 255, 255)))
+        {
+            g.DrawString(keyText, _keycapKeyFont, keyBrush, capRect.X + keyPadX, centerY - keySize.Height / 2f, _measureFormat);
+        }
+
+        var actionSize = g.MeasureString(actionText, _keycapActionFont, PointF.Empty, _measureFormat);
+        using var actionBrush = new SolidBrush(highContrast ? SystemColors.WindowText : SecondaryTextColor);
+        g.DrawString(actionText, _keycapActionFont, actionBrush, capRect.Right + S(6f), centerY - actionSize.Height / 2f, _measureFormat);
+    }
+
+    private static void DrawSparkleGlyph(Graphics g, RectangleF rect, Color color)
+    {
+        float cx = rect.X + rect.Width / 2f;
+        float cy = rect.Y + rect.Height / 2f;
+        float outer = rect.Width * 0.27f;
+        float inner = rect.Width * 0.09f;
+        var pts = new[]
+        {
+            new PointF(cx, cy - outer),
+            new PointF(cx + inner, cy - inner),
+            new PointF(cx + outer, cy),
+            new PointF(cx + inner, cy + inner),
+            new PointF(cx, cy + outer),
+            new PointF(cx - inner, cy + inner),
+            new PointF(cx - outer, cy),
+            new PointF(cx - inner, cy - inner),
+        };
+        using var brush = new SolidBrush(color);
+        g.FillPolygon(brush, pts);
+    }
+
+    private static GraphicsPath BuildRoundedPath(RectangleF rect, float radius)
+    {
+        var path = new GraphicsPath();
+        radius = Math.Min(radius, Math.Min(rect.Width, rect.Height) / 2f);
+        float d = radius * 2f;
+        if (d <= 0.1f)
+        {
+            path.AddRectangle(rect);
+            return path;
+        }
+        path.AddArc(rect.X, rect.Y, d, d, 180, 90);
+        path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+        path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
     }
 
     protected override void Dispose(bool disposing)
@@ -318,7 +494,110 @@ internal sealed class ReadOnlyResultCardForm : Form
         {
             Region?.Dispose();
             Region = null;
+            _countFont.Dispose();
+            _titleFormat.Dispose();
+            _measureFormat.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    /// <summary>Fluent 2 极简圆角关闭按钮（不抢前台焦点、带悬停/按下微亮态、零焦点虚线框）。</summary>
+    private sealed class CardCloseButton : Control
+    {
+        private bool _hovering;
+        private bool _pressed;
+
+        public CardCloseButton()
+        {
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw
+                | ControlStyles.SupportsTransparentBackColor
+                | ControlStyles.UserPaint,
+                true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+            TabStop = false;
+        }
+
+        private float S(float dip) => dip * DeviceDpi / 96f;
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_MOUSEACTIVATE)
+            {
+                m.Result = (IntPtr)MA_NOACTIVATE;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _hovering = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hovering = false;
+            _pressed = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                _pressed = true;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_pressed)
+            {
+                _pressed = false;
+                Invalidate();
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            bool highContrast = SystemInformation.HighContrast;
+            if (_hovering || _pressed)
+            {
+                var bg = highContrast
+                    ? SystemColors.Highlight
+                    : Color.FromArgb(_pressed ? 42 : 24, 255, 255, 255);
+                using var path = BuildRoundedPath(new RectangleF(1f, 1f, Math.Max(1f, Width - 2f), Math.Max(1f, Height - 2f)), S(5f));
+                using var brush = new SolidBrush(bg);
+                g.FillPath(brush, path);
+            }
+
+            var fg = highContrast
+                ? ((_hovering || _pressed) ? SystemColors.HighlightText : SystemColors.WindowText)
+                : Color.FromArgb(_hovering ? 235 : 168, 255, 255, 255);
+            float cx = Width / 2f;
+            float cy = Height / 2f;
+            float half = S(4.2f);
+            using var pen = new Pen(fg, Math.Max(1.4f, S(1.5f)))
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+            };
+            g.DrawLine(pen, cx - half, cy - half, cx + half, cy + half);
+            g.DrawLine(pen, cx - half, cy + half, cx + half, cy - half);
+        }
     }
 }

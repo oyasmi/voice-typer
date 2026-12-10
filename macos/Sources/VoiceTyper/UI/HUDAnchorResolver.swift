@@ -83,22 +83,52 @@ final class HUDAnchorResolver {
             ?? NSScreen.screens.first
     }
 
-    func clampedCardWidth(for requestedWidth: CGFloat, position: HUDPosition) -> CGFloat {
+    /// 按指定卡片高度重新判定插入点展开方向（供高度大于三行预览的结果浮卡避免越界压住原文）。
+    func updateCaretPlacement(forCardHeight cardHeight: CGFloat) {
+        guard let caret = caretAnchor, let screen = targetScreen() else { return }
+        caretPlacement = FocusGeometry.preferredCaretPlacement(
+            caret: caret,
+            reservedHeight: cardHeight,
+            visible: screen.visibleFrame,
+            gap: RecordingHUDController.caretGap,
+            margin: RecordingHUDController.screenMargin
+        )
+    }
+
+    func clampedCardWidth(
+        for requestedWidth: CGFloat,
+        position: HUDPosition,
+        maxWidthOverride: CGFloat? = nil,
+        maxScreenWidthRatio: CGFloat = RecordingHUDController.maximumScreenWidthRatio
+    ) -> CGFloat {
         let screenVisibleWidth = targetScreen()?.visibleFrame.width
         return Self.clampedCardWidth(
             requestedWidth: requestedWidth,
             position: position,
-            visibleWidth: screenVisibleWidth
+            visibleWidth: screenVisibleWidth,
+            maxWidthOverride: maxWidthOverride,
+            maxScreenWidthRatio: maxScreenWidthRatio
         )
     }
 
     func layoutMetrics(
         for requestedWidth: CGFloat,
         height: CGFloat,
-        position: HUDPosition
+        position: HUDPosition,
+        maxWidthOverride: CGFloat? = nil,
+        maxScreenWidthRatio: CGFloat = RecordingHUDController.maximumScreenWidthRatio,
+        flipMouseWhenCramped: Bool = false
     ) -> (origin: CGPoint, width: CGFloat) {
         guard let screen = targetScreen() else {
-            return (CGPoint(x: 0, y: 0), clampedCardWidth(for: requestedWidth, position: position))
+            return (
+                CGPoint(x: 0, y: 0),
+                clampedCardWidth(
+                    for: requestedWidth,
+                    position: position,
+                    maxWidthOverride: maxWidthOverride,
+                    maxScreenWidthRatio: maxScreenWidthRatio
+                )
+            )
         }
         return Self.computeLayout(
             position: position,
@@ -108,7 +138,10 @@ final class HUDAnchorResolver {
             topSafeAreaInset: screen.safeAreaInsets.top,
             caretAnchor: caretAnchor,
             caretPlacement: caretPlacement,
-            mouseAnchor: mouseAnchor ?? NSEvent.mouseLocation
+            mouseAnchor: mouseAnchor ?? NSEvent.mouseLocation,
+            maxWidthOverride: maxWidthOverride,
+            maxScreenWidthRatio: maxScreenWidthRatio,
+            flipMouseWhenCramped: flipMouseWhenCramped
         )
     }
 
@@ -117,16 +150,18 @@ final class HUDAnchorResolver {
     static func clampedCardWidth(
         requestedWidth: CGFloat,
         position: HUDPosition,
-        visibleWidth: CGFloat?
+        visibleWidth: CGFloat?,
+        maxWidthOverride: CGFloat? = nil,
+        maxScreenWidthRatio: CGFloat = RecordingHUDController.maximumScreenWidthRatio
     ) -> CGFloat {
-        let positionCap = RecordingHUDController.maximumWidth(for: position)
+        let positionCap = maxWidthOverride ?? RecordingHUDController.maximumWidth(for: position)
         guard let visibleWidth else {
             return min(requestedWidth, positionCap)
         }
         let availableWidth = max(128, visibleWidth - RecordingHUDController.screenMargin * 2)
         let maximumWidth = min(
             positionCap,
-            visibleWidth * RecordingHUDController.maximumScreenWidthRatio,
+            visibleWidth * maxScreenWidthRatio,
             availableWidth
         )
         return min(requestedWidth, maximumWidth)
@@ -140,14 +175,20 @@ final class HUDAnchorResolver {
         topSafeAreaInset: CGFloat,
         caretAnchor: CGRect?,
         caretPlacement: FocusGeometry.CaretPlacement,
-        mouseAnchor: CGPoint
+        mouseAnchor: CGPoint,
+        maxWidthOverride: CGFloat? = nil,
+        maxScreenWidthRatio: CGFloat = RecordingHUDController.maximumScreenWidthRatio,
+        flipMouseWhenCramped: Bool = false
     ) -> (origin: CGPoint, width: CGFloat) {
         let width = clampedCardWidth(
             requestedWidth: requestedWidth,
             position: position,
-            visibleWidth: visible.width
+            visibleWidth: visible.width,
+            maxWidthOverride: maxWidthOverride,
+            maxScreenWidthRatio: maxScreenWidthRatio
         )
 
+        let topSafeInset = max(RecordingHUDController.screenMargin, topSafeAreaInset + 8)
         let desiredOrigin: CGPoint
         switch position {
         case .bottomCenter, .hidden:
@@ -168,6 +209,17 @@ final class HUDAnchorResolver {
                     placement: caretPlacement,
                     gap: RecordingHUDController.caretGap
                 )
+            } else if flipMouseWhenCramped {
+                let minY = visible.minY + RecordingHUDController.screenMargin
+                let maxTopY = visible.maxY - topSafeInset
+                let belowOriginY = mouseAnchor.y - RecordingHUDController.cursorGap - height
+                let roomBelow = (mouseAnchor.y - RecordingHUDController.cursorGap) - minY
+                let roomAbove = maxTopY - (mouseAnchor.y + RecordingHUDController.cursorGap)
+                let placeAbove = belowOriginY < minY && roomAbove > roomBelow
+                desiredOrigin = CGPoint(
+                    x: mouseAnchor.x - width / 2,
+                    y: placeAbove ? (mouseAnchor.y + RecordingHUDController.cursorGap) : belowOriginY
+                )
             } else {
                 desiredOrigin = CGPoint(
                     x: mouseAnchor.x - width / 2,
@@ -180,7 +232,6 @@ final class HUDAnchorResolver {
         let maxX = max(minX, visible.maxX - RecordingHUDController.screenMargin - width)
         let minY = visible.minY + RecordingHUDController.screenMargin
         // 尊重刘海屏顶部安全区（全屏模式下 `visibleFrame` 可能延伸至屏幕顶沿，P1-C2）。
-        let topSafeInset = max(RecordingHUDController.screenMargin, topSafeAreaInset + 8)
         let maxY = max(minY, visible.maxY - topSafeInset - height)
         return (
             CGPoint(

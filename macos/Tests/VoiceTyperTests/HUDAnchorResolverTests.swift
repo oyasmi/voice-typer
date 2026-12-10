@@ -66,6 +66,41 @@ final class HUDAnchorResolverTests: XCTestCase {
         XCTAssertLessThanOrEqual(narrowLayout.width, narrow.width * RecordingHUDController.maximumScreenWidthRatio + 0.01)
     }
 
+    func testResultCardWidthOverrideAndMouseFlipWhenCramped() {
+        // 允许结果浮卡突破过程态 540pt/420pt 上限至 640pt / nearCursor 560pt。
+        let wideCard = HUDAnchorResolver.computeLayout(
+            position: .bottomCenter,
+            requestedWidth: 640,
+            height: 360,
+            visibleFrame: screenVisible,
+            topSafeAreaInset: 37,
+            caretAnchor: nil,
+            caretPlacement: .below,
+            mouseAnchor: .zero,
+            maxWidthOverride: ReadOnlyResultCardController.maxWidth,
+            maxScreenWidthRatio: ReadOnlyResultCardController.maxScreenWidthRatio
+        )
+        XCTAssertEqual(wideCard.width, 640, accuracy: 0.5)
+
+        // 鼠标在屏幕下半区、高卡片放不下光标下方时应翻转到鼠标上方，避免回顶盖住原文。
+        let lowMouse = CGPoint(x: 750, y: screenVisible.minY + 120)
+        let flipped = HUDAnchorResolver.computeLayout(
+            position: .nearCursor,
+            requestedWidth: 560,
+            height: 400,
+            visibleFrame: screenVisible,
+            topSafeAreaInset: 37,
+            caretAnchor: nil,
+            caretPlacement: .below,
+            mouseAnchor: lowMouse,
+            maxWidthOverride: ReadOnlyResultCardController.nearCursorMaxWidth,
+            maxScreenWidthRatio: ReadOnlyResultCardController.maxScreenWidthRatio,
+            flipMouseWhenCramped: true
+        )
+        XCTAssertEqual(flipped.width, 560, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(flipped.origin.y, lowMouse.y + RecordingHUDController.cursorGap - 0.5)
+    }
+
     func testSurfaceHostingUpdatesCornerRadiusAndAppearanceWithoutCrashing() {
         let surface = HUDSurfaceFactory.makeDefault(initialCornerRadius: 22)
         XCTAssertNotNil(surface.hostView)

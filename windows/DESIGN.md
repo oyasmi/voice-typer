@@ -2480,14 +2480,29 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
    - 改用 `IUIAutomationElement.GetCurrentPropertyValueEx(UIA_ValueIsReadOnlyPropertyId, ignoreDefaultValue: 1)` 读取显式属性，根除无 `ValuePattern` 控件默认返回 `true` 造成的大面积误判只读。
    - `ResolveReadOnly` 融合 `range.GetAttributeValue(UIA_IsReadOnlyAttributeId)`、`range.GetEnclosingElement()` 受界祖先链（停在 `Document`/`Window`，不越界爬入浏览器外壳）、焦点控件 `ControlType` / `UIA_AriaRolePropertyId (30101)` 与经典 Win32 `Edit`/`RichEdit` 的 `ES_READONLY`（仅 `GetWindowLong`，严守 `§35` 不查 `ES_PASSWORD`、不阻断普通听写）。
 
-### 42.5 验证状态（2026-12-10 诚实口径）
+### 42.5 只读解读结果浮卡阅读排版与 Fluent 覆盖式滚动条重设计（2026-12-10，与 macOS 同步）
+
+针对实机反馈结果浮卡字体偏小发灰、228 DIP 矮高限制频出滚动条，以及 Windows 原生 `TextBox` 暴露宽白带箭头 Win32 滚动条的问题，双端同步升级结果卡为「高清晰深色阅读模式」（零触碰 `RecordingHud` 与 `HudCornerStrategyTests` 不变量、零 WPF、零未公开 `uxtheme` 依赖）：
+
+1. **纯逻辑排版与滚动条数学模型（`UI/ReadOnlyCardLayout.cs`）**：
+   - `ReadOnlyCardLayout`：三档自适应宽度（`460 / 560 / 640 DIP`，`NearCursor` 放宽至 `560 DIP`）+ 按目标屏幕工作区高度动态计算正文上限（`52%` 屏高、夹逼 `280–560 DIP` 且受极端矮屏安全区约束）+ `NearCursor` 高卡片智能上下翻转（复用 `HudTextLayout.ChooseCaretPlacement`，防止屏幕下半区弹出时被顶回压住原文）。
+   - `FluentScrollBarMath`：独立可单测的滑块比例、最小滑块高、拖拽像素→滚动偏移与轨道点击映射纯函数。
+2. **无白条 Fluent 阅读视口（`UI/FluentReadingViewport.cs` + `Support/NativeMethods.cs`）**：
+   - 弃用固定紧行距且带亮色滚动条的 `TextBox`，升级为圆角深炭阅读容器（`#16171C` + 1px 柔边）内嵌 `ReadingRichTextBox`（`11pt` 柔纯白 `RGB(244,246,250)`、`PARAFORMAT2` `1.45×` 行高 + `6pt` 段距、`DetectUrls = false`），保留完整原生划选、拖选自动下滚、触控板像素滚轮、`Ctrl+C` 与 UIA 无障碍能力。
+   - 利用裁剪视口偏移（`GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) + S(6)`）与 `EM_SETRECT` 将 Win32 原生宽白滚动条 100% 推至可视区之外，彻底杜绝混合 DPI 露边；通过 `ContentsResized` + `GetScrollInfo(SB_VERT)` + 末字符坐标兜底实现像素级精确测高。
+   - 右侧独立槽位绘制 `FluentOverlayScrollBar`：未溢出彻底隐藏；溢出时零轨道零箭头、静止态 `3px` 淡灰白胶囊、悬停/滚动平滑微扩至 `6px` 并 1.0s 后自动收细；拦截 `WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`（拖拽不抢前台焦点），支持滑块拖动、轨道点击与滚轮转发，完整适配高对比度模式与系统动画开关。
+3. **浮卡整体 Fluent 2 视觉对齐（`UI/ReadOnlyResultCardForm.cs`）**：
+   - 与 `RecordingHud` 拉齐 Fluent Smoke 纵深渐变面 + 左上克制紫光径向柔光 + 修复 Win10 Region / Win11 DWM 双路径圆角描边（保持 `Opacity = 1.0` 非分层窗口直享 Win11 原生 DWM 圆角与投影）；
+   - 顶部采用紫光圆徽 + 柔白标题 + 不抢焦点的圆角悬停关闭按钮，底部改用 Fluent 微立体键帽（`[Enter / Esc] 关闭` / `[Esc] 关闭`，同步清理 `Strings.en.cs` 两处冗余拼接键），并补齐 `OnDpiChanged` 多屏重排。
+
+### 42.6 验证状态（2026-12-10 诚实口径）
 
 | 维度 | 状态 | 说明 |
 | --- | --- | --- |
-| Windows `.NET 10` 交叉编译（Release / Debug / Tests，Linux 主机） | **已通过** | `dotnet build -p:EnableWindowsTargeting=true`（Release、Debug 主工程与 `VoiceTyper.Tests`）全部 **0 警告 / 0 错误**；顺带修复前次提交 `46c0666` 遗留在 `RewriteControllerTests.Path14` 的 5 处编译错误 |
-| Windows 非 WinForms 自动化测试（Linux 主机） | **已通过** | 选区/改写/剪贴板定向套件 **81/81 通过**；全量 Fast 套件（排除 `Model`/`OptIn`）**570/583 通过**，13 项失败全部为预期 WinForms STA Linux 基线（`SetupFormTests` ×9、`HudCornerStrategyTests` ×2、`RecognitionHistoryFormTests` ×2），**0 项非 STA 失败** |
-| Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 GitHub Actions Windows runner 验证全量 Fast 套件 |
-| Windows x64 / arm64 真机（Edge / 微信 / 记事本 / VS Code） | **待真机实测** | 需实机核验 Edge 网页正文（解读）vs 输入框（改写）、微信聊天记录（解读）vs 输入框（改写）、连续二次 L2 不自锁、`app.log` 中 `selection` 诊断日志与一步 `Ctrl+Z` 撤销 |
+| Windows `.NET 10` 交叉编译（Release / Debug / Tests，Linux 主机） | **已通过** | `dotnet build -p:EnableWindowsTargeting=true`（Release、Debug 主工程与 `VoiceTyper.Tests`）全部 **0 警告 / 0 错误** |
+| Windows 非 WinForms 自动化测试（Linux 主机） | **已通过** | 含新增 `ReadOnlyCardLayoutTests`（7 项）与 `NativeLayoutTests`（`SCROLLINFO` 28B / `PARAFORMAT2` 188B ABI 校验，2 项）及 `LocalizationTests` 等定向套件 **64/64 通过**；全量 Fast 套件（排除 `Model`/`OptIn`）**579/592 通过**，13 项失败全部为预期 WinForms STA Linux 基线（`SetupFormTests` ×9、`HudCornerStrategyTests` ×2、`RecognitionHistoryFormTests` ×2），**0 项非 STA 失败** |
+| Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 GitHub Actions Windows runner 验证全量 Fast 套件（含 STA 用例） |
+| Windows x64 / arm64 真机（100%/150%/200% DPI） | **待真机实测** | 需实机核验 1/5/15/40 行长度梯度、浅/深背景对比度、无原生白滚动条露边、胶囊悬停/拖拽不抢焦点、自由划选 `Ctrl+C`、高对比度回退、NearCursor 下半区翻转与选区捕获矩阵 |
 
 
 

@@ -249,6 +249,90 @@ final class HUDLayoutTests: XCTestCase {
         XCTAssertEqual(successCard.height, RecordingHUDController.compactHeight, accuracy: 0.5)
     }
 
+    // MARK: - 只读解读结果浮卡阅读排版（三档宽度 + 屏幕比例动态高度）
+
+    func testReadOnlyResultCardWidthTiersAndNearCursorAllowance() {
+        XCTAssertEqual(
+            ReadOnlyResultCardController.preferredWidth(for: "请求触发频率限制，建议等待 30 秒重试。", position: .bottomCenter),
+            ReadOnlyResultCardController.shortWidth
+        )
+        let medium = String(repeating: "这是一段中等长度的解读说明，", count: 6)
+        XCTAssertEqual(
+            ReadOnlyResultCardController.preferredWidth(for: medium, position: .bottomCenter),
+            ReadOnlyResultCardController.mediumWidth
+        )
+        let multilineMedium = "第一行说明\n第二行说明"
+        XCTAssertEqual(
+            ReadOnlyResultCardController.preferredWidth(for: multilineMedium, position: .bottomCenter),
+            ReadOnlyResultCardController.mediumWidth
+        )
+        let longText = String(repeating: "这是一段较长的结构化解读结果内容，", count: 16)
+        XCTAssertEqual(
+            ReadOnlyResultCardController.preferredWidth(for: longText, position: .bottomCenter),
+            ReadOnlyResultCardController.maxWidth
+        )
+        XCTAssertEqual(
+            ReadOnlyResultCardController.preferredWidth(for: longText, position: .nearCursor),
+            ReadOnlyResultCardController.nearCursorMaxWidth,
+            "结果浮卡在 nearCursor 下应放宽至 560pt，不被过程态 420pt 砍窄"
+        )
+    }
+
+    func testReadOnlyResultCardDynamicMaxBodyHeightScalesWithScreen() {
+        XCTAssertEqual(
+            ReadOnlyResultCardController.maxBodyHeight(forScreenVisibleHeight: nil),
+            ReadOnlyResultCardController.defaultMaxBodyHeight
+        )
+        // 常规 1080p 屏：约 52% 屏高扣除头尾装饰，远大于旧 228pt 上限。
+        let standard1080 = ReadOnlyResultCardController.maxBodyHeight(forScreenVisibleHeight: 1032)
+        XCTAssertGreaterThan(standard1080, 400)
+        XCTAssertLessThanOrEqual(standard1080, ReadOnlyResultCardController.maxBodyHeightCap)
+
+        // 超大屏（1440p / 4K 逻辑高）：封顶 560pt。
+        let tallScreen = ReadOnlyResultCardController.maxBodyHeight(forScreenVisibleHeight: 1440)
+        XCTAssertEqual(tallScreen, ReadOnlyResultCardController.maxBodyHeightCap)
+
+        // 矮屏（如 768p / 高缩放）：保底 280pt 且不超过屏幕安全区。
+        let compactScreen = ReadOnlyResultCardController.maxBodyHeight(forScreenVisibleHeight: 680)
+        XCTAssertEqual(compactScreen, ReadOnlyResultCardController.minMaxBodyHeightCap)
+
+        // 极端极矮窗口：不得越出屏幕上下安全边距。
+        let tinyScreen = ReadOnlyResultCardController.maxBodyHeight(forScreenVisibleHeight: 300)
+        XCTAssertLessThanOrEqual(
+            tinyScreen + ReadOnlyResultCardController.chromeHeight,
+            300 - RecordingHUDController.screenMargin * 2 + 0.5
+        )
+    }
+
+    func testReadOnlyResultCardMeasuredBodyLayoutDetectsOverflowAccurately() {
+        let maxBody = ReadOnlyResultCardController.maxBodyHeight(forScreenVisibleHeight: 1032)
+        let shortLayout = ReadOnlyResultCardController.measuredBodyLayout(
+            for: "简短解读结果。",
+            scrollViewWidth: 428,
+            maxBodyHeight: maxBody
+        )
+        XCTAssertFalse(shortLayout.didOverflow)
+        XCTAssertGreaterThanOrEqual(shortLayout.height, ReadOnlyResultCardController.minBodyHeight)
+        XCTAssertLessThan(shortLayout.height, 100)
+
+        let mediumParagraphs = (1...8).map { "第 \($0) 条：这里是结构化解读内容，中英文混合展示 VoiceTyper 阅读排版。" }.joined(separator: "\n")
+        let mediumLayout = ReadOnlyResultCardController.measuredBodyLayout(
+            for: mediumParagraphs,
+            scrollViewWidth: 608,
+            maxBodyHeight: maxBody
+        )
+        XCTAssertFalse(mediumLayout.didOverflow, "8 条中等解读在动态高度下应一屏直出不出现滚动条")
+
+        let veryLong = (1...45).map { "第 \($0) 条：很长的说明正文，用来触发垂直滚动条并验证高度封顶在 maxBodyHeight。" }.joined(separator: "\n")
+        let longLayout = ReadOnlyResultCardController.measuredBodyLayout(
+            for: veryLong,
+            scrollViewWidth: 608,
+            maxBodyHeight: maxBody
+        )
+        XCTAssertTrue(longLayout.didOverflow)
+        XCTAssertEqual(longLayout.height, maxBody, accuracy: 0.5)
+    }
+
     private func spin(_ seconds: TimeInterval) {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }

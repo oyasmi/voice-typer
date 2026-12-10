@@ -338,4 +338,97 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool KillTimer(IntPtr hWnd, UIntPtr uIDEvent);
+
+    // ─── 只读阅读浮卡：RichEdit 排版、像素滚动与 DPI 滚动条度量 ─────
+    public const int SM_CXVSCROLL = 2;
+    public const int SB_VERT = 1;
+    public const uint SIF_RANGE = 0x0001;
+    public const uint SIF_PAGE = 0x0002;
+    public const uint SIF_POS = 0x0004;
+    public const uint SIF_TRACKPOS = 0x0010;
+    public const uint SIF_ALL = SIF_RANGE | SIF_PAGE | SIF_POS | SIF_TRACKPOS;
+
+    public const uint WM_MOUSEACTIVATE = 0x0021;
+    public const int MA_NOACTIVATE = 3;
+    public const uint WM_VSCROLL = 0x0115;
+
+    public const uint EM_SETRECT = 0x00B3;
+    public const uint EM_REQUESTRESIZE = 0x0441;     // WM_USER + 65
+    public const uint EM_SETPARAFORMAT = 0x0447;     // WM_USER + 71
+    public const uint EM_GETSCROLLPOS = 0x04DD;      // WM_USER + 221
+    public const uint EM_SETSCROLLPOS = 0x04DE;      // WM_USER + 222
+
+    public const uint PFM_SPACEBEFORE = 0x00000040;
+    public const uint PFM_SPACEAFTER = 0x00000080;
+    public const uint PFM_LINESPACING = 0x00000100;
+    /// <summary>bLineSpacingRule = 5：行高按 dyLineSpacing / 20 倍行距计算（29 = 1.45×）。</summary>
+    public const byte LineSpacingRuleMultiple = 5;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SCROLLINFO
+    {
+        public uint cbSize;
+        public uint fMask;
+        public int nMin;
+        public int nMax;
+        public uint nPage;
+        public int nPos;
+        public int nTrackPos;
+    }
+
+    /// <summary>Win32 RichEdit PARAFORMAT2（richedit.h，pshpack4，固定 188 字节）。</summary>
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    public struct PARAFORMAT2
+    {
+        public uint cbSize;
+        public uint dwMask;
+        public ushort wNumbering;
+        public ushort wEffects;
+        public int dxStartIndent;
+        public int dxRightIndent;
+        public int dxOffset;
+        public ushort wAlignment;
+        public short cTabCount;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public int[] rgxTabs;
+        public int dySpaceBefore;
+        public int dySpaceAfter;
+        public int dyLineSpacing;
+        public short sStyle;
+        public byte bLineSpacingRule;
+        public byte bOutlineLevel;
+        public ushort wShadingWeight;
+        public ushort wShadingStyle;
+        public ushort wNumberingStart;
+        public ushort wNumberingStyle;
+        public ushort wNumberingTab;
+        public ushort wBorderSpace;
+        public ushort wBorderWidth;
+        public ushort wBorders;
+
+        public static PARAFORMAT2 Create() => new()
+        {
+            cbSize = (uint)Marshal.SizeOf<PARAFORMAT2>(),
+            rgxTabs = new int[32],
+        };
+    }
+
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetScrollInfo(IntPtr hwnd, int nBar, ref SCROLLINFO lpsi);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, ref RECT lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, ref POINT lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, ref PARAFORMAT2 lParam);
 }
