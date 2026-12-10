@@ -7,14 +7,18 @@
 ## 架构概览
 
 ```
-VoiceTyperController（状态机，Idle→Recording→Recognizing→Inserting）
-  ├── HotkeyService / AudioCaptureService / TextInsertionService
+VoiceTyperController（状态机，Idle→Recording→Recognizing→Inserting；支持 dictate / rewrite / generate 三意图）
+  ├── HotkeyService（单 CGEventTap + MultiHotkeyEventFilter 双槽位） / AudioCaptureService（AUHAL 优先）
+  ├── SelectionCaptureService（L1 AX/TextMarker + 菜单探针 + 条件/专属安全 L2 ⌘C，三档可编辑性置信度）
+  ├── TextInsertionService（AX / 粘贴兜底 / replaceSelection 一步撤销 / 30s 剪贴板暂存恢复）
+  ├── ReadOnlyResultCardController（只读/不确定选区深色阅读浮卡）
+  ├── LLM/：OpenAIChatClient（共享 HTTP/SSE）← LLMCorrector（日常校对）/ LLMRewriter（改写/解读/生成）
   └── LocalASRSession（进程内识别会话）
          └── ASRService（asrQueue 串行队列）
                 └── SenseVoiceEngine
-                       ├── FbankFrontend（Accelerate/vDSP，Kaldi 兼容 fbank）
+                       ├── FbankFrontend（Accelerate/vDSP AMX 批处理，Kaldi 兼容 fbank）
                        ├── LFRCMVN
-                       ├── ORTSession（onnxruntime-swift-package-manager）
+                       ├── ORTNative（ONNX Runtime 1.24.2 C API）
                        ├── CTCDecoder（无词汇时，贪心）
                        ├── Hotword/：HotwordCompiler + ContextGraph + CTCPrefixBeamSearch（有词汇时，热词偏置束搜索）
                        └── TextPostprocessor
@@ -102,7 +106,9 @@ xcodebuild -project VoiceTyper.xcodeproj -scheme VoiceTyper -destination 'platfo
   个别模棱两可的 token 可能因浮点求和顺序翻转（如英文大小写），详见 [`DESIGN.md`](DESIGN.md) §8。
 - 中英文空格规则读共享夹具 `Fixtures/text_format_cases.json`，修改规则时两个平台同步。
 - 自定义词汇的替换层与束搜索读共享夹具 `Fixtures/vocabulary_cases.json`、`Fixtures/ctc_hotword_cases.json`，
-  Windows 同读这两份；规则变更先改 [`docs/VOCABULARY_SPEC.md`](docs/VOCABULARY_SPEC.md)。
+  局部声学备选读 `Fixtures/asr_hints_cases.json`，选区改写/解读路由、三档解析、Prompt 组装、输出熔断与信封还原读
+  `Fixtures/rewrite_cases.json`（Windows 均以 `Link` 同读）；规则变更先改对应规格文档（`docs/VOCABULARY_SPEC.md`、
+  `docs/ASR_HINTS_SPEC.md`、`docs/REWRITE_MODE_SPEC.md`）。
   `EndToEndRecognitionTests.testIrrelevantVocabularyKeepsOutputIdentical` 钉死「50 条无关词汇、最强档时输出与贪心逐字相同」。
 - 涉及热键、权限、麦克风、剪贴板、浮窗的改动，单测之外还要给出手工验证步骤（记录在 `DESIGN.md`）。
 
@@ -143,9 +149,11 @@ llm:
   max_tokens: 800
   timeout: 5                  # api_key 存在 Keychain（service com.voicetyper.app, account llm_api_key）
   stream: false               # true = 开启 SSE 流式校对进度预览（默认关闭）
-rewrite:                      # 选中文本 + 语音指令改写（docs/REWRITE_MODE_SPEC.md），Windows 同一 schema
+  trace_log: false            # true = 本机独立记录日常校对诊断日志（默认关闭；绝不记录改写/解读文本）
+  trace_log_path: ""          # 留空 = /tmp/voice_typer/correction_trace.jsonl
+rewrite:                      # 选中文本 + 语音指令改写与只读解读（docs/REWRITE_MODE_SPEC.md），Windows 同一 schema
   enabled: false              # 默认关闭，关闭时零选区探测开销
-  trigger: "shared_hotkey"    # shared_hotkey（仅只读 L1 AX）/ dedicated_hotkey（L1 + 安全 L2 ⌘C）
+  trigger: "shared_hotkey"    # shared_hotkey（L1 AX + 菜单门控安全 L2）/ dedicated_hotkey（L1 + 安全 L2 ⌘C）
   allow_without_selection: false  # 仅 dedicated_hotkey 生效：无选区时按口述直接生成内容
   max_selection_chars: 8000   # 500–20000；超限拒止，绝不退回普通听写覆盖文档
   hotkey:
@@ -204,9 +212,9 @@ log stream --predicate 'subsystem == "com.voicetyper.app" AND category == "metri
 
 | 字段 | 含义 |
 | --- | --- |
-| `outcome` | inserted / empty / cancelled / discarded / gesture_cancelled / failed / secure_field / interrupted … |
-| `release_to_done` | 松手到上屏的总耗时（核心指标） |
-| `asr` / `llm` | 本地识别 / 智能校对耗时 |
+| `outcome` | inserted / empty / cancelled / discarded / gesture_cancelled / failed / secure_field / interrupted / no_selection / selection_too_long / rewrite_not_configured / rewrite_failed / read_only_card … |
+| `release_to_done` | 松手到上屏（或展开浮卡）的总耗时（核心指标） |
+| `asr` / `llm` | 本地识别 / 智能校对（或改写/解读）耗时 |
 | `llm_fail` / `llm_retry` | 校对回落原因；是否因服务拒绝 `thinking` 字段而重发 |
 | `finalize_timeout` | 终稿看门狗是否触发 |
 | `preview_avg` / `final_wait` | 预览平均耗时 / 终稿等待推理开始 |
@@ -214,7 +222,10 @@ log stream --predicate 'subsystem == "com.voicetyper.app" AND category == "metri
 | `insert_verify` / `clip_backup` | AX 插入回读判定（按写入前后的字符数）/ 提前备份剪贴板耗时（预判走 AX 不备份时为 `-`） |
 | `input` / `cold` | 实际输入设备类别（`builtin*` 表示自动改用内置麦克风）/ 引擎是否冷加载 |
 | `decode_mode` / `vocab_hits` / `decode_ms` | 终稿解码方式 / 实际采用的热词路径命中次数 / CTC 解码耗时（一位小数）。束搜索成功后回退贪心时仍记 `beam`，命中次数为 0 |
-| `asr_hints` | 实际发给 LLM 校对的局部声学备选条数（未启用校对时为 `-`；只记数量，不落文本） |
+| `asr_hints` | 实际发给 LLM 校对的局部声学备选条数（未启用校对或改写/解读模式下为 `-`；只记数量，不落文本） |
+| `intent` / `sel_src` / `sel_chars` / `sel_ms` | 会话意图（`dictate` / `rewrite` / `generate`）/ 选区来源 / 选区字符数 / 选区探测耗时（ms） |
+| `rw_source` / `rw_fail` | 改写 LLM 来源（`reuse` / `model` / `custom`）/ 改写失败原因枚举（`timeout`、`truncated`、`tag_leak` 等） |
+| `sel_ro` / `sel_conf` | 选区是否只读（`0`/`1`）/ 三档可编辑性置信度（`editable` / `read_only` / `uncertain`） |
 
 词汇编译另有一行 `asr` 日志：`词汇已编译：entries=… sequences=… biased=… too_short=… unsupported=… truncated=… bias=… 耗时=…ms`。
 

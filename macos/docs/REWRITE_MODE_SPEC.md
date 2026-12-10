@@ -4,8 +4,8 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | **设计已定，待按 [REWRITE_MODE_PLAN.md](REWRITE_MODE_PLAN.md) 分 Phase 1–3 双端同步实施**（实施结论与真机验证证据完成后回写 `macos/DESIGN.md`、`windows/DESIGN.md` 及两端 `CHANGELOG.md`） |
-| 审查基线 | `929a57d`（`3.6.7` + P2 基础架构演进） |
+| 状态 | **Phase 1–3 与增补加固（`RW-D15`–`RW-D19`：只读解读浮卡、直接口述替换、起草回复、三档可编辑性置信度、信封还原与探测收敛）已在 3.6.8 完成双端实施并回写 `macos/DESIGN.md`、`windows/DESIGN.md` 及两端 `CHANGELOG.md`；待完成 Windows 原生 CI 与 Phase 4 双端真机矩阵验收** |
+| 审查基线 | `929a57d`（`3.6.7` + P2 基础架构演进），后续增补对齐至 `5d97e63`（`3.6.8`） |
 | 适用平台 | **macOS**（Apple Silicon，macOS 14+，Swift 6）与 **Windows**（x64 / arm64，.NET 10 WinForms）双端同步 |
 | 编号体系 | 需求/模块编号 `RW-<n>`（如 `RW-1`），已定决策 `RW-D<n>`，核心不变量 `INV-<n>`。代码注释引用编号时只写编号 |
 | 读者 | 实施 Agent 与开发者；产品决策者重点看 §1–§3、§6 与 §11 即可 |

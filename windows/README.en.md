@@ -4,7 +4,7 @@
 
 [← Project Home](../README.en.md) · [Download](https://github.com/oyasmi/voice-typer/releases) · [Changelog](CHANGELOG.md) · [Development](DEVELOPMENT.md)
 
-VoiceTyper is a lightweight system tray voice typing app for Windows: hold the right-hand <kbd>Ctrl</kbd> key in any window, speak, and release — spoken words turn straight into punctuated text right at your cursor. Speech recognition runs 100% locally on your PC; audio is never uploaded.
+VoiceTyper is a lightweight system tray voice typing and selection assistant for Windows: hold the right-hand <kbd>Ctrl</kbd> key in any window, speak, and release — spoken words turn straight into punctuated text right at your cursor. Turn on optional **Voice Rewrite & Interpretation** and the same hotkey also works on selected text: rewriting editable selections in place, or opening a Fluent reading card to explain or draft replies for read-only selections. Speech recognition runs 100% locally on your PC; audio is never uploaded.
 
 > [!NOTE]
 > **Current status**: The Windows edition is ready for everyday dictation and stays in feature parity with macOS across core capabilities. Inference currently runs on CPU only; if you run into anything unexpected on arm64 laptops or multi-monitor DPI setups, please [report an issue](#reporting-issues).
@@ -55,22 +55,23 @@ On your first run, a four-step setup guide walks you through **Welcome → Micro
 - **Cancel anytime**: Press <kbd>Esc</kbd> while recording or recognizing to cancel immediately without typing anything.
 - **Recover transcripts**: Right-click the tray icon for two recovery options (kept in RAM only and cleared on exit):
   - **Copy last transcription**: Copies your latest finished transcript in one click;
-  - **Recent transcriptions...**: Browse up to your last 20 entries newest-first (including cancelled or partial transcripts, clearly labeled). Select any entry to inspect and copy it, click **Copy all (oldest first)** to join every retained entry with newlines in speaking order, or **Clear history** anytime.
+  - **Recent transcriptions...**: Browse up to your last 20 entries newest-first (including cancelled/partial transcripts and read-only interpretation results, clearly labeled). Select any entry to inspect and copy it, click **Copy all (oldest first)** to join every retained entry with newlines in speaking order, or **Clear history** anytime.
 - **Long dictation & clean endings**: Switch the trigger mode in Settings to **press once to start, press again to stop**. Sessions run up to 120 seconds (with a countdown during the final 15 seconds, inserting normally at the limit); taps shorter than 0.3s are ignored as accidental; releasing the hotkey normally captures ~150ms of extra audio so your last syllable isn't cut off.
 - **Mixed Chinese & English**: Speak both languages without switching — clean spacing between Chinese and English words (`我用 Python 写代码`) and spoken numbers are formatted automatically.
 - **Keep your transcript when switching windows**. If the foreground window at insertion differs from the one where dictation started, the app copies the transcript to the clipboard for manual pasting.
-- **Quick tray controls**: Right-click the tray icon to switch recognition language, toggle text correction, change microphone policy (Auto vs. System Default), pause dictation, or check for updates.
+- **Quick tray controls**: Right-click the tray icon to switch recognition language, toggle text correction or Voice Rewrite, change microphone policy (Auto vs. System Default), pause dictation, or check for updates.
 
 ## Settings
 
-Everything is configured in the Settings window — no config files to edit. The window adapts smoothly to display scaling and narrower screens while keeping **Save** and **Discard** pinned at the bottom:
+Everything is configured in the Settings window — no config files to edit. Built in a Win11 Fluent 2 style, the window follows your Windows light/dark theme automatically (with high-contrast support), scales cleanly across 150%–250% high-DPI displays and narrower screens, and keeps **Save** and **Discard** pinned at the bottom:
 
 | Page | What's Inside |
 | --- | --- |
 | **Dictation** | Hotkey presets & recorder, trigger mode (hold vs. toggle), microphone device & **Test microphone**, recognition language (Auto / Chinese / English / Cantonese / Japanese / Korean) |
 | **Speech Model** | Model status, download manager & source diagnostics, memory policy |
 | **Vocabulary** | Custom vocabulary list (names, brands, jargon), recognition bias strength, live replacement preview |
-| **Text correction** | OpenAI-compatible base URL, API key, model name, connection test |
+| **Text correction** | Provider presets, OpenAI-compatible base URL, API key, model name, streaming progress toggle, proofreading log, connection test |
+| **Voice Rewrite** | Selection rewrite & read-only interpretation toggle, trigger mode (shared vs. dedicated hotkey), no-selection generation toggle, 3-tier model config (with provider presets), independent DPAPI API key, Test Rewrite sandbox, max selection chars |
 | **Appearance and general** | Overlay position & opacity (with live sample preview), launch at login, interface language |
 | **Diagnostics and help** | Microphone check, stage timings for the last 20 dictations, one-click diagnostic copy, log & config folders |
 
@@ -91,31 +92,45 @@ Add frequently misrecognized names, brands, project code names, and jargon in **
 - **Add from recent results & Try replacement**: Highlight a misrecognized span from a recent dictation to add it directly, or type a sample sentence into **Try replacement** to preview text replacements right away (acoustic bias is experienced during live dictation).
 - **Status indicator**: Once saved, `✓` means the entry participates in both acoustic recognition bias and text replacement; `⚠` marks entries like single characters or single English word pieces that apply text replacement only.
 
-When AI text correction is enabled, your vocabulary list is also included in the correction context.
+When AI text correction is enabled, your vocabulary list is included in the correction context. In Voice Rewrite and Read-Only Interpretation mode, custom vocabulary still assists local on-device recognition of your spoken instruction, but is **not** forwarded to the rewrite LLM to keep outputs clean and minimize external data exposure.
 
 ### AI text correction (optional, off by default)
 
-Connect any OpenAI-compatible endpoint (including local models via Ollama or LM Studio) to fix homophones, stutters, and punctuation:
+Connect any OpenAI-compatible endpoint (built-in presets for OpenAI, DeepSeek, Qwen/DashScope, SiliconFlow, and local Ollama) to fix homophones, stutters, and punctuation:
 
 - When turned on, **only the recognized text** (along with your custom vocabulary and low-confidence acoustic alternatives) is sent to your configured endpoint — audio is never transmitted. To minimize latency, VoiceTyper pre-warms the network connection when recording begins (sending neither your key nor any text). Your API key is encrypted with Windows DPAPI under your user account.
+- Optionally enable **Stream proofreading progress** (off by default) to watch live progress in the overlay; text is still inserted atomically only after full safety validation.
 - Press your hotkey again during correction to skip waiting and insert the raw transcript immediately (for single-modifier hotkeys like Right <kbd>Ctrl</kbd>, tap and release the key by itself; chords like Right <kbd>Ctrl</kbd> + <kbd>C</kbd> won't accidentally skip).
 - If correction times out or errors out, the raw transcript is inserted automatically.
 - To evaluate correction quality, you can optionally enable **Record proofreading logs (for evaluation)** (off by default); entries stay strictly on your PC in the temporary folder or a custom path, are never uploaded, and can be cleared anytime from Settings.
 
-### Voice rewrite (optional, off by default)
+### Voice rewrite & interpretation (optional, off by default)
 
-Enable **Voice Rewrite for Selected Text** in **Settings → Voice Rewrite** to edit selected text in any app by voice:
+Enable **Voice Rewrite for Selected Text** in **Settings → Voice Rewrite** (or via the tray quick toggle) to act on selected text in any app by voice. VoiceTyper automatically adapts based on whether the selection is editable:
 
-- **Two trigger modes**: Defaults to **Share primary hotkey** (read-only UI Automation probe; enters violet rewrite mode when text is selected, or normal dictation otherwise). If an app does not expose selections via UIA, switch to **Dedicated rewrite hotkey** (default <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>, with safe clipboard fallback that strictly blocks terminals and password managers, plus an optional toggle to generate text when nothing is selected).
-- **Three-tier model configuration**: Reuse your AI text correction model, keep the same provider with a stronger rewrite model, or configure an independent endpoint, model, and DPAPI key slot (works even when daily correction is off), with a built-in **Test Rewrite** sandbox.
-- **Privacy & fail-safe guarantees**: Reads the selection strictly on hotkey press (never polls in the background), rejects selections exceeding the safety limit (default 8,000 chars), never modifies your selection on errors/timeouts/<kbd>Esc</kbd>, and supports single-step <kbd>Ctrl</kbd> + <kbd>Z</kbd> undo.
+- **Editable selection → Rewrite in place or direct spoken replacement**:
+  - Highlight text in Notepad, Word / WPS, web inputs, email drafts, or code editors and speak an editing instruction (translate, polish, summarize, soften tone, refactor code) — or simply **speak the replacement text directly** (e.g., highlight an old date or sentence and say the new one).
+  - The violet recording overlay displays the selected character count and a brief opening snippet so you can verify what was captured. On completion, the selection is replaced atomically while preserving leading/trailing whitespace, indentation, and newline style (including `\r\n`), with single-step <kbd>Ctrl</kbd> + <kbd>Z</kbd> undo.
+  - Before replacing, VoiceTyper verifies that the active window and UIA selection haven't changed; if you switched windows or cleared the selection, the result is copied to your clipboard and saved in **Recent transcriptions** instead.
+- **Read-only selection → Fluent reading card & reply drafting**:
+  - Highlight read-only text on a webpage, PDF, incoming chat message/email, or terminal output and press the **same hotkey** to ask a question ("what does this error mean?", "translate to English", "summarize") or dictate a reply intent ("politely reply that I'll review it Tuesday"). Reply drafts automatically match the sender's language unless you ask otherwise.
+  - VoiceTyper **never overwrites the original content**. Instead, it opens a high-contrast Fluent dark reading card (with a slim arrowless overlay scrollbar, scrolling, and free text selection) and **automatically stages the result on your clipboard**. Press <kbd>Enter</kbd>, <kbd>Esc</kbd>, or `×` to dismiss the card; 30 seconds after closing, your previous clipboard is restored automatically if unchanged.
+  - While the card is open, switching to an input field and pressing <kbd>Ctrl</kbd> + <kbd>V</kbd> pastes the result and closes the card automatically; typing elsewhere automatically releases the `Enter` shortcut.
+- **Uncertain editability → Safe reading card fallback**:
+  - In custom-drawn controls (such as WeChat) where editability cannot be confirmed, VoiceTyper safely opens the reading card (titled **Rewrite Result · Copied**) and stages the result on your clipboard instead of risking a silent failed paste.
+- **Two trigger modes**:
+  - **Share primary hotkey** (default): Uses a read-only UI Automation probe first — dictating normally when nothing is selected and entering rewrite/interpretation when text is selected. For browsers and supported custom-drawn apps (WeChat, QQ, DingTalk, WPS, PDF viewers, etc.), it also applies a controlled safe clipboard fallback while strictly blocking terminals, password managers, elevated windows, and whole-line-copy IDEs.
+  - **Dedicated rewrite hotkey** (default <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>, with a <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> preset): Adds safe clipboard fallback (strictly blocking terminals and password managers) and an optional **Generate content from spoken instructions when nothing is selected** toggle.
+- **Three-tier model configuration**: Reuse your AI text correction model, keep the same provider with a stronger rewrite model, or configure an independent endpoint (with provider presets), model, and DPAPI key slot (works even when daily correction is off). Advanced options include streaming preview, optional reasoning/thinking support, and a built-in **Test Rewrite** sandbox.
+- **Privacy & fail-safe guarantees**: Reads the selection strictly on hotkey press (never polls in the background), blocks protected clipboards, terminals, and password managers, rejects selections exceeding the safety limit (default 8,000 chars, configurable 500–20,000) without falling back to dictation, cancels cleanly on <kbd>Esc</kbd> or hotkey press during generation, and never modifies your selection on errors or timeouts.
 
 ## Privacy
 
 - Audio stays strictly in RAM — never written to disk and never uploaded.
 - Works completely offline once the speech model is downloaded; **Check for Updates** connects only when you click it manually.
 - No account and no usage limits.
-- Standard logs and copied diagnostics never contain recognized text or custom vocabulary (proofreading records are only saved locally if you explicitly enable **Record proofreading logs**, which is off by default); the last transcription and the 20-entry history live in RAM only and clear on exit.
+- Standard logs and copied diagnostics never contain recognized text, selected text, rewrite outputs, or custom vocabulary (daily proofreading records are saved locally only if you explicitly enable **Record proofreading logs**, off by default, and never include rewrite/interpretation text); the last transcription and the 20-entry history live in RAM only and clear on exit.
+- With Voice Rewrite & Interpretation enabled, VoiceTyper reads the active selection strictly on hotkey press and sends only the selected text and spoken instruction (personal vocabulary is not forwarded; never polls in the background). API keys are encrypted with Windows DPAPI under your user account.
 
 ## FAQ
 
@@ -140,6 +155,14 @@ Open **Settings → Speech Model → Download details** to see per-mirror error 
 ### Launch error saying the .NET runtime is missing?
 
 Install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) — make sure to pick **Desktop Runtime** matching your PC's architecture (`x64` or `arm64`).
+
+### Why does selecting text replace in place sometimes, and open a result card other times?
+
+VoiceTyper inspects whether the highlighted control is editable: confirmed editable fields (Notepad, Word / WPS, web inputs, VS Code, etc.) are replaced in place with single-step <kbd>Ctrl</kbd> + <kbd>Z</kbd> undo; confirmed read-only areas (web articles, PDFs, received chat messages, terminal output) enter interpretation mode and display a Fluent reading card; custom-drawn controls (such as WeChat) whose editability cannot be verified also safely open the reading card and stage the result on your clipboard so nothing is lost — just press <kbd>Ctrl</kbd> + <kbd>V</kbd> to paste and dismiss the card automatically.
+
+### What if an app still starts normal dictation when I select text and press my primary hotkey?
+
+Some custom-drawn desktop apps that do not expose selections through UI Automation cannot be detected automatically in **Share primary hotkey** mode. Switch to **Dedicated rewrite hotkey** (default <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>) in **Settings → Voice Rewrite** to use safe clipboard fallback (terminals and password managers remain strictly protected).
 
 ### Can it coexist with the legacy split client?
 

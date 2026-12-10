@@ -33,15 +33,19 @@ Linux 一体化版本尚未实现。不要把 `client-server/client_linux/` 描�
 
 - 文本插入：macOS 优先辅助功能写入（网页内容区 `AXWebArea` 跳过 AX 直走粘贴兜底），不可用时退回剪贴板 + 模拟粘贴；Windows 使用剪贴板 + `SendInput` 模拟粘贴。必须尽可能恢复用户原剪贴板，明确处理权限/提权失败，并保留结果到内存历史供找回。
 - 密码框保护：macOS 自动跳过安全输入/密码框；Windows 已明确回滚输入框类型检测（`windows/DESIGN.md` §35），不要重提。
-- LLM 校对默认关闭，只发送识别文本（以及可选的自定义词汇表与低置信度局部声学备选 `<asr_hints>`），绝不发送音频；API Key 必须存入 Keychain / DPAPI，不得写入 YAML 或日志。
-- 修改校对提示词时同步评估三份文件：`macos/Resources/correction.md`、`windows/Resources/correction.md` 与 `client-server/server/voice_typer_server/prompts/correction.md`。
-- **日志零文本红线**：常规日志（OSLog / `app.log`）与 `DictationMetrics` 严禁记录 API Key、完整敏感配置、自定义词汇或用户识别文本；用户显式开启的本机校对诊断记录（`llm.trace_log`，默认关闭）仅独立落盘到临时目录或自定义路径，绝不混入常规日志或上传。
+- LLM 校对与选区改写/解读均默认关闭，绝不发送音频：
+  - 日常校对只发送识别文本（以及可选的自定义词汇表、低置信度局部声学备选 `<asr_hints>` 与零隐私粗粒度 `<scene>`）；API Key 存入 Keychain / DPAPI 主槽（`llm_api_key` / `llm_api_key.dat`），不得写入 YAML 或日志。
+  - 选区改写与只读解读（`RW-1`–`RW-8`、`RW-D15`–`RW-D19`）仅在按下热键瞬间按需读取选区（绝不后台读屏），经 `OpenAIChatClient` / `OpenAiChatClient` + `LLMRewriter` / `LlmRewriter` 执行，跳过日常校对 LLM、`<asr_hints>`、个人词汇表外发与 `OutputFormatter`；按三档 `EditabilityConfidence`（`editable` / `readOnly` / `uncertain`）分流——明确可编辑才经 `restoreSelectionEnvelope` 原地替换并支持一步撤销，只读与不确定选区均走深色阅读浮卡 + 关卡后 30s 剪贴板自动恢复（`⌘V` / `Ctrl+V` 粘贴同步自动关卡）；独立模型配置使用独立密钥槽（`rewrite_llm_api_key` / `rewrite_llm_api_key.dat`）。
+- 修改提示词时须同步评估对应文件：
+  - 日常校对：`macos/Resources/correction.md`、`windows/Resources/correction.md` 与 `client-server/server/voice_typer_server/prompts/correction.md`；
+  - 选区改写/解读与无选区生成：`macos/Resources/rewrite.md` 与 `windows/Resources/rewrite.md`、`macos/Resources/generate.md` 与 `windows/Resources/generate.md`（双端逐字节一致）。
+- **日志零文本红线**：常规日志（OSLog / `app.log`）与 `DictationMetrics` 严禁记录 API Key、完整敏感配置、自定义词汇、用户选中文本、识别文本或改写/解读结果；用户显式开启的本机校对诊断记录（`llm.trace_log`，默认关闭）仅独立落盘到临时目录或自定义路径，绝不记录改写/解读文本，绝不混入常规日志或上传。
 
 ### 跨平台同步与共享夹具
 
 Windows 的识别、热词、声学备选与文本格式化管线是 macOS Swift 实现的 C# 对应版本。凡修改以下模块或契约，**必须同步评估两个平台**：
 
-- fbank、LFR/CMVN、CTC 解码与热词前缀束搜索、`<asr_hints>` 提取、文本后处理、词汇替换、中英文空格格式化、模型输入输出契约。
+- fbank、LFR/CMVN、CTC 解码与热词前缀束搜索、`<asr_hints>` 提取、文本后处理、词汇替换、中英文空格格式化、模型输入输出契约，以及选区改写/解读管线（路由真值表、三档配置解析、三档 `EditabilityConfidence`、XML 协议与 `<output_limit>`、安全熔断、`restoreSelectionEnvelope`）。
 - 两端共用 `macos/Tests/VoiceTyperTests/Fixtures/`（Windows 测试工程以 `Link` 直接引用）：
   - 数值金标准：`fbank_*`、`lfrcmvn_reference.f32`、`speech_zh_en_mixed.wav`
   - 共享规则用例：`text_format_cases.json`、`vocabulary_cases.json`、`ctc_hotword_cases.json`、`asr_hints_cases.json`、`rewrite_cases.json`
@@ -131,7 +135,7 @@ build.bat
   - `VOCABULARY_SPEC.md`（`VOC-xx`，自定义词汇与 CTC 热词偏置，3.6.0 双端实施，四档参数待真实录音校准）
   - `ASR_HINTS_SPEC.md`（`HINT-xx`）与 `ASR_HINTS_TRACE_SPEC.md`（`TRACE-xx`）（局部声学备选与校对诊断记录，3.6.3 双端实施，待真实录音离线评测与参数微调）
   - `HUD_REDESIGN_SPEC.md`（`HUD-xx`，桌面 HUD 视觉与动效重设计，3.6.5 实施，待真机观感核验）
-  - `REWRITE_MODE_SPEC.md`（`RW-1`–`RW-8`）与 `REWRITE_MODE_PLAN.md`（选中文本 + 语音指令改写模式权威规格与分阶段实施计划，Phase 1–3 双端已完成实施，待 Windows CI 与 Phase 4 真机验收）
+  - `REWRITE_MODE_SPEC.md`（`RW-1`–`RW-8`、`RW-D1`–`RW-D19`）与 `REWRITE_MODE_PLAN.md`（选中文本语音改写与只读解读模式权威规格与分阶段实施计划，3.6.8 已完成 Phase 1–3 与只读阅读浮卡/三档置信度/探测加固双端实施，待 Windows CI 与 Phase 4 真机验收）
 - `windows/docs/`：
   - `REVIEW_HISTORY.md`：历轮评审索引、WR/VW/WT/W5 等编号反查、未完成遗留项与已否决方案（历轮原文可从 git 历史找回）
   - `VERIFICATION.md`：真机验证清单与性能测量方法
