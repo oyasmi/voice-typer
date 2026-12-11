@@ -16,6 +16,16 @@ internal sealed class SettingsField : Panel
     private readonly bool _fullWidth;
     private readonly int _editorWidth;
     private bool _layingOut;
+    private string? _cachedTitleText;
+    private Font? _cachedTitleFont;
+    private int _cachedTitleWidth;
+    private int _cachedTitleDpi;
+    private int _cachedTitleHeight;
+    private string? _cachedDescText;
+    private Font? _cachedDescFont;
+    private int _cachedDescWidth;
+    private int _cachedDescDpi;
+    private int _cachedDescHeight;
 
     /// <summary>字段可用宽度低于此逻辑像素值时由左右并排转为上下堆叠（收敛至 460 DIP，适配 700–860 DIP 精致窗宽）。</summary>
     internal const int StackBreakpointDip = 460;
@@ -61,8 +71,14 @@ internal sealed class SettingsField : Panel
         var textWidth = stacked ? width : Math.Max(1, width - editorWidth - gap);
 
         var hasDescription = !string.IsNullOrWhiteSpace(_description.Text);
-        var titleHeight = MeasureLabelHeight(_title, textWidth);
-        var descriptionHeight = hasDescription ? MeasureLabelHeight(_description, textWidth) : 0;
+        var titleHeight = MeasureLabelHeight(
+            _title, textWidth,
+            ref _cachedTitleText, ref _cachedTitleFont, ref _cachedTitleWidth, ref _cachedTitleDpi, ref _cachedTitleHeight);
+        var descriptionHeight = hasDescription
+            ? MeasureLabelHeight(
+                _description, textWidth,
+                ref _cachedDescText, ref _cachedDescFont, ref _cachedDescWidth, ref _cachedDescDpi, ref _cachedDescHeight)
+            : 0;
         var descriptionGap = hasDescription ? LogicalToDeviceUnits(3) : 0;
         var textHeight = titleHeight + descriptionGap + descriptionHeight;
 
@@ -91,15 +107,38 @@ internal sealed class SettingsField : Panel
             rowHeight);
     }
 
-    private int MeasureLabelHeight(Label label, int maxWidth)
+    private int MeasureLabelHeight(
+        Label label,
+        int maxWidth,
+        ref string? cachedText,
+        ref Font? cachedFont,
+        ref int cachedWidth,
+        ref int cachedDpi,
+        ref int cachedHeight)
     {
-        if (string.IsNullOrEmpty(label.Text)) return 0;
+        var text = label.Text;
+        if (string.IsNullOrEmpty(text)) return 0;
+        var font = label.Font;
+        var dpi = DeviceDpi;
+        if (cachedWidth == maxWidth
+            && cachedDpi == dpi
+            && ReferenceEquals(cachedFont, font)
+            && string.Equals(cachedText, text, StringComparison.Ordinal))
+        {
+            return cachedHeight;
+        }
         var measured = TextRenderer.MeasureText(
-            label.Text,
-            label.Font,
+            text,
+            font,
             new Size(Math.Max(1, maxWidth), int.MaxValue),
             TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
-        return measured.Height + Math.Max(2, LogicalToDeviceUnits(2));
+        var height = measured.Height + Math.Max(2, LogicalToDeviceUnits(2));
+        cachedText = text;
+        cachedFont = font;
+        cachedWidth = maxWidth;
+        cachedDpi = dpi;
+        cachedHeight = height;
+        return height;
     }
 
     public override Size GetPreferredSize(Size proposedSize)

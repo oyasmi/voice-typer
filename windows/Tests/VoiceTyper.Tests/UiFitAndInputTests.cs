@@ -133,4 +133,41 @@ public class UiFitAndInputTests
         Assert.NotEqual(dark.CardBack, dark.WindowBack);
     }
 
+    [Theory]
+    [InlineData("", true, 2048, 128, 16384, 0, 2048)]
+    [InlineData("4", true, 2048, 128, 16384, 0, 128)]
+    [InlineData("40", true, 2048, 128, 16384, 0, 128)]
+    [InlineData("409", true, 2048, 128, 16384, 0, 409)]
+    [InlineData("4096", true, 2048, 128, 16384, 0, 4096)]
+    [InlineData("99999", true, 2048, 128, 16384, 0, 16384)]
+    [InlineData("abc", true, 2048, 128, 16384, 0, 2048)]
+    [InlineData("4", false, 2048, 128, 16384, 0, 2048)]
+    public void NumericEditHelper_ParsesUncommittedInputWithoutMutatingControl(
+        string raw, bool userEdit, int committed, int min, int max, int decimals, int expected)
+    {
+        var actual = NumericEditHelper.ParseUncommitted(
+            raw, userEdit, committed, min, max, decimals, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal((decimal)expected, actual);
+    }
+
+    [Fact]
+    public void MicChoice_Build_PreservesOfflineSelectionAndAvoidsDuplicatePlaceholder()
+    {
+        var devices = new (string Id, string Name)[]
+        {
+            ("dev-1", "USB Mic"),
+            ("dev-2", "Built-in Mic"),
+        };
+
+        var online = MicChoice.Build("dev-1", devices);
+        Assert.Equal(4, online.Count);
+        Assert.Equal(AudioConfig.Auto, online[0].Value);
+        Assert.Equal(AudioConfig.System, online[1].Value);
+        Assert.Contains(online, c => c.Value == "dev-1" && c.Label == "USB Mic");
+
+        var offline = MicChoice.Build("dev-missing", devices);
+        Assert.Equal(5, offline.Count);
+        Assert.Equal("dev-missing", offline[^1].Value);
+    }
+
 }

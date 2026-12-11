@@ -83,6 +83,33 @@ internal static class AudioDeviceCatalog
         }
     }
 
+    /// <summary>
+    /// 仅列出当前活动采集端点的 ID 与显示名称，跳过端点属性库扫描（避免每个设备多次 COM IPropertyStore 遍历）。
+    /// 供设置页与引导页麦克风下拉框使用。
+    /// </summary>
+    public static IReadOnlyList<(string Id, string Name)> ListCaptureDeviceNames()
+    {
+        var result = new List<(string Id, string Name)>();
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
+            {
+                using (device)
+                {
+                    string name;
+                    try { name = device.FriendlyName ?? ""; } catch { name = ""; }
+                    result.Add((device.ID, name));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("audio", $"枚举采集设备名称失败: {ex.Message}");
+        }
+        return result;
+    }
+
     /// <summary>用调用方持有的枚举器列出活动采集端点（录音服务在控制线程上复用同一个枚举器）。</summary>
     public static IReadOnlyList<AudioDeviceInfo> ListCaptureDevices(MMDeviceEnumerator enumerator)
     {

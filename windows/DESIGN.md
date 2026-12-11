@@ -2586,6 +2586,37 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 | Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 Windows runner 执行全量 Fast 套件（含 WinForms STA `SetupFormTests`、`RecognitionHistoryFormTests`、`HudCornerStrategyTests` 及设置页浅/深色中英文预览） |
 | Windows x64 / arm64 真机验收 | **待真机实测** | 按 [`macos/docs/ASSIST_MODES_SPEC.md §12.2`](../macos/docs/ASSIST_MODES_SPEC.md) 12 项清单核验原地替换 + `[Ctrl+Z] 撤销`、可编辑提问出卡片、只读翻译双键帽不拦回车、微信粘贴关窗与 `result_card_dismissed reason=paste`、默认流式状态切换、DPAPI 旧密钥槽懒迁移及高 DPI 观感 |
 
+---
+
+## 46. 设置窗口数字框输入防抢跑重置与打开延迟优化（2026-12-11）
+
+### 46.1 数字框输入中途被重置修复
+
+- **根因**：`SetupForm.WireDraftEvents` 对控件树递归挂接脏检查事件时，命中 `NumericUpDown` 后未停止递归，误对其内部子控件 `UpDownEdit : TextBox` 挂接了 `TextChanged => RefreshDirtyState()`。用户刚键入首字符（例如准备输入 `4096` 先敲下 `"4"`）或清空文本时，`RefreshDirtyState()` 调用 `BuildDraft()` 读取 `NumericUpDown.Value`，触发 WinForms `ValidateEditText()` 立即把 `"4"` 夹逼到 `Minimum`（如 `128`）并覆写回文本框。
+- **修复**：
+  - `UI/FluentSettingsControls.cs` 新增纯逻辑 `NumericEditHelper.ParseUncommitted` 与 `FluentNumericUpDown.UncommittedValue` / `EditedTextChanged`：`UserEdit == true` 期间只基于当前 `Text` 解析草稿预览值（不调用 `base.Value` / `ValidateEditText()`，绝不改写文本框）；
+  - `UI/SetupForm.Layout.cs` 与 `UI/SetupForm.Assist.cs`：`WireDraftEvents` 对 `FluentNumericUpDown` / `NumericUpDown` 使用 `continue;` 阻断递归，`RefreshDirtyState()` 调用 `BuildDraft(commitEdits: false)`，在保持「未失焦即可点保存并应用」体验的同时彻底消除编辑中途重置；`HandleSaveAll()` 与测试按钮仍走 `BuildDraft(commitEdits: true)` 正常提交并夹逼上下限。
+
+### 46.2 设置窗口打开延迟优化（含 U-05 落地）
+
+- **根因**：
+  1. 每次打开设置窗口，`PresentSetupForced()` 在 `Present()` 之前同步调用 `LoadEditableContent()` → `RefreshMicChoices()` → `AudioDeviceCatalog.ListCaptureDevices()`，在 STA UI 线程上跨套间 COM 枚举 WASAPI 端点并对每个设备扫描 4 次 `PropertyStore`（而下拉框仅需 `Id` 与 `Name`）；同时托盘右键 `_menu.Opening` 每次同步读取 2 个 DPAPI 密钥槽；
+  2. 首次打开构造 `SetupForm` 时仅对顶层 `Form` 调用了 `SuspendLayout()`，未暂停多层嵌套 `SettingsStack : TableLayoutPanel`，180+ 次 `Add()` 引发 O(N²) 向上冒泡布局，叠加 `WrapLabel` / `SettingsField` 无缓存重复调用 GDI `TextRenderer.MeasureText`；
+  3. `LoadEditableContent()` 未暂停布局且连续触发多次 `SyncVisibility()`、`Present()` 在首次 `Show()`（`OnLoad` 已完成 DPI 度量与工作区适配）后立刻重复调用 `ApplyDpiDependentMetrics()` + `FitToWorkingArea()`，`Show()` 后再由 `SyncSetupWindow()` 触发额外重排。
+- **修复**：
+  - `Services/AudioDeviceCatalog.cs` 新增轻量 `ListCaptureDeviceNames()`（仅读 `ID` 与 `FriendlyName`，跳过属性库扫描）；`UI/SetupForm.cs` 改为打开时用缓存/静态项即时填充并后台 `Task.Run` 异步刷新设备列表（带版本号防乱序与等价短路，落地 `U-05`），下拉展开同样走后台刷新；`App/AppCoordinator.cs` 缓存 `_assistConfiguredCache` 消除右键托盘菜单重复 DPAPI 解密；
+  - `UI/SetupForm.Layout.cs` / `UI/SetupForm.cs` / `UI/SetupForm.Assist.cs`：构造期对全部涉及容器做配对暂停，载入与主题切换使用 `SuspendLayoutTree` / `ResumeLayoutTree`，载入期间合并显隐同步为单次执行；`ApplyDpiDependentMetrics()` 按 `DeviceDpi` 去重、`FitToWorkingArea()` 对无变化边界短路、`Present()` 跳过刚由 `OnLoad` 完成的重复适配；`PresentSetupForced()` 改为 `Show()` 前 `SyncSetupWindow(forceSetupForm: true)` 并输出零文本分段耗时日志（`ctor` / `load` / `show` / `total` ms）；
+  - `UI/FluentSettingsControls.cs`（`WrapLabel`）与 `UI/SettingsField.cs` 增加按 `(Text, Font, Width, DeviceDpi)` 键控的文本测量缓存（严守 DESIGN §45 不回写 `MaximumSize` 约束）。
+
+### 46.3 验证状态（2026-12-11 诚实口径）
+
+| 维度 | 状态 | 说明 |
+| --- | --- | --- |
+| Windows `.NET 10` Release / Debug 交叉编译（Linux 主机） | **已通过** | `make windows-check` 与 `VoiceTyper.Tests.csproj` 均 **0 警告 / 0 错误** |
+| Windows 非 WinForms 自动化测试（Linux 主机） | **已通过（609/609）** | 含新增 `NumericEditHelper_ParsesUncommittedInputWithoutMutatingControl`（8 组用例）与 `MicChoice_Build_PreservesOfflineSelectionAndAvoidsDuplicatePlaceholder` 及 `LocalizationTests` |
+| Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 Windows runner 执行含新增 STA 回归用例 `SetupFormTests.NumericFields_AllowTypingMultiDigitValue_WithoutPrematureClamping` 在内的全量 Fast 套件 |
+| Windows x64 / arm64 真机验收 | **待真机实测** | 需实机核验：① 在「改写与回复 → 最大输出 Token」清空输入 `4096` 不被重置且可直接点「保存并应用」；② 首次与二次打开设置窗口响应流畅，核对日志 `打开设置窗口 first=... ctor=...ms load=...ms show=...ms total=...ms`；③ 麦克风下拉框异步回填正常、插拔设备后能刷新且不误触发未保存提示 |
+
 
 
 

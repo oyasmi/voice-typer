@@ -181,6 +181,52 @@ public class SetupFormTests
         Assert.Equal(0.75, draft.Llm.Temperature);
     });
 
+    /// <summary>
+    /// 回归测试：在最大输出 Token 等带下限的 FluentNumericUpDown 中逐字符输入 "4096" 时，
+    /// 输入首字符 "4" 绝不得被脏检查提前触发 ValidateEditText() 重置为下限 128，且编辑中即可点「保存并应用」。
+    /// </summary>
+    [Fact]
+    public void NumericFields_AllowTypingMultiDigitValue_WithoutPrematureClamping() => OnUiThread(() =>
+    {
+        using var form = new SetupForm();
+        var config = new AppConfig();
+        config.Assist.Enabled = true;
+        config.Assist.Llm.MaxTokens = 2048;
+        form.LoadEditableContent(config, refreshDevices: false);
+        form.Show();
+        form.SelectTab(SetupTab.Assist);
+
+        var tokensField = Field<FluentNumericUpDown>(form, "_assistMaxTokensField");
+        var tokensEdit = tokensField.Controls.OfType<TextBox>().Single();
+
+        foreach (var step in new[] { "", "4", "40", "409", "4096" })
+        {
+            tokensEdit.Text = step;
+            Assert.Equal(step, tokensEdit.Text);
+        }
+        Assert.True(form.HasUnsavedChanges);
+        Assert.True(Field<Button>(form, "_saveRecognitionButton").Enabled);
+
+        var maxCharsField = Field<FluentNumericUpDown>(form, "_assistMaxSelectionCharsField");
+        var maxCharsEdit = maxCharsField.Controls.OfType<TextBox>().Single();
+        foreach (var step in new[] { "", "2", "25", "250", "2500" })
+        {
+            maxCharsEdit.Text = step;
+            Assert.Equal(step, maxCharsEdit.Text);
+        }
+
+        AppConfig? saved = null;
+        form.OnSaveAll = (draft, _, _) => { saved = draft; return Task.CompletedTask; };
+        form.HandleSaveAll().GetAwaiter().GetResult();
+
+        Assert.NotNull(saved);
+        Assert.Equal(4096, saved!.Assist.Llm.MaxTokens);
+        Assert.Equal(2500, saved.Assist.MaxSelectionChars);
+        Assert.Equal(4096m, tokensField.Value);
+        Assert.Equal(2500m, maxCharsField.Value);
+        Assert.False(form.HasUnsavedChanges);
+    });
+
     [Fact]
     public void ReloadRejection_IsShownOnModelCard() => OnUiThread(() =>
     {

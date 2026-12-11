@@ -57,6 +57,7 @@ internal sealed partial class SetupForm
     private readonly FluentNumericUpDown _assistMaxSelectionCharsField = new();
 
     private string _loadedAssistApiKey = "";
+    private Action? _syncAssistVisibility;
 
     private void BuildAssistSettings()
     {
@@ -228,9 +229,10 @@ internal sealed partial class SetupForm
             UpdateAssistSharedSummary();
         }
 
-        _assistEnabledCheck.CheckedChanged += (_, _) => SyncVisibility();
-        _assistTriggerCombo.SelectedIndexChanged += (_, _) => SyncVisibility();
-        _assistSourceCombo.SelectedIndexChanged += (_, _) => SyncVisibility();
+        _syncAssistVisibility = SyncVisibility;
+        _assistEnabledCheck.CheckedChanged += (_, _) => { if (!_loading) SyncVisibility(); };
+        _assistTriggerCombo.SelectedIndexChanged += (_, _) => { if (!_loading) SyncVisibility(); };
+        _assistSourceCombo.SelectedIndexChanged += (_, _) => { if (!_loading) SyncVisibility(); };
         SyncVisibility();
     }
 
@@ -324,10 +326,10 @@ internal sealed partial class SetupForm
         {
             SetMessage(_assistMessage, "", MessageTone.Muted);
         }
-        UpdateAssistSharedSummary();
+        _syncAssistVisibility?.Invoke();
     }
 
-    private AssistConfig BuildAssistDraft()
+    private AssistConfig BuildAssistDraft(bool commitEdits = true)
     {
         var modifiers = new List<string>();
         if (_rwModCtrl.Checked) modifiers.Add("ctrl");
@@ -342,7 +344,7 @@ internal sealed partial class SetupForm
             Enabled = _assistEnabledCheck.Checked,
             TriggerValue = _assistTriggerCombo.SelectedItem is AssistTrigger t ? t : AssistTrigger.SharedHotkey,
             GenerateWithoutSelection = _assistGenerateWithoutSelectionCheck.Checked,
-            MaxSelectionChars = (int)_assistMaxSelectionCharsField.Value,
+            MaxSelectionChars = (int)ReadNumericValue(_assistMaxSelectionCharsField, commitEdits),
             Hotkey = new HotkeyConfig
             {
                 Key = key,
@@ -355,8 +357,8 @@ internal sealed partial class SetupForm
                 BaseUrl = _assistBaseUrlField.Text.Trim(),
                 Model = _assistModelField.Text.Trim(),
                 Temperature = (double)_assistTemperatureField.Value,
-                MaxTokens = (int)_assistMaxTokensField.Value,
-                Timeout = (double)_assistTimeoutField.Value,
+                MaxTokens = (int)ReadNumericValue(_assistMaxTokensField, commitEdits),
+                Timeout = (double)ReadNumericValue(_assistTimeoutField, commitEdits),
                 Stream = _assistStreamCheck.Checked,
                 AllowThinking = _assistAllowThinkingCheck.Checked,
             },

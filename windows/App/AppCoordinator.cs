@@ -57,6 +57,8 @@ internal sealed class AppCoordinator : IDisposable
     private VoiceTyperController.SessionIntent _activeIntent = new VoiceTyperController.SessionIntent.Dictate();
 
     private AppConfig _config = new();
+    /// <summary>托盘菜单「改写与回复」快捷开关所需的配置就绪态缓存，避免每次右键菜单同步读磁盘与 DPAPI。</summary>
+    private bool _assistConfiguredCache;
     private AppStateInfo _currentState = AppStateInfo.Booting;
     private MicProbeResult _micProbe = MicProbeResult.Unknown;
     /// <summary>最近一次探测失败的详情（真实异常消息与 HRESULT），来自 <see cref="MicPermissionProbe"/>。</summary>
@@ -262,15 +264,10 @@ internal sealed class AppCoordinator : IDisposable
             _hud.ApplyConfig(_config.UI);
             _resultCard?.ApplyConfig(_config.UI);
         }
+        RefreshAssistConfiguredCache();
     }
 
-    /// <summary>
-    /// 设置窗口统一保存的单一事务（R2-4）：先做全部校验、先判断当前是否允许应用，<b>通过之后</b>再
-    /// 依次写密钥和配置。任一步失败给出准确的分状态提示（密钥写失败 / 配置写失败 / 活跃听写拒绝），
-    /// 不出现"密钥已落盘但提示保存失败"，也不出现"只改密钥后实际听写仍用旧密钥"
-    /// （密钥变化被当作显式更新信号，走控制器重建路径，让新密钥立即在下次听写生效）。
-    /// </summary>
-    private bool IsAssistConfiguredForQuickToggle()
+    private void RefreshAssistConfiguredCache()
     {
         var (corrStatus, corrKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection);
         var (rwStatus, rwKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmAssist);
@@ -279,8 +276,16 @@ internal sealed class AppCoordinator : IDisposable
             corrStatus == SecretReadStatus.Ok ? corrKey : "",
             _config.Assist,
             rwStatus == SecretReadStatus.Ok ? rwKey : "");
-        return resolved.IsOk;
+        _assistConfiguredCache = resolved.IsOk;
     }
+
+    /// <summary>
+    /// 设置窗口统一保存的单一事务（R2-4）：先做全部校验、先判断当前是否允许应用，<b>通过之后</b>再
+    /// 依次写密钥和配置。任一步失败给出准确的分状态提示（密钥写失败 / 配置写失败 / 活跃听写拒绝），
+    /// 不出现"密钥已落盘但提示保存失败"，也不出现"只改密钥后实际听写仍用旧密钥"
+    /// （密钥变化被当作显式更新信号，走控制器重建路径，让新密钥立即在下次听写生效）。
+    /// </summary>
+    private bool IsAssistConfiguredForQuickToggle() => _assistConfiguredCache;
 
     private void SaveRecognition(AppConfig draft, string? newApiKey, string? newAssistApiKey = null)
     {
@@ -377,6 +382,7 @@ internal sealed class AppCoordinator : IDisposable
         else
         {
             _config = draft.Validated();
+            RefreshAssistConfiguredCache();
             _hud?.ApplyConfig(_config.UI);
             _setupForm?.LoadEditableContent(_config);
         }
@@ -1141,17 +1147,30 @@ internal sealed class AppCoordinator : IDisposable
     /// 强制把设置窗口摆到用户面前，但**不**把它标记为"用户主动打开"——与 <see cref="OpenSetup"/>
     /// 的区别在于 <see cref="_userOpenedSetup"/>：这里的调用方（未就绪时的引导弹窗）不应该让
     /// <see cref="HideSetupWindowIfVisible"/> 从此永久失效，就绪后仍要能自动收起窗口（VW-11）。
-    /// 先 <see cref="SetupForm.Present"/> 再同步状态：窗口不可见时 <see cref="SyncSetupWindow"/> 会跳过，
-    /// 顺序反了首次显示就拿到旧状态（REVIEW_UX U-02）。
+    /// 在 <see cref="SetupForm.Present"/> 前通过 <c>SyncSetupWindow(forceSetupForm: true)</c> 一次性
+    /// 填齐状态横幅与文案，既满足首次显示拿到最新状态（REVIEW_UX U-02），又避免 Show() 后立刻二次重排。
     /// </summary>
     private void PresentSetupForced(SetupTab? preferredTab)
     {
+        var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        var isFirstCreate = _setupForm is null || _setupForm.IsDisposed;
         EnsureSetupForm();
+        var t1 = System.Diagnostics.Stopwatch.GetTimestamp();
         _setupForm!.LoadEditableContent(_config);
+        var t2 = System.Diagnostics.Stopwatch.GetTimestamp();
+        // 先于 Present() 同步状态横幅与标签，避免窗口刚 Show() 完立刻触发额外一次全窗重排。
+        SyncSetupWindow(forceSetupForm: true);
         ProbeMicrophoneIfUnknown();
         if (preferredTab is { } tab) _setupForm.SelectTab(tab);
         _setupForm.Present();
-        SyncSetupWindow();
+        var t3 = System.Diagnostics.Stopwatch.GetTimestamp();
+        AppLog.Info(
+            "ui",
+            $"打开设置窗口 first={(isFirstCreate ? 1 : 0)} " +
+            $"ctor={(int)System.Diagnostics.Stopwatch.GetElapsedTime(t0, t1).TotalMilliseconds}ms " +
+            $"load={(int)System.Diagnostics.Stopwatch.GetElapsedTime(t1, t2).TotalMilliseconds}ms " +
+            $"show={(int)System.Diagnostics.Stopwatch.GetElapsedTime(t2, t3).TotalMilliseconds}ms " +
+            $"total={(int)System.Diagnostics.Stopwatch.GetElapsedTime(t0, t3).TotalMilliseconds}ms");
     }
 
     /// <summary>未就绪时的强制弹窗：同一个理由在一次未就绪期内只抢一次焦点（VW-11，对齐
@@ -1374,11 +1393,11 @@ internal sealed class AppCoordinator : IDisposable
         if (_setupForm is { Visible: true } form) form.Hide();
     }
 
-    private void SyncSetupWindow()
+    private void SyncSetupWindow(bool forceSetupForm = false)
     {
-        // 隐藏状态的设置窗不刷（下载进度每 200ms 来一次，隐藏窗的全量控件赋值纯属浪费）；
-        // 每条显示路径都经过 PresentSetupForced，显示后一定会补一次同步。
-        if (_setupForm is { IsDisposed: false, Visible: true })
+        // 隐藏状态的设置窗默认不刷（下载进度每 200ms 来一次，隐藏窗的全量控件赋值纯属浪费）；
+        // 即将显示的 PresentSetupForced 通过 forceSetupForm=true 在 Show() 前一次性填齐状态。
+        if (_setupForm is { IsDisposed: false } && (forceSetupForm || _setupForm.Visible))
         {
             _setupForm.UpdateStatus(
                 micProbe: _micProbe,

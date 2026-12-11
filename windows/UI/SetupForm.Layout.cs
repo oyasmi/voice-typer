@@ -35,6 +35,56 @@ internal sealed partial class SetupForm
     private Font? _monoFont;
     private readonly FluentButton _copyDiagnosticsButton = new();
     private string _downloadDetails = "";
+    private List<Control>? _buildSuspended;
+    private HashSet<Control>? _buildSuspendedSet;
+    private Action? _syncCorrectionVisibility;
+
+    /// <summary>构造设置页期间对所有涉及的容器（含多层嵌套 TableLayoutPanel）做一次性配对暂停，
+    /// 避免 180+ 次 Add() 每次触发 O(N²) 向上冒泡布局与重复 GDI 测字。</summary>
+    private void BeginBuildLayoutSuspension()
+    {
+        _buildSuspended = new List<Control>(64);
+        _buildSuspendedSet = new HashSet<Control>(ReferenceEqualityComparer.Instance);
+        SuspendForBuild(this);
+    }
+
+    private void SuspendForBuild(Control control)
+    {
+        if (_buildSuspended is null || _buildSuspendedSet is null) return;
+        if (_buildSuspendedSet.Add(control))
+        {
+            control.SuspendLayout();
+            _buildSuspended.Add(control);
+        }
+    }
+
+    private void EndBuildLayoutSuspension()
+    {
+        if (_buildSuspended is null) return;
+        var list = _buildSuspended;
+        _buildSuspended = null;
+        _buildSuspendedSet = null;
+        for (var i = list.Count - 1; i >= 1; i--)
+        {
+            list[i].ResumeLayout(performLayout: false);
+        }
+        if (list.Count > 0)
+        {
+            list[0].ResumeLayout(performLayout: true);
+        }
+    }
+
+    private static void SuspendLayoutTree(Control root)
+    {
+        root.SuspendLayout();
+        foreach (Control child in root.Controls) SuspendLayoutTree(child);
+    }
+
+    private static void ResumeLayoutTree(Control root, bool performLayout)
+    {
+        foreach (Control child in root.Controls) ResumeLayoutTree(child, performLayout: false);
+        root.ResumeLayout(performLayout);
+    }
 
     private Color ResolveTone(MessageTone tone) => tone switch
     {
@@ -61,6 +111,8 @@ internal sealed partial class SetupForm
 
     private void BuildSettingsLayout()
     {
+        SuspendForBuild(_windowLayout);
+        SuspendForBuild(_pageHost);
         _windowLayout.Dock = DockStyle.Fill;
         _windowLayout.Margin = Padding.Empty;
         _windowLayout.ColumnCount = 2;
@@ -107,6 +159,7 @@ internal sealed partial class SetupForm
             AutoScroll = true,
             Margin = Padding.Empty,
         };
+        SuspendForBuild(sidebarScroll);
         sidebarScroll.Paint += (_, e) =>
         {
             using var pen = new Pen(_theme.SidebarBorder, Math.Max(1f, DeviceDpi / 96f));
@@ -118,9 +171,11 @@ internal sealed partial class SetupForm
         _windowLayout.SetRowSpan(sidebarScroll, 2);
 
         var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
+        SuspendForBuild(main);
         main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         main.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
+        SuspendForBuild(_bannerPanel);
         _bannerPanel.Visible = false;
         var banner = Stack();
         banner.Padding = new Padding(22, 10, 22, 10);
@@ -168,7 +223,9 @@ internal sealed partial class SetupForm
     private TableLayoutPanel Page(SetupTab tab, string title, string description)
     {
         var scroll = new FluentScrollPanel { Visible = false };
+        SuspendForBuild(scroll);
         var content = Stack();
+        SuspendForBuild(content);
         content.Dock = DockStyle.Top;
         var heading = TextLabel(title, 16.5f, bold: true, MessageTone.Primary);
         heading.Margin = new Padding(0, 0, 0, 4);
@@ -246,16 +303,15 @@ internal sealed partial class SetupForm
         var input = Card(page, L10n.T("语音输入"));
         _micDeviceCombo.DropDownStyle = ComboBoxStyle.DropDownList;
         AddField(input, L10n.T("麦克风"), L10n.T("自动模式优先避免蓝牙通话模式影响声音。"), _micDeviceCombo, fullWidth: true);
-        // 展开时重新列设备：插拔麦克风后不必关窗重开（REVIEW_UX U-04）。保留当前选择
-        //（含尚未保存的草稿与"已保存但当前未连接"的占位项），选中值不变就不会误触发脏检查。
-        _micDeviceCombo.DropDown += (_, _) => RefreshMicChoices(CurrentMicDraftValue());
+        // 展开时按需后台刷新设备列表：插拔麦克风后不必关窗重开（REVIEW_UX U-04 / U-05），不阻塞下拉动画。
+        _micDeviceCombo.DropDown += (_, _) => BeginRefreshMicChoices();
         // 测试的是下拉框里当前选中的设备（含尚未保存的草稿）；换设备就结束上一次测试，免得电平条对应的是旧设备。
         _micTest.DeviceValue = () => (_micDeviceCombo.SelectedItem as MicChoice)?.Value ?? AudioConfig.Auto;
         _micTest.StartRequested = value => OnStartMicTest?.Invoke(value);
         _micTest.StopRequested = () => OnStopMicTest?.Invoke();
         _micTest.Dock = DockStyle.Top;
         _micTest.FitToWidth = true;
-        _micDeviceCombo.SelectedIndexChanged += (_, _) => _micTest.Stop();
+        _micDeviceCombo.SelectedIndexChanged += (_, _) => { if (!_populatingMicChoices) _micTest.Stop(); };
         Add(input, _micTest);
         ConfigureCombo(_languageCombo, Enum.GetValues<AsrLanguage>(), value => ((AsrLanguage)value).DisplayName());
         AddField(input, L10n.T("识别语言"), L10n.T("通常使用自动识别，也可以指定语言。"), _languageCombo);
@@ -360,14 +416,20 @@ internal sealed partial class SetupForm
         };
         Add(tracePanel, ButtonRow(_revealTraceLogButton, _clearTraceLogButton));
         Add(fields, tracePanel);
-        _llmTraceLogCheck.CheckedChanged += (_, _) => tracePanel.Visible = _llmTraceLogCheck.Checked;
+        void SyncCorrectionVisibility()
+        {
+            fields.Visible = _llmEnabledCheck.Checked;
+            tracePanel.Visible = _llmTraceLogCheck.Checked;
+        }
+        _syncCorrectionVisibility = SyncCorrectionVisibility;
+        _llmTraceLogCheck.CheckedChanged += (_, _) => { if (!_loading) tracePanel.Visible = _llmTraceLogCheck.Checked; };
         tracePanel.Visible = false;
 
         StyleButton(_llmTestButton, L10n.T("测试纠错"));
         _llmTestButton.Click += async (_, _) => await HandleTestLlmCorrection();
         Add(fields, ButtonRow(_llmTestButton));
         Add(card, fields);
-        _llmEnabledCheck.CheckedChanged += (_, _) => fields.Visible = _llmEnabledCheck.Checked;
+        _llmEnabledCheck.CheckedChanged += (_, _) => { if (!_loading) fields.Visible = _llmEnabledCheck.Checked; };
         fields.Visible = false;
         StyleLabel(_recognitionMessage, MessageTone.Muted, 8.75f);
         _recognitionMessage.Visible = false;
@@ -475,22 +537,31 @@ internal sealed partial class SetupForm
 
     internal void ApplyTheme(FluentSettingsPalette palette)
     {
-        _theme = palette;
-        BackColor = palette.WindowBack;
-        ForeColor = palette.TextPrimary;
-        _windowLayout.BackColor = palette.WindowBack;
-        _pageHost.BackColor = palette.WindowBack;
+        var manageSuspension = _buildSuspended is null;
+        if (manageSuspension) SuspendLayoutTree(this);
+        try
+        {
+            _theme = palette;
+            BackColor = palette.WindowBack;
+            ForeColor = palette.TextPrimary;
+            _windowLayout.BackColor = palette.WindowBack;
+            _pageHost.BackColor = palette.WindowBack;
 
-        if (_sidebarScroll is not null) _sidebarScroll.BackColor = palette.SidebarBack;
-        if (_sidebarStack is not null) _sidebarStack.BackColor = palette.SidebarBack;
-        _footerBar?.ApplyTheme(palette);
-        _bannerPanel.ApplyTheme(palette);
-        _micTest.ApplyTheme(palette);
+            if (_sidebarScroll is not null) _sidebarScroll.BackColor = palette.SidebarBack;
+            if (_sidebarStack is not null) _sidebarStack.BackColor = palette.SidebarBack;
+            _footerBar?.ApplyTheme(palette);
+            _bannerPanel.ApplyTheme(palette);
+            _micTest.ApplyTheme(palette);
 
-        ApplyThemeRecursive(this, palette);
-        ApplyVocabularyTheme(palette);
-        FluentSettingsTheme.ApplyTitleBar(this, palette);
-        Invalidate(true);
+            ApplyThemeRecursive(this, palette);
+            ApplyVocabularyTheme(palette);
+            FluentSettingsTheme.ApplyTitleBar(this, palette);
+        }
+        finally
+        {
+            if (manageSuspension) ResumeLayoutTree(this, performLayout: Visible);
+        }
+        if (Visible) Invalidate(true);
     }
 
     private void ApplyThemeRecursive(Control root, FluentSettingsPalette palette)
@@ -581,8 +652,9 @@ internal sealed partial class SetupForm
         ColumnStyles = { new ColumnStyle(SizeType.Percent, 100) },
     };
 
-    private static void Add(TableLayoutPanel stack, Control control)
+    private void Add(TableLayoutPanel stack, Control control)
     {
+        SuspendForBuild(stack);
         var row = stack.RowCount++;
         stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         stack.Controls.Add(control, 0, row);
@@ -703,7 +775,7 @@ internal sealed partial class SetupForm
         combo.Format += (_, args) => { if (args.ListItem is not null) args.Value = display(args.ListItem); };
     }
 
-    private static void AddDisclosure(TableLayoutPanel parent, string title, TableLayoutPanel content)
+    private void AddDisclosure(TableLayoutPanel parent, string title, TableLayoutPanel content)
     {
         var toggle = new FluentDisclosureButton(title);
         content.Visible = false;
@@ -769,22 +841,42 @@ internal sealed partial class SetupForm
         {
             switch (control)
             {
-                case TextBox text when !text.ReadOnly: text.TextChanged += (_, _) => RefreshDirtyState(); break;
-                case ComboBox combo: combo.SelectedIndexChanged += (_, _) => RefreshDirtyState(); break;
-                case CheckBox check: check.CheckedChanged += (_, _) => RefreshDirtyState(); break;
-                case NumericUpDown number: number.ValueChanged += (_, _) => RefreshDirtyState(); break;
-                case FluentSlider slider: slider.ValueChanged += (_, _) => RefreshDirtyState(); break;
+                case TextBox text when !text.ReadOnly:
+                    text.TextChanged += (_, _) => RefreshDirtyState();
+                    break;
+                case ComboBox combo:
+                    combo.SelectedIndexChanged += (_, _) =>
+                    {
+                        if (!ReferenceEquals(combo, _micDeviceCombo) || !_populatingMicChoices) RefreshDirtyState();
+                    };
+                    break;
+                case CheckBox check:
+                    check.CheckedChanged += (_, _) => RefreshDirtyState();
+                    break;
+                case FluentNumericUpDown fluentNum:
+                    fluentNum.ValueChanged += (_, _) => RefreshDirtyState();
+                    fluentNum.EditedTextChanged += (_, _) => RefreshDirtyState();
+                    continue; // 不递归进入内部 UpDownEdit，避免键入期间误触发 Value 校验重置文本
+                case NumericUpDown number:
+                    number.ValueChanged += (_, _) => RefreshDirtyState();
+                    continue;
+                case FluentSlider slider:
+                    slider.ValueChanged += (_, _) => RefreshDirtyState();
+                    break;
             }
             WireDraftEvents(control);
         }
     }
 
-    internal AppConfig BuildDraft()
+    private static decimal ReadNumericValue(FluentNumericUpDown field, bool commitEdits) =>
+        commitEdits ? field.Value : field.UncommittedValue;
+
+    internal AppConfig BuildDraft(bool commitEdits = true)
     {
         var draft = _loadedConfig.Clone();
         draft.Asr.LanguageValue = (AsrLanguage)(_languageCombo.SelectedItem ?? AsrLanguage.Auto);
-        draft.Asr.IdleUnloadMinutes = (int)_idleUnloadField.Value;
-        draft.Asr.PreviewWindowSeconds = (int)_previewWindowField.Value;
+        draft.Asr.IdleUnloadMinutes = (int)ReadNumericValue(_idleUnloadField, commitEdits);
+        draft.Asr.PreviewWindowSeconds = (int)ReadNumericValue(_previewWindowField, commitEdits);
         draft.Asr.PreloadOnLaunch = _preloadCheck.Checked;
         draft.Audio.InputDevice = (_micDeviceCombo.SelectedItem as MicChoice)?.Value ?? AudioConfig.Auto;
         draft.UI.Opacity = (double)_opacityField.Value;
@@ -809,14 +901,14 @@ internal sealed partial class SetupForm
             BaseUrl = _llmBaseUrlField.Text.Trim(),
             Model = _llmModelField.Text.Trim(),
             Temperature = (double)_llmTemperatureField.Value,
-            MaxTokens = (int)_llmMaxTokensField.Value,
-            Timeout = (double)_llmTimeoutField.Value,
+            MaxTokens = (int)ReadNumericValue(_llmMaxTokensField, commitEdits),
+            Timeout = (double)ReadNumericValue(_llmTimeoutField, commitEdits),
             Stream = _llmStreamCheck.Checked,
             TraceLog = _llmTraceLogCheck.Checked,
             TraceLogPath = _llmTraceLogPathField.Text.Trim(),
         };
         draft.Vocabulary = BuildVocabularyDraft();
-        draft.Assist = BuildAssistDraft();
+        draft.Assist = BuildAssistDraft(commitEdits);
         return draft;
     }
 
@@ -826,7 +918,7 @@ internal sealed partial class SetupForm
     {
         if (_loading || _saving) return;
         _loadedConfigJson ??= JsonSerializer.Serialize(_loadedConfig);
-        _dirty = JsonSerializer.Serialize(BuildDraft()) != _loadedConfigJson
+        _dirty = JsonSerializer.Serialize(BuildDraft(commitEdits: false)) != _loadedConfigJson
             || _llmApiKeyField.Text != _loadedApiKey
             || _assistApiKeyField.Text != _loadedAssistApiKey
             || _startupCheck.Checked != _loadedStartup;

@@ -22,16 +22,22 @@ internal sealed record MicChoice(string Value, string Label)
 
     /// <summary>下拉框的全部选项：自动 / 跟随系统 / 当前所有输入设备；已保存的设备不在线时保留一项。
     /// 设置页与首启引导共用，两处的选项与文案必须一致。</summary>
-    public static System.Collections.Generic.List<MicChoice> Build(string selectedValue)
+    public static System.Collections.Generic.List<MicChoice> Build(string selectedValue) =>
+        Build(selectedValue, AudioDeviceCatalog.ListCaptureDeviceNames());
+
+    /// <summary>纯函数构造下拉选项（供后台枚举回填与单测共用，不触碰 COM）。</summary>
+    public static System.Collections.Generic.List<MicChoice> Build(
+        string selectedValue,
+        System.Collections.Generic.IReadOnlyList<(string Id, string Name)> devices)
     {
-        var choices = new System.Collections.Generic.List<MicChoice>
+        var choices = new System.Collections.Generic.List<MicChoice>(devices.Count + 3)
         {
             new(AudioConfig.Auto, L10n.T("自动（戴蓝牙耳机时改用内置麦克风）")),
             new(AudioConfig.System, L10n.T("跟随系统默认输入")),
         };
-        foreach (var device in AudioDeviceCatalog.ListCaptureDevices())
+        foreach (var (id, name) in devices)
         {
-            choices.Add(new MicChoice(device.Id, device.Name));
+            choices.Add(new MicChoice(id, name));
         }
         if (choices.All(c => c.Value != selectedValue))
         {
@@ -181,39 +187,51 @@ internal sealed partial class SetupForm : Form
     private bool _windowFitPending;
     private bool _themeRefreshPending;
     private bool _hasFittedOnce;
+    private int _lastAppliedMetricsDpi;
     private FormWindowState _lastWindowState;
+    private System.Collections.Generic.IReadOnlyList<(string Id, string Name)> _cachedMicDevices =
+        Array.Empty<(string Id, string Name)>();
+    private int _micRefreshGeneration;
+    private bool _populatingMicChoices;
+    private long _lastMicRefreshTick;
 
     public SetupForm()
     {
-        SuspendLayout();
-        DoubleBuffered = true;
-        Text = L10n.F("{0} 设置", "VoiceTyper");
-        AutoScaleMode = AutoScaleMode.Dpi;
-        AutoScaleDimensions = new SizeF(96f, 96f);
-        ClientSize = new Size(DefaultClientWidthDip, DefaultClientHeightDip);
-        MinimumSize = new Size(MinimumWidthDip, MinimumHeightDip);
-        StartPosition = FormStartPosition.CenterScreen;
-        Font = UiFonts.Get(9.5f);
-        BackColor = _theme.WindowBack;
-        ForeColor = _theme.TextPrimary;
-        BuildSettingsLayout();
-        ApplyTheme(_theme);
-        WireDraftEvents(this);
-        HandleCreated += (_, _) => FluentSettingsTheme.ApplyTitleBar(this, _theme);
-        VisibleChanged += (_, _) =>
+        BeginBuildLayoutSuspension();
+        try
         {
-            RefreshPermissionPolling();
-            if (!Visible)
+            DoubleBuffered = true;
+            Text = L10n.F("{0} 设置", "VoiceTyper");
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleDimensions = new SizeF(96f, 96f);
+            ClientSize = new Size(DefaultClientWidthDip, DefaultClientHeightDip);
+            MinimumSize = new Size(MinimumWidthDip, MinimumHeightDip);
+            StartPosition = FormStartPosition.CenterScreen;
+            Font = UiFonts.Get(9.5f);
+            BackColor = _theme.WindowBack;
+            ForeColor = _theme.TextPrimary;
+            BuildSettingsLayout();
+            ApplyTheme(_theme);
+            WireDraftEvents(this);
+            HandleCreated += (_, _) => FluentSettingsTheme.ApplyTitleBar(this, _theme);
+            VisibleChanged += (_, _) =>
             {
-                StopHotkeyRecording();
-                _micTest.Stop();
-                OnPreviewHudOpacity?.Invoke(_loadedConfig.UI.Opacity);
-            }
-            else if (_dirty) OnPreviewHudOpacity?.Invoke((double)_opacityField.Value);
-        };
-        Deactivate += (_, _) => StopHotkeyRecording();
-        _permissionPollTimer.Tick += (_, _) => OnPollMicProbe?.Invoke();
-        ResumeLayout(true);
+                RefreshPermissionPolling();
+                if (!Visible)
+                {
+                    StopHotkeyRecording();
+                    _micTest.Stop();
+                    OnPreviewHudOpacity?.Invoke(_loadedConfig.UI.Opacity);
+                }
+                else if (_dirty) OnPreviewHudOpacity?.Invoke((double)_opacityField.Value);
+            };
+            Deactivate += (_, _) => StopHotkeyRecording();
+            _permissionPollTimer.Tick += (_, _) => OnPollMicProbe?.Invoke();
+        }
+        finally
+        {
+            EndBuildLayoutSuspension();
+        }
     }
 
     /// <summary>首次显示前按所在屏幕的可用区域收紧窗口：在高 DPI 小屏上若发生压缩则重新居中，
@@ -237,12 +255,13 @@ internal sealed partial class SetupForm : Form
             var desiredMinimum = LogicalToDeviceUnits(new Size(MinimumWidthDip, MinimumHeightDip));
             var desired = new Size(Math.Max(Width, desiredMinimum.Width), Math.Max(Height, desiredMinimum.Height));
             var (size, minimum) = WindowFit.Fit(desired, desiredMinimum, workingArea);
-            MinimumSize = minimum;
+            if (MinimumSize != minimum) MinimumSize = minimum;
             var shrunk = size.Width < Width || size.Height < Height;
             var location = centerIfShrunk && shrunk
                 ? WindowFit.Center(size, workingArea)
                 : WindowFit.ClampLocation(new Rectangle(Location, size), workingArea);
-            Bounds = new Rectangle(location, size);
+            var targetBounds = new Rectangle(location, size);
+            if (Bounds != targetBounds) Bounds = targetBounds;
         }
         finally { _fittingWindow = false; }
     }
@@ -280,12 +299,23 @@ internal sealed partial class SetupForm : Form
 
     private void ApplyDpiDependentMetrics()
     {
-        if (_windowLayout.ColumnStyles.Count > 0)
+        var dpi = DeviceDpi;
+        if (_lastAppliedMetricsDpi == dpi) return;
+        _lastAppliedMetricsDpi = dpi;
+        SuspendLayoutTree(this);
+        try
         {
-            _windowLayout.ColumnStyles[0].Width = LogicalToDeviceUnits(SidebarWidthDip);
+            if (_windowLayout.ColumnStyles.Count > 0)
+            {
+                _windowLayout.ColumnStyles[0].Width = LogicalToDeviceUnits(SidebarWidthDip);
+            }
+            _recentDictationsBox.Height = LogicalToDeviceUnits(150);
+            ApplyVocabularyGridMetrics();
         }
-        _recentDictationsBox.Height = LogicalToDeviceUnits(150);
-        ApplyVocabularyGridMetrics();
+        finally
+        {
+            ResumeLayoutTree(this, performLayout: Visible);
+        }
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -350,63 +380,83 @@ internal sealed partial class SetupForm : Form
     {
         if (_dirty && !_saving) return; // 后台状态刷新或重复打开不能覆盖用户的草稿。
         _loading = true;
-        SetLoadedConfig(config.Clone());
-
-        _languageCombo.SelectedItem = config.Asr.LanguageValue;
-
-        _llmEnabledCheck.Checked = config.Llm.Enabled;
-        _llmBaseUrlField.Text = config.Llm.BaseUrl;
-        var (apiKeyStatus, apiKey) = OnLoadLlmApiKey?.Invoke() ?? (SecretReadStatus.NotSaved, "");
-        _llmApiKeyField.Text = apiKey;
-        _loadedApiKey = apiKey;
-        _llmModelField.Text = config.Llm.Model;
-        SetSliderValue(_llmTemperatureField, config.Llm.Temperature);
-        _llmMaxTokensField.Value = Math.Clamp(config.Llm.MaxTokens, ConfigLimits.MaxTokensMin, ConfigLimits.MaxTokensMax);
-        SetNumberValue(_llmTimeoutField, config.Llm.Timeout);
-        _llmStreamCheck.Checked = config.Llm.Stream;
-        _llmTraceLogCheck.Checked = config.Llm.TraceLog;
-        _llmTraceLogPathField.Text = config.Llm.TraceLogPath ?? "";
-
-        var mods = config.Hotkey.Modifiers.Select(m => m.ToLowerInvariant()).ToHashSet();
-        _modCtrl.Checked = mods.Contains("ctrl") || mods.Contains("control");
-        _modAlt.Checked = mods.Contains("alt") || mods.Contains("option");
-        _modShift.Checked = mods.Contains("shift");
-        _modWin.Checked = mods.Any(m => m is "win" or "win_l" or "win_r" or "super" or "command" or "cmd");
-        _hotkeyKey.Text = config.Hotkey.Key;
-        _hotkeyModeCombo.SelectedItem = config.Hotkey.ModeValue;
-        UpdateHotkeyPreview();
-
-        _startupCheck.Checked = StartupRegistration.IsEnabled;
-        _interfaceLanguageCombo.SelectedItem = config.UI.InterfaceLanguageValue;
-        SetSliderValue(_opacityField, config.UI.Opacity);
-        _idleUnloadField.Value = Math.Clamp(config.Asr.IdleUnloadMinutes, ConfigLimits.IdleUnloadMinutesMin, ConfigLimits.IdleUnloadMinutesMax);
-        _previewWindowField.Value = Math.Clamp(config.Asr.PreviewWindowSeconds, ConfigLimits.PreviewWindowSecondsMin, ConfigLimits.PreviewWindowSecondsMax);
-        _preloadCheck.Checked = config.Asr.PreloadOnLaunch;
-        _hudPositionCombo.SelectedItem = config.UI.HudPositionValue;
-        _opacityField.Enabled = config.UI.HudPositionValue != HudPlacement.Hidden;
-        LoadVocabulary(config.Vocabulary);
-        LoadAssistSettings(config.Assist);
-        if (refreshDevices) RefreshMicChoices(config.Audio.InputDevice);
-        else
+        SuspendLayoutTree(this);
+        try
         {
-            _micDeviceCombo.Items.Clear();
-            _micDeviceCombo.Items.Add(new MicChoice(config.Audio.InputDevice, config.Audio.InputDevice));
-            _micDeviceCombo.SelectedIndex = 0;
-        }
+            SetLoadedConfig(config.Clone());
 
-        if (apiKeyStatus == SecretReadStatus.Failed)
-        {
-            SetMessage(_recognitionMessage, L10n.T("无法读取已保存的 API Key，请重新填写并保存。"), MessageTone.Danger);
+            _languageCombo.SelectedItem = config.Asr.LanguageValue;
+
+            _llmEnabledCheck.Checked = config.Llm.Enabled;
+            _llmBaseUrlField.Text = config.Llm.BaseUrl;
+            var (apiKeyStatus, apiKey) = OnLoadLlmApiKey?.Invoke() ?? (SecretReadStatus.NotSaved, "");
+            _llmApiKeyField.Text = apiKey;
+            _loadedApiKey = apiKey;
+            _llmModelField.Text = config.Llm.Model;
+            SetSliderValue(_llmTemperatureField, config.Llm.Temperature);
+            _llmMaxTokensField.Value = Math.Clamp(config.Llm.MaxTokens, ConfigLimits.MaxTokensMin, ConfigLimits.MaxTokensMax);
+            SetNumberValue(_llmTimeoutField, config.Llm.Timeout);
+            _llmStreamCheck.Checked = config.Llm.Stream;
+            _llmTraceLogCheck.Checked = config.Llm.TraceLog;
+            _llmTraceLogPathField.Text = config.Llm.TraceLogPath ?? "";
+            _syncCorrectionVisibility?.Invoke();
+
+            var mods = config.Hotkey.Modifiers.Select(m => m.ToLowerInvariant()).ToHashSet();
+            _modCtrl.Checked = mods.Contains("ctrl") || mods.Contains("control");
+            _modAlt.Checked = mods.Contains("alt") || mods.Contains("option");
+            _modShift.Checked = mods.Contains("shift");
+            _modWin.Checked = mods.Any(m => m is "win" or "win_l" or "win_r" or "super" or "command" or "cmd");
+            _hotkeyKey.Text = config.Hotkey.Key;
+            _hotkeyModeCombo.SelectedItem = config.Hotkey.ModeValue;
+            UpdateHotkeyPreview();
+
+            _startupCheck.Checked = StartupRegistration.IsEnabled;
+            _interfaceLanguageCombo.SelectedItem = config.UI.InterfaceLanguageValue;
+            SetSliderValue(_opacityField, config.UI.Opacity);
+            _idleUnloadField.Value = Math.Clamp(config.Asr.IdleUnloadMinutes, ConfigLimits.IdleUnloadMinutesMin, ConfigLimits.IdleUnloadMinutesMax);
+            _previewWindowField.Value = Math.Clamp(config.Asr.PreviewWindowSeconds, ConfigLimits.PreviewWindowSecondsMin, ConfigLimits.PreviewWindowSecondsMax);
+            _preloadCheck.Checked = config.Asr.PreloadOnLaunch;
+            _hudPositionCombo.SelectedItem = config.UI.HudPositionValue;
+            _opacityField.Enabled = config.UI.HudPositionValue != HudPlacement.Hidden;
+            LoadVocabulary(config.Vocabulary);
+            LoadAssistSettings(config.Assist);
+            if (refreshDevices)
+            {
+                // 先用已有缓存（或静态选项）瞬间填充，再在后台线程异步枚举 WASAPI 设备，避免阻塞打开设置窗口（U-05）。
+                PopulateMicChoices(config.Audio.InputDevice, _cachedMicDevices);
+                BeginRefreshMicChoices(force: true);
+            }
+            else
+            {
+                _populatingMicChoices = true;
+                try
+                {
+                    _micDeviceCombo.Items.Clear();
+                    _micDeviceCombo.Items.Add(new MicChoice(config.Audio.InputDevice, config.Audio.InputDevice));
+                    _micDeviceCombo.SelectedIndex = 0;
+                }
+                finally { _populatingMicChoices = false; }
+            }
+
+            if (apiKeyStatus == SecretReadStatus.Failed)
+            {
+                SetMessage(_recognitionMessage, L10n.T("无法读取已保存的 API Key，请重新填写并保存。"), MessageTone.Danger);
+            }
+            else
+            {
+                SetMessage(_recognitionMessage, "", MessageTone.Muted);
+            }
+            SetMessage(_hotkeyMessage, "", MessageTone.Muted);
+            _generalMessage.Text = "";
+            _loadedStartup = _startupCheck.Checked;
+            _loading = false;
+            RefreshDirtyState();
         }
-        else
+        finally
         {
-            SetMessage(_recognitionMessage, "", MessageTone.Muted);
+            _loading = false;
+            ResumeLayoutTree(this, performLayout: Visible);
         }
-        SetMessage(_hotkeyMessage, "", MessageTone.Muted);
-        _generalMessage.Text = "";
-        _loadedStartup = _startupCheck.Checked;
-        _loading = false;
-        RefreshDirtyState();
     }
 
     public void UpdateStatus(
@@ -523,10 +573,20 @@ internal sealed partial class SetupForm : Form
     {
         var latest = FluentSettingsTheme.Current;
         if (latest != _theme) ApplyTheme(latest);
-        if (!Visible) Show();
+        var loadedDuringShow = false;
+        if (!Visible)
+        {
+            var wasLoaded = _hasFittedOnce;
+            Show();
+            loadedDuringShow = !wasLoaded;
+        }
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        ApplyDpiDependentMetrics();
-        FitToWorkingArea();
+        // 首次 Show() 已在 OnLoad 中完成 DPI 度量同步与工作区适配，不立刻重复执行一次全窗重排。
+        if (!loadedDuringShow)
+        {
+            ApplyDpiDependentMetrics();
+            FitToWorkingArea();
+        }
         BringToFront();
         Activate();
     }
@@ -732,16 +792,60 @@ internal sealed partial class SetupForm : Form
         return true; // 录制期间吞掉所有按键，不让它们落到窗口里的别的控件上
     }
 
-    /// <summary>刷新麦克风下拉框：自动 / 跟随系统 / 当前所有输入设备。已保存的设备不在线时保留一项，
-    /// 免得保存别的设置时把它悄悄改回"自动"。</summary>
-    private void RefreshMicChoices(string selectedValue)
+    /// <summary>用给定设备列表填充麦克风下拉框：若选项与当前选中值均无变化则跳过，避免闪烁或打断展开态。</summary>
+    private void PopulateMicChoices(string selectedValue, System.Collections.Generic.IReadOnlyList<(string Id, string Name)> devices)
     {
-        var choices = MicChoice.Build(selectedValue);
-        _micDeviceCombo.BeginUpdate();
-        _micDeviceCombo.Items.Clear();
-        foreach (var choice in choices) _micDeviceCombo.Items.Add(choice);
-        _micDeviceCombo.SelectedItem = choices.First(c => c.Value == selectedValue);
-        _micDeviceCombo.EndUpdate();
+        var choices = MicChoice.Build(selectedValue, devices);
+        var selected = choices.First(c => c.Value == selectedValue);
+        if (_micDeviceCombo.Items.Count == choices.Count
+            && Equals(_micDeviceCombo.SelectedItem, selected)
+            && Enumerable.Range(0, choices.Count).All(i => Equals(_micDeviceCombo.Items[i], choices[i])))
+        {
+            return;
+        }
+
+        _populatingMicChoices = true;
+        try
+        {
+            _micDeviceCombo.BeginUpdate();
+            _micDeviceCombo.Items.Clear();
+            foreach (var choice in choices) _micDeviceCombo.Items.Add(choice);
+            _micDeviceCombo.SelectedItem = selected;
+            _micDeviceCombo.EndUpdate();
+        }
+        finally
+        {
+            _populatingMicChoices = false;
+        }
+    }
+
+    /// <summary>后台线程枚举 WASAPI 采集设备并回填下拉框（U-05）；版本号保证乱序结果不覆盖最新刷新。</summary>
+    private void BeginRefreshMicChoices(bool force = false)
+    {
+        if (!force && _lastMicRefreshTick != 0 && Environment.TickCount64 - _lastMicRefreshTick < 2000) return;
+        var generation = ++_micRefreshGeneration;
+        _ = Task.Run(AudioDeviceCatalog.ListCaptureDeviceNames).ContinueWith(t =>
+        {
+            if (!t.IsCompletedSuccessfully) return;
+            var devices = t.Result;
+            void Apply()
+            {
+                if (IsDisposed || Disposing || generation != _micRefreshGeneration) return;
+                _cachedMicDevices = devices;
+                _lastMicRefreshTick = Environment.TickCount64;
+                PopulateMicChoices(CurrentMicDraftValue(), devices);
+            }
+            if (IsHandleCreated && !IsDisposed)
+            {
+                try { BeginInvoke((Action)Apply); }
+                catch (ObjectDisposedException) { }
+                catch (InvalidOperationException) { }
+            }
+            else
+            {
+                UiDispatcher.Post(Apply);
+            }
+        }, TaskScheduler.Default);
     }
 
     /// <summary>下拉框当前选中的设备（配置值）；没有选中项时回落到已保存值。</summary>

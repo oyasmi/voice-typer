@@ -24,6 +24,12 @@ internal enum FluentButtonKind
 /// </summary>
 internal sealed class WrapLabel : Label
 {
+    private string? _cachedText;
+    private Font? _cachedFont;
+    private int _cachedWidth;
+    private int _cachedDpi;
+    private Size _cachedSize;
+
     public WrapLabel()
     {
         AutoSize = true;
@@ -34,16 +40,32 @@ internal sealed class WrapLabel : Label
 
     public override Size GetPreferredSize(Size proposedSize)
     {
-        if (string.IsNullOrEmpty(Text)) return Size.Empty;
+        var text = Text;
+        if (string.IsNullOrEmpty(text)) return Size.Empty;
         // 框架约定 0 / 1 表示该方向不受约束（表格布局测首选宽度时传的就是 (1, 0)）。
         var width = proposedSize.Width is > 1 and < int.MaxValue
             ? proposedSize.Width
             : MaximumSize.Width > 0 ? MaximumSize.Width : int.MaxValue;
+        var font = Font;
+        var dpi = DeviceDpi;
+        if (_cachedWidth == width
+            && _cachedDpi == dpi
+            && ReferenceEquals(_cachedFont, font)
+            && string.Equals(_cachedText, text, StringComparison.Ordinal))
+        {
+            return _cachedSize;
+        }
         var flags = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix;
-        var measured = TextRenderer.MeasureText(Text, Font, new Size(Math.Max(1, width), int.MaxValue), flags);
+        var measured = TextRenderer.MeasureText(text, font, new Size(Math.Max(1, width), int.MaxValue), flags);
         // 高 DPI 中文降部/行尾像素留 2px 容错，避免容器裁切最后一行底边。
         var safety = Math.Max(2, LogicalToDeviceUnits(2));
-        return new Size(Math.Min(width, measured.Width), measured.Height + safety);
+        var result = new Size(Math.Min(width, measured.Width), measured.Height + safety);
+        _cachedText = text;
+        _cachedFont = font;
+        _cachedWidth = width;
+        _cachedDpi = dpi;
+        _cachedSize = result;
+        return result;
     }
 
     protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified)
@@ -757,9 +779,76 @@ internal sealed class FluentComboBox : ComboBox
     }
 }
 
-/// <summary>防滚轮误改值的数字框：未获得焦点时把鼠标滚轮转交外层页面滚动。</summary>
+/// <summary>纯逻辑数字框编辑解析：不依赖 WinForms 运行时，供 <see cref="FluentNumericUpDown"/> 与跨平台单测共用。</summary>
+internal static class NumericEditHelper
+{
+    public static decimal ParseUncommitted(
+        string? rawText,
+        bool userEdit,
+        decimal committedValue,
+        decimal minimum,
+        decimal maximum,
+        int decimalPlaces,
+        IFormatProvider? formatProvider = null)
+    {
+        var fallback = Math.Clamp(committedValue, minimum, maximum);
+        if (!userEdit) return fallback;
+        var trimmed = (rawText ?? "").Trim();
+        if (trimmed.Length == 0) return fallback;
+        var provider = formatProvider ?? CultureInfo.CurrentCulture;
+        if (decimal.TryParse(trimmed, NumberStyles.Number, provider, out var parsed)
+            || (!ReferenceEquals(provider, CultureInfo.InvariantCulture)
+                && decimal.TryParse(trimmed, NumberStyles.Number, CultureInfo.InvariantCulture, out parsed)))
+        {
+            var rounded = Math.Round(parsed, decimalPlaces, MidpointRounding.AwayFromZero);
+            return Math.Clamp(rounded, minimum, maximum);
+        }
+        return fallback;
+    }
+}
+
+/// <summary>
+/// 防滚轮误改值且支持无干扰编辑的数字框：
+/// 1. 未获得焦点时把鼠标滚轮转交外层页面滚动；
+/// 2. 用户键入多位数期间（<see cref="UpDownBase.UserEdit"/> 为 true），经由 <see cref="UncommittedValue"/>
+///    读取预览值而不触发 <see cref="NumericUpDown.ValidateEditText"/>，避免刚输入首字符（如准备输入 4096 先键入 "4"）
+///    就被脏检查立刻夹逼并覆写为下限。
+/// </summary>
 internal sealed class FluentNumericUpDown : NumericUpDown
 {
+    private decimal _committedValue;
+
+    /// <summary>用户正在编辑内部文本框时触发，供宿主即时更新脏状态而不中断输入。</summary>
+    public event EventHandler? EditedTextChanged;
+
+    /// <summary>
+    /// 读取当前有效数值但不强制提交正在编辑中的文本；编辑尚未结束时绝不覆写文本框内容。
+    /// </summary>
+    public decimal UncommittedValue => UserEdit
+        ? NumericEditHelper.ParseUncommitted(Text, userEdit: true, _committedValue, Minimum, Maximum, DecimalPlaces)
+        : base.Value;
+
+    protected override void OnValueChanged(EventArgs e)
+    {
+        if (!UserEdit) _committedValue = base.Value;
+        base.OnValueChanged(e);
+    }
+
+    protected override void UpdateEditText()
+    {
+        base.UpdateEditText();
+        if (!UserEdit) _committedValue = base.Value;
+    }
+
+    protected override void OnTextBoxTextChanged(object? source, EventArgs e)
+    {
+        base.OnTextBoxTextChanged(source, e);
+        if (UserEdit)
+        {
+            EditedTextChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == WM_MOUSEWHEEL && !Focused && !ContainsFocus)
