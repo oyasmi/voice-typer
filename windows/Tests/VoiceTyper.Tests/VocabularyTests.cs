@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Text.Json;
-using VoiceTyper.Asr.Hotword;
 using VoiceTyper.Core;
 using VoiceTyper.Llm;
 using Xunit;
@@ -8,7 +7,7 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// VOC-1 / VOC-7 / VOC-8 / VOC-10：词汇配置、确定性替换、LLM 词表与度量字段。替换规则用例来自与 macOS 共享的
+/// VOC-1 / VOC-7 / VOC-8：词汇配置、确定性替换与 LLM 词表。替换规则用例来自与 macOS 共享的
 /// <c>vocabulary_cases.json</c>（csproj 里 Link 自 <c>macos/Tests/VoiceTyperTests/Fixtures/</c>）。
 /// </summary>
 public class VocabularyTests
@@ -206,18 +205,5 @@ public class VocabularyTests
         var empty = JsonSerializer.Serialize(LlmCorrector.BuildPayload(PayloadConfig(), "SYS", "原文", false, Array.Empty<string>()));
         var legacy = JsonSerializer.Serialize(LlmCorrector.BuildPayload(PayloadConfig(), "SYS", "原文", false));
         Assert.Equal(legacy, empty);
-    }
-
-    // ─── 度量（VOC-10）────────────────────────────────────────
-
-    [Fact]
-    public void DecodeFieldsAppendedAtEnd()
-    {
-        var metrics = new DictationMetrics();
-        Assert.EndsWith("decode_mode=- vocab_hits=- decode_ms=- asr_hints=- intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=- sel_conf=-", metrics.SummaryLine());
-        metrics.Timings.DecodeMode = DecodeStats.DecodeMode.Beam;
-        metrics.Timings.HotwordHits = 2;
-        metrics.Timings.DecodeTicks = System.Diagnostics.Stopwatch.Frequency * 13 / 10_000; // 1.3ms
-        Assert.EndsWith("decode_mode=beam vocab_hits=2 decode_ms=1.3 asr_hints=- intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=- sel_conf=-", metrics.SummaryLine());
     }
 }

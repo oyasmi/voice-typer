@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using VoiceTyper.Asr.Hotword;
 using VoiceTyper.Core;
 using VoiceTyper.Llm;
 using VoiceTyper.Services;
@@ -76,6 +77,22 @@ public class DictationMetricsTests
         {
             Assert.Contains(expected, line);
         }
+    }
+
+    [Fact]
+    public void SummaryLine_IncludesDecodeFieldsBeforeAsrHints()
+    {
+        var metrics = new DictationMetrics();
+        Assert.Contains(
+            " decode_mode=- vocab_hits=- decode_ms=- asr_hints=- ",
+            metrics.SummaryLine(), StringComparison.Ordinal);
+
+        metrics.Timings.DecodeMode = DecodeStats.DecodeMode.Beam;
+        metrics.Timings.HotwordHits = 2;
+        metrics.Timings.DecodeTicks = Ms(1.26);
+        Assert.Contains(
+            " decode_mode=beam vocab_hits=2 decode_ms=1.3 asr_hints=- ",
+            metrics.SummaryLine(), StringComparison.Ordinal);
     }
 
     [Fact]
