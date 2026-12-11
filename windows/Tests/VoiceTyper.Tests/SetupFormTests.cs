@@ -33,6 +33,8 @@ public class SetupFormTests
     private static T Field<T>(SetupForm form, string name) =>
         (T)typeof(SetupForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
 
+    private const TextFormatFlags WrapFlags = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix;
+
     [Fact]
     public void HotkeyPresets_SwitchFromLegacyRightAlt_AndPreserveTriggerMode() => OnUiThread(() =>
     {
@@ -273,6 +275,47 @@ public class SetupFormTests
                                 $"词汇表行高不足，高 DPI 下会切字：{grid.RowTemplate.Height} vs font {grid.DefaultCellStyle.Font.Height}");
                             Assert.True(grid.ColumnHeadersHeight >= grid.ColumnHeadersDefaultCellStyle.Font!.Height + 6,
                                 $"词汇表表头高度不足：{grid.ColumnHeadersHeight}");
+                        }
+                    }
+                }
+            }
+        }
+        finally { L10n.SetLanguage(AppLanguage.Zh); }
+    });
+
+    /// <summary>标签宽度被冻结在初始值时，框架仍会按更宽的宽度只留一行高度：放不下的文字既不折行也看不见，
+    /// 只检查容器留白与按钮可见的断言发现不了（DESIGN §45）。中英文 × 宽窄两种窗宽 × 展开全部折叠区逐个核对。</summary>
+    [Fact]
+    public void WrapLabels_ShowFullText_OnEveryPageAndWindowWidth() => OnUiThread(() =>
+    {
+        try
+        {
+            foreach (var language in new[] { AppLanguage.Zh, AppLanguage.En })
+            {
+                L10n.SetLanguage(language);
+                using var form = new SetupForm();
+                form.LoadEditableContent(new AppConfig(), refreshDevices: false);
+                form.Opacity = 0;
+                form.Show();
+                Field<CheckBox>(form, "_llmEnabledCheck").Checked = true;
+                Field<CheckBox>(form, "_assistEnabledCheck").Checked = true;
+                foreach (var width in new[] { 1000, 680 })
+                {
+                    form.ClientSize = new Size(width, 540);
+                    foreach (var tab in Enum.GetValues<SetupTab>())
+                    {
+                        form.SelectTab(tab);
+                        foreach (var toggle in Descendants(form).OfType<FluentDisclosureButton>().Where(b => b.Visible && !b.Expanded).ToArray())
+                            toggle.PerformClick();
+                        form.PerformLayout(); Application.DoEvents();
+                        foreach (var label in Descendants(form).OfType<WrapLabel>())
+                        {
+                            if (!label.Visible || string.IsNullOrEmpty(label.Text)) continue;
+                            // 按标签当前宽度折行后所需的高度，不得超过标签实际高度。
+                            var needed = TextRenderer.MeasureText(label.Text, label.Font,
+                                new Size(Math.Max(1, label.Width), int.MaxValue), WrapFlags).Height;
+                            Assert.True(needed <= label.Height + 1,
+                                $"标签放不下自己的文字：{language} / {tab} / 窗宽 {width} / 标签 {label.Width}x{label.Height}，需要高度 {needed}");
                         }
                     }
                 }

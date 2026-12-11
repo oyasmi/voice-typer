@@ -128,6 +128,9 @@ dotnet test
   `VOICETYPER_VERIFY_DOWNLOAD=1` 时联网，不进入 Fast 或发版模型任务。
 - `StreamingRecognitionTests` 把共享 wav 按 200ms 送进真实 `LocalAsrSession`，并经假热键 / 假采集 / 假插入走到控制器。
   终稿对照同一引擎的整段贪心加词汇替换，不打开麦克风、不注册热键、不碰剪贴板。
+- `SetupFormTests.WrapLabels_ShowFullText_OnEveryPageAndWindowWidth`：中英文 × 宽窄两种窗宽 × 展开全部折叠区，
+  逐个断言设置页的 `WrapLabel` 放得下自己的文字（3.6.8 曾因标签宽度冻结而截断，见 DESIGN §45）。测试宿主按
+  96 DPI 运行，高 DPI 下的观感仍须按 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) 真机核对。
 - `LocalAsrSessionParityTests` 补上与 macOS 会话测试对齐、且不需要模型的语义：静音仍终稿、看门狗起算点、
   引擎不可用立即失败、关闭后丢弃迟到回调、词汇替换与解码统计、引擎已就绪时的上限裁剪、校对 500 回落原文。
 - 中英文空格规则读与 macOS 共享的 `text_format_cases.json`（从 `macos/` 链接）；自定义词汇的替换层与束搜索读共享的

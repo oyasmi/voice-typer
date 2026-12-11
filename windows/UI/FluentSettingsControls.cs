@@ -16,8 +16,11 @@ internal enum FluentButtonKind
 }
 
 /// <summary>
-/// 高 DPI 自适应折行标签：直接按传入 <c>proposedSize.Width</c> 精确测量折行高度，
-/// 不再往父容器挂 <c>Layout</c> 闭包反复改写 <c>MaximumSize</c>，消除高 DPI 拖拽重入抖动。
+/// 高 DPI 自适应折行标签：按布局引擎给出的宽度（<c>proposedSize.Width</c> 或 <c>SetBoundsCore</c> 的
+/// width）精确测量折行高度，不往父容器挂 <c>Layout</c> 闭包。
+/// 可用宽度只取自本次调用参数或宿主显式设置的 <see cref="MaximumSize"/>，自身绝不回写 MaximumSize：
+/// 框架给 MaximumSize 赋值时会用控件的旧边界重入 <c>SetBoundsCore</c>，新宽度被旧宽度覆盖后又被基类
+/// 夹逼回去，标签宽度会冻结在初始值、放不下的文字被截掉（DESIGN §45）。
 /// </summary>
 internal sealed class WrapLabel : Label
 {
@@ -32,11 +35,10 @@ internal sealed class WrapLabel : Label
     public override Size GetPreferredSize(Size proposedSize)
     {
         if (string.IsNullOrEmpty(Text)) return Size.Empty;
-        var width = proposedSize.Width is > 0 and < int.MaxValue
+        // 框架约定 0 / 1 表示该方向不受约束（表格布局测首选宽度时传的就是 (1, 0)）。
+        var width = proposedSize.Width is > 1 and < int.MaxValue
             ? proposedSize.Width
-            : MaximumSize.Width > 0
-                ? MaximumSize.Width
-                : (Dock == DockStyle.Top && Width > 1 ? Width : int.MaxValue);
+            : MaximumSize.Width > 0 ? MaximumSize.Width : int.MaxValue;
         var flags = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix;
         var measured = TextRenderer.MeasureText(Text, Font, new Size(Math.Max(1, width), int.MaxValue), flags);
         // 高 DPI 中文降部/行尾像素留 2px 容错，避免容器裁切最后一行底边。
@@ -48,9 +50,9 @@ internal sealed class WrapLabel : Label
     {
         if (AutoSize && Dock == DockStyle.Top && width > 1)
         {
-            var max = new Size(width, 0);
-            if (MaximumSize != max) MaximumSize = max;
-            height = GetPreferredSize(max).Height;
+            // 高度按即将生效的宽度测量；宽度原样交给基类，由基类按宿主设置的 MaximumSize 夹逼。
+            var effectiveWidth = MaximumSize.Width > 0 ? Math.Min(width, MaximumSize.Width) : width;
+            height = GetPreferredSize(new Size(effectiveWidth, 0)).Height;
         }
         base.SetBoundsCore(x, y, width, height, specified);
     }

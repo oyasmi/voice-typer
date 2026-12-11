@@ -262,6 +262,7 @@ waveform 缩放复制、float↔byte 往返消除、logits 解码保持 span）�
 | `PublishSingleFile` / `PublishTrimmed` | csproj 注释已记录拒绝理由（自解压与 AV 误报风险） | csproj / VW-20 |
 | DESIGN §13–§30 挪到单独的归档文件 | 代码注释、CHANGELOG 与评审文档大量按「DESIGN §NN」引用，挪动会让引用失效；改为新增 §0 现状入口、历史章节加补注 | 第五轮 / DESIGN §31.2 |
 | 集中清理注释里的评审编号与修复历史 | 约 157 处，集中改动收益低、易误伤；改到相关代码时顺手按 §5.3 第 8 条收掉 | 第五轮 |
+| `WrapLabel` 在 `SetBoundsCore` 里回写 `MaximumSize` 记录可用宽度 | 框架给 `MaximumSize` 赋值时会用控件旧边界重入 `SetBoundsCore`，新宽度被旧宽度覆盖并被基类夹回，标签宽度冻结在初始值、文字截断（3.6.8 回归）；宽度只取调用参数或宿主显式限宽 | DESIGN §45 |
 
 ---
 

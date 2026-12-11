@@ -1,0 +1,120 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+*.whl
+.venv*/
+venv/
+env/
+.env
+.env.*
+!.env.example
+*.env
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage*
+coverage.xml
+htmlcov/
+
+# Python 构建产物
+build/
+dist/
+dist-cross/
+
+# .NET / Visual Studio
+[Bb]in/
+[Oo]bj/
+.vs/
+packages/
+*.user
+*.suo
+*.sln.docstates
+*.pdb
+
+# Xcode / Swift Package Manager
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.build/
+*.profraw
+
+# 编辑器与操作系统
+.idea/
+.vscode/
+.history/
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+Thumbs.db
+Desktop.ini
+
+# 模型文件与缓存
+models/
+.funasr_cache/
+*.onnx
+*.onnx.data
+*.pth
+*.mvn
+.cache/
+
+# 音频与运行时文件
+*.wav
+!macos/Tests/VoiceTyperTests/Fixtures/*.wav
+*.mp3
+*.m4a
+*.flac
+temp_audio/
+recordings/
+*.log
+logs/
+.tornado_cache/
+nohup.out
+
+# 本地配置与凭据
+config_local.yaml
+.pypirc
+.secrets
+*.secrets
+
+# 临时文件
+*.tmp
+*.temp
+*.orig
+*.rej
+*.app/
+*.dmg
+
+# ===== ↑ 以上同步自 .gitignore（「从 .gitignore 同步」只重写以上部分）=====
+.git/
+.hg/
+.svn/
+node_modules/
+bower_components/
+jspm_packages/
+site-packages/
+coverage/
+lcov-report/
+cmakefiles/
+cmake-build-*/
+bazel-*/
+pods/
+deriveddata/
+storybook-static/
+playwright-report/
+test-results/
+allure-results/
+allure-report/
+cdk.out/
+*.dist-info/
+eggs/
+pip-wheel-metadata/
+wheels/
+# ----- ↑ 以上为 ZCode 默认排除规则（自定义规则请写在本行下方，不会被同步/恢复改动）-----
+# 自定义规则写在下方（本行提示可删除）
