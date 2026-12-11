@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-[← Project Home](../README.en.md) · [Download](https://github.com/oyasmi/voice-typer/releases) · [Changelog](CHANGELOG.md) · [Development](DEVELOPMENT.md)
+[← Project Home](../README.en.md) · [User Docs (zh-CN)](docs/README.md) · [Download](https://github.com/oyasmi/voice-typer/releases) · [Changelog](CHANGELOG.md) · [Development](DEVELOPMENT.md)
 
 VoiceTyper is a lightweight menu bar desktop voice assistant built around **One hotkey, three ways: Dictate · Rewrite · Reply** — with nothing selected, hold <kbd>Fn</kbd> in any window, speak, and release for clean punctuated text right at your cursor; turn on optional **Rewrite & Reply**, select any text, and press the same hotkey to **Rewrite** (replaced in place when editable) or **Reply** (original text untouched, shown in a result card). Speech recognition runs 100% locally on your Mac; audio is never uploaded.
 

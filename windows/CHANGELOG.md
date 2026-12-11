@@ -1,8 +1,8 @@
 # 变更记录
 
 Windows 应用（`windows/`）的版本变更，按版本倒序排列，只记录用户能感知的变化。实施细节与取舍见
-[`DESIGN.md`](DESIGN.md) 对应章节，评审编号对照与遗留项见 [`docs/REVIEW_HISTORY.md`](docs/REVIEW_HISTORY.md)，
-真机验证清单见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。macOS 版见
+[`DESIGN.md`](DESIGN.md) 对应章节，评审编号对照与遗留项见 [`../dev-docs/reviews/windows-review-history.md`](../dev-docs/reviews/windows-review-history.md)，
+真机验证清单见 [`../dev-docs/verification/windows.md`](../dev-docs/verification/windows.md)。macOS 版见
 [`macos/CHANGELOG.md`](../macos/CHANGELOG.md)。
 
 ## 3.6.9 — 2026-12-11
@@ -64,7 +64,7 @@ Windows 应用（`windows/`）的版本变更，按版本倒序排列，只记�
 
 ## 3.6.5 — 2026-11-30
 
-> 本批改动尚未在 Windows 真机完成编译与肉眼观感核验，真机验收步骤见 [`docs/HUD_REDESIGN_SPEC.md`](docs/HUD_REDESIGN_SPEC.md)。
+> 本批改动尚未在 Windows 真机完成编译与肉眼观感核验，真机验收步骤见 [`../dev-docs/specs/004-hud-redesign/design.md`](../dev-docs/specs/004-hud-redesign/design.md)。
 
 ### 改进
 
@@ -103,7 +103,7 @@ Windows 应用（`windows/`）的版本变更，按版本倒序排列，只记�
 ## 3.6.0 — 2026-10-23
 
 自定义词汇与 macOS 版同步（DESIGN §33）。在 macOS / Linux 主机上交叉编译与自动化测试通过（WinForms 界面用例除外），
-**尚未在 Windows 真机验证**，手工步骤见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
+**尚未在 Windows 真机验证**，手工步骤见 [`../dev-docs/verification/windows.md`](../dev-docs/verification/windows.md)。
 
 ### 新增
 

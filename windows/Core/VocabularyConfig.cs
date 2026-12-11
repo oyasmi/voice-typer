@@ -70,7 +70,7 @@ internal sealed class VocabularyEntry : IEquatable<VocabularyEntry>
 }
 
 /// <summary>
-/// 自定义词汇表（VOC-1），与 macOS 同一 schema（<c>macos/docs/VOCABULARY_SPEC.md</c> §4）。
+/// 自定义词汇表（VOC-1），与 macOS 同一 schema（<c>dev-docs/specs/002-vocabulary/design.md</c> §4）。
 /// 词条文本只存在 config.yaml，日志里只记条数（VOC-D9）。
 /// </summary>
 internal sealed class VocabularyConfig

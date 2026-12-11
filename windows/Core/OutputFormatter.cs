@@ -6,7 +6,7 @@ namespace VoiceTyper.Core;
 /// 识别文本上屏前的确定性格式化（R8-F2）。位于 <see cref="Asr.TextPostprocessor"/>（识别契约）之后，
 /// 不参与金标准比对。C# 直译自 <c>macos/Sources/VoiceTyper/Text/OutputFormatter.swift</c>；
 /// 两平台规则只能一起改，用例共用 <c>macos/Tests/VoiceTyperTests/Fixtures/text_format_cases.json</c>
-/// （见 <c>OutputFormatterTests</c>），规则细节见 <c>macos/docs/UX_R8_SPEC.md</c> R8-F2。
+/// （见 <c>OutputFormatterTests</c>），规则细节见 <c>dev-docs/specs/001-ux-r8/design.md</c> R8-F2。
 /// </summary>
 internal static class OutputFormatter
 {

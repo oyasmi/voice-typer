@@ -59,7 +59,7 @@ Nano 可以视为同一团队的新一代 ASR 产品，但不是直接替换 Sen
 | Nano：GGUF，F16 编码器 + Q4 LLM | 约 954 MB，另加少量辅助文件 | 约 470 MB 编码器 + 484 MB LLM |
 | Nano：GGUF，F16 编码器 + Q8 LLM | 约 1.28 GB，另加少量辅助文件 | 约 470 MB 编码器 + 805 MB LLM |
 
-来源：[当前下载器](macos/Sources/VoiceTyper/ASR/ModelDownloader.swift)、[S3][S4]。
+来源：[当前下载器](../../macos/Sources/VoiceTyper/ASR/ModelDownloader.swift)、[S3][S4]。
 MB 与 MiB 采用来源标注，均作近似比较，不应据此生成精确下载进度或容量预算。
 
 Nano 的量化部署通常仍需要当前约四倍或更多的模型文件，增加首次下载、存储和模型加载成本。不能只计算
@@ -68,7 +68,7 @@ Nano 的量化部署通常仍需要当前约四倍或更多的模型文件，增
 运行内存还包括推理缓冲、KV cache、执行器开销等，并受内存映射和分配策略影响。仓库历史记录中，
 SenseVoice 在 M4 上禁用 ORT prepacking 后约占 510 MB 常驻内存；该记录不是本轮复测，也不等于所有
 平台上完整应用的内存预算。没有找到与本项目条件一致的 Nano 常驻与峰值内存对照，不给出桌面端实测结论。
-详见 [macOS 设计文档 §4.3](macos/DESIGN.md#43-实测性能与内存m4)。
+详见 [macOS 设计文档 §4.3](../../macos/DESIGN.md#43-实测性能与内存m4)。
 
 ## 4. 推理耗时与桌面预览
 
@@ -101,8 +101,8 @@ RTF = 处理耗时 / 音频时长，越低越快；小于 1 仅表示处理速�
 
 当前 macOS 实现对最近最多 15 秒音频反复识别来生成完整预览，松键后再对完整录音识别。预览调度至少
 积累 300ms 新音频，且会按上一次推理耗时退让；不是始终固定每 600ms 重跑。参考
-[RecognitionBuffer](macos/Sources/VoiceTyper/ASR/RecognitionBuffer.swift) 与
-[LocalASRSession](macos/Sources/VoiceTyper/ASR/LocalASRSession.swift)。
+[RecognitionBuffer](../../macos/Sources/VoiceTyper/ASR/RecognitionBuffer.swift) 与
+[LocalASRSession](../../macos/Sources/VoiceTyper/ASR/LocalASRSession.swift)。
 
 如果窗口识别变成秒级，预览刷新和终稿排队都可能变慢。自回归解码还受输出 token 数影响，相同时长的
 音频不保证相同耗时。因此“快于实时”、服务器批量吞吐或 GPU 短样本延迟，都不足以证明能满足本项目体验。
@@ -156,7 +156,7 @@ ONNX 导出已存在，因此“没有 ONNX”不是搁置理由。真正的成�
 - 现有 CTC 热词偏置不能直接当作 LLM 提示词热词使用；需分别验证偏置效果和误插入风险。
 - 两个平台的模型下载、固定 SHA256、加载卸载、内存预算和错误处理需要同步评估。
 - 后续如修改特征处理或模型契约，仍须遵守跨平台评估要求，继续共用
-  [金标准夹具](macos/Tests/VoiceTyperTests/Fixtures/README.md)。这些夹具包含当前实现的一致性参考，不能
+  [金标准夹具](../../macos/Tests/VoiceTyperTests/Fixtures/README.md)。这些夹具包含当前实现的一致性参考，不能
   直接替代评估新模型准确率所需的人工转写语料。
 
 可在进程内通过原生库实现全离线推理，不需要因此恢复独立 Python 服务或传输音频。Nano 内置的本地
@@ -203,6 +203,6 @@ int8 与 Nano DakeQQ Q4，固定模型和运行时版本、文件哈希与生成
 
 仓库内的实现与历史证据入口：
 
-- [macOS 设计文档](macos/DESIGN.md)、[Windows 设计文档](windows/DESIGN.md)。
-- [macOS SenseVoice 引擎](macos/Sources/VoiceTyper/ASR/SenseVoiceEngine.swift)、[Windows SenseVoice 引擎](windows/Asr/SenseVoiceEngine.cs)。
-- [macOS 会话](macos/Sources/VoiceTyper/ASR/LocalASRSession.swift)、[共享金标准夹具说明](macos/Tests/VoiceTyperTests/Fixtures/README.md)。
+- [macOS 设计文档](../../macos/DESIGN.md)、[Windows 设计文档](../../windows/DESIGN.md)。
+- [macOS SenseVoice 引擎](../../macos/Sources/VoiceTyper/ASR/SenseVoiceEngine.swift)、[Windows SenseVoice 引擎](../../windows/Asr/SenseVoiceEngine.cs)。
+- [macOS 会话](../../macos/Sources/VoiceTyper/ASR/LocalASRSession.swift)、[共享金标准夹具说明](../../macos/Tests/VoiceTyperTests/Fixtures/README.md)。

@@ -27,8 +27,8 @@ VoiceTyper 安静地常驻在 macOS 菜单栏或 Windows 系统托盘里，体�
 
 | 平台 | 系统要求 | 默认热键 | 获取与指南 |
 | --- | --- | --- | --- |
-| **macOS** | Apple Silicon（M 系列），macOS 14+ | <kbd>Fn</kbd> | [下载 DMG](https://github.com/oyasmi/voice-typer/releases) · [macOS 使用说明](macos/README.md) |
-| **Windows** | Windows 10 (1809+) / 11，x64 或 arm64<br>需安装 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0) | 右 <kbd>Ctrl</kbd> | [下载安装包 / 便携版](https://github.com/oyasmi/voice-typer/releases) · [Windows 使用说明](windows/README.md) |
+| **macOS** | Apple Silicon（M 系列），macOS 14+ | <kbd>Fn</kbd> | [下载 DMG](https://github.com/oyasmi/voice-typer/releases) · [macOS 简介](macos/README.md) · [用户文档](macos/docs/README.md) |
+| **Windows** | Windows 10 (1809+) / 11，x64 或 arm64<br>需安装 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0) | 右 <kbd>Ctrl</kbd> | [下载安装包 / 便携版](https://github.com/oyasmi/voice-typer/releases) · [Windows 简介](windows/README.md) · [用户文档](windows/docs/README.md) |
 | **Linux / Intel Mac** | 暂无本地一体化版本 | — | 可使用[客户端—服务端版本](client-server/README.md) |
 
 > [!TIP]
@@ -67,9 +67,9 @@ VoiceTyper 安静地常驻在 macOS 菜单栏或 Windows 系统托盘里，体�
 1. **首次准备**：打开应用后跟随四步引导完成初始化——授权必要权限（macOS 需麦克风、输入监控与辅助功能；Windows 确认麦克风可用即可），后台会自动下载一次约 240 MB 的语音模型，最后在引导页内完成一次真实试听写。
 2. **开始口述**：把光标点在想输入文字的位置，**按住热键开口说话**，浮窗实时显示预览。
 3. **松开上屏**：松开热键，排版好的文字直接写入当前窗口（短于 0.3 秒的轻触会自动按误触忽略）。
-4. **进阶 · 改写与回复（可选）**：在设置中配置模型并开启「改写与回复」后，选中任意文字按同一热键说出指令——改写或回复由你说的话决定，可编辑的文字在改写时原地替换，只读或无法确认的文字以及所有回复显示在结果卡片中并暂存剪贴板（详见 [macOS 改写与回复说明](macos/README.md#改写与回复可选默认关闭) 与 [Windows 改写与回复说明](windows/README.md#改写与回复可选默认关闭)）。
+4. **进阶 · 改写与回复（可选）**：在设置中配置模型并开启「改写与回复」后，选中任意文字按同一热键说出指令——改写或回复由你说的话决定，可编辑的文字在改写时原地替换，只读或无法确认的文字以及所有回复显示在结果卡片中并暂存剪贴板（详见 [macOS 改写与回复指南](macos/docs/assist-mode.md) 与 [Windows 改写与回复指南](windows/docs/assist-mode.md)）。
 
-> 不同平台的快捷键预设、历史记录找回与托盘快捷开关，详见 [macOS 使用说明](macos/README.md#日常使用) 与 [Windows 使用说明](windows/README.md#日常使用)。
+> 完整专题指南（热键、自定义词汇、AI 服务商配置与排障），详见 [macOS 用户文档中心](macos/docs/README.md) 与 [Windows 用户文档中心](windows/docs/README.md)。
 
 ## 隐私承诺
 
@@ -122,8 +122,9 @@ VoiceTyper 安静地常驻在 macOS 菜单栏或 Windows 系统托盘里，体�
 
 ```text
 voice-typer/
-├── macos/           # macOS 一体化应用：Swift + AppKit/SwiftUI + ONNX Runtime
-├── windows/         # Windows 一体化应用：.NET 10 + WinForms + ONNX Runtime
+├── macos/           # macOS 一体化应用：Swift + AppKit/SwiftUI + ONNX Runtime（含 macos/docs/ 用户文档）
+├── windows/         # Windows 一体化应用：.NET 10 + WinForms + ONNX Runtime（含 windows/docs/ 用户文档）
+├── dev-docs/        # 跨平台开发文档中心：按时间编号的 specs/、reviews/、verification/ 与 research/
 └── client-server/   # 旧客户端—服务端架构：用于 Linux、Intel Mac 与远程共享服务端场景
 ```
 
@@ -137,10 +138,11 @@ make help     # 查看全部构建、测试与清理目标
 
 进阶开发与架构资料：
 
+- **统一开发文档中心**：[dev-docs 总入口](dev-docs/README.md) · [功能规格（Specs）](dev-docs/specs/README.md) · [评审与复盘](dev-docs/reviews/README.md) · [真机验证](dev-docs/verification/README.md) · [技术调研](dev-docs/research/README.md)
 - **macOS**：[开发说明](macos/DEVELOPMENT.md) · [架构设计](macos/DESIGN.md) · [更新日志](macos/CHANGELOG.md)
 - **Windows**：[开发说明](windows/DEVELOPMENT.md) · [架构设计](windows/DESIGN.md) · [变更记录](windows/CHANGELOG.md)
 - **客户端—服务端**：[架构说明](client-server/README.md) · [通信协议](client-server/PROTOCOL.md)
-- **模型选型记录**：[Fun-ASR-Nano 调研与暂缓引入决定](FUN_ASR_NANO_EVALUATION.md)
+- **模型选型记录**：[Fun-ASR-Nano 调研与暂缓引入决定](dev-docs/research/fun-asr-nano-evaluation.md)
 
 欢迎通过 [GitHub Issues](https://github.com/oyasmi/voice-typer/issues) 报告问题或交流想法。
 

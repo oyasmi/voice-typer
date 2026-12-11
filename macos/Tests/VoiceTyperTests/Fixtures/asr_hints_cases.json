@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "局部声学低置信度备选（<asr_hints>）提取算法的共享用例（macOS Swift 与 Windows C# 两边读同一份）。每帧未列出的 token 分数为 floor。规则变更须先改 macos/docs/ASR_HINTS_SPEC.md。",
+  "description": "局部声学低置信度备选（<asr_hints>）提取算法的共享用例（macOS Swift 与 Windows C# 两边读同一份）。每帧未列出的 token 分数为 floor。规则变更须先改 dev-docs/specs/003-asr-hints/design.md。",
   "tokens": [
     "<unk>", "<s>", "</s>",
     "<|zh|>", "<|NEUTRAL|>", "<|Speech|>", "<|withitn|>",

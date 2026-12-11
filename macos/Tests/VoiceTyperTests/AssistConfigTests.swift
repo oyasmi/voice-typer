@@ -2,7 +2,7 @@ import XCTest
 import Yams
 @testable import VoiceTyper
 
-/// 覆盖 `ASSIST_SPEC.md` 路由真值表、三档模型解析、动态预算、XML 组装与防逃逸、输出安全熔断、
+/// 覆盖 `dev-docs/specs/005-assist-mode/design.md` 路由真值表、三档模型解析、动态预算、XML 组装与防逃逸、输出安全熔断、
 /// 首行 `<mode>` 终稿与流式解析、结果去向裁决表及本地模式兜底，全部由共享夹具 `assist_cases.json` 驱动。
 final class AssistConfigTests: XCTestCase {
     // MARK: - 共享夹具模型

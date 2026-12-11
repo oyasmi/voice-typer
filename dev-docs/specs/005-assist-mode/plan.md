@@ -1,10 +1,10 @@
 # VoiceTyper ·「听写 · 改写 · 回复」实施计划（3.6.8）
 
-[← 唯一权威规格 ASSIST_SPEC.md](ASSIST_SPEC.md) · [修订归档 ASSIST_MODES_SPEC.md](ASSIST_MODES_SPEC.md) · [仓库根约定 AGENTS.md](../../AGENTS.md) · [macOS 架构设计](../DESIGN.md) · [Windows 架构设计](../../windows/DESIGN.md)
+[← 唯一权威规格 design.md](design.md) · [修订归档 modes-spec-3.6.8.md](../archive/005-assist-mode/modes-spec-3.6.8.md) · [仓库根约定 AGENTS.md](../../../AGENTS.md) · [macOS 架构设计](../../../macos/DESIGN.md) · [Windows 架构设计](../../../windows/DESIGN.md)
 
 | 项 | 内容 |
 | --- | --- |
-| 对应规格 | [`ASSIST_SPEC.md`](ASSIST_SPEC.md)（已合流 [`ASSIST_MODES_SPEC.md`](ASSIST_MODES_SPEC.md) 的 `AS-D20`–`AS-D29`、`INV-6`） |
+| 对应规格 | [`ASSIST_SPEC.md`](design.md)（已合流 [`ASSIST_MODES_SPEC.md`](../archive/005-assist-mode/modes-spec-3.6.8.md) 的 `AS-D20`–`AS-D29`、`INV-6`） |
 | 基线提交 | `80dda59`（3.6.8） |
 | 目标版本 | **保持 3.6.8**（macOS 与 Windows 双端同步，本次不递增版本号） |
 | 实施节奏 | **Batch 0（前置评测）→ Batch 1（规格合流与 README/文档）→ Batch 2（代码与文件纯改名）→ Batch 3（持久化迁移与独立埋点）→ Batch 4（协议、结果去向、UI 与使用向导）→ Batch 5（3.6.8 发版收口）** |
@@ -14,7 +14,7 @@
 
 ## 0. 执行守则与硬性红线
 
-动手改动任何文件前，必须完整通读 [`ASSIST_MODES_SPEC.md`](ASSIST_MODES_SPEC.md)（合流后读 `ASSIST_SPEC.md`）与 [`AGENTS.md`](../../AGENTS.md)，并严守以下八条硬性红线：
+动手改动任何文件前，必须完整通读 [`ASSIST_MODES_SPEC.md`](../archive/005-assist-mode/modes-spec-3.6.8.md)（合流后读 `ASSIST_SPEC.md`）与 [`AGENTS.md`](../../../AGENTS.md)，并严守以下八条硬性红线：
 
 1. **零识别金标准破坏**：禁止修改 `FbankFrontend`、`LFRCMVN`、`CTCDecoder`、`TextPostprocessor`、`OutputFormatter` 或 `Fixtures/` 中既有数值金标准与规则用例的**期望值**（`assist_cases.json` 既有用例仅因字段/标签改名做机械替换，并在提交说明逐组列出）。
 2. **macOS 工程与并发约束**：每次新增、删除或移动 `macos/Sources/`、`macos/Resources/`、`macos/Tests/` 下文件后，**必须执行** `ruby macos/scripts/generate_xcodeproj.rb`（`make macos-project`）；工程启用 **Swift 6 严格并发**，UI 更新必须在 `@MainActor`，禁止对 `NSVisualEffectView` 做 transform。
@@ -100,7 +100,7 @@
 
 ### 2.1 阶段目标与过渡隔离铁律
 
-本批次完成 [`ASSIST_MODES_SPEC.md §9.1 / §9.2`](ASSIST_MODES_SPEC.md) 的全部代码符号、文件名、测试名、Prompt 文件名与共享夹具文件名重命名，并将活跃代码注释中的 `RW-` 统一为 `AS-`。
+本批次完成 [`ASSIST_MODES_SPEC.md §9.1 / §9.2`](../archive/005-assist-mode/modes-spec-3.6.8.md) 的全部代码符号、文件名、测试名、Prompt 文件名与共享夹具文件名重命名，并将活跃代码注释中的 `RW-` 统一为 `AS-`。
 
 > [!IMPORTANT]
 > **Batch 2 零行为变化过渡清单（以下外部契约暂留 3.6.8 原值，留待 Batch 3 / Batch 4 切换）：**
@@ -154,7 +154,7 @@
 
 ### 3.1 阶段目标
 
-完成 [`ASSIST_MODES_SPEC.md §10`](ASSIST_MODES_SPEC.md) 的全部存储格式切换、安全向前迁移、新装 `assist.llm.stream = true` 默认值、度量字段升级以及独立 `result_card_dismissed` 日志埋点。
+完成 [`ASSIST_MODES_SPEC.md §10`](../archive/005-assist-mode/modes-spec-3.6.8.md) 的全部存储格式切换、安全向前迁移、新装 `assist.llm.stream = true` 默认值、度量字段升级以及独立 `result_card_dismissed` 日志埋点。
 
 ### 3.2 模块设计与实施清单
 
@@ -225,7 +225,7 @@
 
 ### 4.1 阶段目标
 
-落地 [`ASSIST_MODES_SPEC.md`](ASSIST_MODES_SPEC.md) §3、§5–§8、§11 全部核心行为，确保 macOS 与 Windows 在协议解析、流式时序、本地兜底、结果去向、截断处理、HUD/卡片/设置/使用向导文案与历史记录上 100% 对称。
+落地 [`ASSIST_MODES_SPEC.md`](../archive/005-assist-mode/modes-spec-3.6.8.md) §3、§5–§8、§11 全部核心行为，确保 macOS 与 Windows 在协议解析、流式时序、本地兜底、结果去向、截断处理、HUD/卡片/设置/使用向导文案与历史记录上 100% 对称。
 
 ### 4.2 核心纯函数与类型接口蓝图（双端对称，共享夹具锁定）
 
@@ -284,7 +284,7 @@ struct StreamInspectResult: Equatable, Sendable {
 
 #### 3) 本地兜底（`AssistModeFallback`）
 
-- 严格按 [`ASSIST_MODES_SPEC.md §5.6`](ASSIST_MODES_SPEC.md)：先判中英文明确改写动词让位，再判问号/句末语气词（先判 `？`/`?`，再去末尾标点判 `吗`/`呢`）、疑问开头、问答/回复短语。仅在 `mode == nil` 时调用，返回值仅 `.reply` 或 `.none`。
+- 严格按 [`ASSIST_MODES_SPEC.md §5.6`](../archive/005-assist-mode/modes-spec-3.6.8.md)：先判中英文明确改写动词让位，再判问号/句末语气词（先判 `？`/`?`，再去末尾标点判 `吗`/`呢`）、疑问开头、问答/回复短语。仅在 `mode == nil` 时调用，返回值仅 `.reply` 或 `.none`。
 
 #### 4) 结果去向与截断判定（`ResultDisposition.decide`）
 
@@ -318,7 +318,7 @@ struct DispositionPlan: Equatable, Sendable {
 }
 ```
 
-- 严格对齐 [`ASSIST_MODES_SPEC.md §6.1 / §6.2`](ASSIST_MODES_SPEC.md) 的 8 行 × 截断矩阵：
+- 严格对齐 [`ASSIST_MODES_SPEC.md §6.1 / §6.2`](../archive/005-assist-mode/modes-spec-3.6.8.md) 的 8 行 × 截断矩阵：
   - `isTruncated == true` 时：第 1、4 行（原定原地替换）降级为 `destination = .resultCard`、`cardTitle = .rewriteIncomplete`、`cardKeycap = .pasteAndEscClose`、`enterArmed = false`；其余卡片行保持原键帽与 `enterArmed`，标题切换为 `.rewriteIncomplete` / `.replyIncomplete`；
   - **所有截断卡片均将已生成文本（末尾附 `\n\n（输出过长，内容不完整）`）暂存到剪贴板（关卡后 30 秒自动恢复）并写入最近结果历史**。
 
@@ -401,5 +401,5 @@ struct DispositionPlan: Equatable, Sendable {
 
 ### 5.3 真机验收与 CI 清单
 
-- 逐项执行 [`ASSIST_MODES_SPEC.md §12.2`](ASSIST_MODES_SPEC.md) 的 **12 项双端真机手工验证**（覆盖原地改写 + 一步撤销、可编辑区提问不覆盖原文、含 `<mode>` XML 不误报、续写原文保真、只读翻译 `改写 · 已复制` + `[⌘V / Ctrl+V] 粘贴` 不拦截回车、微信气泡粘贴自动关窗 + `result_card_dismissed reason=paste`、默认流式 `处理中… → 改写中…/回复中…`、3.6.8 配置与独立密钥升级迁移、截断结果暂存剪贴板、断网中性错误提示、双端使用向导与设置页双样例测试）；
+- 逐项执行 [`ASSIST_MODES_SPEC.md §12.2`](../archive/005-assist-mode/modes-spec-3.6.8.md) 的 **12 项双端真机手工验证**（覆盖原地改写 + 一步撤销、可编辑区提问不覆盖原文、含 `<mode>` XML 不误报、续写原文保真、只读翻译 `改写 · 已复制` + `[⌘V / Ctrl+V] 粘贴` 不拦截回车、微信气泡粘贴自动关窗 + `result_card_dismissed reason=paste`、默认流式 `处理中… → 改写中…/回复中…`、3.6.8 配置与独立密钥升级迁移、截断结果暂存剪贴板、断网中性错误提示、双端使用向导与设置页双样例测试）；
 - 触发 `.github/workflows/windows-build.yml` 与发布流程 `.github/workflows/release.yml`（校验双端版本号完全一致、原生 Apple Silicon 与 Windows runner 无模型 + 强制真实 SenseVoice 模型测试全过、产物与 `SHA256SUMS.txt` 完整）。

@@ -2,12 +2,15 @@
 
 **简体中文** · [English](README.en.md)
 
-[← 项目主页](../README.md) · [下载安装包](https://github.com/oyasmi/voice-typer/releases) · [变更记录](CHANGELOG.md) · [开发说明](DEVELOPMENT.md)
+[← 项目主页](../README.md) · [用户文档中心](docs/README.md) · [下载安装包](https://github.com/oyasmi/voice-typer/releases) · [变更记录](CHANGELOG.md) · [开发说明](DEVELOPMENT.md)
 
 VoiceTyper 是一款轻量系统托盘桌面语音助手，支持**一键三用：听写 · 改写 · 回复**——没有选中文字时，在任何窗口按住键盘右侧的 <kbd>Ctrl</kbd> 键说话、松开即落字成章；开启可选的**改写与回复**后，选中任意文字按同一热键即可说出指令，要新版本就**改写**（可编辑处原地替换），要提问或回消息就**回复**（原文不动，结果显示在结果卡片中）。语音识别完全在你的电脑本机运行，录音绝不上传。
 
 > [!NOTE]
 > **当前状态**：Windows 版现已可用，适合日常听写，核心功能与 macOS 版保持同步。目前仅使用 CPU 推理；如在 arm64 笔记本或多显示器 DPI 缩放等场景遇到异常，欢迎[反馈问题](#反馈问题)。
+
+> [!TIP]
+> 想按场景查阅完整操作指南与口述范例？请前往 **[Windows 用户文档中心](docs/README.md)**：[安装与首次上手](docs/getting-started.md) · [日常使用与热键设置](docs/usage-and-shortcuts.md) · [自定义词汇与智能纠错](docs/vocabulary-and-correction.md) · [改写与回复实战指南](docs/assist-mode.md) · [隐私与排障](docs/troubleshooting-and-privacy.md)。
 
 ## 安装与系统要求
 

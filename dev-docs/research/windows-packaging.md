@@ -1,6 +1,6 @@
 # Windows 分发体积检查与瘦身记录
 
-[← Windows 目录](../README.md) · [架构设计](../DESIGN.md) · [评审历史与遗留项](REVIEW_HISTORY.md) · [真机验证清单](VERIFICATION.md)
+[← 调研索引](README.md) · [Windows 架构设计](../../windows/DESIGN.md) · [评审历史与遗留项](../reviews/windows-review-history.md) · [真机验证清单](../verification/windows.md)
 
 日期：2026-09-30（发布规则与验证证据随版本更新）。用户明确选择使用电脑上已安装的
 .NET 10 Desktop Runtime，不将共享运行时打包到 VoiceTyper 中。下面的体积均不包含语音识别

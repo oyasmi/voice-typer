@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "自定义词汇替换层（VocabularyReplacer）的共享用例（macOS Swift 与 Windows C# 两边的测试读同一份）。input 是 TextPostprocessor 之后的文本，expected 是替换后、加中英文空格之前的文本；formatted 若给出，是 formatForOutput 的完整输出。规则变更须先改 macos/docs/VOCABULARY_SPEC.md；既有用例的期望值不得删改。",
+  "description": "自定义词汇替换层（VocabularyReplacer）的共享用例（macOS Swift 与 Windows C# 两边的测试读同一份）。input 是 TextPostprocessor 之后的文本，expected 是替换后、加中英文空格之前的文本；formatted 若给出，是 formatForOutput 的完整输出。规则变更须先改 dev-docs/specs/002-vocabulary/design.md；既有用例的期望值不得删改。",
   "groups": [
     {
       "name": "spec_examples",

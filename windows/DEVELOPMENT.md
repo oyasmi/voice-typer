@@ -1,9 +1,9 @@
 # VoiceTyper Windows 开发说明
 
 [← Windows 使用说明](README.md) · [架构设计](DESIGN.md) · [变更记录](CHANGELOG.md) ·
-[评审历史](docs/REVIEW_HISTORY.md) · [真机验证清单](docs/VERIFICATION.md) · [分发体积](docs/PACKAGING.md)
+[评审历史](../dev-docs/reviews/windows-review-history.md) · [真机验证清单](../dev-docs/verification/windows.md) · [分发体积](../dev-docs/research/windows-packaging.md)
 
-面向要自行编译、调试或参与开发的人。改代码前请先核对 [`docs/REVIEW_HISTORY.md`](docs/REVIEW_HISTORY.md)
+面向要自行编译、调试或参与开发的人。改代码前请先核对 [`dev-docs/reviews/windows-review-history.md`](../dev-docs/reviews/windows-review-history.md)
 里的遗留项与已否决方案，避免重复提案。
 
 ## 架构概览
@@ -61,7 +61,7 @@ VoiceTyper-<版本>-win-arm64-portable.zip
 - 未安装 Inno Setup 时只产出便携版。
 - 依赖系统框架的目录式发布（`--self-contained false`），启用 ReadyToRun、不做 IL 裁剪；
   `scripts/verify_publish.ps1` 检查必需文件，并拒绝含 .NET 运行时、模型或测试程序集的产物。体积记录见
-  [`docs/PACKAGING.md`](docs/PACKAGING.md)。
+  [`dev-docs/research/windows-packaging.md`](../dev-docs/research/windows-packaging.md)。
 - 模型不随包分发。离线预置：`powershell -ExecutionPolicy Bypass -File scripts\fetch_model.ps1`。
 - 改版本号：`VoiceTyper.csproj` 的 `<Version>` / `<AssemblyVersion>` / `<FileVersion>`、`app.manifest`，
   并同步 `build.bat` 与 `installer/VoiceTyper.iss` 的版本回退值。
@@ -107,7 +107,7 @@ dotnet test Tests/VoiceTyper.Tests/bin/Debug/net10.0-windows/VoiceTyper.Tests.dl
 
 需要 WinForms STA 线程的少数用例在非 Windows 主机上必然失败，属已知基线。低级键盘钩子、`SendInput`、
 剪贴板、WASAPI 采集、窗体绘制与 DPI **只能在真机验证**，不得根据交叉环境的结果下结论，清单见
-[`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
+[`dev-docs/verification/windows.md`](../dev-docs/verification/windows.md)。
 
 ## 测试
 
@@ -130,14 +130,14 @@ dotnet test
   终稿对照同一引擎的整段贪心加词汇替换，不打开麦克风、不注册热键、不碰剪贴板。
 - `SetupFormTests.WrapLabels_ShowFullText_OnEveryPageAndWindowWidth`：中英文 × 宽窄两种窗宽 × 展开全部折叠区，
   逐个断言设置页的 `WrapLabel` 放得下自己的文字（3.6.8 曾因标签宽度冻结而截断，见 DESIGN §45）。测试宿主按
-  96 DPI 运行，高 DPI 下的观感仍须按 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) 真机核对。
+  96 DPI 运行，高 DPI 下的观感仍须按 [`dev-docs/verification/windows.md`](../dev-docs/verification/windows.md) 真机核对。
 - `LocalAsrSessionParityTests` 补上与 macOS 会话测试对齐、且不需要模型的语义：静音仍终稿、看门狗起算点、
   引擎不可用立即失败、关闭后丢弃迟到回调、词汇替换与解码统计、引擎已就绪时的上限裁剪、校对 500 回落原文。
 - 中英文空格规则读与 macOS 共享的 `text_format_cases.json`（从 `macos/` 链接）；自定义词汇的替换层与束搜索读共享的
   `vocabulary_cases.json`、`ctc_hotword_cases.json`（`VocabularyTests`、`HotwordDecodingTests`）；局部声学备选读
   `asr_hints_cases.json`（`AcousticHintExtractorTests`）；改写与回复路由、三档解析、Prompt 组装、输出熔断、信封还原、`<mode>` 解析、结果去向与模式兜底读
   `assist_cases.json`（`AssistConfigTests`、`LlmAssistantTests`）。规则变更须先改对应规格文档
-  （`macos/docs/VOCABULARY_SPEC.md`、`macos/docs/ASR_HINTS_SPEC.md`、`macos/docs/ASSIST_SPEC.md`）。
+  （`dev-docs/specs/002-vocabulary/design.md`、`dev-docs/specs/003-asr-hints/design.md`、`dev-docs/specs/005-assist-mode/design.md`）。
 - 涉及热键、麦克风、剪贴板、浮窗的改动，单测之外还要给出手工验证步骤，并区分
   「代码审查通过」与「真机验证通过」。
 - Windows CI 会额外输出设置窗口中英文预览与 TRX 结果，下载该次运行的 `voicetyper-windows-ui-check`
@@ -167,7 +167,7 @@ llm:
   stream: false              # true = 开启 SSE 流式校对进度预览（默认关闭）
   trace_log: false           # true = 本机独立记录日常纠错诊断日志（默认关闭；绝不记录改写与回复文本）
   trace_log_path: ""         # 留空 = %TEMP%\VoiceTyper\correction_trace.jsonl
-assist:                      # 选中文本改写与回复（macos/docs/ASSIST_SPEC.md），与 macOS 同一 schema；旧 rewrite: 启动时自动向前迁移
+assist:                      # 选中文本改写与回复（dev-docs/specs/005-assist-mode/design.md），与 macOS 同一 schema；旧 rewrite: 启动时自动向前迁移
   enabled: false             # 默认关闭，关闭时零选区探测开销
   trigger: "shared_hotkey"   # shared_hotkey（L1 UIA + 受控安全 L2）/ dedicated_hotkey（L1 + 安全 L2 Ctrl+C）
   generate_without_selection: false  # 仅 dedicated_hotkey 生效：无选区时按指令直接生成内容（原 allow_without_selection）
@@ -195,7 +195,7 @@ ui:
   opacity: 0.85
   hud_position: "bottom_center"  # bottom_center / bottom_right / near_cursor / hidden
   interface_language: "zh"   # zh / en，重启后生效
-vocabulary:                  # 自定义词汇，与 macOS 同一 schema（macos/docs/VOCABULARY_SPEC.md）
+vocabulary:                  # 自定义词汇，与 macOS 同一 schema（dev-docs/specs/002-vocabulary/design.md）
   bias: "standard"           # off / light / standard / strong；未知值回落 standard
   entries:
     - term: "Claude"         # 正确写法；≤ 50 字符

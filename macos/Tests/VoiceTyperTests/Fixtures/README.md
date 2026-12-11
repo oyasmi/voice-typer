@@ -46,7 +46,7 @@ python3 macos/scripts/dump_reference_fixtures.py
 ## text_format_cases.json
 
 R8-F2「中英文之间统一加空格」的共享用例（`OutputFormatterTests` 逐条读取）。**不是**识别金标准：
-它约束的是 `TextPostprocessor` 之后的 `OutputFormatter`，规则见 `macos/docs/UX_R8_SPEC.md` R8-F2。
+它约束的是 `TextPostprocessor` 之后的 `OutputFormatter`，规则见 `dev-docs/specs/001-ux-r8/design.md` R8-F2。
 Windows 侧同规则的 C# 实现应在 `VoiceTyper.Tests.csproj` 里 `Link` 同一份文件，两平台规则只能一起改。
 既有用例的期望值不得删改；新增用例须同时在两个平台通过。
 
@@ -55,14 +55,14 @@ Windows 侧同规则的 C# 实现应在 `VoiceTyper.Tests.csproj` 里 `Link` 同
 自定义词汇替换层（`VocabularyReplacer`，VOC-7）的共享用例（`VocabularyReplacerTests` 与 Windows
 `VocabularyTests` 逐组读取）。每组一份词汇表与若干 `input → expected`；`formatted` 若给出，是
 `OutputFormatter.formatForOutput` 的完整输出（替换之后再加中英文空格）。测试还会对每条用例与随机拼接
-做幂等检查。规则见 `macos/docs/VOCABULARY_SPEC.md` §6。
+做幂等检查。规则见 `dev-docs/specs/002-vocabulary/design.md` §6。
 
 ## ctc_hotword_cases.json
 
 带热词偏置的 CTC 前缀束搜索（`CTCPrefixBeamSearch`，VOC-5）的共享用例（`CTCPrefixBeamSearchTests` 与 Windows
 `HotwordDecodingTests` 逐条读取）：合成小词表、逐帧 logits（未列出的 token 取 `floor`）、热词 token 序列与档位，
 期望采用的 token 序列与热词命中次数。覆盖同音替换、声学门限、部分匹配不泄漏、重复 token 需隔 blank、
-开头标签帧、跳帧、同分可复现与嵌套热词。规则见 `macos/docs/VOCABULARY_SPEC.md` §5。初始 11 例的期望值由规格里的算法
+开头标签帧、跳帧、同分可复现与嵌套热词。规则见 `dev-docs/specs/002-vocabulary/design.md` §5。初始 11 例的期望值由规格里的算法
 推导，并用独立的 Python 参考实现逐条核对过。2026-10-24 新增 12 例，覆盖三档弱候选拒绝与近分候选召回、
 长词累计奖励、共享前缀的弱尾字、blank 误插，以及标准 / 强档的召回边界。本轮补充更接近门限的弱尾字、
 整段 blank 占优、部分热词挤出原文，以及束搜索自行改变普通文本的回归用例。两平台读取相同的 27 例。
@@ -76,7 +76,7 @@ Windows 侧同规则的 C# 实现应在 `VoiceTyper.Tests.csproj` 里 `Link` 同
 `AcousticHintExtractorTests` 与 Windows `AcousticHintExtractorTests` 逐条读取）：覆盖全句高置信度空返回、
 单汉字上下文锚点扩展、重复片段双向扩展消歧、连续 2–3 汉字合并、超过 3 字切分、英文 BPE 词级组装与大小写去重、
 标点/blank/填充词/单字母 ASCII 过滤、全句 5 处硬上限与原文顺序重排、单处 3 备选截断、热词束搜索强制对齐保护区间，
-以及贪心多帧发射峰值核心帧选择共 11 例。规则见 `macos/docs/ASR_HINTS_SPEC.md`。Windows 的
+以及贪心多帧发射峰值核心帧选择共 11 例。规则见 `dev-docs/specs/003-asr-hints/design.md`。Windows 的
 `VoiceTyper.Tests.csproj` 以 `Link` 引用同一份文件。
 
 ## assist_cases.json
@@ -94,5 +94,5 @@ Windows 侧同规则的 C# 实现应在 `VoiceTyper.Tests.csproj` 里 `Link` 同
 - `disposition_cases`：`ResultDisposition.decide` 正常 8 行判定表与截断组合（含 `enterArmed`、卡片标题与键帽）；
 - `mode_fallback_cases`：`AssistModeFallback.infer` 中英文正反例、标点边界与明确改写动词优先让位。
 
-规则见 `macos/docs/ASSIST_SPEC.md`。Windows 的 `VoiceTyper.Tests.csproj` 以无条件 `Link` 引用同一份文件；
+规则见 `dev-docs/specs/005-assist-mode/design.md`。Windows 的 `VoiceTyper.Tests.csproj` 以无条件 `Link` 引用同一份文件；
 规则变更须先改规格，既有用例期望值不得擅自删改，新增用例须在两平台同时通过。

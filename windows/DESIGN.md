@@ -5,21 +5,21 @@
 > 详情见本文 §16。下方「仍未在真实 Windows 设备上运行」属于历史状态，不再作为当前事实。
 > 性能、arm64 真机、实际系统 DPI 跨屏切换与长期稳定性仍需验证。
 
-> **2026-09-06 审查补充**：[第一轮审查](docs/REVIEW_HISTORY.md)记录了当前实现的
+> **2026-09-06 审查补充**：[第一轮审查](../dev-docs/reviews/windows-review-history.md)记录了当前实现的
 > 构建、音频、输入注入和生命周期缺陷，并给出严重程度、修复难度、任务依赖与验收标准。
 > 修复工作以该清单核对当前代码；下文历史性的“已对齐”“代码审查通过”不代表这些缺陷已经修复。
 >
 > **2026-09-06 修复进度**：R0–R4 全部工单已完成代码与静态验证（见
-> [docs/REVIEW_HISTORY.md](docs/REVIEW_HISTORY.md) §2.1），**尚未在带 .NET SDK 的环境编译、未在 Windows 真机
+> [dev-docs/reviews/windows-review-history.md](../dev-docs/reviews/windows-review-history.md) §2.1），**尚未在带 .NET SDK 的环境编译、未在 Windows 真机
 > 验证**。合入后第一步是 `dotnet build` / `dotnet test` 跑绿并处理清单外的编译错误。
 
 > **2026-09-29 状态更新（3.5.0）**：Windows 已对齐 macOS 3.5.0 的行为基线，并**首次在带 .NET SDK 的环境里被
 > 编译、跑测试、发布**（macOS 主机上的交叉编译；280 项测试通过，含端到端识别；x64 / arm64 发布成功）。
 > 详见 [CHANGELOG.md](CHANGELOG.md) 与本文 §15。**仍未在真实 Windows 设备上运行过**——凡涉及热键钩子、麦克风、
 > 剪贴板、浮窗观感、DPI、性能的结论都只是「代码审查通过」，真机验证清单见
-> [docs/VERIFICATION.md](docs/VERIFICATION.md)。下文与此状态矛盾的旧表述（"从未编译""待跑 dotnet build"等）
-> 以本段为准；历轮审查与修复的过程文档已归并为 [docs/REVIEW_HISTORY.md](docs/REVIEW_HISTORY.md)
->（遗留项与待验证清单见 [docs/VERIFICATION.md](docs/VERIFICATION.md)）。
+> [dev-docs/verification/windows.md](../dev-docs/verification/windows.md)。下文与此状态矛盾的旧表述（"从未编译""待跑 dotnet build"等）
+> 以本段为准；历轮审查与修复的过程文档已归并为 [dev-docs/reviews/windows-review-history.md](../dev-docs/reviews/windows-review-history.md)
+>（遗留项与待验证清单见 [dev-docs/verification/windows.md](../dev-docs/verification/windows.md)）。
 
 > 目标产物：`windows/` 下一个**前后端一体**的 Windows 桌面应用，安装即用，不需要单独跑 Python 服务端。
 > 它以 `client-server/client_windows_native/` 为蓝本，把 `macos/` 已经验证过的 SenseVoice 推理链路从 Swift 直译为 C#。
@@ -726,9 +726,9 @@ Booting ──┬─→ SetupRequired（麦克风不可用）──────�
 | 产物 | 形态 | 体积证据 | 说明 |
 | --- | --- | ---: | --- |
 | `VoiceTyper-<ver>-win-x64-setup.exe` | Inno Setup 安装包（**主推**） | 尚未实测安装器压缩体积 | 装到 `%LOCALAPPDATA%\Programs\VoiceTyper`；安装前检查目标架构的 .NET 10 Desktop Runtime |
-| `VoiceTyper-<ver>-win-x64-portable.zip` | 依赖框架的目录式发布 | 见 [体积实测](docs/PACKAGING.md) | 解压后使用系统安装的 .NET 10 Desktop Runtime |
+| `VoiceTyper-<ver>-win-x64-portable.zip` | 依赖框架的目录式发布 | 见 [体积实测](../dev-docs/research/windows-packaging.md) | 解压后使用系统安装的 .NET 10 Desktop Runtime |
 | `VoiceTyper-<ver>-win-arm64-setup.exe` | 同上，arm64 | 尚未实测安装器压缩体积 | Snapdragon X 笔记本；需要 arm64 桌面运行时 |
-| `VoiceTyper-<ver>-win-arm64-portable.zip` | 同上，arm64 | 见 [体积实测](docs/PACKAGING.md) | arm64 发布成功不代表 arm64 真机运行通过 |
+| `VoiceTyper-<ver>-win-arm64-portable.zip` | 同上，arm64 | 见 [体积实测](../dev-docs/research/windows-packaging.md) | arm64 发布成功不代表 arm64 真机运行通过 |
 
 **关键决策：放弃 `PublishSingleFile` + `IncludeNativeLibrariesForSelfExtract`。**
 
@@ -875,7 +875,7 @@ Windows 没有 Bundle ID / TCC，改名**不需要用户重新授权任何东西
 | D6 | FFT 实现 | ✅ **自写 512 点 radix-2**，不引数学库 | 固定尺寸、算法确定、有金标准兜底；比 macOS 的 vDSP 打包方案更简单 |
 | D7 | 目录布局 | ✅ **配置 `%APPDATA%\VoiceTyper\`，模型 `%LOCALAPPDATA%\VoiceTyper\models\`** | 配置（KB 级）该漫游，模型（240MB）绝不能漫游。这是 Windows 特有的正确做法，不能照抄 macOS 单目录方案 |
 | D8 | 密钥存储 | ✅ **DPAPI 文件** | 40 行 vs 凭据管理器的 120 行互操作，底层同样是 DPAPI，安全性无差别 |
-| D9 | 分发形态 | ✅ **依赖系统 .NET 10 Desktop Runtime 的目录式 + Inno Setup**，放弃单文件自解压 | 不重复分发共享运行时；启动时不解压原生库；体积实测见 [docs/PACKAGING.md](docs/PACKAGING.md) |
+| D9 | 分发形态 | ✅ **依赖系统 .NET 10 Desktop Runtime 的目录式 + Inno Setup**，放弃单文件自解压 | 不重复分发共享运行时；启动时不解压原生库；体积实测见 [dev-docs/research/windows-packaging.md](../dev-docs/research/windows-packaging.md) |
 | D10 | 架构覆盖 | ✅ **x64 + arm64** | ORT 两个 RID 原生库齐备，没有 macOS 侧"放弃 Intel"那种被迫取舍 |
 | D11 | 文本插入 | ✅ **维持剪贴板 + SendInput** | Windows 没有 macOS AX 直写的可靠对等物（UIA `TextPattern` 只读、`ValuePattern` 整体替换语义错误） |
 | D12 | Windows 版本下限 | 待定，暂按 **Win10 1809+** | 若接受只支持 Win11 24H2+，Windows ML/NPU 路线才成立。取决于目标用户构成，P0 前定即可 |
@@ -1142,7 +1142,7 @@ macOS 的问题是蓝牙耳机进入通话模式；Windows 的对应问题在于
 
 ## 17. 2026-10-02 审查分诊修复批次
 
-工单与原始审查的编号对照见 [docs/REVIEW_HISTORY.md](docs/REVIEW_HISTORY.md) §2.3。
+工单与原始审查的编号对照见 [dev-docs/reviews/windows-review-history.md](../dev-docs/reviews/windows-review-history.md) §2.3。
 
 ### 17.1 当前不变量与所有权
 
@@ -1706,7 +1706,7 @@ D2 的恢复判据是「预览值等于已保存的不透明度」（`AppCoordin
 ## 25. 2026-10-11 用户体验评审修复批次
 
 来源是对 `windows/` 的全量代码评审（发现清单与编号对照见
-[docs/REVIEW_HISTORY.md](docs/REVIEW_HISTORY.md) §2.5），按其第一批 + 第二批实施 15 项；
+[dev-docs/reviews/windows-review-history.md](../dev-docs/reviews/windows-review-history.md) §2.5），按其第一批 + 第二批实施 15 项；
 第三批（W-03 会话上限在 Starting 阶段不收尾、W-05 恢复延迟、U-05 设备枚举后台化、F-07 识别中
 Esc 的兜底）留待后续。变更清单见 [CHANGELOG.md](CHANGELOG.md)，本节记录有设计取舍的部分。
 
@@ -1792,7 +1792,7 @@ NaN 哨兵并记入 `_pendingCalibration`，`SessionEnded` 后补跑；补跑前
 
 ## 26. 2026-10-17 R8-F2：中英文之间统一加空格（与 macOS 同步）
 
-规格与决策见 [`../macos/docs/UX_R8_SPEC.md`](../macos/docs/UX_R8_SPEC.md) R8-F2 / R8-D-1，macOS 侧实施记录见
+规格与决策见 [`dev-docs/specs/001-ux-r8/design.md`](../dev-docs/specs/001-ux-r8/design.md) R8-F2 / R8-D-1，macOS 侧实施记录见
 [`../macos/DESIGN.md`](../macos/DESIGN.md) §11.5。本节只记 Windows 侧的落地与验证状态。
 
 ### 26.1 改了什么
@@ -1989,7 +1989,7 @@ Windows 真机手工验收（尚未执行）：
 
 ## 31. 2026-10-19 第五轮评审修复（W5-01…W5-09）
 
-评审与编号对照见 [docs/REVIEW_HISTORY.md](docs/REVIEW_HISTORY.md) §1、§2.6。三批：A 小修、B 文档、C 协调器拆分。
+评审与编号对照见 [dev-docs/reviews/windows-review-history.md](../dev-docs/reviews/windows-review-history.md) §1、§2.6。三批：A 小修、B 文档、C 协调器拆分。
 用户拍板：听写中暂停改为「等这段结束再暂停」；WT-05「中止终稿推理」本轮不重新评估。
 
 ### 31.1 改了什么
@@ -2018,7 +2018,7 @@ Windows 真机手工验收（尚未执行）：
 - `Shutdown` 收尾（退出程序、模型被移除）时把预览文本复制到剪贴板兜底：不在本批拍板范围内，留作 L3。
 - DESIGN §13–§30 归档到单独文件：代码注释、CHANGELOG 与评审文档大量按「DESIGN §NN」引用，挪动会让这些引用失效；
   改为新增 §0 作为现状入口、历史章节加补注。
-- 剪贴板全格式备份的开销：需真机测量后再定，见 [VERIFICATION.md](docs/VERIFICATION.md) §4。
+- 剪贴板全格式备份的开销：需真机测量后再定，见 [windows.md](../dev-docs/verification/windows.md) §4。
 - macOS 对等：`macos/…/AppCoordinator.swift` 的 `togglePause()` 同样直接 `stop()`，听写中暂停会丢掉当前这一段；
   本轮只改 Windows，是否同步由 macOS 侧决定。其余改动不涉及 fbank / LFR / CMVN / CTC 与模型 I/O 契约，不影响共享夹具。
 
@@ -2098,7 +2098,7 @@ Windows 真机手工验收（尚未执行）：
 
 ## 33. 2026-10-22 自定义词汇（VOC，与 macOS 同步，阶段 4 移植）
 
-规格见 [`macos/docs/VOCABULARY_SPEC.md`](../macos/docs/VOCABULARY_SPEC.md)，macOS 侧实施记录见
+规格见 [`dev-docs/specs/002-vocabulary/design.md`](../dev-docs/specs/002-vocabulary/design.md)，macOS 侧实施记录见
 [`macos/DESIGN.md`](../macos/DESIGN.md) §11.7（含与规格初稿的 7 处差异及依据，两平台一致）。本节只记 Windows 落点与验证状态。
 
 ### 33.1 落点
@@ -2266,7 +2266,7 @@ Linux .NET 10 Release 合成负载（2000 帧 × 25055、约 75% blank 帧、200
   短录音、停止后的旧插入检查、取消 / 失败的历史、清空、排队预览作废及尾音保留、截断的分段响应按字节续传。
   UIA 测试注入挂起查询，验证异步超时、全局单个在飞与取消传播；不代表执行了 Windows UIA。
 - Windows x64 / arm64 真机、真实 provider、物理按键与麦克风、系统剪贴板、真实断网均**未验证**。
-  WinForms STA 测试在 Linux 上的失败属于已知基线，不能记作通过。完整手工步骤见下节与 `docs/VERIFICATION.md`。
+  WinForms STA 测试在 Linux 上的失败属于已知基线，不能记作通过。完整手工步骤见下节与 `dev-docs/verification/windows.md`。
 
 ### 34.3 Windows 手工验收（尚未执行）
 
@@ -2314,7 +2314,7 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 
 ## 36. 局部声学低置信度备选（`<asr_hints>`）与校对效果诊断记录（纳入 3.6.3）
 
-按 `macos/docs/ASR_HINTS_SPEC.md`（HINT-1 – HINT-8）与 `macos/docs/ASR_HINTS_TRACE_SPEC.md`（TRACE-1 – TRACE-6）完成 Windows C# 同步实施：
+按 `dev-docs/specs/003-asr-hints/design.md`（HINT-1 – HINT-8）与 `dev-docs/specs/003-asr-hints/trace-log.md`（TRACE-1 – TRACE-6）完成 Windows C# 同步实施：
 
 - **声学备选提取**：新增 `Asr/AcousticHintExtractor.cs`（贪心峰值核心帧 + 热词路径 Viterbi 强制对齐 + `ContextGraph.ProtectedMask` + `Vector<float>` 分块扫描 + 词/段分组与上下文锚点消歧）；`SenseVoiceEngine` 抽取共享 `RunInference<T>` 供 `Recognize` / `RecognizeWithHints` 复用；`LocalAsrSession` 仅在启用 LLM 校对的终稿路径采集并经 `VocabularyReplacer.ReconcileHints` 过滤后透传给 `LlmCorrector`；`DictationMetrics.SummaryLine()` 末尾追加 `asr_hints=`。
 - **Prompt 与防御**：三份 `correction.md` 同步新增 `<asr_hints>` 规则；`LlmCorrector` 扩展 `UserMessage`、追加第 9 组正反合一 few-shot、`ParseOutcome` 剥离回显并拦截残缺标签、容错解析 `usage`（`TokenUsage`）。
@@ -2325,20 +2325,20 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 
 ## 37. 桌面 HUD Fluent 视觉与动效重设计（`WHUD-1` – `WHUD-8`，纳入 3.6.5）
 
-按 [`docs/HUD_REDESIGN_SPEC.md`](docs/HUD_REDESIGN_SPEC.md) 完成 Windows 桌面浮窗视觉形态、声波动画与定位动效重设计。遵循 Windows 11 Fluent Design 2 视觉习惯本土化，不机械复刻 macOS 药丸形态，同时守住所有平台红线（配置 `config.yaml` schema 零新增字段、保持完全点击穿透、严守 `HudCornerStrategyTests` 分层/DWM 双圆角互斥不变量、不复活已否决的 C5 逐像素 alpha）：
+按 [`dev-docs/specs/004-hud-redesign/design.md`](../dev-docs/specs/004-hud-redesign/design.md) 完成 Windows 桌面浮窗视觉形态、声波动画与定位动效重设计。遵循 Windows 11 Fluent Design 2 视觉习惯本土化，不机械复刻 macOS 药丸形态，同时守住所有平台红线（配置 `config.yaml` schema 零新增字段、保持完全点击穿透、严守 `HudCornerStrategyTests` 分层/DWM 双圆角互斥不变量、不复活已否决的 C5 逐像素 alpha）：
 
 - **Fluent 紧凑三态与按需设备名（`WHUD-1` / `WHUD-4`）**：紧凑态收窄为 `196…280×40px`（@96DPI）、Region 圆角收紧至 `10px` 与 Win11 原生 `DWMWCP_ROUND`（`8px`）和谐一致；常规默认麦克风不再常驻占宽，仅在蓝牙自动切换内置麦前 `1.8s`（`VoiceTyperController.RecordingInputDevice` 透传 `SwitchedByAuto`）与录音期 `FlashWarning` 时附带设备名；展开态 `380 / 540px`（`NearCursor` 限缩至 `420px`）；「已输入」「已取消」等单行确认重置 `_widthFloor` 收束回 `128…340px` 紧凑确认条；纠错跳过与 Toggle 结束提示升级为带微立体底边的 Fluent 键帽徽章。
 - **单一核心指示器与 9 柱中心对称滚动波浪（`WHUD-2`）**：移除左侧冗余脉冲圆点；抽出无 WinForms/GDI+ 依赖的纯模型 `UI/HudWaveformModel.cs`（60fps 阻尼平滑），贯通 `Preparing`（冷灰唤醒波）→ `Recording`（珊瑚红 5 槽中心对称涟漪）→ `Recognizing`（琥珀流波）→ `Correcting`（Fluent 蓝紫流波）→ `Inserting`（冰青收敛波）；`!MotionEnabled` 时退化为静态对称弧线并降频至 `250ms`。
 - **Fluent 表面层次、平滑形变与预览细节（`WHUD-3` / `WHUD-5` / `WHUD-6` / `WHUD-7`）**：Fluent Smoke 纵向微渐变表面（`#2A2B30 → #1C1D21`）+ 左侧径向状态微光 + Control Elevation 双层描边（DWM 圆角路径补顶沿光泽线）+ `SystemInformation.HighContrast` 高对比度回退；`BottomInset` 由 `80px` 调至 `20px`（Win11 Flyout 距任务栏标准间距）；`NearCursor` 按三行预留高度锁定 `Below / Above` 展开方向防长高翻转；窗口尺寸/位置变化增加 `150ms` `easeOutCubic` 平滑插值；超三行滚动时对第 1 行施加顶部纵向渐隐，尾字改为 `280ms` 连续淡入，录音末字后叠加脉冲光标，纠错状态字改为单道横向高光流扫。
 - **验证状态（如实分层）**：
   - **代码审查与静态校验（通过）**：本轮在无 .NET SDK 的 macOS 主机完成编码、更新 `HudTextLayoutTests.cs` 并新增 `HudWaveformModelTests.cs`；静态脚本核验中英双语键 406/406 零漏翻零冗余、占位符全一致、语法括号平衡、GDI+ 资源全部 `using` / `Dispose`、`_useDwmRoundCorners` 反射字段保持不变。
-  - **编译 / 自动化测试 / Windows x64 & arm64 真机（未验证）**：尚未在带 .NET 10 SDK 的环境执行 `dotnet build` / `dotnet test`，也尚未在 Windows 10/11 真机按 `docs/HUD_REDESIGN_SPEC.md` §3 `WHUD-8` 清单核验视觉观感与多 DPI 表现。
+  - **编译 / 自动化测试 / Windows x64 & arm64 真机（未验证）**：尚未在带 .NET 10 SDK 的环境执行 `dotnet build` / `dotnet test`，也尚未在 Windows 10/11 真机按 `dev-docs/specs/004-hud-redesign/design.md` §4.2（`WHUD-8`） 清单核验视觉观感与多 DPI 表现。
 
 ---
 
 ## 38. 实时预览跟嘴度与算力平衡优化（对齐 macOS §11.12，纳入 3.6.6）
 
-与 `macos/DESIGN.md` §11.12 对称实施，解决多句口述后半段迟滞以及「停下说话后尾字不出、松键才闪现」的问题。不触及 fbank / LFR-CMVN / CTC / 后处理 / 模型 I/O 契约，终稿仍由 `Finalize()` 对完整音频整段复识别；不违反 `docs/REVIEW_HISTORY.md` §4 的已否决项（如 `Close()` 仅在 `_previewInFlight` 时中止预览，不中止已开始的终稿推理）。
+与 `macos/DESIGN.md` §11.12 对称实施，解决多句口述后半段迟滞以及「停下说话后尾字不出、松键才闪现」的问题。不触及 fbank / LFR-CMVN / CTC / 后处理 / 模型 I/O 契约，终稿仍由 `Finalize()` 对完整音频整段复识别；不违反 `dev-docs/reviews/windows-review-history.md` §4 的已否决项（如 `Close()` 仅在 `_previewInFlight` 时中止预览，不中止已开始的终稿推理）。
 
 ### 38.1 改动要点
 
@@ -2385,7 +2385,7 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 
 ## 40. 跨平台同步：P0/P1 抗噪 VAD、LLM 鲁棒性与解码去重加固（2026-12-08，纳入 3.6.7）
 
-按 `AGENTS.md` 双端同步原则，将 macOS R12（P0/P1 深度审查优化）中所有涉及共享识别/校对管线与核心算法契约的改进同步移植至 Windows（严守 `REVIEW_HISTORY.md` §4，未在无 Windows 真机数据支撑下改动 ORT 线程数/工作集参数）：
+按 `AGENTS.md` 双端同步原则，将 macOS R12（P0/P1 深度审查优化）中所有涉及共享识别/校对管线与核心算法契约的改进同步移植至 Windows（严守 `dev-docs/reviews/windows-review-history.md` §4，未在无 Windows 真机数据支撑下改动 ORT 线程数/工作集参数）：
 
 ### 40.1 同步改动清单
 
@@ -2439,7 +2439,7 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 
 ## 42. 选中文本 + 语音指令改写模式（RW-1–RW-8，2026-12-09，纳入 3.6.8）
 
-按 `AGENTS.md` 跨平台同步原则及权威规格 `macos/docs/REWRITE_MODE_SPEC.md`、`macos/docs/REWRITE_MODE_PLAN.md`，分三阶段完成 Windows 对等实现（`rewrite.enabled` 默认 `false`，关闭时零选区探测开销；严守 `windows/DESIGN.md §35` 不引入输入框/密码框检测、不启用 `<UseWPF>true</UseWPF>`、保持 `RecordingHud._useDwmRoundCorners` 双圆角不变量）。
+按 `AGENTS.md` 跨平台同步原则及权威规格 `dev-docs/specs/005-assist-mode/design.md`、`dev-docs/specs/archive/005-assist-mode/plan-phase1-3.md`，分三阶段完成 Windows 对等实现（`rewrite.enabled` 默认 `false`，关闭时零选区探测开销；严守 `windows/DESIGN.md §35` 不引入输入框/密码框检测、不启用 `<UseWPF>true</UseWPF>`、保持 `RecordingHud._useDwmRoundCorners` 双圆角不变量）。
 
 ### 42.1 改动清单
 
@@ -2564,7 +2564,7 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 
 ## 44. 3.6.8「听写 · 改写 · 回复」模式分流、结果去向与全仓术语统一（2026-12-10，与 macOS 同步）
 
-权威规格已合流至 [`macos/docs/ASSIST_SPEC.md`](../macos/docs/ASSIST_SPEC.md)（`AS-1`–`AS-8`、`AS-D1`–`AS-D29`、`INV-1`–`INV-6`）。版本号保持 **3.6.8**。
+权威规格已合流至 [`dev-docs/specs/005-assist-mode/design.md`](../dev-docs/specs/005-assist-mode/design.md)（`AS-1`–`AS-8`、`AS-D1`–`AS-D29`、`INV-1`–`INV-6`）。版本号保持 **3.6.8**。
 
 ### 44.1 关键实现（与 macOS 对等）
 
@@ -2584,7 +2584,7 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 | Windows `.NET 10` Release 编译（`make windows-check`，Linux 主机） | **已通过** | `VoiceTyper.csproj` Release `win-x64` 构建 **0 警告 / 0 错误** |
 | Windows 纯逻辑 xUnit 测试（Linux 主机，去 `Microsoft.WindowsDesktop.App`） | **已通过（228/228）** | 覆盖 `AssistConfigTests`（`assist_cases.json` 全部 9 组 136 条共享用例）、`LlmAssistantTests`、`AssistControllerTests`（全部 21 条路径）、`LocalizationTests`（零漏翻、零冗余键、占位符全一致）、`DictationMetricsTests`（反射零 string 约束 + `result_card_dismissed`）、`ConfigStoreTests`（四态迁移）、`ConfigParityTests`、`SecretStoreTests`（`MigrateSecretCore`）、`MultiHotkeyTests`、`ResultCardLayoutTests`、`RecognitionHistoryTests`、`VoiceTyperControllerTests`、`SelectionCaptureTests`、`OnboardingModelTests` |
 | Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 Windows runner 执行全量 Fast 套件（含 WinForms STA `SetupFormTests`、`RecognitionHistoryFormTests`、`HudCornerStrategyTests` 及设置页浅/深色中英文预览） |
-| Windows x64 / arm64 真机验收 | **待真机实测** | 按 [`macos/docs/ASSIST_MODES_SPEC.md §12.2`](../macos/docs/ASSIST_MODES_SPEC.md) 12 项清单核验原地替换 + `[Ctrl+Z] 撤销`、可编辑提问出卡片、只读翻译双键帽不拦回车、微信粘贴关窗与 `result_card_dismissed reason=paste`、默认流式状态切换、DPAPI 旧密钥槽懒迁移及高 DPI 观感 |
+| Windows x64 / arm64 真机验收 | **待真机实测** | 按 [`dev-docs/specs/archive/005-assist-mode/modes-spec-3.6.8.md §12.2`](../dev-docs/specs/archive/005-assist-mode/modes-spec-3.6.8.md#122-手工验证真机双端) 12 项清单核验原地替换 + `[Ctrl+Z] 撤销`、可编辑提问出卡片、只读翻译双键帽不拦回车、微信粘贴关窗与 `result_card_dismissed reason=paste`、默认流式状态切换、DPAPI 旧密钥槽懒迁移及高 DPI 观感 |
 
 ---
 

@@ -2,9 +2,12 @@
 
 **简体中文** · [English](README.en.md)
 
-[← 项目主页](../README.md) · [下载安装包](https://github.com/oyasmi/voice-typer/releases) · [更新日志](CHANGELOG.md) · [开发说明](DEVELOPMENT.md)
+[← 项目主页](../README.md) · [用户文档中心](docs/README.md) · [下载安装包](https://github.com/oyasmi/voice-typer/releases) · [更新日志](CHANGELOG.md) · [开发说明](DEVELOPMENT.md)
 
 VoiceTyper 是一款轻量菜单栏桌面语音助手，支持**一键三用：听写 · 改写 · 回复**——没有选中文字时，在任何窗口按住 <kbd>Fn</kbd> 说话、松开即落字成章；开启可选的**改写与回复**后，选中任意文字按同一热键即可说出指令，要新版本就**改写**（可编辑处原地替换），要提问或回消息就**回复**（原文不动，结果显示在结果卡片中）。语音识别完全在你的 Mac 本机运行，录音绝不上传。
+
+> [!TIP]
+> 想按场景查阅完整图解与操作范例？请前往 **[macOS 用户文档中心](docs/README.md)**：[安装与首次上手](docs/getting-started.md) · [日常使用与热键设置](docs/usage-and-shortcuts.md) · [自定义词汇与智能校对](docs/vocabulary-and-correction.md) · [改写与回复实战指南](docs/assist-mode.md) · [隐私与排障](docs/troubleshooting-and-privacy.md)。
 
 ## 安装与系统要求
 

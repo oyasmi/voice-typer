@@ -1,7 +1,7 @@
 # 「改写与回复」模式评审追踪（macOS + Windows，原 `REWRITE_MODE_REVIEW.md`）
 
 > **审查基线**：`3ea7a1b` → `80dda59`（3.6.8），现已纳入版本库统一追踪。
-> **落地状态总览（对应 [`ASSIST_SPEC.md`](ASSIST_SPEC.md)）**：
+> **落地状态总览（对应 [`ASSIST_SPEC.md`](design.md)）**：
 > - `1.1 可编辑选区提问覆盖原文`：**已被 `AS-D20`–`AS-D24` / `INV-6` 取代并实施**（采用模型首行 `<mode>` + 本地保守兜底 + `ResultDisposition.decide`）；
 > - `1.2 三档可编辑性置信度`：**已实施（`AS-D18`）**（统一安全结果卡片 + 粘贴自动关窗，不做粘贴回读与按应用记忆）；
 > - `1.3 写回复核增强`：**已实施（`AS-D19`）**（双端选区内容/范围复核，不做 `CFEqual`/`RuntimeId`）；
@@ -43,7 +43,7 @@ flowchart TD
 
 ### 1.1 可编辑选区里的“提问类口令”会覆盖原文（S）
 
-- 只要 `isReadOnly == false`，结果就一定走 `replaceSelection`（[VoiceTyperController.swift](../../macos/Sources/VoiceTyper/Core/VoiceTyperController.swift#L1521-L1560)、[VoiceTyperController.cs](../../windows/Core/VoiceTyperController.cs#L1412-L1427)）。
+- 只要 `isReadOnly == false`，结果就一定走 `replaceSelection`（[VoiceTyperController.swift](../../../macos/Sources/VoiceTyper/Core/VoiceTyperController.swift#L1521-L1560)、[VoiceTyperController.cs](../../../windows/Core/VoiceTyperController.cs#L1412-L1427)）。
 - 而 `rewrite.md` 意图分流第 4 条明确要求：遇到提问、解释类指令要“直接给出简洁清晰的答案”，**而且没有限定只在 readonly 下这样做**（SPEC §6.2）。
 - 结果就是：在自己的文档、邮件草稿、IDE 里选中一段，说“这段什么意思 / 有没有语病 / 这个函数干嘛的”，模型给出的解释会把原文换掉。虽然能 ⌘Z 撤回，但这是用户最容易碰到的“惊吓”场景。
 
@@ -60,8 +60,8 @@ flowchart TD
 ### 1.2 只读判定改成三档置信度，并引入“可替换预览卡”（S + V）
 
 **现状（S）：**
-- macOS [resolveReadOnly](../../macos/Sources/VoiceTyper/Services/SelectionCaptureService.swift#L371-L399) 与 Windows [ResolveReadOnly](../../windows/Services/SelectionCaptureService.cs#L339-L364) 最后都是 `return false`（不确定就当可编辑）。
-- 可编辑路径粘贴后**没有任何结果校验**：macOS [replaceSelection](../../macos/Sources/VoiceTyper/Services/TextInsertionService.swift#L185-L192) 只要粘贴动作发出去了就返回 `.inserted(.paste)`；Windows [ReplaceSelection](../../windows/Services/TextInsertionService.cs#L183-L184) 就是直接调 `Insert`。
+- macOS [resolveReadOnly](../../../macos/Sources/VoiceTyper/Services/SelectionCaptureService.swift#L371-L399) 与 Windows [ResolveReadOnly](../../../windows/Services/SelectionCaptureService.cs#L339-L364) 最后都是 `return false`（不确定就当可编辑）。
+- 可编辑路径粘贴后**没有任何结果校验**：macOS [replaceSelection](../../../macos/Sources/VoiceTyper/Services/TextInsertionService.swift#L185-L192) 只要粘贴动作发出去了就返回 `.inserted(.paste)`；Windows [ReplaceSelection](../../../windows/Services/TextInsertionService.cs#L183-L184) 就是直接调 `Insert`。
 - 所以当只读区被误判为可编辑时（例如 Windows 微信 4.x 聊天气泡、各种自绘阅读器），会出现：粘贴无效 → HUD 显示“已改写” → 约 1 秒后剪贴板被恢复 → 结果只能去历史菜单里找。
 
 **建议：**
@@ -79,8 +79,8 @@ flowchart TD
 
 ### 1.3 写回前的复核太弱，Windows 端完全没有选区复核（S）
 
-- macOS [isSelectionStillPresent](../../macos/Sources/VoiceTyper/Services/SelectionCaptureService.swift#L655-L665) 只检查 `range.length > 0`，而且只对“AX 标准路径并且读到了 range”的情况生效；网页 TextMarker 命中时 range 为 `nil`、L2 剪贴板来源时一律返回 `true`。
-- Windows 只核对前台窗口句柄和 PID（[TextInsertionService.cs](../../windows/Services/TextInsertionService.cs#L196-L201)）。
+- macOS [isSelectionStillPresent](../../../macos/Sources/VoiceTyper/Services/SelectionCaptureService.swift#L655-L665) 只检查 `range.length > 0`，而且只对“AX 标准路径并且读到了 range”的情况生效；网页 TextMarker 命中时 range 为 `nil`、L2 剪贴板来源时一律返回 `true`。
+- Windows 只核对前台窗口句柄和 PID（[TextInsertionService.cs](../../../windows/Services/TextInsertionService.cs#L196-L201)）。
 - **典型风险**：在 LLM 等待的 3~10 秒里，用户在**同一个窗口**内切了微信会话、浏览器标签页，或者在同一篇文档里另选了一段，改写结果会被粘贴到新的位置。
 
 **建议：**
@@ -90,15 +90,15 @@ flowchart TD
 
 ### 1.4 选区首尾的换行和空白会丢失（S）
 
-- [trimEdges](../../macos/Sources/VoiceTyper/LLM/LLMRewriter.swift#L603-L628) 会无条件裁掉输出末尾的空白和换行，控制器也是原样粘贴。
+- [trimEdges](../../../macos/Sources/VoiceTyper/LLM/LLMAssistant.swift#L603-L628) 会无条件裁掉输出末尾的空白和换行，控制器也是原样粘贴。
 - 但很多应用里**三击选段落、拖选整行时，选区本身就带着末尾的 `\n`**。替换后下一段会被拼到这一段末尾，段落结构被破坏。
 - **建议**：在控制器写回前做一层“信封还原”：把原选区的前导空白（如果首行缩进规则还没处理）和**末尾的换行/空白序列**原样补回到输出上。只对可编辑替换生效，解读卡片不需要。补夹具用例到 `rewrite_cases.json`。
 - **Windows 附带问题**：输出没有做换行符归一。原选区是 `\r\n` 时，建议把输出统一转成 `\r\n`。经典 Win32 多行 Edit 控件不认单独的 `\n`（C）。
 
 ### 1.5 共享热键下“整行复制”会误进入改写或解读（S + V）
 
-- **macOS**：只有在焦点元素**被判为可编辑**、并且 AX 明确返回空串时，才认定“确实没有选区”（[L903-L906](../../macos/Sources/VoiceTyper/Services/SelectionCaptureService.swift#L903-L906)）。像 JetBrains、Sublime、Zed 这类编辑器，如果它们的 `AXTextArea` 报告 `kAXValue` 不可写（C/V），会被判成**只读**，于是不能确认空选区 → 菜单里的 Copy 一直可用 → 条件 L2 发出 ⌘C → **这些编辑器在没有选区时按 ⌘C 会复制整行** → 一次普通听写变成了对当前行的“解读”。macOS 端没有 Windows 那样的 `CopyWholeLineEditorProcessNames` 保护。
-- **Windows**：焦点元素自身有 TextPattern 但 `GetSelection` 为空、而焦点信号又不是 Editable 时，会继续往祖先和 Document 找，最后仍可能走到 L2（[L1169-L1176](../../windows/Services/SelectionCaptureService.cs#L1169-L1176)）。
+- **macOS**：只有在焦点元素**被判为可编辑**、并且 AX 明确返回空串时，才认定“确实没有选区”（[L903-L906](../../../macos/Sources/VoiceTyper/Services/SelectionCaptureService.swift#L903-L906)）。像 JetBrains、Sublime、Zed 这类编辑器，如果它们的 `AXTextArea` 报告 `kAXValue` 不可写（C/V），会被判成**只读**，于是不能确认空选区 → 菜单里的 Copy 一直可用 → 条件 L2 发出 ⌘C → **这些编辑器在没有选区时按 ⌘C 会复制整行** → 一次普通听写变成了对当前行的“解读”。macOS 端没有 Windows 那样的 `CopyWholeLineEditorProcessNames` 保护。
+- **Windows**：焦点元素自身有 TextPattern 但 `GetSelection` 为空、而焦点信号又不是 Editable 时，会继续往祖先和 Document 找，最后仍可能走到 L2（[L1169-L1176](../../../windows/Services/SelectionCaptureService.cs#L1169-L1176)）。
 
 **建议（用通用规则替代不断加名单）：**
 1. **放宽“确认空选区”的条件**：只要焦点是文本类角色（`AXTextArea/AXTextField`，或者 UIA 元素实现了 TextPattern），并且明确返回了空选区，就认定没有选区，不再走 L2。浏览器正文选区已经由 TextMarker / Document 路径单独处理，不受影响。
@@ -107,7 +107,7 @@ flowchart TD
 
 ### 1.6 Windows 的“Document 控件就是只读”这条规则作用范围太大（S + V）
 
-- 只要 L1 是从 Document 命中的，或者焦点就是 Document，在没有其他信号时一律判为**只读**（[L357-L361](../../windows/Services/SelectionCaptureService.cs#L357-L361)）。这条规则本来是为浏览器网页正文设计的，但实际上对**所有进程**都生效。
+- 只要 L1 是从 Document 命中的，或者焦点就是 Document，在没有其他信号时一律判为**只读**（[L357-L361](../../../windows/Services/SelectionCaptureService.cs#L357-L361)）。这条规则本来是为浏览器网页正文设计的，但实际上对**所有进程**都生效。
 - 风险：WPS 文字（并且 `wps` 在共享热键 L2 名单里）、部分 Office 或自绘编辑器把编辑区暴露成 Document 控件，而文本范围又不支持 `IsReadOnly` 属性时，**在可编辑文档里选中文字也会进入“解读”**（V）。
 - macOS 对应的“无焦点就判只读”规则已经限定只对 Chromium 生效；**建议 Windows 对齐，只对浏览器 / Chromium 系进程启用这条规则**，其余应用交给 1.2 的“不确定 → 可替换预览卡”。
 
@@ -117,7 +117,7 @@ flowchart TD
 
 ### 2.1 “先探测、后开麦”会吞掉开头的字（S + E）
 
-- 双端都要等选区探测完成才 `beginDictationSession`（[macOS beginRecording](../../macos/Sources/VoiceTyper/Core/VoiceTyperController.swift#L669-L778)、[Windows BeginRecording](../../windows/Core/VoiceTyperController.cs#L662-L735)），而且 L1 是在**主线程 / UI 线程上同步执行**的（Windows 用 `done.Wait(timeoutMs)`，首次激活时最长 220ms，[L1003](../../windows/Services/SelectionCaptureService.cs#L1003)）。
+- 双端都要等选区探测完成才 `beginDictationSession`（[macOS beginRecording](../../../macos/Sources/VoiceTyper/Core/VoiceTyperController.swift#L669-L778)、[Windows BeginRecording](../../../windows/Core/VoiceTyperController.cs#L662-L735)），而且 L1 是在**主线程 / UI 线程上同步执行**的（Windows 用 `done.Wait(timeoutMs)`，首次激活时最长 220ms，[L1003](../../../windows/Services/SelectionCaptureService.cs#L1003)）。
 - 最坏情况下的叠加（E）：macOS 的焦点元素读取、应用回退读取、SelectedText、祖先爬树、菜单探针以及首次激活的 90ms 重试，每一步都有各自的超时，叠起来可能达到数百毫秒。**共享热键在微信这类应用里没有选区时，L2 一定会跑满 80ms 轮询**（剪贴板没有变化就一直等到超时）。也就是说，最常见的“在微信里普通听写”这条路径，每次都会多出至少 80ms 的开麦延迟。
 - **建议：并行“预录”，推迟裁决。** 按下热键立即开始录音、写入环形缓冲（与现有 Windows `Preparing` 态和 macOS hold 模式“按下即采集”的思路一致），选区探测并行进行：
   - 探测结果是听写 / 改写 / 生成时：切换 HUD 主题，音频不丢一帧；
@@ -127,7 +127,7 @@ flowchart TD
 
 ### 2.2 macOS 的 L2 优先用“按下菜单项 Copy”，合成 ⌘C 留作兜底（C + V）
 
-现在已经在读 `AXMenuBar` 编辑菜单的状态（[inspectMenuBarEditState](../../macos/Sources/VoiceTyper/Services/SelectionCaptureService.swift#L1150-L1232)），那就可以直接对 `Copy` 菜单项执行 `AXUIElementPerformAction(kAXPressAction)`：
+现在已经在读 `AXMenuBar` 编辑菜单的状态（[inspectMenuBarEditState](../../../macos/Sources/VoiceTyper/Services/SelectionCaptureService.swift#L1150-L1232)），那就可以直接对 `Copy` 菜单项执行 `AXUIElementPerformAction(kAXPressAction)`：
 - 不会和用户正按着的热键修饰键冲突（Fn、右 ⌥，以及专属热键 ⌃⌥Space 按住时）；
 - 与键盘布局无关，也不需要 `PasteKeyResolver`；
 - 菜单项被禁用时本身就不会执行，天然没有副作用；
@@ -137,13 +137,13 @@ flowchart TD
 
 ### 2.3 区分“强只读”与“弱只读”信号（macOS，S + V）
 
-- [classifyElementReadOnlySignal](../../macos/Sources/VoiceTyper/Services/SelectionCaptureService.swift#L321-L346) 对 `AXTextArea/AXGroup/AXScrollArea` 等角色，只要“Value 和 SelectedText 都不可写”就判为 `.readOnly`，而且**不再参考菜单信号**。
+- [classifyElementReadOnlySignal](../../../macos/Sources/VoiceTyper/Services/SelectionCaptureService.swift#L321-L346) 对 `AXTextArea/AXGroup/AXScrollArea` 等角色，只要“Value 和 SelectedText 都不可写”就判为 `.readOnly`，而且**不再参考菜单信号**。
 - 但“属性不可写”只是**弱证据**：很多自研文本引擎（Java AX 桥、自绘编辑器）可以编辑，却不支持通过 AX 写值（C）。
 - **建议**：把信号拆成“强只读”（`AXEditable==false`、静态文本类角色、终端）和“弱只读”（只是属性不可写）。弱只读时再参考菜单信号：`Cut` 和 `Paste` 都可用就判可编辑；判不出来就落到 1.2 的“不确定”档。
 
 ### 2.4 让用户看见到底捕获到了什么（S）
 
-- 目前 HUD 只显示 `改写 · 已选 N 字`（[AppCoordinator.swift](../../macos/Sources/VoiceTyper/App/AppCoordinator.swift#L1088-L1089)、[AppCoordinator.cs](../../windows/App/AppCoordinator.cs#L887-L888)）。像“整行复制”、“读到了别的元素”这类误判，用户在 HUD 上根本发现不了。
+- 目前 HUD 只显示 `改写 · 已选 N 字`（[AppCoordinator.swift](../../../macos/Sources/VoiceTyper/App/AppCoordinator.swift#L1088-L1089)、[AppCoordinator.cs](../../../windows/App/AppCoordinator.cs#L887-L888)）。像“整行复制”、“读到了别的元素”这类误判，用户在 HUD 上根本发现不了。
 - **建议**：录音态的副标题显示**选区开头约 12 个字的摘要**，例如 `改写 · 「不好意思，这个需求…」32 字`。只在 HUD 上渲染，不进日志也不进度量，不违反零文本红线。用户看到内容不对，可以马上按 Esc 取消。
 
 ### 2.5 可观测性：补充零文本诊断字段（S）
@@ -191,7 +191,7 @@ flowchart TD
 2. **用通用框架探测代替逐个列名**（缓存到 PID 粒度）：
    - **Windows**：Chromium 和 Electron 的顶层窗口类名都是 `Chrome_WidgetWin_1`，可以直接用它来决定是否做 UIA 惰性激活与重试，不必列进程名（C）。
    - **macOS**：检查应用包内是否存在 `Contents/Frameworks/Electron Framework.framework`，或 Chromium / CEF 框架，来决定写 `AXManualAccessibility` 还是 `AXEnhancedUserInterface`（C）。
-3. **共享热键 L2 的隐性风险：网页应用会接管 Ctrl+C（V）。** Windows 对所有浏览器进程都允许 L2（[L405](../../windows/Services/SelectionCaptureService.cs#L405)）。但在 Google Sheets、Figma 这类网页应用里，没有文本选区时 Ctrl+C 会复制**当前单元格或图层**，从而误进入改写。建议在 L1 没有任何选区证据时，对 L2 结果加一道过滤：剪贴板里如果只有应用私有格式、或者 HTML 是表格 / 图层结构，就判为“不是文本选区”，再配合 2.4 的摘要显示兜底。
+3. **共享热键 L2 的隐性风险：网页应用会接管 Ctrl+C（V）。** Windows 对所有浏览器进程都允许 L2（[L405](../../../windows/Services/SelectionCaptureService.cs#L405)）。但在 Google Sheets、Figma 这类网页应用里，没有文本选区时 Ctrl+C 会复制**当前单元格或图层**，从而误进入改写。建议在 L1 没有任何选区证据时，对 L2 结果加一道过滤：剪贴板里如果只有应用私有格式、或者 HTML 是表格 / 图层结构，就判为“不是文本选区”，再配合 2.4 的摘要显示兜底。
 4. **建议补进真机验收矩阵的应用**（在 Phase 4 已有的 14 类基础上）：
    - macOS：Safari / Mail（WebKit 原生 TextMarker）、Firefox / Zen（没在激活名单里）、Preview / PDF Expert、Pages / Word、JetBrains / Sublime / Zed（1.5 的整行复制风险）、Xcode。
    - Windows：Word / Outlook 阅读窗格（`IsReadOnly` 属性）、WPS 文字（1.6 的 Document 风险）、Excel 单元格编辑态、Firefox（UIA 覆盖程度）、经典 Win32 Edit（1.4 的换行问题）、微信 4.x 的气泡与输入框（1.2）、Acrobat。
@@ -204,9 +204,9 @@ flowchart TD
 | --- | --- | --- | --- |
 | 1 | 30 秒剪贴板暂存从卡片**弹出**时开始计时。用户读完、切到输入框、组织好回复，常常已经超过 30 秒，这时 ⌘V 粘出来的是旧内容 | `readOnlyClipboardRestoreDelay` | 改为从卡片**关闭**时开始计时，卡片显示期间暂停计时；或者放宽到 60 秒 |
 | 2 | 卡片显示时再按热键，会关闭卡片并对同一选区开启新一轮解读，之前的问答上下文就丢了 | SPEC §12.1 | 可以考虑“追问”：卡片还在、选区没变时，把上一轮的问答作为一轮上下文带上。**这会触及 §1.3 的非目标“不做多轮对话”，需要产品决策** |
-| 3 | Windows 改写器为空时返回 `Malformed`，macOS 返回 `auth` | [VoiceTyperController.cs](../../windows/Core/VoiceTyperController.cs#L1160-L1163) | 双端统一成同一个原因（建议 `auth`，或新增 `notConfigured`） |
-| 4 | Windows 多个 UIA range 直接拼接，中间不加分隔符 | [L1523-L1535](../../windows/Services/SelectionCaptureService.cs#L1523-L1535) | 多段选区之间插入 `\n`，与 macOS 跨节点 TextMarker 的行为对齐 |
-| 5 | Windows 的 UIA 事务超时（150ms）比 L1 预算（90ms）长，调用方超时返回后工作线程可能还在忙，下一次按键会拿到 `busy` | [L84](../../windows/Services/SelectionCaptureService.cs#L84)、[L999-L1002](../../windows/Services/SelectionCaptureService.cs#L999-L1002) | 事务超时压到不超过 L1 预算；或者遇到 `busy` 时短暂等待后重试一次 |
+| 3 | Windows 改写器为空时返回 `Malformed`，macOS 返回 `auth` | [VoiceTyperController.cs](../../../windows/Core/VoiceTyperController.cs#L1160-L1163) | 双端统一成同一个原因（建议 `auth`，或新增 `notConfigured`） |
+| 4 | Windows 多个 UIA range 直接拼接，中间不加分隔符 | [L1523-L1535](../../../windows/Services/SelectionCaptureService.cs#L1523-L1535) | 多段选区之间插入 `\n`，与 macOS 跨节点 TextMarker 的行为对齐 |
+| 5 | Windows 的 UIA 事务超时（150ms）比 L1 预算（90ms）长，调用方超时返回后工作线程可能还在忙，下一次按键会拿到 `busy` | [L84](../../../windows/Services/SelectionCaptureService.cs#L84)、[L999-L1002](../../../windows/Services/SelectionCaptureService.cs#L999-L1002) | 事务超时压到不超过 L1 预算；或者遇到 `busy` 时短暂等待后重试一次 |
 | 6 | 共享热键下，“选中文字后直接口述替换”的经典听写行为现在必须经过 LLM（RW-D16），延迟和改写风险都变高了 | SPEC RW-D16 | 维持现状，但在设置页明确告知；1.1 的意图分类器上线后，可以评估“非指令口令走本地直替”的快速路径（需谨慎） |
 
 ---

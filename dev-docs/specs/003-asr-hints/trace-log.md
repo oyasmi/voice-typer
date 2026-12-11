@@ -1,10 +1,10 @@
 # VoiceTyper · 校对效果诊断记录规格（`ASR_HINTS_SPEC` 附加规格）
 
-[← `<asr_hints>` 主规格](ASR_HINTS_SPEC.md) · [macOS 目录](../README.md) · [架构设计](../DESIGN.md)
+[← `<asr_hints>` 主规格](design.md) · [Spec 索引](../README.md) · [macOS 架构设计](../../../macos/DESIGN.md) · [Windows 架构设计](../../../windows/DESIGN.md)
 
 | 项 | 内容 |
 | --- | --- |
-| 隶属 | [`ASR_HINTS_SPEC.md`](ASR_HINTS_SPEC.md) 的附加规格（Addendum） |
+| 隶属 | [`ASR_HINTS_SPEC.md`](design.md) 的附加规格（Addendum） |
 | 状态 | **设计已定，随 `feat/asr-hints` 分支探索验证** |
 | 审查基线 | `0665464`（`feat/asr-hints`）/ 3.6.1 |
 | 编号 | `TRACE-<序号>`（如 `TRACE-1`），已定决策 `TRACE-D<序号>`。代码注释引用编号时只写编号 |

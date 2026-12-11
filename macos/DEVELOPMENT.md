@@ -107,8 +107,8 @@ xcodebuild -project VoiceTyper.xcodeproj -scheme VoiceTyper -destination 'platfo
 - 中英文空格规则读共享夹具 `Fixtures/text_format_cases.json`，修改规则时两个平台同步。
 - 自定义词汇的替换层与束搜索读共享夹具 `Fixtures/vocabulary_cases.json`、`Fixtures/ctc_hotword_cases.json`，
   局部声学备选读 `Fixtures/asr_hints_cases.json`，改写与回复路由、三档解析、Prompt 组装、输出熔断、信封还原、`<mode>` 解析、结果去向与模式兜底读
-  `Fixtures/assist_cases.json`（Windows 均以 `Link` 同读）；规则变更先改对应规格文档（`docs/VOCABULARY_SPEC.md`、
-  `docs/ASR_HINTS_SPEC.md`、`docs/ASSIST_SPEC.md`）。
+  `Fixtures/assist_cases.json`（Windows 均以 `Link` 同读）；规则变更先改对应规格文档（`dev-docs/specs/002-vocabulary/design.md`、
+  `dev-docs/specs/003-asr-hints/design.md`、`dev-docs/specs/005-assist-mode/design.md`）。
   `EndToEndRecognitionTests.testIrrelevantVocabularyKeepsOutputIdentical` 钉死「50 条无关词汇、最强档时输出与贪心逐字相同」。
 - 涉及热键、权限、麦克风、剪贴板、浮窗的改动，单测之外还要给出手工验证步骤（记录在 `DESIGN.md`）。
 
@@ -151,7 +151,7 @@ llm:
   stream: false               # true = 开启 SSE 流式校对进度预览（默认关闭）
   trace_log: false            # true = 本机独立记录日常校对诊断日志（默认关闭；绝不记录改写与回复文本）
   trace_log_path: ""          # 留空 = /tmp/voice_typer/correction_trace.jsonl
-assist:                       # 选中文本改写与回复（docs/ASSIST_SPEC.md），Windows 同一 schema；旧 rewrite: 启动时自动向前迁移
+assist:                       # 选中文本改写与回复（dev-docs/specs/005-assist-mode/design.md），Windows 同一 schema；旧 rewrite: 启动时自动向前迁移
   enabled: false              # 默认关闭，关闭时零选区探测开销
   trigger: "shared_hotkey"    # shared_hotkey（L1 AX + 菜单门控安全 L2）/ dedicated_hotkey（L1 + 安全 L2 ⌘C）
   generate_without_selection: false  # 仅 dedicated_hotkey 生效：无选区时按指令直接生成内容（原 allow_without_selection）
@@ -179,7 +179,7 @@ ui:
   opacity: 0.85
   hud_position: "bottom_center"   # bottom_center / bottom_right / near_cursor / hidden
   interface_language: "zh"        # zh / en，重启后生效
-vocabulary:                       # 自定义词汇（docs/VOCABULARY_SPEC.md），Windows 同一 schema
+vocabulary:                       # 自定义词汇（dev-docs/specs/002-vocabulary/design.md），Windows 同一 schema
   bias: "standard"                # off / light / standard / strong；未知值回落 standard
   entries:
     - term: "Claude"              # 正确写法；≤ 50 字符

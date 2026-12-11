@@ -1,6 +1,6 @@
 # VoiceTyper macOS · R8 用户体验打磨实施规格
 
-[← macOS 目录](../README.md) · [架构设计](../DESIGN.md) · [变更记录](../CHANGELOG.md)
+[← Spec 索引](../README.md) · [macOS 架构设计](../../../macos/DESIGN.md) · [macOS 变更记录](../../../macos/CHANGELOG.md)
 
 | 项 | 内容 |
 | --- | --- |
@@ -10,7 +10,7 @@
 | 编号 | `R8-<组><序号>`，例如 `R8-A1`。代码注释引用编号时只写编号，不写修复经过 |
 | 读者 | 实施 Agent / 开发者；产品决策者看 §1–§3 即可 |
 
-> **证据口径**（沿用 `windows/docs/REVIEW_HISTORY.md` §5.1）：
+> **证据口径**（沿用 `dev-docs/reviews/windows-review-history.md` §5.1）：
 > **S** = 源码可直接证明；**C** = 结合系统 API 契约确认，实际表现仍需运行验证；
 > **V** = 待验证风险；**R** = 改进建议。本文全部结论来自代码阅读，**没有在真机上复现过**。
 > 交付时必须区分「单元测试通过」与「真机验证通过」，不得把估算写成实测（`AGENTS.md`）。
@@ -551,7 +551,7 @@ R8-G2 落地后的设备列表）、「智能校对」开关项（未配置 Base
 
 ### R8-F1 自定义词汇
 
-> **已被 [`VOCABULARY_SPEC.md`](VOCABULARY_SPEC.md) 取代**：新规格增加了 CTC 解码期热词偏置作为主力，并细化了下面两层。
+> **已被 [`VOCABULARY_SPEC.md`](../002-vocabulary/design.md) 取代**：新规格增加了 CTC 解码期热词偏置作为主力，并细化了下面两层。
 > 本节保留作为历史记录，实施以新规格为准。
 
 **目标**：人名、产品名、术语按用户写法输出。SenseVoice 不支持热词偏置，做两层：
@@ -722,7 +722,7 @@ few-shot 不变（保住前缀缓存）。`correction.md` 增加一条规则：�
 | R8-B2 | 建议：Windows 用 UI Automation 的 `IsPassword` 判断密码框 |
 | 其余 | Windows 已有等价实现或不适用，见 §3 表 |
 
-Windows 侧改动遵守 `windows/docs/REVIEW_HISTORY.md` 的遗留与否决项，结论区分「代码审查通过」与「真机验证通过」。
+Windows 侧改动遵守 `dev-docs/reviews/windows-review-history.md` 的遗留与否决项，结论区分「代码审查通过」与「真机验证通过」。
 
 ---
 
@@ -752,7 +752,7 @@ Windows 影响：
 
 ## 11. 给实施 Agent 的开工指引
 
-1. **先读**：本文 §1–§3、`AGENTS.md`、`macos/DESIGN.md` §11–§12（尤其已否决项）、`windows/docs/REVIEW_HISTORY.md` §4。
+1. **先读**：本文 §1–§3、`AGENTS.md`、`macos/DESIGN.md` §11–§12（尤其已否决项）、`dev-docs/reviews/windows-review-history.md` §4。
 2. **从第一批开始，按 R8-F2 → R8-A2 → R8-A1 → R8-C1 → R8-C2 → R8-C3 → R8-B2 → R8-B1 的顺序做**：前三项是后面的依赖；
    R8-B1 改动的是全局输入链路，放最后、单独提交。
 3. **先写测试**：R8-F2 先落 `text_format_cases.json` 和 `OutputFormatterTests`，再写实现；R8-B1 先把现有逻辑原样迁进

@@ -1,6 +1,6 @@
 # VoiceTyper macOS · 自定义词汇（热词）实施规格
 
-[← macOS 目录](../README.md) · [架构设计](../DESIGN.md) · [变更记录](../CHANGELOG.md) · [R8 规格](UX_R8_SPEC.md)
+[← Spec 索引](../README.md) · [macOS 架构设计](../../../macos/DESIGN.md) · [Windows 架构设计](../../../windows/DESIGN.md) · [R8 规格](../001-ux-r8/design.md)
 
 | 项 | 内容 |
 | --- | --- |
@@ -459,7 +459,7 @@ CTC 解码（VOC-5）→ TextPostprocessor（识别契约，不变）
   另含三档近分召回 / 弱候选拒绝、长词累计奖励、共享前缀弱尾字、blank 误插、档位差异与贪心回退，共 27 例。
   Windows 移植时 C# 读同一份。
 
-两份文件的 `description` 写明「规则变更须先改 `macos/docs/VOCABULARY_SPEC.md`；既有用例的期望值不得删改」，与
+两份文件的 `description` 写明「规则变更须先改 `dev-docs/specs/002-vocabulary/design.md`；既有用例的期望值不得删改」，与
 `text_format_cases.json` 的约定一致；同步更新 `Fixtures/README.md`。
 
 ### 10.3 金标准回归（需要真实模型，无模型时跳过）
@@ -507,7 +507,7 @@ CTC 解码（VOC-5）→ TextPostprocessor（识别契约，不变）
 | 3 · 增强 | VOC-8 LLM 词表（三方同步 `correction.md`）、「从最近结果添加」、§10.5 评估工具跑一轮并回写参数 | 手工步骤 5、7 通过；参数校准结论写入 `DESIGN.md` |
 | 4 · Windows | C# 移植：`CtcDecoder` 增加束搜索、上下文图、替换层；读同一份共享夹具 | 夹具全部通过；区分「代码审查通过」与「真机验证通过」 |
 
-阶段 1 合入后，Windows 侧在 `windows/docs/REVIEW_HISTORY.md` 登记为待移植遗留项。
+阶段 1 合入后，Windows 侧在 `dev-docs/reviews/windows-review-history.md` 登记为待移植遗留项。
 
 ---
 

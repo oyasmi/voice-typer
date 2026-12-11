@@ -1,15 +1,15 @@
 # VoiceTyper ·「听写 · 改写 · 回复」使用模式、术语与结果去向规格
 
-[← 唯一权威规格 ASSIST_SPEC.md](ASSIST_SPEC.md) · [详细实施计划](ASSIST_MODES_PLAN.md) · [macOS 架构设计](../DESIGN.md) · [Windows 架构设计](../../windows/DESIGN.md)
+[← 归档索引](../README.md) · [唯一权威规格 design.md](../../005-assist-mode/design.md) · [详细实施计划](../../005-assist-mode/plan.md) · [macOS 架构设计](../../../../macos/DESIGN.md) · [Windows 架构设计](../../../../windows/DESIGN.md)
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | **已合流至唯一权威规格 [`ASSIST_SPEC.md`](ASSIST_SPEC.md)（3.6.8 修订归档）**。本文作为 3.6.8「听写 · 改写 · 回复」设计修订案归档，不再与 `ASSIST_SPEC.md` 并行维护 |
+| 状态 | **已合流至唯一权威规格 [`ASSIST_SPEC.md`](../../005-assist-mode/design.md)（3.6.8 修订归档）**。本文作为 3.6.8「听写 · 改写 · 回复」设计修订案归档，不再与 `ASSIST_SPEC.md` 并行维护 |
 | 审查基线 | `80dda59`（3.6.8） |
 | 修订对象 | 修订 `REWRITE_MODE_SPEC.md` 的结果去向规则（原 `RW-D15`、`RW-D16`、`RW-D18` 中「只看选区可编辑性」的部分），并规定整个功能在界面、代码、配置、文档、README 与使用向导里的统一用词 |
 | 适用平台 | macOS 与 Windows 双端同步；`client-server/` 不涉及 |
 | 编号 | 沿用改写规格的编号体系，并在第 1 批中统一改为 `AS-` 前缀：`AS-<n>` 表示模块，`AS-D<n>` 表示决策，`INV-<n>` 表示不变量。本文新增 `AS-D20`–`AS-D29` 和 `INV-6`。**本文落盘时旧规格仍沿用 `RW-` 编号**，`RW-<x>` 与 `AS-<x>` 一一对应 |
-| 读者 | 产品决策看 §1–§4、§7；实施看全部并配合 [ASSIST_MODES_PLAN.md](ASSIST_MODES_PLAN.md) 执行 |
+| 读者 | 产品决策看 §1–§4、§7；实施看全部并配合 [ASSIST_MODES_PLAN.md](../../005-assist-mode/plan.md) 执行 |
 
 > **证据口径**沿用 `AGENTS.md`：**S** = 源码可直接证明，**C** = 结合 API 或协议推断，**E** = 估算，**V** = 待真机验证。
 > 本文所有准确率、遵从率和体验结论都属于 **E / V**，必须用 §12 的评测和真机验证确认。
@@ -535,7 +535,7 @@ result_card_dismissed session=a1b2 reason=paste|esc|enter|close|superseded|shutd
 
 ---
 
-## 13. 分批实施总览（详案见 [ASSIST_MODES_PLAN.md](ASSIST_MODES_PLAN.md)）
+## 13. 分批实施总览（详案见 [ASSIST_MODES_PLAN.md](../../005-assist-mode/plan.md)）
 
 | 批次 | 内容 | 行为变化 | 核心验证 |
 | --- | --- | --- | --- |

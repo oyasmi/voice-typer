@@ -22,7 +22,7 @@ Linux 一体化版本尚未实现。不要把 `client-server/client_linux/` 描�
 
 ### 模型、ONNX Runtime 与文本管线
 
-- 默认且唯一内置模型是 **SenseVoice-Small**（ONNX int8），自带标点与 ITN；不要额外叠加标点模型。`FUN_ASR_NANO_EVALUATION.md` 已记录暂缓引入 Fun-ASR-Nano 的决定，不要擅自新增可选模型或下载入口。
+- 默认且唯一内置模型是 **SenseVoice-Small**（ONNX int8），自带标点与 ITN；不要额外叠加标点模型。`dev-docs/research/fun-asr-nano-evaluation.md` 已记录暂缓引入 Fun-ASR-Nano 的决定，不要擅自新增可选模型或下载入口。
 - 双端统一钉死 **ONNX Runtime 1.24.2**（同源微软官方 NuGet：macOS 由 `macos/scripts/fetch_onnxruntime.sh` 拉取并校验 SHA-256 到 `macos/Vendor/onnxruntime/`；Windows 引用 `Microsoft.ML.OnnxRuntime`），以消除不同 ORT 版本导致的 argmax 翻转差异。升级 ORT 须双端同步并附金标准复测。
 - 模型文件、`macos/Vendor/onnxruntime/` 与构建产物不得提交；模型由首次启动下载器获取并校验固定 SHA-256。
 - 端到端识别与后处理分层：
@@ -119,26 +119,60 @@ build.bat
 - **测试与验证口径**：
   - 优先补充或更新自动化测试；涉及热键、权限、麦克风、剪贴板、HUD 观感/多 DPI 与真实推理的改动，必须给出手工验证步骤。
   - 交付结论必须严格区分**代码审查/静态检查、交叉编译、自动化测试、CI 与真机实测**，不得把估算或交叉环境结果写成真机已验证。
-- **改动前先查历史约束**：改 Windows 代码前先核对 `windows/docs/REVIEW_HISTORY.md` 中的遗留项与已否决方案；改 macOS 代码前核对 `macos/DESIGN.md` §11.1（已知不修限制）与 §12（决策记录），避免重复提案。
-- **同步文档**：修改目录结构、命令、配置字段、平台支持范围或发布方式时，同步更新根 `README.md` / `README.en.md`、对应平台 README / `DEVELOPMENT.md` 与 `DESIGN.md`。
+- **改动前先查历史约束**：改 Windows 代码前先核对 `dev-docs/reviews/windows-review-history.md` 中的遗留项与已否决方案；改 macOS 代码前核对 `macos/DESIGN.md` §11.1（已知不修限制）与 §12（决策记录），避免重复提案。
+- **同步文档**：修改目录结构、命令、配置字段、平台支持范围或发布方式时，同步更新根 `README.md` / `README.en.md`、对应平台 `README.md` / `docs/` / `DEVELOPMENT.md` 与 `DESIGN.md`；修改跨平台用户可见功能时，须同步更新 `macos/docs/` 与 `windows/docs/`。
+
+## 开发文档与 Spec 工作流规则
+
+### 文档权威优先级
+
+遇到描述冲突时，按以下顺序裁决：
+
+1. **当前源码与自动化测试**（含 `macos/Tests/VoiceTyperTests/Fixtures/` 金标准与共享规则用例）
+2. **现行权威 Spec（`dev-docs/specs/`）与用户文档（`README.md`、`macos/docs/`、`windows/docs/`）**
+3. **平台架构总账（`macos/DESIGN.md`、`windows/DESIGN.md`）**
+4. **历史归档（`dev-docs/specs/archive/`）与评审记录（`dev-docs/reviews/`）**
+
+### Spec 编写与生命周期（`dev-docs/specs/`）
+
+- **何时新建 Spec**：凡涉及双端同步功能、新增用户可见交互、修改配置 schema / Prompt 协议 / 共享夹具，或重大架构取舍，开发前在 `dev-docs/specs/NNN-kebab-slug/` 新建目录（三位递增编号，按时间顺序自 `006` 起递增，编号永不复用）。日常单点 bug 修复或微小重构无需开 spec。
+- **跨平台合一**：禁止按 macOS / Windows 分别新建两份独立 spec；双端共同的设计原则、数据契约与行为写在同一份 `design.md` 中，仅在存在平台差异处（权限、热键、HUD 渲染、选区探测等）分节说明。
+- **标准目录构成**：
+  - `design.md`（必需）：背景与目标、已定决策表、不变量红线、详细规格、双端差异、验证口径（标明 `S / C / E / V`）；
+  - `plan.md`（按需）：分批实施计划与验收门禁；
+  - `review.md`（按需）：设计或代码评审追踪；
+  - `acceptance.md`（按需）：验收记录，或关联到 `dev-docs/verification/`；
+  - 专项附加设计（按需）：如 `003-asr-hints/trace-log.md`。
+- **规格先行与收口回写**：
+  - 修改跨平台算法、规则或共享夹具前，先更新对应 `dev-docs/specs/NNN-slug/design.md`，再改双端代码与夹具。
+  - 实施完成后，必须同步更新 `dev-docs/specs/README.md` 的状态摘要；在 `macos/DESIGN.md` / `windows/DESIGN.md` 中只回写简明实施结论、验证证据与指针，**不再把长篇设计全文复制进 `DESIGN.md`**；同步更新用户文档（`macos/docs/`、`windows/docs/`、`README.md`）与 `CHANGELOG.md`。
+- **历史归档（`dev-docs/specs/archive/`）**：被新设计合流吸收或完全取代的旧 spec 与历史阶段计划，移入 `dev-docs/specs/archive/NNN-slug/` 并更新 `archive/README.md`；不直接删除、不复用编号、不把归档内容当作现行待办继续实施。
+
+### 受众隔离与非 Spec 开发资料落位
+
+- **用户文档红线**：`macos/docs/` 与 `windows/docs/` 严格面向终端用户，按用户任务组织（安装、热键与日常使用、自定义词汇与 AI 校对、改写与回复实战、隐私与排障）；严禁出现内部源码路径、类名、开发编号（`AS-D20`、`VOC-3`、`R8-F2` 等）或指向 `dev-docs/` 的链接。用户侧文案与术语严格以 `dev-docs/specs/005-assist-mode/design.md` §1.2 权威术语表为准。
+- **非 Spec 开发资料归口**：
+  - 历轮代码评审总索引、遗留项与已否决方案 → `dev-docs/reviews/`；
+  - 真机验证清单与性能测量方法 → `dev-docs/verification/`；
+  - 技术选型调研与专项分析（如模型选型、分发体积）→ `dev-docs/research/`。
 
 ## 文档边界
 
 - 根 `README.md` / `README.en.md`：面向当前一体化产品与仓库入口。
-- `macos/README.md`、`windows/README.md`（及 `.en.md`）：面向终端用户（安装、使用、设置、隐私与常见问题），不写实现细节。
+- `macos/README.md`、`windows/README.md`（及 `.en.md`）：平台面向终端用户的门面与速览（安装、核心体验、快速上手与文档导航）。
+- `macos/docs/`、`windows/docs/`：平台面向终端用户的专题使用手册（安装与首次上手、日常使用与热键设置、自定义词汇与智能校对/纠错、改写与回复实战、隐私说明与常见问题排障），不写实现细节，不链接 `dev-docs/`。
 - `macos/DEVELOPMENT.md`、`windows/DEVELOPMENT.md`：构建、签名、测试、配置文件字段、日志字段与交叉开发说明。
-- `macos/CHANGELOG.md`、`windows/CHANGELOG.md`：只记录用户能感知的变化（新增 / 改进 / 修复）；实施细节与验证步骤放 `DESIGN.md`。
-- `macos/DESIGN.md`、`windows/DESIGN.md`：架构决策、各批次实施记录、验证证据与待办风险的权威记录。
-- `FUN_ASR_NANO_EVALUATION.md`：ASR 模型选型调研与暂缓引入决定。
-- `macos/docs/`：功能规格文档（实施结果均已回写 `macos/DESIGN.md` 与 `macos/CHANGELOG.md`，后续调整对应规则时先同步规格）：
-  - `UX_R8_SPEC.md`（`R8-xx`，核心批次已于 3.5.2 实施，`R8-F1` 已由 `VOCABULARY_SPEC.md` 取代）
-  - `VOCABULARY_SPEC.md`（`VOC-xx`，自定义词汇与 CTC 热词偏置，3.6.0 双端实施，四档参数待真实录音校准）
-  - `ASR_HINTS_SPEC.md`（`HINT-xx`）与 `ASR_HINTS_TRACE_SPEC.md`（`TRACE-xx`）（局部声学备选与校对诊断记录，3.6.3 双端实施，待真实录音离线评测与参数微调）
-  - `HUD_REDESIGN_SPEC.md`（`HUD-xx`，桌面 HUD 视觉与动效重设计，3.6.5 实施，待真机观感核验）
-  - `ASSIST_SPEC.md`（`AS-1`–`AS-8`、`AS-D1`–`AS-D29`、`INV-1`–`INV-6`）：「听写 · 改写 · 回复」唯一权威规格（已合流原 `REWRITE_MODE_SPEC.md` 与 `ASSIST_MODES_SPEC.md`；新增文案与命名须查其 §1.2 权威术语表）；配套文档：`ASSIST_MODES_PLAN.md`（实施计划）、`ASSIST_MODES_SPEC.md`（3.6.8 修订归档）、`ASSIST_PLAN_3_6.md`（早期 Phase 1–3 归档）、`ASSIST_REVIEW.md`（评审追踪）
-- `windows/docs/`：
-  - `REVIEW_HISTORY.md`：历轮评审索引、WR/VW/WT/W5 等编号反查、未完成遗留项与已否决方案（历轮原文可从 git 历史找回）
-  - `VERIFICATION.md`：真机验证清单与性能测量方法
-  - `PACKAGING.md`：分发体积检查与瘦身记录
-  - `HUD_REDESIGN_SPEC.md`（`WHUD-xx`，Windows Fluent HUD 视觉与动效重设计，3.6.5 实施，待真机观感核验）
+- `macos/CHANGELOG.md`、`windows/CHANGELOG.md`：只记录用户能感知的变化（新增 / 改进 / 修复）；实施细节与验证步骤放 `dev-docs/` 与 `DESIGN.md`。
+- `macos/DESIGN.md`、`windows/DESIGN.md`：平台架构基线、已知不修限制、决策记录与各批次简明实施回写的权威总账。
+- `dev-docs/`：跨平台统一的开发者文档中心（入口 `dev-docs/README.md`）：
+  - `dev-docs/specs/`（按时间编号，索引见 `dev-docs/specs/README.md`）：
+    - `001-ux-r8/`（`R8-xx`，3.5.2 核心批次已实施，`R8-F1` 已由 `002-vocabulary` 取代）
+    - `002-vocabulary/`（`VOC-xx`，自定义词汇与 CTC 热词偏置，3.6.0 双端实施，四档参数待真实录音校准）
+    - `003-asr-hints/`（`HINT-xx` 与附加规格 `trace-log.md` `TRACE-xx`，局部声学备选与校对诊断记录，3.6.3 双端实施，待真实录音离线评测与参数微调）
+    - `004-hud-redesign/`（macOS `HUD-xx` + Windows Fluent `WHUD-xx` 合并规格，桌面 HUD 视觉与动效重设计，3.6.5 双端实施，待真机观感核验）
+    - `005-assist-mode/`（`AS-1`–`AS-8`、`AS-D1`–`AS-D29`、`INV-1`–`INV-6`）：「听写 · 改写 · 回复」唯一权威规格（含 `design.md`、`plan.md`、`review.md`；新增文案与命名须查 `design.md` §1.2 权威术语表）
+    - `archive/`：历史规格与早期计划归档（如 `archive/005-assist-mode/modes-spec-3.6.8.md`、`plan-phase1-3.md`）
+  - `dev-docs/reviews/`：历轮评审索引、WR/VW/WT/W5 等编号反查、未完成遗留项与已否决方案（`windows-review-history.md`）
+  - `dev-docs/verification/`：真机验证清单与性能测量方法（`windows.md` 及双端验收索引）
+  - `dev-docs/research/`：技术选型调研与专项分析（`fun-asr-nano-evaluation.md`、`windows-packaging.md`）
 - `client-server/README.md` 与 `client-server/PROTOCOL.md`：只描述旧客户端—服务端架构；协议文件不约束 `macos/` 或 `windows/` 的进程内接口。

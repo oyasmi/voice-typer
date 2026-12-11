@@ -45,15 +45,15 @@
          两平台规则只能一起改。不同于上面的金标准，这份是必需的——缺失时测试直接失败，而不是跳过。 -->
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\text_format_cases.json"
           Link="Fixtures\text_format_cases.json" CopyToOutputDirectory="PreserveNewest" />
-    <!-- 自定义词汇（VOC-7 替换层、VOC-5 束搜索）的共享用例，规则见 macos/docs/VOCABULARY_SPEC.md。同样是必需夹具。 -->
+    <!-- 自定义词汇（VOC-7 替换层、VOC-5 束搜索）的共享用例，规则见 dev-docs/specs/002-vocabulary/design.md。同样是必需夹具。 -->
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\vocabulary_cases.json"
           Link="Fixtures\vocabulary_cases.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\ctc_hotword_cases.json"
           Link="Fixtures\ctc_hotword_cases.json" CopyToOutputDirectory="PreserveNewest" />
-    <!-- 局部声学低置信度备选（HINT-1 – HINT-4）的共享用例，规则见 macos/docs/ASR_HINTS_SPEC.md。同样是必需夹具。 -->
+    <!-- 局部声学低置信度备选（HINT-1 – HINT-4）的共享用例，规则见 dev-docs/specs/003-asr-hints/design.md。同样是必需夹具。 -->
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\asr_hints_cases.json"
           Link="Fixtures\asr_hints_cases.json" CopyToOutputDirectory="PreserveNewest" />
-    <!-- 选中文本 + 语音指令改写模式（RW-D13）的共享用例，规则见 macos/docs/REWRITE_MODE_SPEC.md。必需夹具。 -->
+    <!-- 选中文本 + 语音指令改写模式（RW-D13）的共享用例，规则见 dev-docs/specs/005-assist-mode/design.md。必需夹具。 -->
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\assist_cases.json"
           Link="Fixtures\assist_cases.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

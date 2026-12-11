@@ -1,13 +1,13 @@
 # VoiceTyper ·「选中文本 + 语音指令改写」历史实施计划归档（3.6.8 Phase 1–3）
 
 > [!NOTE]
-> 本文为 3.6.8 早期 Phase 1–3 实施计划的历史归档（原 `REWRITE_MODE_PLAN.md`）。最新权威规格请看 [`ASSIST_SPEC.md`](ASSIST_SPEC.md)，「听写 · 改写 · 回复」实施计划请看 [`ASSIST_MODES_PLAN.md`](ASSIST_MODES_PLAN.md)。
+> 本文为 3.6.8 早期 Phase 1–3 实施计划的历史归档（原 `REWRITE_MODE_PLAN.md`）。最新权威规格请看 [`ASSIST_SPEC.md`](../../005-assist-mode/design.md)，「听写 · 改写 · 回复」实施计划请看 [`ASSIST_MODES_PLAN.md`](../../005-assist-mode/plan.md)。
 
-[← 权威规格 ASSIST_SPEC.md](ASSIST_SPEC.md) · [最新实施计划 ASSIST_MODES_PLAN.md](ASSIST_MODES_PLAN.md) · [仓库根约定 AGENTS.md](../../AGENTS.md) · [macOS 架构设计](../DESIGN.md) · [Windows 架构设计](../../windows/DESIGN.md)
+[← 权威规格 ASSIST_SPEC.md](../../005-assist-mode/design.md) · [最新实施计划 ASSIST_MODES_PLAN.md](../../005-assist-mode/plan.md) · [仓库根约定 AGENTS.md](../../../../AGENTS.md) · [macOS 架构设计](../../../../macos/DESIGN.md) · [Windows 架构设计](../../../../windows/DESIGN.md)
 
 | 项 | 内容 |
 | --- | --- |
-| 对应规格 | [`REWRITE_MODE_SPEC.md`](REWRITE_MODE_SPEC.md)（`RW-1` – `RW-8`、`RW-D1` – `RW-D14`、`INV-1` – `INV-5`） |
+| 对应规格 | [`REWRITE_MODE_SPEC.md`](../../005-assist-mode/design.md)（`RW-1` – `RW-8`、`RW-D1` – `RW-D14`、`INV-1` – `INV-5`） |
 | 基线提交 | `929a57d`（`3.6.7` + P2 基础架构演进） |
 | 实施节奏 | **Phase 1 → Phase 2 → Phase 3** 按双端同步（macOS + Windows）分阶段交付，每阶段独立可编译、可单测、可提交；**Phase 4** 为双端真机验收矩阵 |
 | 读者 | 执行实施的 Coding Agent 与代码评审者 |
@@ -16,7 +16,7 @@
 
 ## 0. 实施 Agent 必读守则（执行契约）
 
-动手写任何一行代码前，必须完整通读 [`REWRITE_MODE_SPEC.md`](REWRITE_MODE_SPEC.md) 与 [`AGENTS.md`](../../AGENTS.md)，并严守以下七条硬性红线：
+动手写任何一行代码前，必须完整通读 [`REWRITE_MODE_SPEC.md`](../../005-assist-mode/design.md) 与 [`AGENTS.md`](../../../../AGENTS.md)，并严守以下七条硬性红线：
 
 1. **零识别金标准破坏**：禁止修改 `FbankFrontend`、`LFRCMVN`、`CTCDecoder`、`TextPostprocessor`、`OutputFormatter` 及 `macos/Tests/VoiceTyperTests/Fixtures/` 中既有用例期望值。
 2. **macOS 工程文件同步**：每次新增、删除或移动 `macos/Sources/`、`macos/Resources/`、`macos/Tests/` 下文件后，**必须执行** `ruby macos/scripts/generate_xcodeproj.rb` 重新生成 `macos/VoiceTyper.xcodeproj/project.pbxproj`；工程启用 **Swift 6 严格并发**，UI 操作必须在 `@MainActor`，禁止对 `NSVisualEffectView` 施加 transform。

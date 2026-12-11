@@ -1,6 +1,6 @@
 # Windows 版评审历史、遗留项与方法论
 
-[← Windows 目录](../README.md) · [架构设计](../DESIGN.md) · [真机验证清单](VERIFICATION.md) · [分发与体积](PACKAGING.md)
+[← 评审索引](README.md) · [Windows 架构设计](../../windows/DESIGN.md) · [真机验证清单](../verification/windows.md) · [分发与体积](../research/windows-packaging.md)
 
 本文是 `windows/` 历次代码评审的**总索引与结论汇总**，取代此前散落在目录根部的
 `REVIEW_AND_REPAIR_PLAN.md`、`REPAIR_TRIAGE.md`、`REPAIR_DELIVERY.md`、
@@ -11,8 +11,8 @@
   重提已否决的方案；用 §2 的编号对照表反查代码注释里的 `REVIEW_UX W-01`、`WT-03` 等引用。
 - **发起下一轮评审的人**：§5 是历轮沉淀的证据分级、分诊与交付口径。
 
-各批次**改动的权威记录**始终是 [DESIGN.md](../DESIGN.md) §13–§35 与
-[CHANGELOG.md](../CHANGELOG.md)，本文不重复其内容，只做索引。
+各批次**改动的权威记录**始终是 [DESIGN.md](../../windows/DESIGN.md) §13–§35 与
+[CHANGELOG.md](../../windows/CHANGELOG.md)，本文不重复其内容，只做索引。
 
 ---
 
@@ -26,7 +26,7 @@
 | 三·五（交互与性能批次） | 2026-10-09 | 真机日志驱动 | A/B/C/D/E 编号（§23 方案） | 按热键到可开口的延迟、跟嘴跟手、剪贴板后台备份、锁屏恢复、下载进度、麦克风测试 | 大部分实施；A5/A6/A7/C5/E1 留待数据。见 DESIGN §18–§24 |
 | 四（用户体验评审） | 2026-10-11 | 当前代码（约 1.2 万行全量精读） | W/F/U/P-xx | 「最后一公里」体验：防丢结果、被动反馈、等待期反馈、启动排队 | 第一、二批共 15 项已实施；第三批未做。见 DESIGN §25 |
 | 五（设计与实现审查） | 2026-10-19 | `b8999be` / 3.5.2（非 UI 代码全量精读） | W5-01…W5-09 | 破坏性操作门禁、就绪重评估的异常与重入、探测 / 日志 / 配置的健壮性、协调器职责拆分、文档与代码漂移 | 全部实施（A 小修 / B 文档 / C 拆分）；Linux 上完整测试通过（STA 基线除外），Windows CI 与真机未验证。见 DESIGN §31 |
-| 跨平台功能移植：自定义词汇 | 2026-10-22 | `b86aa28` | VOC-1…VOC-11（规格编号，见 `macos/docs/VOCABULARY_SPEC.md`） | 识别层热词偏置（束搜索 + 上下文图）、替换层、LLM 词表、度量；共享夹具 `vocabulary_cases.json` / `ctc_hotword_cases.json` | 阶段 4 移植完成；设置页（VOC-9）2026-10-23 补齐（DESIGN §33.4）。Linux / macOS 主机上测试通过（STA 基线除外），Windows CI 与真机未验证。见 DESIGN §33 |
+| 跨平台功能移植：自定义词汇 | 2026-10-22 | `b86aa28` | VOC-1…VOC-11（规格编号，见 `dev-docs/specs/002-vocabulary/design.md`） | 识别层热词偏置（束搜索 + 上下文图）、替换层、LLM 词表、度量；共享夹具 `vocabulary_cases.json` / `ctc_hotword_cases.json` | 阶段 4 移植完成；设置页（VOC-9）2026-10-23 补齐（DESIGN §33.4）。Linux / macOS 主机上测试通过（STA 基线除外），Windows CI 与真机未验证。见 DESIGN §33 |
 | 跨平台体验补齐 | 2026-11-07 | `dfc084f` / 3.6.1 | R8 / R9 对照 | 修饰键校对手势、密码框、历史、补录、托盘与下载重试 | 体验改动见 DESIGN §34，输入框类型检测已回滚，见 §35 |
 | 跨平台 P0/P1 同步加固 | 2026-12-08 | `3.6.7` | macOS R12 同步 | 纯算法自适应抗噪 VAD、英文跨段拼接、LLM 超时/标签/长度熔断、零命中去重扫描与 `<asr_hints>` 压缩对齐 | 代码与单测已同步完成（当前环境无 `.NET 10` SDK，待 Windows CI `dotnet test` 与真机验证）。见 DESIGN §40 |
 
@@ -38,7 +38,7 @@
 ## 2. 编号对照总表
 
 代码注释中引用这些编号（如 `REVIEW_UX W-01`、`WT-03`）。「已完成」表示代码落地且自动化测试
-通过；真机验证状态统一见 [VERIFICATION.md](VERIFICATION.md)——**没有任何一轮完成过整体真机验收**。
+通过；真机验证状态统一见 [VERIFICATION.md](../verification/windows.md)——**没有任何一轮完成过整体真机验收**。
 
 ### 2.1 第一轮 WR-001…WR-020（分诊后执行为 R0–R4）
 
@@ -174,7 +174,7 @@ C5 逐像素 alpha、E1 引导加选择热键、E3 布局重构按 §24.4 否决
 
 > 与 DESIGN §18.6（留待数据决定）、§19（遗留项表）、§24.4（本批没做）互补：那三处是各批次
 > 自身的记录，本表把它们与已删评审文档中仍开放的条目**按决策条件归类**。真机步骤见
-> [VERIFICATION.md](VERIFICATION.md)。
+> [VERIFICATION.md](../verification/windows.md)。
 
 ### L1 · 待真机数据决策（先测量，阈值见 VERIFICATION.md §5）
 
@@ -355,14 +355,14 @@ macOS 影响评估：
 
 ## 6. 2026-11-07 跨平台体验补齐
 
-实施与取舍见 [DESIGN §34](../DESIGN.md#34-2026-11-07-windows-体验补齐)：修饰键校对跳过、UIA 密码框检查、取消 / 失败历史与清空、150ms 补录与停止预览、托盘快捷设置、分段断流续传。
-输入框类型检测因干扰部分普通输入框的听写上屏已回滚，见 [DESIGN §35](../DESIGN.md#35-windows-输入框类型检测回滚)。
+实施与取舍见 [DESIGN §34](../../windows/DESIGN.md#34-2026-11-07-windows-体验补齐)：修饰键校对跳过、UIA 密码框检查、取消 / 失败历史与清空、150ms 补录与停止预览、托盘快捷设置、分段断流续传。
+输入框类型检测因干扰部分普通输入框的听写上屏已回滚，见 [DESIGN §35](../../windows/DESIGN.md#35-windows-输入框类型检测回滚)。
 R9 的 AX 回读 / 写入超时与 Swift 写时复制优化不适用于 Windows。真机状态见 §34–§35。
 
 ## 7. 2026-11-28 `<asr_hints>` 与校对诊断记录同步（`feat/asr-hints`）
 
-同步实施 `ASR_HINTS_SPEC.md` 与 `ASR_HINTS_TRACE_SPEC.md`（见 [DESIGN §36](../DESIGN.md#36-局部声学低置信度备选asr_hints与校对效果诊断记录featasr-hints)）。Linux 下 `dotnet build -p:EnableWindowsTargeting=true` 0 warning / 0 error 编译通过；真实 Windows `dotnet test` 与手工验收待真机执行。
+同步实施 `ASR_HINTS_SPEC.md` 与 `ASR_HINTS_TRACE_SPEC.md`（见 [DESIGN §36](../../windows/DESIGN.md#36-局部声学低置信度备选asr_hints与校对效果诊断记录featasr-hints)）。Linux 下 `dotnet build -p:EnableWindowsTargeting=true` 0 warning / 0 error 编译通过；真实 Windows `dotnet test` 与手工验收待真机执行。
 
 ## 8. 2026-12-01 实时预览跟嘴度与算力平衡同步（对齐 macOS §11.12）
 
-同步实施停口收尾补刷、句间 400ms 停顿零推理固化、前导/句间死静音安全跳过、50ms 子窗语音检测、冷却期满一次性补调度，以及 9s 兜底滚窗（保留 ≤3s 短尾段，±500ms 切缝搜索）；见 [DESIGN §38](../DESIGN.md#38-实时预览跟嘴度与算力平衡优化对齐-macos-1112)。Linux 下 `dotnet build -p:EnableWindowsTargeting=true` 0 warning / 0 error，非 WinForms ASR 测试 46/46 在 `.NET 10` 运行时通过；Windows x64 / arm64 真机验证待执行。
+同步实施停口收尾补刷、句间 400ms 停顿零推理固化、前导/句间死静音安全跳过、50ms 子窗语音检测、冷却期满一次性补调度，以及 9s 兜底滚窗（保留 ≤3s 短尾段，±500ms 切缝搜索）；见 [DESIGN §38](../../windows/DESIGN.md#38-实时预览跟嘴度与算力平衡优化对齐-macos-1112)。Linux 下 `dotnet build -p:EnableWindowsTargeting=true` 0 warning / 0 error，非 WinForms ASR 测试 46/46 在 `.NET 10` 运行时通过；Windows x64 / arm64 真机验证待执行。

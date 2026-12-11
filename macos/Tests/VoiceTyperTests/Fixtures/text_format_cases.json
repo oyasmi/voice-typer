@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "OutputFormatter 的共享用例（macOS Swift 与 Windows C# 两边的测试读同一份）。规则变更须先改 macos/docs/UX_R8_SPEC.md R8-F2；既有用例的期望值不得删改。",
+  "description": "OutputFormatter 的共享用例（macOS Swift 与 Windows C# 两边的测试读同一份）。规则变更须先改 dev-docs/specs/001-ux-r8/design.md R8-F2；既有用例的期望值不得删改。",
   "cjk_latin_spacing": [
     {"input": "我用Python写代码", "expected": "我用 Python 写代码", "note": "基本左右边界"},
     {"input": "我用Mac和iPad", "expected": "我用 Mac 和 iPad", "note": "多个词元、文末"},

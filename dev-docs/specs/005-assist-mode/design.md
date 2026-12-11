@@ -1,10 +1,10 @@
 # VoiceTyper ·「改写与回复」模式权威规格（Assist Mode）
 
-[← macOS 目录](../README.md) · [macOS 架构设计](../DESIGN.md) · [Windows 架构设计](../../windows/DESIGN.md) · [详细实施计划](ASSIST_MODES_PLAN.md) · [3.6.8 修订归档](ASSIST_MODES_SPEC.md) · [评审追踪](ASSIST_REVIEW.md) · [自定义词汇规格](VOCABULARY_SPEC.md) · [HUD 重设计规格](HUD_REDESIGN_SPEC.md)
+[← Spec 索引](../README.md) · [macOS 架构设计](../../../macos/DESIGN.md) · [Windows 架构设计](../../../windows/DESIGN.md) · [详细实施计划](plan.md) · [3.6.8 修订归档](../archive/005-assist-mode/modes-spec-3.6.8.md) · [评审追踪](review.md) · [自定义词汇规格](../002-vocabulary/design.md) · [HUD 重设计规格](../004-hud-redesign/design.md)
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | **全仓唯一权威规格（3.6.8 合流版）**：已吸收 [`ASSIST_MODES_SPEC.md`](ASSIST_MODES_SPEC.md)（`AS-D20`–`AS-D29`、`INV-6`）全部权威条款并统一为 `AS-` 编号体系（原 `REWRITE_MODE_SPEC.md` `RW-` 编号与之逐一对应） |
+| 状态 | **全仓唯一权威规格（3.6.8 合流版）**：已吸收 [`ASSIST_MODES_SPEC.md`](../archive/005-assist-mode/modes-spec-3.6.8.md)（`AS-D20`–`AS-D29`、`INV-6`）全部权威条款并统一为 `AS-` 编号体系（原 `REWRITE_MODE_SPEC.md` `RW-` 编号与之逐一对应） |
 | 适用平台 | **macOS**（Apple Silicon，macOS 14+，Swift 6）与 **Windows**（x64 / arm64，.NET 10 WinForms）双端同步；`client-server/` 不涉及 |
 | 编号体系 | 模块 `AS-1`–`AS-8`，决策 `AS-D1`–`AS-D29`，核心不变量 `INV-1`–`INV-6` |
 | 读者 | 实施 Agent 与开发者；产品决策看 §1–§3、§6 与 §9 |
@@ -224,7 +224,7 @@ assist:                              # 原 rewrite:
 
 - **选区捕获与写回（`AS-5`）**：沿用 3.6.8 的 L1/L2 分层、三档 `EditabilityConfidence`、双端写前内容/范围复核、`restoreSelectionEnvelope` 信封还原、通用框架探测与整行复制保护；删除 `usesResultCard` 路由捷径，统一由 `ResultDisposition.decide` 决策。
 - **双槽位单钩子热键（`AS-6`）**：`HotkeySlot` 改名为 `.dictation` / `.assist`；`ResultCardKeyFilter` 细化关闭原因（`paste` / `esc` / `enter`）。
-- **HUD、结果卡片、设置、使用向导与历史（`AS-7`）**：完整中英文案与布局约束见 [`ASSIST_MODES_SPEC.md §8`](ASSIST_MODES_SPEC.md#8-界面与交互双端中英文案逐字对齐全部纳入-localizationtests) 与 [`ASSIST_MODES_PLAN.md §4.4–§4.5`](ASSIST_MODES_PLAN.md#44-hud结果卡片设置页与历史记录改造清单)，核心要点：
+- **HUD、结果卡片、设置、使用向导与历史（`AS-7`）**：完整中英文案与布局约束见 [`ASSIST_MODES_SPEC.md §8`](../archive/005-assist-mode/modes-spec-3.6.8.md#8-界面与交互双端中英文案逐字对齐全部纳入-localizationtests) 与 [`ASSIST_MODES_PLAN.md §4.4–§4.5`](plan.md#44-hud结果卡片设置页与历史记录改造清单)，核心要点：
   - Windows `Preparing` 态改 `麦克风启动中…` / `麦克风启动中… · 只读`；录音态 `已选「…」N 字`（只读追加 `· 只读`）；等待期 `处理中…` → `改写中…` / `回复中…`；原地替换成功 `已改写` + `[⌘Z / Ctrl+Z] 撤销`；失败提示中性不写模式名；
   - 结果卡片底栏支持 1–2 组键帽，仅 `enterArmed == true` 变体受外部打字降级；
   - 设置页更名「改写与回复」，「测试」并行跑改写+回复双样例并告警缺失 `<mode>`；

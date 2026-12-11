@@ -394,7 +394,7 @@ final class SenseVoiceEngine {           // 仅在 asrQueue 上使用，非线�
 `ASR/Hotword/` 的带偏置前缀束搜索（`HotwordCompiler` 用词表前缀树把写法切成 token、`ContextGraph` 做 Aho–Corasick
 打分、`CTCPrefixBeamSearch` 解码）。未采用热词时返回贪心 token，产出的 token 串统一交给 `TextPostprocessor`。词汇经
 `ASRService.updateVocabulary` 在 asrQueue 上热更新到引擎（与语言一样，不重载模型）。规格见
-[`docs/VOCABULARY_SPEC.md`](docs/VOCABULARY_SPEC.md)，实施记录见 §11.7。
+[`dev-docs/specs/002-vocabulary/design.md`](../dev-docs/specs/002-vocabulary/design.md)，实施记录见 §11.7。
 
 #### `RecognitionBuffer`（= 服务端 `SenseVoiceSession` 的移植）
 **这是服务端最有价值的一段设计，原样搬运，不做"改进"：**
@@ -858,7 +858,7 @@ A2 的六个 AirPods 场景（含合盖、连续两次切换策略、识别准�
 
 ## 11.5 R8：用户体验打磨
 
-实施规格见 [`docs/UX_R8_SPEC.md`](docs/UX_R8_SPEC.md)（编号 `R8-xx`，分四批）。主题：说出的话永远找得回来、
+实施规格见 [`dev-docs/specs/001-ux-r8/design.md`](../dev-docs/specs/001-ux-r8/design.md)（编号 `R8-xx`，分四批）。主题：说出的话永远找得回来、
 热键与 Esc 不穿透、等待期反馈、跟嘴跟手、输出格式与自定义词汇。已定决策中影响输出的一条：**中英文之间统一加空格**
 （在 `TextPostprocessor` 之后的独立格式化层实现，不改识别契约与金标准夹具，两平台共用用例夹具）。
 
@@ -1408,7 +1408,7 @@ R9-09 不适用（Windows 的 `RecognitionBuffer` 用定长数组加计数，无
 
 ## 11.7 自定义词汇（VOC，2026-10-22，3.6.0）
 
-按 [`docs/VOCABULARY_SPEC.md`](docs/VOCABULARY_SPEC.md) 四个阶段全部实施：配置（VOC-1）、识别层偏置（VOC-2–6）、
+按 [`dev-docs/specs/002-vocabulary/design.md`](../dev-docs/specs/002-vocabulary/design.md) 四个阶段全部实施：配置（VOC-1）、识别层偏置（VOC-2–6）、
 替换层（VOC-7）、LLM 词表（VOC-8）、设置页与「从最近结果添加」（VOC-9）、度量（VOC-10）、测试与离线评估工具（VOC-11），
 以及 Windows 移植（阶段 4；Windows 设置页 2026-10-23 补齐，见下文「Windows 影响」）。
 
@@ -1577,7 +1577,7 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 
 ### Windows 影响
 
-阶段 4 已移植（见 `windows/DESIGN.md` §33 与 `windows/docs/REVIEW_HISTORY.md` 的 VOC 条目）：配置 schema、编译器、上下文图、
+阶段 4 已移植（见 `windows/DESIGN.md` §33 与 `dev-docs/reviews/windows-review-history.md` 的 VOC 条目）：配置 schema、编译器、上下文图、
 束搜索、替换层、LLM 词表、度量字段，读同一份共享夹具。设置页「词汇」2026-10-23 补齐（`windows/DESIGN.md` §33.4）：功能与
 本页相同，保存沿用 Windows 设置窗口的草稿 + 「保存并应用」。上面收尾 1、2 两平台同步。C# 测试在 Linux / macOS 主机上通过
 （STA 界面用例除外）；**Windows 真机未验证**。
@@ -1606,7 +1606,7 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 ### Windows 同步评估
 
 - **S-1 / S-5 / S-6**：Windows 侧已有对应设计（`WT-02` 活跃会话计数、`LfrCmvnFlat` 融合路径、`ModelDownloadOrchestrator`），且 Fbank / LFR / CMVN / CTC 输出契约与金标准夹具保持 100% 不变。
-- **S-2 / S-3**：C# 侧 `VocabularyReplacer.cs`（连字符交替词条的线性 NFA 匹配）与 `ModelDownloader.cs`（分段失败回落单连接时的 `.seg*` 清理及 `.segmeta` 校验）记入 `windows/docs/REVIEW_HISTORY.md` L3 待同步项，在具备 .NET 10 SDK 的环境下同步补齐并跑 `dotnet test`。
+- **S-2 / S-3**：C# 侧 `VocabularyReplacer.cs`（连字符交替词条的线性 NFA 匹配）与 `ModelDownloader.cs`（分段失败回落单连接时的 `.seg*` 清理及 `.segmeta` 校验）记入 `dev-docs/reviews/windows-review-history.md` L3 待同步项，在具备 .NET 10 SDK 的环境下同步补齐并跑 `dotnet test`。
 
 ---
 
@@ -1646,7 +1646,7 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 
 ### 11.10 `<asr_hints>` 局部声学低置信度备选与校对效果诊断记录（`feat/asr-hints`）
 
-按 `macos/docs/ASR_HINTS_SPEC.md`（HINT-0 – HINT-8）与 `macos/docs/ASR_HINTS_TRACE_SPEC.md`（TRACE-1 – TRACE-6）完成 macOS Swift 核心、离线评测脚本与双端同步实施：
+按 `dev-docs/specs/003-asr-hints/design.md`（HINT-0 – HINT-8）与 `dev-docs/specs/003-asr-hints/trace-log.md`（TRACE-1 – TRACE-6）完成 macOS Swift 核心、离线评测脚本与双端同步实施：
 
 - **声学备选提取与会话编排**：新增 `ASR/AcousticHintExtractor.swift`（`AlignedToken`、贪心峰值核心帧、热词束搜索单路径 Viterbi 强制对齐 + `ContextGraph.protectedMask`、`vDSP_maxv` 分块扫描、词/段分组、单汉字上下文锚点消歧与 5 处 × 3 备选硬上限）；`SenseVoiceEngine` 抽取共享 `runInference` 供 `recognize` / `recognizeWithHints` 复用；`LocalASRSession` 仅在启用 LLM 校对的终稿路径收集 hints，经 `VocabularyReplacer.reconcileHints` 过滤后送入 `LLMCorrector`；`DictationMetrics.summaryLine()` 末尾追加 `asr_hints=`（不新增 `String` 存储属性）。
 - **Prompt 与标签防御**：三份 `correction.md` 同步新增 `<asr_hints>` 规则；`LLMCorrector` 扩展 `userMessage`、新增第 9 组正反合一 few-shot、`parseOutcome` 先剥离成对回显标签并在残留未闭合标签时安全回落原文，同时容错提取 `TokenUsage`。
@@ -1658,14 +1658,14 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 
 ### 11.11 桌面 HUD 视觉与动效重设计（Phase 1 + Phase 2，`HUD-1` – `HUD-8`，随 3.6.5 发布）
 
-按 [`docs/HUD_REDESIGN_SPEC.md`](docs/HUD_REDESIGN_SPEC.md) 完成 macOS 桌面浮窗视觉形态、声波动画、光学材质与流体布局重设计（配置 `config.yaml` schema 零新增字段，识别契约与金标准夹具零变更，保持完全鼠标穿透）：
+按 [`dev-docs/specs/004-hud-redesign/design.md`](../dev-docs/specs/004-hud-redesign/design.md) 完成 macOS 桌面浮窗视觉形态、声波动画、光学材质与流体布局重设计（配置 `config.yaml` schema 零新增字段，识别契约与金标准夹具零变更，保持完全鼠标穿透）：
 
 - **灵动三态形态与键帽降噪（`HUD-1` / `HUD-3`）**：紧凑录音态瘦身为 `196…280pt × 40pt` 全圆角药丸（`R=20pt`）；常规默认麦克风不再常驻占宽，仅在蓝牙自动切换至内置麦克风开头 1.8s 与录音期警告闪现时按需展示设备名；操作提示改为独立低饱和键帽徽章 `HUDKeycapBadgeView`（`[Esc] 取消` / `[Fn🌐] 结束` / `[Fn🌐] 跳过`）；展开态分短句 `380pt` 与长句 `540pt` 两档（`nearCursor` 限缩至 `420pt`），`R=18pt`；插入成功/取消等单行确认平滑收束回 `128…340pt` 小胶囊，不再继承展开宽度。
 - **单一核心指示器与 9 柱中心对称滚动波浪（`HUD-2`）**：移除重复的 `PulseDotView`，重构 `WaveformView` 与纯模型 `RollingWaveformModel` 为 9 柱中心对称滚动涟漪 + 60fps 阻尼平滑；录音（珊瑚红涟漪）→ 识别（琥珀流波，修复旧版 3pt 缩放到 1.2pt 几乎静止的缺陷）→ 校对（星云蓝紫流波，修复旧版蓝点配橙波色相冲突）；隐藏或开启「减少动态效果」时立即回收 60fps 定时器并展示静态对称弧线。
 - **光学玻璃表面与单事务流体布局（`HUD-4` / `HUD-5` / `HUD-6` / `HUD-7` / `HUD-8`）**：新增 `UI/HUDChromeViews.swift`（`HUDPanel`、`HUDShadowView` even-odd 挖空双层同步投影、`HUDOpticalBorderView` 独立双层 0.5pt 暗边+顶部高光、`HUDAmbientGlowView` 左侧克制状态微光）；重做不透明度映射（边框不随磨砂变虚）；`showPreview` 等路径合并为单事务 `commitLayout(animated:)` 消除双 frame 动画竞争；`bottomCenter` / `bottomRight` 贴底距由 `80pt` 调至 `24pt`；`nearCursor` 按三行预留高度锁定 `.below` / `.above` 展开方向防止长高瞬移翻转；超三行整行滚动时动态启用顶部渐隐遮罩，尾字改 0.26s 平滑淡入并叠加不影响折行的脉冲输入光标。
 - **验证状态**：
   - **编译与自动化测试（通过）**：在 macOS 15.8.3 / Xcode 26.3 上重新生成 `VoiceTyper.xcodeproj` 后编译 0 错误 0 警告；`HUDLayoutTests`（12 项）、`HUDMotionTests`（5 项）、`FocusGeometryTests`（6 项）、`SecondBatchSupportTests`（7 项）、`LocalizationTests`（5 项）共 36 项全部通过（注：全量 371 项测试中另有 1 项与本改动无关的既有失败 `HotkeyEventFilterTests.testEscapeCancelDuringComboHoldIsConsumed`）。
-  - **真机肉眼观感核验（待执行）**：请按 `docs/HUD_REDESIGN_SPEC.md` §5 的 6 项真机清单在深浅色窗口、双屏、`nearCursor` 与「减少动态效果」下目视确认。
+  - **真机肉眼观感核验（待执行）**：请按 `dev-docs/specs/004-hud-redesign/design.md` §4.1 的 6 项真机清单在深浅色窗口、双屏、`nearCursor` 与「减少动态效果」下目视确认。
 
 ---
 
@@ -1791,7 +1791,7 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 
 ### 11.15 选中文本 + 语音指令改写模式（RW-1–RW-8，2026-12-09，随 3.6.8 发布）
 
-严格按权威规格 [`docs/REWRITE_MODE_SPEC.md`](docs/REWRITE_MODE_SPEC.md) 与分阶段计划 [`docs/REWRITE_MODE_PLAN.md`](docs/REWRITE_MODE_PLAN.md) 分三阶段完成双端实现（`rewrite.enabled` 默认 `false`，关闭时零回归、零选区探测开销）。
+严格按权威规格 [`dev-docs/specs/005-assist-mode/design.md`](../dev-docs/specs/005-assist-mode/design.md) 与分阶段计划 [`dev-docs/specs/archive/005-assist-mode/plan-phase1-3.md`](../dev-docs/specs/archive/005-assist-mode/plan-phase1-3.md) 分三阶段完成双端实现（`rewrite.enabled` 默认 `false`，关闭时零回归、零选区探测开销）。
 
 #### 一、核心落点
 
@@ -1852,7 +1852,7 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 | macOS Release (`-O`) 构建检查 | **已通过** | **0 Swift 警告，0 错误** |
 | macOS 严格真实模型门禁（`VOICETYPER_REQUIRE_MODEL=1`） | **已通过** | `6/6 passed`，`0 skipped`（`EndToEndRecognitionTests` 2/2、`StreamingRecognitionTests` 2/2、`FbankParityTests/testLFRCMVNMatchesPythonReference` 1/1、`HotwordCompilerTests/testRealTokensSplitHanPerCharacterAndEnglishIntoRealPieces` 1/1） |
 | Windows 跨平台同步（`windows/`） | **代码、测试与静态校验已完成（待 Windows CI 编译测试）** | 见 `windows/DESIGN.md` §42 |
-| 双端真机验收（Phase 4 14 类应用矩阵） | **待手工验收** | 严格按 `docs/REWRITE_MODE_PLAN.md §Phase 4` 逐项实测 |
+| 双端真机验收（Phase 4 14 类应用矩阵） | **待手工验收** | 严格按 `dev-docs/specs/archive/005-assist-mode/plan-phase1-3.md` §Phase 4 逐项实测 |
 
 ---
 
@@ -1888,7 +1888,7 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 
 ## 14. 3.6.8「听写 · 改写 · 回复」模式分流、结果去向与全仓术语统一（2026-12-10，双端同步）
 
-权威规格已合流至 [`docs/ASSIST_SPEC.md`](docs/ASSIST_SPEC.md)（吸收 `AS-D20`–`AS-D29` 与 `INV-6`），历史修订与计划分别归档于 [`docs/ASSIST_MODES_SPEC.md`](docs/ASSIST_MODES_SPEC.md)、[`docs/ASSIST_PLAN_3_6.md`](docs/ASSIST_PLAN_3_6.md) 与 [`docs/ASSIST_MODES_PLAN.md`](docs/ASSIST_MODES_PLAN.md)。版本号保持 **3.6.8**。
+权威规格已合流至 [`dev-docs/specs/005-assist-mode/design.md`](../dev-docs/specs/005-assist-mode/design.md)（吸收 `AS-D20`–`AS-D29` 与 `INV-6`），历史修订与计划分别归档于 [`dev-docs/specs/archive/005-assist-mode/modes-spec-3.6.8.md`](../dev-docs/specs/archive/005-assist-mode/modes-spec-3.6.8.md)、[`dev-docs/specs/archive/005-assist-mode/plan-phase1-3.md`](../dev-docs/specs/archive/005-assist-mode/plan-phase1-3.md) 与 [`dev-docs/specs/005-assist-mode/plan.md`](../dev-docs/specs/005-assist-mode/plan.md)。版本号保持 **3.6.8**。
 
 ### 14.1 关键架构变更
 
@@ -1913,4 +1913,4 @@ XCTest 的性能用例按 Debug 构建运行，只断言 2s 上限（Linux Debug
 | 静态语法与契约核验（Linux 主机） | **已通过** | 全部 21 个改动 `.swift` 文件括号/花括号词法平衡通过；`Strings+en.swift` 精确匹配 548/548（0 重复、0 缺失、0 冗余、0 占位符偏差）；`project.pbxproj` 零断链；双端 `assist.md`（6237B）与 `generate.md`（1201B）逐字节一致；活跃界面 0 弃用词残留 |
 | 跨平台共享夹具 `assist_cases.json`（9 组 136 条） | **Windows 对等已跑通** | 同源夹具已在 Linux 上通过 Windows `.NET 10` xUnit 全量验证（136/136 全过，含新增 `assist_mode_parse_cases`、`disposition_cases`、`mode_fallback_cases`） |
 | macOS 原生编译与 XCTest（`xcodebuild test`） | **待 macOS 环境 / CI 运行** | 当前 Linux 主机无 `swift`/`xcodebuild` 工具链，需在 Apple Silicon macOS 或 `release.yml` 原生 runner 上跑通 `make macos-test` |
-| macOS 真机手工验收 | **待真机实测** | 按 [`docs/ASSIST_MODES_SPEC.md §12.2`](docs/ASSIST_MODES_SPEC.md) 12 项清单核验原地改写 + `[⌘Z] 撤销`、可编辑提问出卡片、只读翻译 `改写 · 已复制` 不拦回车、流式 `处理中… → 改写中…/回复中…`、旧配置与 Keychain 懒迁移及使用向导中英文观感 |
+| macOS 真机手工验收 | **待真机实测** | 按 [`dev-docs/specs/archive/005-assist-mode/modes-spec-3.6.8.md §12.2`](../dev-docs/specs/archive/005-assist-mode/modes-spec-3.6.8.md#122-手工验证真机双端) 12 项清单核验原地改写 + `[⌘Z] 撤销`、可编辑提问出卡片、只读翻译 `改写 · 已复制` 不拦回车、流式 `处理中… → 改写中…/回复中…`、旧配置与 Keychain 懒迁移及使用向导中英文观感 |

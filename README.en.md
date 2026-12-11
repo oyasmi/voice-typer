@@ -122,8 +122,9 @@ Inference currently runs on CPU only, and a few system behaviors differ slightly
 
 ```text
 voice-typer/
-├── macos/           # Standalone macOS app: Swift + AppKit/SwiftUI + ONNX Runtime
-├── windows/         # Standalone Windows app: .NET 10 + WinForms + ONNX Runtime
+├── macos/           # Standalone macOS app: Swift + AppKit/SwiftUI + ONNX Runtime (with macos/docs/ user guides)
+├── windows/         # Standalone Windows app: .NET 10 + WinForms + ONNX Runtime (with windows/docs/ user guides)
+├── dev-docs/        # Cross-platform developer docs: chronological specs/, reviews/, verification/ & research/
 └── client-server/   # Legacy client–server edition for Linux, Intel Macs & shared servers
 ```
 
@@ -137,10 +138,11 @@ make help     # List all build, test, and clean targets
 
 Developer & architecture docs (primarily in Chinese):
 
-- **macOS**: [Development](macos/DEVELOPMENT.md) · [Architecture & Design](macos/DESIGN.md) · [Changelog](macos/CHANGELOG.md)
-- **Windows**: [Development](windows/DEVELOPMENT.md) · [Architecture & Design](windows/DESIGN.md) · [Changelog](windows/CHANGELOG.md)
+- **Developer Hub**: [dev-docs Overview](dev-docs/README.md) · [Specs](dev-docs/specs/README.md) · [Reviews](dev-docs/reviews/README.md) · [Verification](dev-docs/verification/README.md) · [Research](dev-docs/research/README.md)
+- **macOS**: [User Docs (zh-CN)](macos/docs/README.md) · [Development](macos/DEVELOPMENT.md) · [Architecture & Design](macos/DESIGN.md) · [Changelog](macos/CHANGELOG.md)
+- **Windows**: [User Docs (zh-CN)](windows/docs/README.md) · [Development](windows/DEVELOPMENT.md) · [Architecture & Design](windows/DESIGN.md) · [Changelog](windows/CHANGELOG.md)
 - **Client–server**: [Overview](client-server/README.md) · [Protocol](client-server/PROTOCOL.md)
-- **Model evaluation**: [Fun-ASR-Nano Evaluation & Deferral Notes](FUN_ASR_NANO_EVALUATION.md)
+- **Model evaluation**: [Fun-ASR-Nano Evaluation & Deferral Notes](dev-docs/research/fun-asr-nano-evaluation.md)
 
 Bug reports and feature ideas are welcome in [GitHub Issues](https://github.com/oyasmi/voice-typer/issues).
 
