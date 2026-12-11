@@ -4,6 +4,12 @@ macOS 应用（`macos/`）的版本变更，按版本倒序排列，只记录用
 [`DESIGN.md`](DESIGN.md)；Windows 版见 [`windows/CHANGELOG.md`](../windows/CHANGELOG.md)，旧客户端—服务端
 架构见 [`client-server/server/CHANGELOG.md`](../client-server/server/CHANGELOG.md)。
 
+## 3.6.9 — 2026-12-11
+
+### 说明
+
+- 与 Windows 3.6.9 同步版本号发布（本版本主要包含 Windows 设置窗口文字截断修复、数字框输入防重置修复与打开延迟优化，macOS 端无功能变更）。
+
 ## 3.6.8 — 2026-12-09
 
 ### 新增
