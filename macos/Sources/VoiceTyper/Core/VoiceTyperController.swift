@@ -1342,7 +1342,7 @@ final class VoiceTyperController {
         utterance.assistTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let onModeResolved: (@Sendable (AssistMode) -> Void)? = streamEnabled && mode == .selection
-                ? { [weak self] resolvedMode in
+                ? { @Sendable [weak self] resolvedMode in
                     DispatchQueue.main.async { [weak self] in
                         MainActor.assumeIsolated {
                             guard let self, let current = self.activeUtterance(id), current.isAssisting else { return }
@@ -1352,7 +1352,7 @@ final class VoiceTyperController {
                 }
                 : nil
             let onDelta: (@Sendable (String) -> Void)? = streamEnabled
-                ? { [weak self] preview in
+                ? { @Sendable [weak self] preview in
                     DispatchQueue.main.async { [weak self] in
                         MainActor.assumeIsolated {
                             guard let self, let current = self.activeUtterance(id), current.isAssisting else { return }

@@ -384,16 +384,17 @@ actor LLMAssistant {
 
         let modeOnce = OnceFlag()
         let previewSanitizer: @Sendable (String) -> String? = task == .selection
-            ? { raw in
+            ? { @Sendable raw in
                 let inspected = AssistStreamParser.inspect(raw)
                 if inspected.isModeDecided, let resolved = inspected.mode, modeOnce.tryTrigger() {
                     onModeResolved?(resolved)
                 }
                 return inspected.preview
             }
-            : { raw in Self.sanitizedStreamingPreview(for: raw) }
+            : { @Sendable raw in Self.sanitizedStreamingPreview(for: raw) }
 
-        let effectiveOnPreview: (@Sendable (String) -> Void)? = onDelta ?? (onModeResolved != nil ? { _ in } : nil)
+        // 仅监听模式时也需要预览回调，客户端才会执行流式前缀解析。
+        let effectiveOnPreview: (@Sendable (String) -> Void)? = onDelta ?? (onModeResolved != nil ? { @Sendable _ in } : nil)
 
         do {
             let response = try await client.complete(

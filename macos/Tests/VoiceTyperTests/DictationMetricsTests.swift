@@ -35,7 +35,8 @@ final class DictationMetricsTests: XCTestCase {
                 + "llm_result=corrected llm_retry=0 insert=34 insert_path=ax release_to_done=921 "
                 + "previews=7 previews_skipped=3 preview_max=88 cold=0 finalize_timeout=0 llm_fail=- preview_avg=- final_wait=- tail_speech=- insert_verify=- clip_backup=- "
                 + "decode_mode=- vocab_hits=- decode_ms=- asr_hints=0 "
-                + "intent=dictate sel_src=- sel_chars=- sel_ms=- rw_source=- rw_fail=- sel_ro=- sel_conf=-"
+                + "intent=dictate sel_src=- sel_chars=- sel_ms=- as_source=- as_fail=- sel_conf=- "
+                + "as_mode=- as_disp=- as_disp_by=-"
         )
     }
 
