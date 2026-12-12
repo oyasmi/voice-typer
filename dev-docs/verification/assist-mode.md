@@ -37,7 +37,7 @@
 | 4 | WebKit 浏览器 | Safari | — | `AXWebArea` 选区读取（`AXSelectedTextMarkerRange`）、替换与撤销 |
 | 5 | Electron IDE | VS Code / Cursor | VS Code / Cursor | `<scene>code</scene>` 生效、改写代码不包 Markdown 围栏、保持首行缩进、一步撤销 |
 | 6 | 原生 / JVM IDE | Xcode / IntelliJ IDEA | Visual Studio / IntelliJ IDEA | L1 与 L2 覆盖、代码注释/重构无乱码、共享热键无选区时不误触发整行复制 |
-| 7 | 即时通讯 | 微信 / 飞书 / Slack | 微信 / 飞书 / Teams | `<scene>chat</scene>` 口吻自然；微信 4.x 自绘气泡判 `uncertain` 出结果卡片 + `⌘V`/`Ctrl+V` 粘贴同步自动关窗 |
+| 7 | 即时通讯 | 微信 / 飞书 / Slack | 微信 / 飞书 / Teams | `<scene>chat</scene>` 口吻自然；微信 4.x 自绘气泡判 `uncertain` 出结果卡片 + `⌘V`/`Ctrl+V` 粘贴同步自动关窗；Windows 微信 4.x 输入框（光标停留）判 `editable` 原地改写 |
 | 8 | 终端模拟器 | Terminal / iTerm2 / Ghostty | Windows Terminal / PowerShell | **安全红线**：Windows `dedicated_hotkey` L2 必须命中终端黑名单、绝不发 `Ctrl+C` 杀掉运行中进程（如 `ping -t`）；macOS 终端选区走只读结果卡片 |
 | 9 | 密码框 / 密码管理器 | macOS 登录/网页密码框、1Password | 1Password / KeePassXC | macOS 触发前即拒止；复制过密码的剪贴板触发 L2 必须被敏感标记拦截且绝不泄露 |
 | 10 | 超长文档全选 | `⌘A` 选中 >10,000 字 | `Ctrl+A` 选中 >10,000 字 | `shared_hotkey` 下必须按 `INV-5` 提示超限拒止、不开麦，**绝不静默退回普通听写覆盖文档** |
@@ -67,6 +67,9 @@
 | 慢选区与中断 | Windows x64 / arm64 在浏览器冷启动及自绘编辑器测试，macOS 在可触发复制兜底的应用测试。读取期间分别松手、按 Esc、再次切换、锁屏、睡眠，Windows 另测会话断开 | 等待结束后无迟到开麦、无输入、无残留浮窗。解锁后第一次主动触发可正常录音 |
 | 输入设备与短句 | Windows 内置麦克风与蓝牙耳机各测冷启动和 15 秒内连续短句。按住超过 300ms，在录音前或刚开始时松手，另做轻触对照 | 慢读取有等待反馈，首包前不显示录音中。未录够有提示，轻触不打扰，正常短句检查首尾字。记录按键至首包及松键至写回的中位数与第 95 百分位 |
 | 共享热键 | 普通听写、已选、只读、无法确认编辑性、选区读取失败、超长选区逐项触发，关闭改写与回复再做对照 | 关闭时无选区读取。未确认选区明确提示听写，已选显示字数，超长选区拒止。Windows 等待中用右 Ctrl+C 不会取消，单击右 Ctrl 或按 Esc 可取消 |
+| 微信输入框改写 | Windows：微信 4.x 聊天输入框内输入文字并选中（分别用鼠标拖选与 `Ctrl+A`），说「翻译成英文」 | 原地替换、HUD `已改写`、一步撤销完整还原；`[selection]` 行为 `conf=edit basis=caret caret=visible`。若记 `caret=hidden`，说明微信在存在选区时隐藏系统光标，须先补负例数据再评估是否放宽为仅看句柄 |
+| 微信聊天消息保持卡片 | Windows：微信 4.x 选中聊天消息中的文字，说「翻译成英文」 | 结果卡片、原文不动；`[selection]` 行 `conf=unk basis=unknown` 且 `caret` 为 `none` 或 `hidden`。**若此时 `caret=visible`，光标无法区分两种状态，须把 `weixin` 移出 `CaretConfirmedEditableProcessNames` 并回退本项** |
+| 微信等待期间移开焦点 | Windows：选中输入框文字触发改写，等待结果时点击聊天消息或会话列表 | 不粘贴，提示选区已变化并把结果复制到剪贴板 |
 | 写回 | 在记事本、Word、TextEdit、网页编辑器中等待改写，分别保持选区、改选、切窗。Windows 另测按住 Shift 延后写回再改选 | 正常改写一次撤销。检测到变化停止替换。对无法复核的应用单独记录错写和需手动粘贴次数 |
 | 模型返回 | 用模拟服务依次返回缺模式、明确回复却标改写、只有 stop、只有 DONE、缺尾、长度截断、损坏正文帧后 DONE | 前两种只出卡片，正常结束可写回，缺尾及截断不自动提交，损坏帧直接失败。校对失败保留识别原文，生成失败不输入 |
 | 卡片和剪贴板 | 先复制测试内容，再分别模拟正常写入、剪贴板忙和写入失败。测试 Enter、Esc、粘贴及关卡后 30 秒内另行复制 | 成功时按提示操作，恢复不覆盖新内容。失败时有正文、历史与未复制说明，无粘贴提示、回车拦截或错误恢复 |

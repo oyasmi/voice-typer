@@ -10,7 +10,7 @@
 | `002` | [自定义词汇与 CTC 热词偏置](./002-vocabulary/design.md) | 3.6.0 · 2026-10-22 | macOS + Windows | 双端已实施（`VOC-1`–`VOC-11`）；约束 `vocabulary_cases.json` 与 `ctc_hotword_cases.json`；四档识别偏向参数待真实录音校准 |
 | `003` | [局部声学低置信度备选（`<asr_hints>`）与校对诊断记录](./003-asr-hints/design.md) | 3.6.3 · 2026-11-28 | macOS + Windows | 双端已实施（`HINT-0`–`HINT-8`，现行 `τ = 1.15`）并附 [校对效果诊断记录规格](./003-asr-hints/trace-log.md)（`TRACE-1`–`TRACE-6`）；约束 `asr_hints_cases.json`；待真实录音离线评测与调参 |
 | `004` | [桌面 HUD 视觉与动效重设计](./004-hud-redesign/design.md) | 3.6.5 · 2026-11-30 | macOS + Windows | 跨平台合一规格（macOS `HUD-1`–`HUD-9` / Windows Fluent `WHUD-1`–`WHUD-8`）；双端代码与自动化测试落地，待真机肉眼观感核验 |
-| `005` | [「听写 · 改写 · 回复」权威规格（Assist Mode）](./005-assist-mode/design.md) | 3.6.8 · 2026-12-10 | macOS + Windows | 改写与回复基础规格，最终提交条件由 006 补充（`AS-1`–`AS-8`、`AS-D1`–`AS-D29`、`INV-1`–`INV-6`）；约束 `assist_cases.json`（136 条）；双端已实施，真机验收见 [verification/assist-mode.md](../verification/assist-mode.md) |
+| `005` | [「听写 · 改写 · 回复」权威规格（Assist Mode）](./005-assist-mode/design.md) | 3.6.8 · 2026-12-10 | macOS + Windows | 改写与回复基础规格，最终提交条件由 006 补充（`AS-1`–`AS-8`、`AS-D1`–`AS-D30`、`INV-1`–`INV-6`）；约束 `assist_cases.json`（136 条）；双端已实施，真机验收见 [verification/assist-mode.md](../verification/assist-mode.md) |
 | `006` | [共享热键的中断、写回与结果保护](./006-safe-assist/design.md) | 未发布 | macOS + Windows | 双端已实施，补充 004 和 005。Windows 定向逻辑测试已通过，待原生验收 |
 | `007` | [共享热键的意图评估与响应体验](./007-intent-and-responsiveness/design.md) | 未发布 | macOS + Windows | 新增 120 条合成任务、双端意图保护和耗时指标，优化 Windows 录音与显示。[实验结果和待验项](./007-intent-and-responsiveness/acceptance.md) |
 

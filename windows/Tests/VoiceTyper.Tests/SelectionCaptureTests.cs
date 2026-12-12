@@ -322,7 +322,8 @@ public class SelectionCaptureTests
         Assert.Equal(EditabilityConfidence.ReadOnly, edgeConf);
         Assert.Equal(EditabilityBasis.BrowserDoc, edgeBasis);
 
-        // 微信 4.x 自绘应用走 L2 且无 UIA 信号 → Uncertain（不再盲目空粘贴）
+        // 微信 4.x 自绘应用走 L2 且无 UIA 信号、无系统光标 → Uncertain（不再盲目空粘贴）；
+        // 焦点在输入框（系统光标存活）时由 ResolveClipboardFallbackEditability 升为可编辑，见下方用例。
         var (wxConf, _) = SelectionCaptureService.ResolveEditabilityConfidence(
             rangeIsReadOnly: null,
             enclosingSignal: ReadOnlySignal.Indeterminate,
@@ -345,6 +346,218 @@ public class SelectionCaptureTests
             focusedControlTypeId: SelectionCaptureService.UIA_DocumentControlTypeId,
             isBrowserProcess: true);
         Assert.Equal(EditabilityConfidence.Editable, editConf);
+    }
+
+    [Theory]
+    [InlineData("weixin")]
+    [InlineData("Weixin.exe")]
+    [InlineData(" WEIXIN ")]
+    public void CaretConfirmedProcessList_MatchesOnlyWeChat4(string procName)
+    {
+        Assert.True(SelectionCaptureService.IsCaretConfirmedEditableProcess(procName));
+    }
+
+    [Theory]
+    [InlineData("wechat")]     // 微信 3.x 经 UIA 暴露输入框，不走光标确认
+    [InlineData("wxwork")]
+    [InlineData("qq")]
+    [InlineData("dingtalk")]
+    [InlineData("feishu")]
+    [InlineData("telegram")]
+    [InlineData("msedge")]
+    [InlineData("notepad")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void CaretConfirmedProcessList_DoesNotMatchOtherSelfDrawnOrRegularApps(string? procName)
+    {
+        Assert.False(SelectionCaptureService.IsCaretConfirmedEditableProcess(procName));
+    }
+
+    [Fact]
+    public void CaretFocusEvidence_RequiresLiveVisibleCaretInsideForegroundWindow()
+    {
+        // 显示中且归属前台窗口：唯一的正面证据
+        var visible = SelectionCaptureService.ClassifyCaretState(
+            hasCaretHandle: true, caretVisible: true, caretWithinForeground: true);
+        Assert.Equal(ForegroundCaretState.Visible, visible);
+
+        // HideCaret 之后句柄仍在，仅凭句柄会把「焦点已离开」误判成可编辑
+        Assert.Equal(ForegroundCaretState.Hidden, SelectionCaptureService.ClassifyCaretState(
+            hasCaretHandle: true, caretVisible: false, caretWithinForeground: true));
+        // DestroyCaret（切到聊天消息等无文本输入的区域）
+        Assert.Equal(ForegroundCaretState.None, SelectionCaptureService.ClassifyCaretState(
+            hasCaretHandle: false, caretVisible: true, caretWithinForeground: true));
+        // 光标可见但属于别的窗口，不能证明前台窗口持有输入焦点
+        Assert.Equal(ForegroundCaretState.OtherWindow, SelectionCaptureService.ClassifyCaretState(
+            hasCaretHandle: true, caretVisible: true, caretWithinForeground: false));
+        Assert.Equal(ForegroundCaretState.OtherWindow, SelectionCaptureService.ClassifyCaretState(
+            hasCaretHandle: true, caretVisible: false, caretWithinForeground: false));
+
+        foreach (var state in new[]
+                 {
+                     ForegroundCaretState.NotAvailable, ForegroundCaretState.None,
+                     ForegroundCaretState.Hidden, ForegroundCaretState.OtherWindow,
+                 })
+        {
+            Assert.False(SelectionCaptureService.IsCaretFocusEvidence(state));
+        }
+        Assert.True(SelectionCaptureService.IsCaretFocusEvidence(ForegroundCaretState.Visible));
+
+        // 零文本日志标签互不相同，便于从 app.log 直接区分四种状态
+        var tags = new[]
+        {
+            ForegroundCaretState.NotAvailable, ForegroundCaretState.None, ForegroundCaretState.Hidden,
+            ForegroundCaretState.Visible, ForegroundCaretState.OtherWindow,
+        }.Select(s => s.ToLogTag()).ToArray();
+        Assert.Equal(5, tags.Distinct().Count());
+    }
+
+    [Fact]
+    public void CaretConfirmedEditability_PromotesOnlyUncertainClipboardSelections()
+    {
+        // 微信 4.x 输入框：无 UIA 信号 + 系统光标存活 → 可编辑，依据记 caret
+        var (conf, basis) = SelectionCaptureService.ResolveClipboardFallbackEditability(
+            sameTarget: true,
+            focusedSignal: ReadOnlySignal.Indeterminate,
+            focusedAncestorEditable: false,
+            fromDocumentContainer: false,
+            focusedControlTypeId: SelectionCaptureService.UIA_WindowControlTypeId,
+            isBrowserProcess: false,
+            caretFocusConfirmed: true);
+        Assert.Equal(EditabilityConfidence.Editable, conf);
+        Assert.Equal(EditabilityBasis.Caret, basis);
+
+        // 焦点不在文本输入（选中聊天消息）→ 维持无法确认，继续走结果卡片
+        (conf, basis) = SelectionCaptureService.ResolveClipboardFallbackEditability(
+            true, ReadOnlySignal.Indeterminate, false, false, SelectionCaptureService.UIA_WindowControlTypeId, false, caretFocusConfirmed: false);
+        Assert.Equal(EditabilityConfidence.Uncertain, conf);
+        Assert.Equal(EditabilityBasis.Unknown, basis);
+
+        // 探测期间前台目标已切换 → 不采信光标证据
+        (conf, basis) = SelectionCaptureService.ResolveClipboardFallbackEditability(
+            false, ReadOnlySignal.Indeterminate, false, false, null, false, caretFocusConfirmed: true);
+        Assert.Equal(EditabilityConfidence.Uncertain, conf);
+        Assert.Equal(EditabilityBasis.Unknown, basis);
+
+        // 既有正面证据保留原依据，不被光标证据改写
+        (conf, basis) = SelectionCaptureService.ResolveClipboardFallbackEditability(
+            true, ReadOnlySignal.Editable, false, false, null, false, caretFocusConfirmed: true);
+        Assert.Equal(EditabilityConfidence.Editable, conf);
+        Assert.Equal(EditabilityBasis.Focused, basis);
+
+        // 明确只读优先：光标不能把只读选区升为可编辑
+        (conf, basis) = SelectionCaptureService.ResolveClipboardFallbackEditability(
+            true, ReadOnlySignal.ReadOnly, false, false, null, false, caretFocusConfirmed: true);
+        Assert.Equal(EditabilityConfidence.ReadOnly, conf);
+        Assert.Equal(EditabilityBasis.Focused, basis);
+    }
+
+    [Fact]
+    public void CaretConfirmedSelection_CarriesBasisAndStopsWriteBackWhenCaretGone()
+    {
+        // 写回前复核：光标仍在 → 内容读不到，按未知放行；光标已消失 → 焦点离开输入框，视为选区变化
+        Assert.Equal(SelectionVerification.Unknown, SelectionCaptureService.VerifyCaretConfirmedSelection(caretStillVisible: true));
+        Assert.Equal(SelectionVerification.Changed, SelectionCaptureService.VerifyCaretConfirmedSelection(caretStillVisible: false));
+
+        // 裁决依据随 L2 捕获结果传递，其余来源保持 null（沿用读不到即放行的兼容策略）
+        var target = new ForegroundTarget(new IntPtr(100), 42);
+        var caretCaptured = SelectionCaptureService.ClassifyCapturedText(
+            "微信输入框", 100, SelectionSource.Clipboard, target,
+            editability: EditabilityConfidence.Editable, editabilityBasis: EditabilityBasis.Caret);
+        Assert.Equal(EditabilityConfidence.Editable, caretCaptured.Context!.Editability);
+        Assert.Equal(EditabilityBasis.Caret, caretCaptured.Context.EditabilityBasis);
+        var plainCaptured = SelectionCaptureService.ClassifyCapturedText(
+            "普通剪贴板选区", 100, SelectionSource.Clipboard, target, editability: EditabilityConfidence.Uncertain);
+        Assert.Null(plainCaptured.Context!.EditabilityBasis);
+        Assert.Equal("caret", EditabilityBasis.Caret.ToLogTag());
+    }
+
+    private static void RunOnStaThread(Action test)
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try { test(); }
+            catch (Exception caught) { error = caught; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (error is not null) throw error;
+    }
+
+    /// <summary>
+    /// 在测试进程自己的隐藏窗口上验证真实 Win32 光标语义，与微信 4.x 输入框依赖的判定条件一致：
+    /// 显示中的光标稳定判 <see cref="ForegroundCaretState.Visible"/>（不随闪烁相位翻转，可单次采样），
+    /// <c>HideCaret</c> 后判 <see cref="ForegroundCaretState.Hidden"/>，<c>DestroyCaret</c> 后判
+    /// <see cref="ForegroundCaretState.None"/>。不显示窗口、不抢焦点。
+    /// </summary>
+    [Fact]
+    public void ForegroundCaretProbe_ReflectsRealWin32CaretLifecycle() => RunOnStaThread(() =>
+    {
+        using var form = new Form
+        {
+            FormBorderStyle = FormBorderStyle.None,
+            ShowInTaskbar = false,
+            StartPosition = FormStartPosition.Manual,
+        };
+        var hwnd = form.Handle;
+        try
+        {
+            Assert.True(NativeCaret.CreateCaret(hwnd, IntPtr.Zero, 2, 16));
+            NativeCaret.SetCaretPos(4, 4);
+
+            // 已创建但未显示：不得被当作正面证据
+            var unshown = SelectionCaptureService.ProbeForegroundCaret(hwnd);
+            Assert.NotEqual(ForegroundCaretState.Visible, unshown);
+
+            Assert.True(NativeCaret.ShowCaret(hwnd));
+            Assert.Equal(ForegroundCaretState.Visible, SelectionCaptureService.ProbeForegroundCaret(hwnd));
+            Assert.True(SelectionCaptureService.IsCaretFocusEvidence(SelectionCaptureService.ProbeForegroundCaret(hwnd)));
+            // 连续采样跨越至少一个闪烁周期，标志位必须始终置位，否则单次采样会出现假阴性
+            for (int i = 0; i < 24; i++)
+            {
+                Application.DoEvents();
+                Assert.Equal(ForegroundCaretState.Visible, SelectionCaptureService.ProbeForegroundCaret(hwnd));
+                Thread.Sleep(25);
+            }
+
+            Assert.True(NativeCaret.HideCaret(hwnd));
+            Assert.Equal(ForegroundCaretState.Hidden, SelectionCaptureService.ProbeForegroundCaret(hwnd));
+            Assert.False(SelectionCaptureService.IsCaretFocusEvidence(SelectionCaptureService.ProbeForegroundCaret(hwnd)));
+
+            Assert.True(NativeCaret.ShowCaret(hwnd));
+            Assert.Equal(ForegroundCaretState.Visible, SelectionCaptureService.ProbeForegroundCaret(hwnd));
+        }
+        finally
+        {
+            NativeCaret.DestroyCaret();
+        }
+        Assert.Equal(ForegroundCaretState.None, SelectionCaptureService.ProbeForegroundCaret(hwnd));
+        Assert.False(SelectionCaptureService.IsCaretFocusEvidence(SelectionCaptureService.ProbeForegroundCaret(hwnd)));
+    });
+
+    private static class NativeCaret
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        public static extern bool CreateCaret(IntPtr hWnd, IntPtr hBitmap, int nWidth, int nHeight);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        public static extern bool SetCaretPos(int x, int y);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        public static extern bool ShowCaret(IntPtr hWnd);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        public static extern bool HideCaret(IntPtr hWnd);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        public static extern bool DestroyCaret();
     }
 
     [Fact]

@@ -237,7 +237,7 @@ release_to_finalize=8 asr=310 llm=- llm_result=off insert=24 release_to_done=352
 `as_disp_by`（`mode`/`fallback`/`editability`/`-`），新增结局枚举含 `no_selection`、`selection_too_long`、`assist_not_configured`、
 `assist_failed` 与 `result_card`。结果卡片关闭时另输出独立零文本事件：
 `result_card_dismissed session=<4hex> reason=paste|esc|enter|close|superseded|shutdown dwell_ms=<N> as_mode=rewrite|reply|missing sel_conf=edit|ro|unk trunc=0|1`。
-词汇编译另有一行 `[asr] 词汇已编译：entries=… sequences=… biased=…`；选区探测另有一行严格零文本的 `[selection]` 诊断日志。开麦阶段由 `key_lag`（按键到钩子延迟）、`dispatch`（钩子投递到 UI 线程）、`start_queue` / `dev_resolve` / `activate` / `init`（采集排队、端点解析、激活与初始化）及 `hud_shown` / `hud_ready`（按下热键到浮窗显示「录音中」可开口，诊断页简记为 `ready`）分段拆解；松键收尾由 `release_to_finalize`、`engine_wait`（冷加载等待引擎）、`final_wait`（终稿推理排队等待，诊断页简记为 `wait`）、`asr` / `llm` / `insert` 与 `release_to_done`（松键到上屏总耗时，诊断页简记为 `done`）拆解，`preview_avg` 与 `tail_speech` 分别记录预览平均耗时与松键前 100ms 是否仍在说话。设置窗口「诊断与帮助」页可查看最近 20 次听写的精简版。
+词汇编译另有一行 `[asr] 词汇已编译：entries=… sequences=… biased=…`；选区探测另有一行严格零文本的 `[selection]` 诊断日志（`conf` 为三档可编辑性、`basis` 为裁决依据；L2 行另带 `caret`，表示发送 `Ctrl+C` 之前前台线程的系统光标状态：`visible` / `hidden` / `none` / `other` / `-`，微信等自绘应用据此区分输入框与聊天消息）。开麦阶段由 `key_lag`（按键到钩子延迟）、`dispatch`（钩子投递到 UI 线程）、`start_queue` / `dev_resolve` / `activate` / `init`（采集排队、端点解析、激活与初始化）及 `hud_shown` / `hud_ready`（按下热键到浮窗显示「录音中」可开口，诊断页简记为 `ready`）分段拆解；松键收尾由 `release_to_finalize`、`engine_wait`（冷加载等待引擎）、`final_wait`（终稿推理排队等待，诊断页简记为 `wait`）、`asr` / `llm` / `insert` 与 `release_to_done`（松键到上屏总耗时，诊断页简记为 `done`）拆解，`preview_avg` 与 `tail_speech` 分别记录预览平均耗时与松键前 100ms 是否仍在说话。设置窗口「诊断与帮助」页可查看最近 20 次听写的精简版。
 
 需要评估 `<asr_hints>` 与校对提示词在真实听写上的效果时，可在「设置 → 智能纠错」勾选「记录校对日志（用于效果评估）」
 （`llm.trace_log`，默认关闭；`llm.trace_log_path` 留空时默认写入 `%TEMP%\VoiceTyper\correction_trace.jsonl`，

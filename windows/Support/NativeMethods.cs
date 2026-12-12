@@ -244,9 +244,19 @@ internal static class NativeMethods
         public RECT rcCaret;
     }
 
+    /// <summary>
+    /// <see cref="GUITHREADINFO.flags"/>：系统光标处于显示状态（未被 <c>HideCaret</c> 隐藏）。
+    /// 不随闪烁相位翻转，单次采样即可判定；仅凭 <c>hwndCaret</c> 无法区分「已隐藏」与「显示中」。
+    /// </summary>
+    public const uint GUI_CARETBLINKING = 0x0001;
+
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

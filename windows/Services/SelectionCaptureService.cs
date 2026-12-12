@@ -66,6 +66,8 @@ internal enum EditabilityBasis
     Enclosing,
     Focused,
     BrowserDoc,
+    /// <summary>前台系统光标证明自绘应用的文本输入持有键盘焦点（无障碍树不可用时的正面证据）。</summary>
+    Caret,
     Unknown,
 }
 
@@ -77,7 +79,35 @@ internal static class EditabilityBasisExtensions
         EditabilityBasis.Enclosing => "enclosing",
         EditabilityBasis.Focused => "focused",
         EditabilityBasis.BrowserDoc => "browser_doc",
+        EditabilityBasis.Caret => "caret",
         _ => "unknown",
+    };
+}
+
+/// <summary>前台窗口所属线程的系统光标状态（零文本诊断日志 <c>caret</c>）。</summary>
+internal enum ForegroundCaretState
+{
+    /// <summary>读不到（无前台窗口、线程已退出或无权读取）。</summary>
+    NotAvailable,
+    /// <summary>前台线程当前没有系统光标句柄。</summary>
+    None,
+    /// <summary>光标句柄仍在，但已被 <c>HideCaret</c> 隐藏。</summary>
+    Hidden,
+    /// <summary>光标句柄存活且处于显示状态，并归属前台窗口或其子窗口。</summary>
+    Visible,
+    /// <summary>光标存活，但归属前台窗口之外的其他窗口。</summary>
+    OtherWindow,
+}
+
+internal static class ForegroundCaretStateExtensions
+{
+    public static string ToLogTag(this ForegroundCaretState state) => state switch
+    {
+        ForegroundCaretState.None => "none",
+        ForegroundCaretState.Hidden => "hidden",
+        ForegroundCaretState.Visible => "visible",
+        ForegroundCaretState.OtherWindow => "other",
+        _ => "-",
     };
 }
 
@@ -90,6 +120,12 @@ internal sealed record SelectionContext
     public ForegroundTarget Target { get; init; }
     public EditabilityConfidence Editability { get; init; }
 
+    /// <summary>
+    /// 可编辑性的裁决依据。仅系统光标确认（<see cref="EditabilityBasis.Caret"/>）的选区会在写回前
+    /// 复核光标是否仍存活，其余剪贴板来源沿用读不到即放行的兼容策略。
+    /// </summary>
+    public EditabilityBasis? EditabilityBasis { get; init; }
+
     /// <summary>是否确认只读控件（仅用于拼装 <c>&lt;editability&gt;</c> 与 HUD 只读后缀；结果去向统一由 <see cref="ResultDisposition"/> 裁决）。</summary>
     public bool IsReadOnly => Editability == EditabilityConfidence.ReadOnly;
 
@@ -99,13 +135,15 @@ internal sealed record SelectionContext
         SelectionSource Source,
         ForegroundTarget Target,
         bool IsReadOnly = false,
-        EditabilityConfidence? Editability = null)
+        EditabilityConfidence? Editability = null,
+        EditabilityBasis? EditabilityBasis = null)
     {
         this.Text = Text;
         this.CharCount = CharCount;
         this.Source = Source;
         this.Target = Target;
         this.Editability = Editability ?? (IsReadOnly ? EditabilityConfidence.ReadOnly : EditabilityConfidence.Editable);
+        this.EditabilityBasis = EditabilityBasis;
     }
 
     /// <summary>折叠空白与换行并截取选区开头摘要（仅用于 HUD 瞬态展示，绝不落盘日志或度量）。</summary>
@@ -176,9 +214,11 @@ internal sealed record SelectionCaptureResult(
 ///   <c>Document</c> 子树，并对 Chromium/Electron 进程做每 PID 一次的惰性激活短重试；</item>
 /// <item>L2：在 UI/STA 线程异步执行安全 <c>Ctrl+C</c> 兜底（终端/密码管理器/提权窗口拦截、自身序列号豁免的敏感剪贴板检查、
 ///   左右修饰键精确清场 + <c>VTCP</c> 魔数、空窗容错轮询与立即恢复）。<c>dedicated_hotkey</c> 在 L1 落空时触发（≤120ms），
-///   <c>shared_hotkey</c> 仅在 UIA 未确证空选区且命中安全门控（非终端/非密码管理器/非整行复制 IDE、命中自绘应用或浏览器）时条件触发（≤80ms）。</item>
+///   <c>shared_hotkey</c> 仅在 UIA 未确证空选区且命中安全门控（非终端/非密码管理器/非整行复制 IDE、命中自绘应用或浏览器）时条件触发（≤80ms）；</item>
+/// <item>系统光标：完全不暴露 UIA 的自绘应用（微信 4.x）在 L2 命中后，仅当前台线程存在可见的系统光标
+///   （文本输入持有键盘焦点的正面证据）时判可编辑，否则保持无法确认；写回前复核光标仍存活。</item>
 /// </list>
-/// 不恢复输入框/密码框拦截门禁，不引入 WPF。
+/// 不恢复输入框/密码框拦截门禁，不引入 WPF；系统光标只用于放行原地替换，绝不阻断普通听写与上屏。
 /// </summary>
 internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 {
@@ -271,6 +311,17 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         "wps", "et", "wpp", "wpspdf",
         "acrobat", "acrord32", "foxitpdfreader", "foxitreader", "sumatrapdf",
         "notion", "slack", "discord", "teams", "ms-teams",
+    };
+
+    /// <summary>
+    /// 完全不暴露 UIA、改由系统光标确认输入焦点的自绘应用（小写无 .exe）：
+    /// 微信 4.x 的 Qt 外壳在 UIA 与 MSAA 下只剩主窗口和渲染子窗格两个节点，L1 必然落空，
+    /// 输入框与聊天消息无法凭无障碍信号区分；其文本输入持有键盘焦点时会在前台线程创建系统光标，
+    /// 故仅当 L2 命中且该光标存活可见时判可编辑，否则保持无法确认。
+    /// </summary>
+    internal static readonly HashSet<string> CaretConfirmedEditableProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "weixin",
     };
 
     private static readonly HashSet<string> EditableAriaRoles = new(StringComparer.OrdinalIgnoreCase)
@@ -384,6 +435,12 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     {
         var normalized = NormalizeProcessName(processName);
         return normalized.Length > 0 && SharedModeClipboardFallbackProcessNames.Contains(normalized);
+    }
+
+    internal static bool IsCaretConfirmedEditableProcess(string? processName)
+    {
+        var normalized = NormalizeProcessName(processName);
+        return normalized.Length > 0 && CaretConfirmedEditableProcessNames.Contains(normalized);
     }
 
     internal static bool IsSensitiveClipboard(
@@ -549,14 +606,84 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         SelectionSource source,
         ForegroundTarget target,
         bool isReadOnly = false,
-        EditabilityConfidence? editability = null)
+        EditabilityConfidence? editability = null,
+        EditabilityBasis? editabilityBasis = null)
     {
         if (string.IsNullOrEmpty(rawText)) return SelectionCaptureResult.None;
         if (string.IsNullOrWhiteSpace(rawText)) return SelectionCaptureResult.WhitespaceOnly;
         // 超限选区绝不截断，直接拒止。
         if (rawText.Length > maxChars) return SelectionCaptureResult.Oversized(rawText.Length);
-        return SelectionCaptureResult.Captured(new SelectionContext(rawText, rawText.Length, source, target, isReadOnly, editability));
+        return SelectionCaptureResult.Captured(new SelectionContext(rawText, rawText.Length, source, target, isReadOnly, editability, editabilityBasis));
     }
+
+    /// <summary>
+    /// 系统光标状态分类（纯逻辑可单测）：仅凭句柄无法区分「已隐藏」与「显示中」，
+    /// 而隐藏态不能证明文本输入仍持有键盘焦点，故三项缺一不可。
+    /// </summary>
+    internal static ForegroundCaretState ClassifyCaretState(bool hasCaretHandle, bool caretVisible, bool caretWithinForeground)
+    {
+        if (!hasCaretHandle) return ForegroundCaretState.None;
+        if (!caretWithinForeground) return ForegroundCaretState.OtherWindow;
+        return caretVisible ? ForegroundCaretState.Visible : ForegroundCaretState.Hidden;
+    }
+
+    /// <summary>只有前台窗口内显示中的系统光标才构成「文本输入持有键盘焦点」的正面证据。</summary>
+    internal static bool IsCaretFocusEvidence(ForegroundCaretState state) => state == ForegroundCaretState.Visible;
+
+    /// <summary>
+    /// 读取前台窗口所属线程的系统光标状态（公开 Win32 契约 <c>GetGUIThreadInfo</c>，零 <c>SendMessage</c>、零密码框检测）。
+    /// </summary>
+    internal static ForegroundCaretState ProbeForegroundCaret(IntPtr foregroundHwnd)
+    {
+        if (foregroundHwnd == IntPtr.Zero) return ForegroundCaretState.NotAvailable;
+        var threadId = GetWindowThreadProcessId(foregroundHwnd, out _);
+        if (threadId == 0) return ForegroundCaretState.NotAvailable;
+        var gui = new GUITHREADINFO { cbSize = (uint)Marshal.SizeOf<GUITHREADINFO>() };
+        if (!GetGUIThreadInfo(threadId, ref gui)) return ForegroundCaretState.NotAvailable;
+        return ClassifyCaretState(
+            hasCaretHandle: gui.hwndCaret != IntPtr.Zero,
+            caretVisible: (gui.flags & GUI_CARETBLINKING) != 0,
+            caretWithinForeground: gui.hwndCaret == foregroundHwnd || IsChild(foregroundHwnd, gui.hwndCaret));
+    }
+
+    /// <summary>
+    /// L2 剪贴板兜底命中后的三档可编辑性裁决（纯逻辑可单测）：
+    /// 先按既有 UIA 弱信号裁决；仍为无法确认、且目标未切换、系统光标又证明文本输入持有焦点时升为可编辑。
+    /// 明确的只读信号优先，不会被光标证据覆盖。
+    /// </summary>
+    internal static (EditabilityConfidence Confidence, EditabilityBasis Basis) ResolveClipboardFallbackEditability(
+        bool sameTarget,
+        ReadOnlySignal focusedSignal,
+        bool focusedAncestorEditable,
+        bool fromDocumentContainer,
+        int? focusedControlTypeId,
+        bool isBrowserProcess,
+        bool caretFocusConfirmed)
+    {
+        var (confidence, basis) = sameTarget
+            ? ResolveEditabilityConfidence(
+                rangeIsReadOnly: null,
+                enclosingSignal: ReadOnlySignal.Indeterminate,
+                enclosingAncestorEditable: false,
+                focusedSignal: focusedSignal,
+                focusedAncestorEditable: focusedAncestorEditable,
+                fromDocumentContainer: fromDocumentContainer,
+                focusedControlTypeId: focusedControlTypeId,
+                isBrowserProcess: isBrowserProcess)
+            : (EditabilityConfidence.Uncertain, EditabilityBasis.Unknown);
+        if (confidence == EditabilityConfidence.Uncertain && sameTarget && caretFocusConfirmed)
+        {
+            return (EditabilityConfidence.Editable, EditabilityBasis.Caret);
+        }
+        return (confidence, basis);
+    }
+
+    /// <summary>
+    /// 系统光标确认过的剪贴板来源选区的写回前复核（纯逻辑可单测）：选区内容读不到，沿用兼容策略按未知放行；
+    /// 光标已销毁或被隐藏则按「键盘焦点已离开文本输入」处理，等同选区变化，停止替换。
+    /// </summary>
+    internal static SelectionVerification VerifyCaretConfirmedSelection(bool caretStillVisible) =>
+        caretStillVisible ? SelectionVerification.Unknown : SelectionVerification.Changed;
 
     /// <summary>写回前 UIA 选区内容复核纯函数：UIA 读不到时保守放行，明确不一致时返回 false。</summary>
     internal static bool IsVerifiedSelectionMatch(string expectedText, bool probeOk, string? currentText)
@@ -803,12 +930,16 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     }
 
     /// <summary>
-    /// 写回前轻量复核 UIA 选区存活与内容一致（预算 50ms）：
-    /// 剪贴板来源或 UIA 不可读时明确报告未知，不冒充已核对。
+    /// 写回前轻量复核（预算 50ms）：UIA 来源读选区内容是否一致；系统光标确认的剪贴板来源复核光标是否仍存活；
+    /// 其余剪贴板来源或 UIA 不可读时明确报告未知，不冒充已核对。
     /// </summary>
     public SelectionVerification VerifySelection(SelectionContext context)
     {
-        if (context.Source != SelectionSource.UiAutomation) return SelectionVerification.Unknown;
+        if (context.Source != SelectionSource.UiAutomation)
+        {
+            if (context.EditabilityBasis != EditabilityBasis.Caret) return SelectionVerification.Unknown;
+            return VerifyCaretConfirmedSelection(IsCaretFocusEvidence(ProbeForegroundCaret(GetForegroundWindow())));
+        }
         var target = _textInsertion.CaptureForegroundTarget();
         if (context.Target.Window != IntPtr.Zero
             && (target.Window != context.Target.Window || target.ProcessId != context.Target.ProcessId))
@@ -891,6 +1022,10 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         var snapshot = TextInsertionService.SnapshotClipboard();
         var baselineSeq = GetClipboardSequenceNumber();
 
+        // 系统光标反映的是按键瞬间哪个文本输入持有键盘焦点，必须在发送 Ctrl+C 之前采样。
+        var caretState = ProbeForegroundCaret(target.Window);
+        bool caretFocusConfirmed = IsCaretConfirmedEditableProcess(procName) && IsCaretFocusEvidence(caretState);
+
         if (!SendSafeCtrlC())
         {
             LogDiagnostic(phasePrefix + "_fail", procName, l1Snapshot.FocusedControlTypeId, l1Snapshot.FocusedAriaRole, l1Snapshot.FocusedSignal, "sendinput_fail", SelectionCaptureResult.Unavailable, Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds);
@@ -949,20 +1084,18 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             && l1Snapshot.Target.ProcessId == target.ProcessId
             && l1Snapshot.Target.Window == target.Window;
 
-        var (editability, basis) = sameTarget
-            ? ResolveEditabilityConfidence(
-                rangeIsReadOnly: null,
-                enclosingSignal: ReadOnlySignal.Indeterminate,
-                enclosingAncestorEditable: false,
-                focusedSignal: l1Snapshot.FocusedSignal,
-                focusedAncestorEditable: l1Snapshot.FocusedAncestorEditable,
-                fromDocumentContainer: l1Snapshot.FromDocumentContainer,
-                focusedControlTypeId: l1Snapshot.FocusedControlTypeId,
-                isBrowserProcess: IsBrowserProcess(procName))
-            : (EditabilityConfidence.Uncertain, EditabilityBasis.Unknown);
+        var (editability, basis) = ResolveClipboardFallbackEditability(
+            sameTarget,
+            l1Snapshot.FocusedSignal,
+            l1Snapshot.FocusedAncestorEditable,
+            l1Snapshot.FromDocumentContainer,
+            l1Snapshot.FocusedControlTypeId,
+            IsBrowserProcess(procName),
+            caretFocusConfirmed);
 
         var result = copiedText is null ? SelectionCaptureResult.Unavailable
-            : ClassifyCapturedText(copiedText, maxChars, SelectionSource.Clipboard, target, editability: editability);
+            : ClassifyCapturedText(copiedText, maxChars, SelectionSource.Clipboard, target,
+                editability: editability, editabilityBasis: basis);
         LogDiagnostic(
             phase: result.ProbeOutcome.Kind == SelectionProbeKind.Valid ? phasePrefix + "_hit" : phasePrefix + "_empty",
             procName: procName,
@@ -972,7 +1105,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             pathTag: seqChanged ? "seq_changed" : "seq_unchanged",
             basis: result.ProbeOutcome.Kind == SelectionProbeKind.Valid ? basis : null,
             result: result,
-            elapsedMs: Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds);
+            elapsedMs: Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds,
+            caret: caretState);
         return result;
     }
 
@@ -1143,7 +1277,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         }
     }
 
-    /// <summary>严格零文本的选区探测诊断日志（只记录进程名、控件类型、只读信号与耗时，绝不记录选区正文）。</summary>
+    /// <summary>严格零文本的选区探测诊断日志（只记录进程名、控件类型、只读信号、系统光标状态与耗时，绝不记录选区正文）。</summary>
     private static void LogDiagnostic(
         string phase,
         string? procName,
@@ -1153,7 +1287,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         string pathTag,
         SelectionCaptureResult result,
         double elapsedMs,
-        EditabilityBasis? basis = null)
+        EditabilityBasis? basis = null,
+        ForegroundCaretState? caret = null)
     {
         var proc = string.IsNullOrEmpty(procName) ? "-" : procName;
         var ct = ctrlType.HasValue ? ctrlType.Value.ToString() : "-";
@@ -1179,9 +1314,10 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         var roTag = result.Context is { } ctx ? (ctx.IsReadOnly ? "1" : "0") : "-";
         var confTag = result.Context is { } ctxConf ? ctxConf.Editability.ToMetricsTag() : "-";
         var basisTag = basis is { } b ? b.ToLogTag() : "-";
+        var caretTag = caret is { } c ? $" caret={c.ToLogTag()}" : "";
         AppLog.Info(
             "selection",
-            $"phase={phase} proc={proc} ct={ct} aria={aria} sig={sig} path={pathTag} out={outTag} chars={chars} ro={roTag} conf={confTag} basis={basisTag} ms={elapsedMs:F0}");
+            $"phase={phase} proc={proc} ct={ct} aria={aria} sig={sig} path={pathTag} out={outTag} chars={chars} ro={roTag} conf={confTag} basis={basisTag}{caretTag} ms={elapsedMs:F0}");
     }
 
     public void Dispose()

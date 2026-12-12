@@ -64,7 +64,7 @@ TrayApplicationContext
 
 修改任何 Windows 代码前必须核对以下六条红线与 [windows-review-history.md](../dev-docs/reviews/windows-review-history.md)：
 
-1. **输入框 / 密码框类型检测已回滚（严禁重提）**：3.6.1 已彻底移除 UI Automation 输入框类型门禁与 WPF 引用（原 §35）。实测中大量普通输入框因 UIA 属性缺失或超时返回未知而阻断上屏；现行行为为跨窗口切走时仅复制剪贴板，同窗口内按当前焦点尝试粘贴，密码框粘贴行为由目标应用决定。改写与回复中的 `GetWindowLong(ES_READONLY)` 绝不查 `ES_PASSWORD`，也不阻断普通听写。
+1. **输入框 / 密码框类型检测已回滚（严禁重提）**：3.6.1 已彻底移除 UI Automation 输入框类型门禁与 WPF 引用（原 §35）。实测中大量普通输入框因 UIA 属性缺失或超时返回未知而阻断上屏；现行行为为跨窗口切走时仅复制剪贴板，同窗口内按当前焦点尝试粘贴，密码框粘贴行为由目标应用决定。改写与回复中的 `GetWindowLong(ES_READONLY)` 绝不查 `ES_PASSWORD`，也不阻断普通听写。微信 4.x 的系统光标确认（D8）不是该门禁的回归：它只在正面证据成立时放行原地改写，从不阻断听写或上屏。
 2. **HUD 圆角互斥不变量（`HudCornerStrategyTests` 强锁定）**：Win11 上对 `SetLayeredWindowAttributes` 半透明分层窗口启用 `DWMWCP_ROUND` 会导致客户区不合成（只剩顶部细线）。必须严守：
    - **半透明分层窗口（`Opacity < 1`）**：显式 `DWMWCP_DONOTROUND` + `DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE`，走 Region 裁剪 + 自绘双层 Fluent 描边；
    - **不透明窗口（`Opacity = 1`，含非分层 `ResultCardForm`）**：优先 Win11 `DWMWCP_ROUND`（失败回退 Region）；
@@ -93,7 +93,7 @@ TrayApplicationContext
 | D5 | 文本插入与热键 | 维持**剪贴板 + `SendInput`**（UIA 跨生态写入不可靠）；默认热键为单独的**右 Ctrl**（Windows 拿不到 Fn 扫描码）；单钩子线程驱动双槽互斥与卡片热键。 |
 | D6 | 空闲卸载与预加载 | 与 macOS 统一：**`preload_on_launch = true`**、**`idleUnloadMinutes = 0`（从不）**；卸载后可选 `SetProcessWorkingSetSize` 归还工作集；预览窗口首次按 RTF 自校准 6–9s。 |
 | D7 | 低延迟采集与热保持 | 弃用高开销 `WasapiCapture` 包装，改薄封装 **`AudioClient`/`AudioCaptureClient`**（20ms 缓冲 + 零指示灯预激活）+ 可关的 **15s 连续听写热保持**（`audio.keep_warm`）+ 可选内存 WAV **就绪提示音**（`ui.ready_sound`，默认 `false`）。 |
-| D8 | 改写与回复边界 | 默认关闭（`assist.enabled = false`），遵循 `INV-1`–`INV-6`；L1 用原生 COM UIA（`Document` 只读启发式仅限浏览器进程），结果卡片用 `ReadingRichTextBox` + 裁剪隐藏原生滚动条 + `FluentOverlayScrollBar`。 |
+| D8 | 改写与回复边界 | 默认关闭（`assist.enabled = false`），遵循 `INV-1`–`INV-6`；L1 用原生 COM UIA（`Document` 只读启发式仅限浏览器进程），结果卡片用 `ReadingRichTextBox` + 裁剪隐藏原生滚动条 + `FluentOverlayScrollBar`。完全不暴露 UIA 的微信 4.x（`weixin`）在 L2 命中后以系统光标确认输入焦点（`AS-D30`）：光标存活可见才判 `editable`，写回前复核光标仍存活；只放行原地替换，不阻断上屏。 |
 | D9 | 有意平台分歧 | 与 macOS 保持一致契约，但保留合理平台差异：无 TCC 权限门（改由 UIPI 提权检测）、`.part` 长度续传、系统级剪贴板排除格式、托盘/设置侧栏 7 页（含独立「模型」「历史」入口）、界面保留「智能纠错」与「改写与回复」并存表述。 |
 
 ---
@@ -115,6 +115,8 @@ TrayApplicationContext
 **未发布 · [意图评估与响应体验](../dev-docs/specs/007-intent-and-responsiveness/design.md)**　新增 120 条共享合成任务，区分意图、落地和错标保护。提前登记会话以推迟冷启动校准，开麦取消在锁外释放。复核选区与目标、按序列号复用卡片备份，预览按会话缓存测宽。Windows Release 交叉构建通过，384 项定向纯逻辑测试连续三轮通过，不含原生窗口测试。[实验与限制](../dev-docs/specs/007-intent-and-responsiveness/acceptance.md)。
 
 **未发布 · [共享热键与结果保护](../dev-docs/specs/006-safe-assist/design.md)**　选区读取改为异步等待，中断、松键、Esc 与切窗均可阻止迟到启动。单修饰键组合操作不取消助手，延后写回在备份和修饰键就绪后复核选区。合并流式预览刷新，异常结束或模式不明不自动改写，卡片按实际复制状态提示。Linux 上 .NET 10 交叉构建和 308 项定向逻辑测试通过，原生钩子、设备、剪贴板和混合 DPI 尚待验收。见[验证步骤](../dev-docs/verification/assist-mode.md)。
+
+**未发布 · 微信输入框原地改写**　微信 4.2.1.52 实测为 Qt 空壳加自绘渲染：UIA 与 MSAA 下只有主窗口和渲染子窗格两个节点，`WM_GETOBJECT` 无响应，输入框与聊天消息无法凭无障碍信号区分，此前一律判 `uncertain` 出结果卡片。改为 L2 命中后读取前台线程的系统光标（`GetGUIThreadInfo`：句柄存活且 `GUI_CARETBLINKING` 置位）作为「文本输入持有键盘焦点」的正面证据，判 `editable` 原地改写；写回前复核光标仍存活。仅 `weixin` 生效。Windows 10 x64 本机 Debug 构建 0 警告 0 错误；新增纯逻辑、控制器路径与真实 Win32 光标生命周期原生测试，Fast 套件 703 通过、0 失败、1 跳过（既有的设置页预览渲染）。真机只读采样确认输入框聚焦时光标存活；**选中文字态的光标状态、聊天消息选中态光标消失、原地替换与一步撤销尚未真机验证**，验收步骤见 [verification/assist-mode.md](../dev-docs/verification/assist-mode.md)。
 
 | 版本 / 批次 | 核心里程碑 | 权威规格 / 追踪 | 代码与自动化 | Windows x64 / arm64 真机 |
 | --- | --- | --- | --- | --- |

@@ -1074,6 +1074,65 @@ public class AssistControllerTests
         Assert.Equal(AssistRejectReason.SelectionTooLong, h.Rejections[0].Reason);
     }
 
+    /// 路径 23：微信 4.x 输入框选区（L2 剪贴板来源，经系统光标确认可编辑）+ 改写 → 原地替换而非结果卡片；
+    /// 等待期间光标消失（焦点离开输入框）时写前复核拦截，不粘贴。
+    [Fact]
+    public async Task Path23_CaretConfirmedClipboardSelectionReplacesInPlaceAndStopsWhenCaretGone()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
+        });
+        h.Selection.SyncL1Result = SelectionCaptureResult.Unavailable;
+        h.Selection.SharedModeShouldFallback = true;
+
+        // (a) 输入框持有焦点：光标确认可编辑 → 改写结果原地替换，不出结果卡片
+        var inputCtx = new SelectionContext(
+            "微信输入框草稿",
+            7,
+            SelectionSource.Clipboard,
+            h.Text.CurrentTarget,
+            Editability: EditabilityConfidence.Editable,
+            EditabilityBasis: EditabilityBasis.Caret);
+        h.Selection.AsyncResult = SelectionCaptureResult.Captured(inputCtx);
+        h.Sessions.NextFinalText = "翻译成英文";
+        h.Assistant.NextOutcome = AssistOutcome.Ok("WeChat draft", null, false, AssistMode.Rewrite, false);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Controller.ActiveSessionIntent is VoiceTyperController.SessionIntent.Selection);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+
+        Assert.Empty(h.ResultCards);
+        Assert.Empty(h.Text.Inserted);
+        Assert.Equal(new[] { "WeChat draft" }, h.Text.Replaced);
+        Assert.False(h.Assistant.LastIsReadOnly);
+        Assert.Equal(EditabilityConfidence.Editable, h.Metrics[^1].SelectionConfidence);
+        Assert.Equal(ResultDestination.ReplaceInPlace, h.Metrics[^1].AssistDisposition);
+        Assert.Equal(DictationOutcome.Inserted, h.Metrics[^1].Outcome);
+        Assert.Contains("as_disp=replace", h.Metrics[^1].SummaryLine());
+        Assert.Contains(h.HistoryEntries, e => e.Source == RecognitionHistory.ResultSource.Rewrite && e.Kind == RecognitionHistory.ResultKind.Final);
+
+        // (b) 同类选区，但 LLM 等待期间光标消失（用户点了聊天消息等区域）→ 写前复核拦截，结果复制到剪贴板
+        h.Selection.AsyncResult = SelectionCaptureResult.Captured(inputCtx);
+        h.Selection.SelectionStillPresent = false;
+        h.Sessions.NextFinalText = "润色";
+        h.Assistant.NextOutcome = AssistOutcome.Ok("润色结果", null, false, AssistMode.Rewrite, false);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 2);
+
+        Assert.Single(h.Text.Replaced);
+        Assert.Empty(h.ResultCards);
+        Assert.Contains("润色结果", h.Text.Copied);
+        Assert.Equal(DictationOutcome.FocusChanged, h.Metrics[^1].Outcome);
+        Assert.Equal(SelectionVerification.Changed, h.Metrics[^1].Verification);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
