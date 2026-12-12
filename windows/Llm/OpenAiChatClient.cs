@@ -522,10 +522,15 @@ internal sealed class OpenAiChatClient : IDisposable
             }
 
             var tokenUsage = ParseTokenUsage(doc.RootElement);
-            string? finishReason = first.TryGetProperty("finish_reason", out var finishReasonEl)
-                && finishReasonEl.ValueKind == JsonValueKind.String
-                ? finishReasonEl.GetString()
-                : null;
+            // 流式请求也可能降级为普通 JSON。先排除拒答和异常结束，再接受正文。
+            static bool Present(JsonElement obj, string key) =>
+                obj.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null;
+            var finishReason = ReadStreamString(first, "finish_reason");
+            if (Present(doc.RootElement, "error") || Present(messageEl, "tool_calls")
+                || Present(messageEl, "function_call") || ReadStreamString(messageEl, "refusal") is { Length: > 0 }
+                || finishReason is not (null or "" or "stop" or "length"))
+                throw InvalidStream();
+            if (string.IsNullOrEmpty(finishReason)) finishReason = IncompleteStream;
             return new RawCompletion(content, finishReason, tokenUsage);
         }
     }

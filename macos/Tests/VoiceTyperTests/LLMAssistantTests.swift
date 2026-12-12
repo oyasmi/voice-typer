@@ -418,4 +418,33 @@ final class LLMAssistantTests: XCTestCase {
             XCTAssertEqual(outcome, .failed(reason: .malformed))
         }
     }
+
+    func testJSONRequiresCleanCompletionEvenWhenStreamingRequested() async {
+        StubURLProtocol.responseHeaders = ["Content-Type": "application/json"]
+        for stream in [false, true] {
+            for reason in ["stop", "length", "content_filter", "tool_calls", "missing", "refusal", "unknown"] {
+                StubURLProtocol.handler = { _ in
+                    var message = ["content": "<mode>rewrite</mode>\n正文"]
+                    if reason == "refusal" { message["refusal"] = "declined" }
+                    var choice: [String: Any] = ["message": message]
+                    if reason != "missing" { choice["finish_reason"] = reason == "refusal" ? "stop" : reason }
+                    let data = try! JSONSerialization.data(withJSONObject: ["choices": [choice]])
+                    return (200, String(decoding: data, as: UTF8.self))
+                }
+                let assistant = makeAssistant(stream: stream)
+                let outcome = await assistant.assist(selectedText: "原文", instruction: "润色")
+                switch outcome {
+                case .succeeded(_, _, let truncated, _, _):
+                    XCTAssertTrue(["length", "missing", "stop"].contains(reason))
+                    XCTAssertEqual(truncated, reason != "stop")
+                case .failed:
+                    XCTAssertFalse(["length", "missing", "stop"].contains(reason))
+                }
+                if reason == "missing" {
+                    let generated = await assistant.generate(instruction: "写一句话")
+                    XCTAssertEqual(generated, .failed(reason: .truncated))
+                }
+            }
+        }
+    }
 }

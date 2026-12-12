@@ -594,4 +594,21 @@ public class SelectionCaptureTests
             SelectionCaptureService.VerifyText("旧文", true, "旧文", EditabilityConfidence.ReadOnly));
         Assert.Equal("文字…", SelectionContext.HudSnippet("文字😀摘要", 3));
     }
+
+    [Fact]
+    public void ClipboardCopyAndFocusEvidenceMustBelongToOriginalTarget()
+    {
+        Assert.True(SelectionCaptureService.IsCopyCurrent(5, 5, 10, 10, true));
+        Assert.False(SelectionCaptureService.IsCopyCurrent(5, 6, 10, 10, true));
+        Assert.False(SelectionCaptureService.IsCopyCurrent(5, 5, 10, 11, true));
+        Assert.False(SelectionCaptureService.IsCopyCurrent(5, 5, 10, 10, false));
+        var context = new SelectionContext("文本", 2, SelectionSource.Clipboard, default,
+            EditabilityBasis: EditabilityBasis.Caret) { FocusWindow = 1, CaretWindow = 2 };
+        Assert.Equal(SelectionVerification.Unknown,
+            SelectionCaptureService.VerifyClipboardFocus(context, 1, 2, ForegroundCaretState.Visible));
+        Assert.Equal(SelectionVerification.Changed,
+            SelectionCaptureService.VerifyClipboardFocus(context, 3, 2, ForegroundCaretState.Visible));
+        Assert.Equal(SelectionVerification.Changed,
+            SelectionCaptureService.VerifyClipboardFocus(context, 1, 3, ForegroundCaretState.Visible));
+    }
 }

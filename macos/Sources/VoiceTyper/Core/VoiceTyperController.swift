@@ -777,7 +777,7 @@ final class VoiceTyperController {
         // dedicated_hotkey：L1 命中则直接同步进入；仅 L1 落空时才执行异步 L2 剪贴板兜底并用 generation 防孤儿录音。
         let l1Result = selectionCaptureService.captureSyncL1(maxChars: config.assist.maxSelectionChars)
         switch l1Result {
-        case .captured, .oversized, .secureField:
+        case .captured, .oversized, .conflict, .secureField:
             let probeNanos = now() &- probeStartedAt
             let decision = AssistTriggerRouter.route(
                 assistEnabled: config.assist.enabled,
@@ -928,6 +928,9 @@ final class VoiceTyperController {
 
         let detail: String
         switch reason {
+        case .conflict:
+            metrics.outcome = .noSelection
+            detail = L("选区无法确认，请重新选择文字")
         case .noSelection:
             metrics.outcome = .noSelection
             detail = L("请先选中文字")
@@ -1609,6 +1612,7 @@ final class VoiceTyperController {
                 return .focusChanged
             }
 
+            textInsertionService.prepareForReplacement()
             if !selectionCaptureService.isSelectionStillPresent(for: ctx) {
                 copyFallback(finalText, kind: .copiedFocusChanged, source: .rewrite, success: L("选区已变化，结果已复制到剪贴板"))
                 return .focusChanged

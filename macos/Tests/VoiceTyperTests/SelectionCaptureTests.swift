@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import VoiceTyper
 
@@ -406,5 +407,34 @@ final class SelectionCaptureTests: XCTestCase {
         XCTAssertEqual(SelectionContext.hudSnippet(for: "  你好，\n  世界  "), "你好， 世界")
         XCTAssertEqual(SelectionContext.hudSnippet(for: "不好意思，这个需求因为接口联调卡住了"), "不好意思，这个需求因为接…")
         XCTAssertNil(SelectionContext.hudSnippet(for: "   \n\t  "))
+    }
+
+    @MainActor
+    func testClipboardFallbackRestoresReusableSnapshotAndPreservesLaterCopy() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let service = TextInsertionService(pasteboard: board)
+        func write(_ text: String) {
+            board.clearContents()
+            XCTAssertTrue(board.setString(text, forType: .string))
+        }
+        write("原内容")
+        for _ in 0..<2 {
+            let snapshot = service.takePasteboardSnapshot()
+            XCTAssertFalse(snapshot.skipRestore)
+            write("选区")
+            XCTAssertTrue(service.restorePasteboardSnapshotImmediately(snapshot, expectedCount: board.changeCount))
+            let types = (board.pasteboardItems ?? []).flatMap { $0.types.map { $0.rawValue } }
+            XCTAssertFalse(SelectionCaptureService.hasSensitivePasteboardTypes(types))
+            XCTAssertTrue(service.copyTemporarilyToClipboard(text: "结果", restoreAfter: 30, deferRestoreUntilDismiss: true))
+            service.flushPendingRestoreImmediately()
+            XCTAssertEqual(board.string(forType: .string), "原内容")
+        }
+        let snapshot = service.takePasteboardSnapshot()
+        write("选区")
+        let observed = board.changeCount
+        write("用户新复制")
+        XCTAssertFalse(service.restorePasteboardSnapshotImmediately(snapshot, expectedCount: observed))
+        XCTAssertEqual(board.string(forType: .string), "用户新复制")
     }
 }

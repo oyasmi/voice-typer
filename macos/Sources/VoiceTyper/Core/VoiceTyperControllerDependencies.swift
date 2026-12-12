@@ -77,6 +77,7 @@ protocol AudioCapturing: AnyObject {
 @MainActor
 protocol TextInserting: AnyObject {
     func insert(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult
+    func prepareForReplacement()
     /// 改写与回复模式原子替换选区（跳过 AX 直走安全剪贴板粘贴以保障一步 `⌘Z` 撤销）。
     func replaceSelection(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult
     @discardableResult func copyToClipboard(text: String) -> Bool
@@ -99,6 +100,7 @@ protocol TextInserting: AnyObject {
 }
 
 extension TextInserting {
+    func prepareForReplacement() {}
     func replaceSelection(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult {
         insert(text: text, expectedFrontmostPID: expectedFrontmostPID)
     }

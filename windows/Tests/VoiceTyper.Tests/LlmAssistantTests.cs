@@ -389,4 +389,26 @@ public class LlmAssistantTests
         }), stream: true);
         Assert.False((await assistant.AssistAsync("原文", "润色")).Succeeded);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task JsonRequiresCleanCompletion(bool stream)
+    {
+        foreach (var reason in new[] { "stop", "length", "missing", "content_filter", "tool_calls", "refusal", "unknown" })
+        {
+            var json = JsonSerializer.Serialize(new { choices = new[] { new {
+                message = new { content = "<mode>rewrite</mode>\n正文", refusal = reason == "refusal" ? "declined" : null },
+                finish_reason = reason switch { "missing" => null, "refusal" => "stop", _ => reason }
+            } } });
+            using var assistant = MakeAssistant(new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            }), stream);
+            var result = await assistant.AssistAsync("原文", "润色");
+            Assert.Equal(reason is "stop" or "length" or "missing", result.Succeeded);
+            if (result.Succeeded) Assert.Equal(reason != "stop", result.IsTruncated);
+            if (reason == "missing") Assert.False((await assistant.GenerateAsync("写一句话")).Succeeded);
+        }
+    }
 }

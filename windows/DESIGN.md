@@ -126,3 +126,7 @@ TrayApplicationContext
 | **3.6.7–3.6.8**（R12 / P2 / Assist / Fluent 2） | 抗噪 VAD、LLM 鲁棒/流式/`<scene>`、Fbank SIMD；「听写 · 改写 · 回复」全套（`assist_cases.json` 136 条）、无白条 `ResultCardForm`；Win11 Fluent 2 深浅色设置窗与 5 预设 | [005-assist-mode](../dev-docs/specs/005-assist-mode/design.md) | Linux 交叉编译 0 错 0 警；纯逻辑测试全过；STA 靠 Windows CI | 未验证（12 项流 + 15 类应用矩阵见 [verification/assist-mode.md](../dev-docs/verification/assist-mode.md)） |
 | **3.6.9**（`1fb3fb1` / `0dc339a`） | 修复 200% DPI `WrapLabel` 折行截断（§3 红线 4）、数字框编辑中途防重置、`ListCaptureDeviceNames` 后台设备枚举（U-05）与打开延迟优化 | 本总账 §3 | Linux 交叉编译 0 错 0 警；非 STA 609/609 通过；STA 含新增回归待 CI | 未验证 |
 | **3.7.0** | 设置页 `WM_SETREDRAW` 单帧切页与不透明纯色标签；薄封装 `AudioClient` 20ms 低延迟、选区并行预激活、15s 热保持（A7 `audio.keep_warm`）与就绪提示音（`ui.ready_sound`）；006/007 意图与结果保护、微信输入框原地改写 | 本总账 §1 / §3 | Linux 交叉编译 0 错 0 警；纯逻辑测试通过；STA 与真机待验证 | 待真机实测（切页流畅度、`warm=1 init=0ms`、15s/锁屏/取消后麦标熄灭与提示音、微信原地改写） |
+
+## 选区与结果保护补充
+
+见[可靠性规格](../dev-docs/specs/008-assist-reliability/design.md)。异常 JSON 不再视为正常完成，复制探测中来源或版本冲突停止任务。复制来源对照前台进程与焦点窗口，测试工程交叉构建与定向逻辑测试通过。真实宿主与设备待验。

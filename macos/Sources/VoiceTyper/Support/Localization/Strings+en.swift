@@ -608,6 +608,7 @@ extension L10n {
         "已改写": "Rewritten",
         "已生成": "Generated",
         "已跳过": "Skipped",
+        "选区无法确认，请重新选择文字": "Could not verify the selection. Select the text again.",
         "请先选中文字": "Select some text first",
         "当前剪贴板含受保护内容，已跳过": "Clipboard contains protected content; skipped",
         "选中的文字超过 %d 字，已跳过": "Selection exceeds %d characters; skipped",

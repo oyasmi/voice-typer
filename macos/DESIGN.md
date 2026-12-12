@@ -124,3 +124,7 @@ VoiceTyper macOS 为**单进程、前后端一体、默认完全离线**的菜�
 | **3.6.7**（R12） | P0/P1 深度加固：尾音竞态、权限升级重装 tap、`AdaptiveVoiceDetector` 抗噪 VAD、120Hz `CADisplayLink`、无障碍全栈与 PR CI | 本总账 §1–§5 | macOS Apple Silicon 原生 397 项单测 + `VOICETYPER_REQUIRE_MODEL=1` 6/6 全过、0 警告；真机硬件清单按需复核 |
 | **3.6.8**（P2 + Assist） | Fbank AMX 批处理、LLM 流式开关与 `<scene>`、`AUHALCaptureEngine` + `SPSCAudioRingBuffer`、热更新免重启 tap、Liquid Glass 抽象层；「听写 · 改写 · 回复」全套落地与术语统一 | [005-assist-mode](../dev-docs/specs/005-assist-mode/design.md) | P2 与早期改写已在 Apple Silicon 跑通 460 项单测 + 模型 6/6；3.6.8 合流收口（`assist_cases.json` 136 条）已完成 Linux 静态核验与 Windows 对等单测，macOS 原生测试依赖 CI/真机，双端真机验收见 [verification/assist-mode.md](../dev-docs/verification/assist-mode.md) |
 | **3.6.9** | 双端版本号同步至 `3.6.9`（对齐 Windows 设置窗口修复与低延迟开麦批次） | `release.yml` 版本一致门禁 | 源码无 macOS 逻辑改动，版本号对齐校验就绪 |
+
+## 选区与结果保护补充
+
+见[可靠性规格](../dev-docs/specs/008-assist-reliability/design.md)。异常 JSON 不再视为正常完成，复制探测中来源或版本冲突停止任务。普通剪贴板恢复只标记自动生成，写回前先准备备份再复核。独立剪贴板与模拟响应定向测试通过。真实宿主与设备待验。

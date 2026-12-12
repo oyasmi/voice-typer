@@ -5,6 +5,10 @@ Windows 应用（`windows/`）的版本变更，按版本倒序排列，只记�
 真机验证清单见 [`../dev-docs/verification/windows.md`](../dev-docs/verification/windows.md)。macOS 版见
 [`macos/CHANGELOG.md`](../macos/CHANGELOG.md)。
 
+## 未发布
+
+- 修复模型异常结束时部分改写仍可能覆盖原文的问题。加强复制选区和写回前的检查。
+
 ## 3.7.0 — 2026-12-12
 
 ### 改进

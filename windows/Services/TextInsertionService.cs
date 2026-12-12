@@ -479,10 +479,11 @@ internal sealed class TextInsertionService : ITextInserting
         {
             AppLog.Debug("input", $"剪贴板快照跳过了 {failedFormats} 个无法读取的格式");
         }
+        if (failedFormats > 0 && snapshot.Entries.Count == 0) snapshot.ReadFailed = true;
         return snapshot;
     }
 
-    internal static void RestoreClipboardSnapshotUnconditionally(ClipboardSnapshot snapshot, bool applyExclusionFormats = false)
+    internal static bool RestoreClipboardSnapshotUnconditionally(ClipboardSnapshot snapshot, bool applyExclusionFormats = false)
     {
         try
         {
@@ -490,13 +491,13 @@ internal sealed class TextInsertionService : ITextInserting
             {
                 // 读取原剪贴板失败时：不清空、不覆盖，保留识别结果让用户自行复制。
                 AppLog.Debug("input", "原剪贴板此前读取失败，保留识别结果不做清空");
-                return;
+                return false;
             }
             if (snapshot.Entries.Count == 0)
             {
                 // 原剪贴板确实为空：不能"什么都不做"，否则我们写入的识别文本会永久留在剪贴板。
                 Clipboard.Clear();
-                return;
+                return true;
             }
 
             var restored = new DataObject();
@@ -509,10 +510,12 @@ internal sealed class TextInsertionService : ITextInserting
                 ApplyClipboardExclusionFormats(restored);
             }
             Clipboard.SetDataObject(restored, copy: true, retryTimes: 5, retryDelay: 20);
+            return true;
         }
         catch (Exception ex)
         {
-            AppLog.Debug("input", $"恢复剪贴板失败（忽略）: {ex.Message}");
+            AppLog.Debug("input", $"恢复剪贴板失败: {ex.GetType().Name}");
+            return false;
         }
     }
 

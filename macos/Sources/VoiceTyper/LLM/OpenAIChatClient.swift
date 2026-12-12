@@ -503,9 +503,18 @@ actor OpenAIChatClient {
               let content = message["content"] as? String else {
             throw LLMCorrector.LLMError.malformedResponse
         }
+        // 兼容网关可能将流式请求降级为普通 JSON。正文存在不能抵消拒答或异常结束。
+        func present(_ value: Any?) -> Bool { value != nil && !(value is NSNull) }
+        let finish = first["finish_reason"]
+        guard !present(json["error"]), !present(message["tool_calls"]), !present(message["function_call"]),
+              !present(message["refusal"]) || (message["refusal"] as? String) == "",
+              !present(finish) || ["stop", "length", ""].contains(finish as? String ?? "-") else {
+            throw LLMCorrector.LLMError.malformedResponse
+        }
+        let reason = finish as? String
         return RawCompletion(
             content: content,
-            finishReason: first["finish_reason"] as? String,
+            finishReason: reason?.isEmpty == false ? reason : Self.incompleteStream,
             usage: parseTokenUsage(json)
         )
     }

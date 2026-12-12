@@ -576,6 +576,7 @@ internal static partial class L10n
         ["撤销"] = "Undo",
         ["已生成"] = "Generated",
         ["已跳过"] = "Skipped",
+        ["选区无法确认，请重新选择文字"] = "Could not verify the selection. Select the text again.",
         ["请先选中文字"] = "Select some text first",
         ["当前剪贴板含受保护内容，已跳过"] = "Clipboard contains protected content; skipped",
         ["当前终端窗口不支持剪贴板读取选区，已跳过"] = "Clipboard selection capture is disabled in terminals; skipped",

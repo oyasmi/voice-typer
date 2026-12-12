@@ -402,6 +402,7 @@ enum AssistLLMResolver {
 enum SelectionProbeOutcome: Equatable, Sendable {
     case none
     case unavailable
+    case conflict
     case whitespaceOnly
     case valid(charCount: Int)
     case oversized(charCount: Int)
@@ -419,6 +420,7 @@ enum AssistRouteDecision: Equatable, Sendable {
 
     enum RejectReason: String, Equatable, Sendable {
         case secureField = "secure_field"
+        case conflict = "selection_conflict"
         case noSelection = "no_selection"
         case selectionTooLong = "selection_too_long"
         case assistNotConfigured = "rewrite_not_configured"
@@ -461,6 +463,7 @@ enum AssistTriggerRouter {
             case .oversized:
                 // 严禁静默退回普通听写覆盖超长选区。
                 return .reject(.selectionTooLong)
+            case .conflict: return .reject(.conflict)
             case .secureField:
                 return .reject(.secureField)
             case .none, .unavailable, .whitespaceOnly, .blockedSensitiveClipboard, .blockedTerminal:
@@ -476,6 +479,7 @@ enum AssistTriggerRouter {
             return .reject(.selectionTooLong)
         case .secureField:
             return .reject(.secureField)
+        case .conflict: return .reject(.conflict)
         case .blockedSensitiveClipboard:
             // 规则 #13/#16：敏感剪贴板在任何情况下都不进入生成或改写与回复。
             return .reject(.sensitiveClipboard)

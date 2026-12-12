@@ -98,6 +98,7 @@ enum SelectionCaptureResult: Equatable, Sendable {
     case captured(SelectionContext)
     case none
     case unavailable
+    case conflict
     case whitespaceOnly
     case oversized(charCount: Int)
     case secureField
@@ -108,6 +109,7 @@ enum SelectionCaptureResult: Equatable, Sendable {
         case .captured(let ctx): return .valid(charCount: ctx.charCount)
         case .none: return .none
         case .unavailable: return .unavailable
+        case .conflict: return .conflict
         case .whitespaceOnly: return .whitespaceOnly
         case .oversized(let count): return .oversized(charCount: count)
         case .secureField: return .secureField
@@ -541,7 +543,7 @@ final class SelectionCaptureService {
             return false
         }
         switch l1Result {
-        case .captured, .oversized, .secureField, .blockedSensitiveClipboard:
+        case .captured, .oversized, .conflict, .secureField, .blockedSensitiveClipboard:
             return false
         case .none, .unavailable, .whitespaceOnly:
             break
@@ -621,7 +623,7 @@ final class SelectionCaptureService {
     func captureSyncL1(maxChars: Int) -> SelectionCaptureResult {
         let snapshot = runSyncL1Probe(maxChars: maxChars)
         switch snapshot.result {
-        case .captured, .oversized, .secureField:
+        case .captured, .oversized, .conflict, .secureField:
             pendingL1Snapshot = nil
         case .none, .unavailable, .whitespaceOnly, .blockedSensitiveClipboard:
             pendingL1Snapshot = snapshot
@@ -640,7 +642,7 @@ final class SelectionCaptureService {
             return false
         }
         switch l1Result {
-        case .captured, .oversized, .secureField, .blockedSensitiveClipboard:
+        case .captured, .oversized, .conflict, .secureField, .blockedSensitiveClipboard:
             return false
         case .none, .unavailable, .whitespaceOnly:
             break
@@ -802,7 +804,7 @@ final class SelectionCaptureService {
         guard allowClipboardFallback else { return snapshot.result }
 
         switch snapshot.result {
-        case .captured, .oversized, .secureField:
+        case .captured, .oversized, .conflict, .secureField:
             return snapshot.result
         case .none, .unavailable, .whitespaceOnly, .blockedSensitiveClipboard:
             break
@@ -848,15 +850,13 @@ final class SelectionCaptureService {
     /// - 可读到当前选区文本（含网页 TextMarker 路径）时要求与捕获时逐字一致；
     /// - AX 不可读或超时时保守返回 true，绝不误拦截正常改写。
     func isSelectionStillPresent(for context: SelectionContext) -> Bool {
-        guard context.source == .accessibility else {
-            return true
-        }
         guard AXIsProcessTrusted(),
               let element = AXMessaging.focusedElement(timeout: Self.verifyAliveTimeout)
                 ?? context.frontmostPID.flatMap({ Self.focusedElementOfApplication(pid: $0, timeout: Self.verifyAliveTimeout) }) else {
             return true
         }
 
+        // 复制来源也可能在等待期间恢复 AX 能力，已知选区消失时不可追加到光标。
         let currentRange = Self.selectedRange(of: element)
         var currentText: String?
 
@@ -907,6 +907,7 @@ final class SelectionCaptureService {
         // 先刷新挂起的粘贴恢复，避免将上次听写的延迟恢复与本次快照混淆。
         textInsertionService.flushPendingRestoreImmediately()
 
+        let initialCount = pasteboard.changeCount
         let currentTypes = (pasteboard.pasteboardItems ?? []).flatMap { $0.types.map(\.rawValue) }
         if Self.hasSensitivePasteboardTypes(currentTypes) {
             return .blockedSensitiveClipboard
@@ -918,6 +919,11 @@ final class SelectionCaptureService {
 
         let snapshot = textInsertionService.takePasteboardSnapshot()
         let baselineChangeCount = pasteboard.changeCount
+        guard !Task.isCancelled, pid != nil, pid == l1Snapshot.pid,
+              pid == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              !snapshot.skipRestore, !snapshot.items.contains(where: { $0.dataByType.isEmpty }),
+              initialCount == snapshot.changeCount,
+              initialCount == baselineChangeCount else { return .conflict }
         guard simulateCopy() else {
             return .unavailable
         }
@@ -925,28 +931,24 @@ final class SelectionCaptureService {
         let maxPolls = l1Snapshot.isSharedModeFallback
             ? Self.l2MaxPollIterationsShared
             : Self.l2MaxPollIterationsDedicated
-        var copiedText: String?
         for _ in 0..<maxPolls {
-            if Task.isCancelled {
-                if pasteboard.changeCount != baselineChangeCount {
-                    textInsertionService.restorePasteboardSnapshotImmediately(snapshot)
-                }
-                return .none
+            if Task.isCancelled || pasteboard.changeCount != baselineChangeCount { break }
+            do { try await Task.sleep(nanoseconds: Self.l2PollIntervalNanos) }
+            catch { break }
+        }
+        let observed = pasteboard.changeCount
+        var copiedText: String?
+        if observed != baselineChangeCount {
+            let types = (pasteboard.pasteboardItems ?? []).flatMap { $0.types.map(\.rawValue) }
+            guard pid == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                  !Self.hasSensitivePasteboardTypes(types), pasteboard.changeCount == observed else { return .conflict }
+            if !Task.isCancelled { copiedText = pasteboard.string(forType: .string) }
+            guard pid == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                  textInsertionService.restorePasteboardSnapshotImmediately(snapshot, expectedCount: observed) else {
+                return .conflict
             }
-            if pasteboard.changeCount != baselineChangeCount {
-                copiedText = pasteboard.string(forType: .string)
-                break
-            }
-            try? await Task.sleep(nanoseconds: Self.l2PollIntervalNanos)
         }
-        if copiedText == nil, pasteboard.changeCount != baselineChangeCount {
-            copiedText = pasteboard.string(forType: .string)
-        }
-
-        // 无论是否读到选区，只要发过 ⌘C 且剪贴板发生变化，立即同步恢复原剪贴板快照。
-        if pasteboard.changeCount != baselineChangeCount {
-            textInsertionService.restorePasteboardSnapshotImmediately(snapshot)
-        }
+        if Task.isCancelled { return .none }
 
         guard let copiedText else {
             Self.logDiagnostic(
@@ -1555,6 +1557,8 @@ final class SelectionCaptureService {
             confTag = ctx.editability.rawValue
         case .none:
             outcomeTag = "none"; chars = 0; roTag = "-"; confTag = "-"
+        case .conflict:
+            outcomeTag = "conflict"; chars = 0; roTag = "-"; confTag = "-"
         case .unavailable:
             outcomeTag = "unavailable"; chars = 0; roTag = "-"; confTag = "-"
         case .whitespaceOnly:

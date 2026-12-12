@@ -403,6 +403,7 @@ internal enum SelectionProbeKind
 {
     None,
     Unavailable,
+    Conflict,
     WhitespaceOnly,
     Valid,
     Oversized,
@@ -436,6 +437,7 @@ internal enum AssistRejectReason
     None,
     SecureField,
     NoSelection,
+    Conflict,
     SelectionTooLong,
     AssistNotConfigured,
     SensitiveClipboard,
@@ -447,6 +449,7 @@ internal static class AssistRejectReasonExtensions
     public static string ToCode(this AssistRejectReason reason) => reason switch
     {
         AssistRejectReason.SecureField => "secure_field",
+        AssistRejectReason.Conflict => "selection_conflict",
         AssistRejectReason.NoSelection => "no_selection",
         AssistRejectReason.SelectionTooLong => "selection_too_long",
         AssistRejectReason.AssistNotConfigured => "rewrite_not_configured",
@@ -492,6 +495,8 @@ internal static class AssistTriggerRouter
         {
             return AssistRouteDecision.Dictate;
         }
+
+        if (probe.Kind == SelectionProbeKind.Conflict) return AssistRouteDecision.Reject(AssistRejectReason.Conflict);
 
         if (slot == HotkeySlot.Dictation)
         {

@@ -125,6 +125,8 @@ internal sealed record SelectionContext
     /// 复核光标是否仍存活，其余剪贴板来源沿用读不到即放行的兼容策略。
     /// </summary>
     public EditabilityBasis? EditabilityBasis { get; init; }
+    public IntPtr FocusWindow { get; init; }
+    public IntPtr CaretWindow { get; init; }
 
     /// <summary>是否确认只读控件（仅用于拼装 <c>&lt;editability&gt;</c> 与 HUD 只读后缀；结果去向统一由 <see cref="ResultDisposition"/> 裁决）。</summary>
     public bool IsReadOnly => Editability == EditabilityConfidence.ReadOnly;
@@ -198,6 +200,7 @@ internal sealed record SelectionCaptureResult(
 {
     public static SelectionCaptureResult Captured(SelectionContext ctx) =>
         new(SelectionProbeOutcome.Valid(ctx.CharCount), ctx, ctx.Source);
+    public static SelectionCaptureResult Conflict => new(new SelectionProbeOutcome(SelectionProbeKind.Conflict));
     public static SelectionCaptureResult None => new(SelectionProbeOutcome.None);
     public static SelectionCaptureResult Unavailable => new(SelectionProbeOutcome.Unavailable);
     public static SelectionCaptureResult WhitespaceOnly => new(SelectionProbeOutcome.WhitespaceOnly);
@@ -585,6 +588,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         if (confirmedEmptyByUia) return false;
 
         if (l1Result.ProbeOutcome.Kind is SelectionProbeKind.Valid
+            or SelectionProbeKind.Conflict
             or SelectionProbeKind.Oversized
             or SelectionProbeKind.SecureField
             or SelectionProbeKind.BlockedSensitiveClipboard
@@ -633,13 +637,19 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     /// <summary>
     /// 读取前台窗口所属线程的系统光标状态（公开 Win32 契约 <c>GetGUIThreadInfo</c>，零 <c>SendMessage</c>、零密码框检测）。
     /// </summary>
-    internal static ForegroundCaretState ProbeForegroundCaret(IntPtr foregroundHwnd)
+    internal static ForegroundCaretState ProbeForegroundCaret(IntPtr foregroundHwnd) =>
+        ProbeForegroundCaret(foregroundHwnd, out _, out _);
+
+    private static ForegroundCaretState ProbeForegroundCaret(IntPtr foregroundHwnd, out IntPtr focus, out IntPtr caret)
     {
+        focus = caret = IntPtr.Zero;
         if (foregroundHwnd == IntPtr.Zero) return ForegroundCaretState.NotAvailable;
         var threadId = GetWindowThreadProcessId(foregroundHwnd, out _);
         if (threadId == 0) return ForegroundCaretState.NotAvailable;
         var gui = new GUITHREADINFO { cbSize = (uint)Marshal.SizeOf<GUITHREADINFO>() };
         if (!GetGUIThreadInfo(threadId, ref gui)) return ForegroundCaretState.NotAvailable;
+        focus = gui.hwndFocus;
+        caret = gui.hwndCaret;
         return ClassifyCaretState(
             hasCaretHandle: gui.hwndCaret != IntPtr.Zero,
             caretVisible: (gui.flags & GUI_CARETBLINKING) != 0,
@@ -684,6 +694,16 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     /// </summary>
     internal static SelectionVerification VerifyCaretConfirmedSelection(bool caretStillVisible) =>
         caretStillVisible ? SelectionVerification.Unknown : SelectionVerification.Changed;
+
+    internal static SelectionVerification VerifyClipboardFocus(SelectionContext context, IntPtr focus,
+        IntPtr caret, ForegroundCaretState state)
+    {
+        if (context.FocusWindow != IntPtr.Zero && focus != IntPtr.Zero && focus != context.FocusWindow)
+            return SelectionVerification.Changed;
+        if (context.EditabilityBasis != EditabilityBasis.Caret) return SelectionVerification.Unknown;
+        return VerifyCaretConfirmedSelection(IsCaretFocusEvidence(state)
+            && (context.CaretWindow == IntPtr.Zero || context.CaretWindow == caret));
+    }
 
     /// <summary>写回前 UIA 选区内容复核纯函数：UIA 读不到时保守放行，明确不一致时返回 false。</summary>
     internal static bool IsVerifiedSelectionMatch(string expectedText, bool probeOk, string? currentText)
@@ -800,6 +820,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         var snapshot = await RunL1ProbeAsync(maxChars, cancellationToken).ConfigureAwait(true);
         cancellationToken.ThrowIfCancellationRequested();
         if (snapshot.Result.ProbeOutcome.Kind is SelectionProbeKind.Valid
+            or SelectionProbeKind.Conflict
             or SelectionProbeKind.Oversized
             or SelectionProbeKind.BlockedSensitiveClipboard)
         {
@@ -937,8 +958,9 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     {
         if (context.Source != SelectionSource.UiAutomation)
         {
-            if (context.EditabilityBasis != EditabilityBasis.Caret) return SelectionVerification.Unknown;
-            return VerifyCaretConfirmedSelection(IsCaretFocusEvidence(ProbeForegroundCaret(GetForegroundWindow())));
+            if (_textInsertion.CaptureForegroundTarget() != context.Target) return SelectionVerification.Changed;
+            var state = ProbeForegroundCaret(context.Target.Window, out var focus, out var caret);
+            return VerifyClipboardFocus(context, focus, caret, state);
         }
         var target = _textInsertion.CaptureForegroundTarget();
         if (context.Target.Window != IntPtr.Zero
@@ -975,6 +997,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         if (!allowClipboardFallback) return snapshot.Result;
 
         if (snapshot.Result.ProbeOutcome.Kind is SelectionProbeKind.Valid
+            or SelectionProbeKind.Conflict
             or SelectionProbeKind.Oversized
             or SelectionProbeKind.BlockedSensitiveClipboard)
         {
@@ -1013,6 +1036,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         // 先刷新挂起的剪贴板延迟恢复，避免新旧快照交错。
         _textInsertion.FlushPendingRestore();
 
+        var baselineSeq = GetClipboardSequenceNumber();
         if (CheckCurrentClipboardIsSensitive())
         {
             LogDiagnostic(phasePrefix + "_blocked", procName, l1Snapshot.FocusedControlTypeId, l1Snapshot.FocusedAriaRole, l1Snapshot.FocusedSignal, "sensitive_clip", SelectionCaptureResult.BlockedSensitiveClipboard, 0);
@@ -1020,10 +1044,13 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         }
 
         var snapshot = TextInsertionService.SnapshotClipboard();
-        var baselineSeq = GetClipboardSequenceNumber();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (snapshot.ReadFailed || baselineSeq != GetClipboardSequenceNumber()
+            || target != l1Snapshot.Target || target != _textInsertion.CaptureForegroundTarget())
+            return SelectionCaptureResult.Conflict;
 
         // 系统光标反映的是按键瞬间哪个文本输入持有键盘焦点，必须在发送 Ctrl+C 之前采样。
-        var caretState = ProbeForegroundCaret(target.Window);
+        var caretState = ProbeForegroundCaret(target.Window, out var focusWindow, out var caretWindow);
         bool caretFocusConfirmed = IsCaretConfirmedEditableProcess(procName) && IsCaretFocusEvidence(caretState);
 
         if (!SendSafeCtrlC())
@@ -1034,51 +1061,33 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 
         int maxPolls = l1Snapshot.IsSharedModeFallback ? L2MaxPollIterationsShared : L2MaxPollIterationsDedicated;
         string? copiedText = null;
-        bool seqChanged = false;
-
-        for (int i = 0; i < maxPolls; i++)
+        uint? observed = null;
+        for (int i = 0; i <= maxPolls; i++)
         {
-            if (cancellationToken.IsCancellationRequested)
+            var sequence = GetClipboardSequenceNumber();
+            if (sequence != baselineSeq)
             {
-                if (GetClipboardSequenceNumber() != baselineSeq)
-                {
-                    RestoreAndMarkSelfExcluded(snapshot);
-                }
-                return SelectionCaptureResult.None;
-            }
-
-            if (GetClipboardSequenceNumber() != baselineSeq)
-            {
-                seqChanged = true;
-                copiedText = TryReadClipboardText();
-                // 若恰好命中 EmptyClipboard→SetClipboardData 空窗或短暂剪贴板锁占用（返回 null），继续在预算内等待，不提前 break。
+                observed ??= sequence;
+                if (!CanUseCopy(target, observed.Value) || CheckCurrentClipboardIsSensitive()
+                    || GetClipboardSequenceNumber() != observed.Value) return SelectionCaptureResult.Conflict;
+                if (!cancellationToken.IsCancellationRequested) copiedText = TryReadClipboardText();
                 if (copiedText is not null) break;
             }
-
-            try
+            if (i == maxPolls || cancellationToken.IsCancellationRequested) break;
+            try { await Task.Delay(L2PollIntervalMs, cancellationToken).ConfigureAwait(true); }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                await Task.Delay(L2PollIntervalMs, cancellationToken).ConfigureAwait(true);
-            }
-            catch (OperationCanceledException)
-            {
-                if (GetClipboardSequenceNumber() != baselineSeq)
-                {
-                    RestoreAndMarkSelfExcluded(snapshot);
-                }
-                return SelectionCaptureResult.None;
+                // 取消后只在前台、来源和版本仍一致时恢复，不再读取正文。
             }
         }
 
-        if (copiedText is null && GetClipboardSequenceNumber() != baselineSeq)
+        bool seqChanged = observed.HasValue;
+        if (observed is uint version)
         {
-            seqChanged = true;
-            copiedText = TryReadClipboardText();
-        }
-
-        if (seqChanged || GetClipboardSequenceNumber() != baselineSeq)
-        {
+            if (!CanUseCopy(target, version)) return SelectionCaptureResult.Conflict;
             RestoreAndMarkSelfExcluded(snapshot);
         }
+        if (cancellationToken.IsCancellationRequested) return SelectionCaptureResult.None;
 
         bool sameTarget = l1Snapshot.Target.ProcessId != 0
             && l1Snapshot.Target.ProcessId == target.ProcessId
@@ -1096,6 +1105,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         var result = copiedText is null ? SelectionCaptureResult.Unavailable
             : ClassifyCapturedText(copiedText, maxChars, SelectionSource.Clipboard, target,
                 editability: editability, editabilityBasis: basis);
+        if (result.Context is { } context)
+            result = result with { Context = context with { FocusWindow = focusWindow, CaretWindow = caretWindow } };
         LogDiagnostic(
             phase: result.ProbeOutcome.Kind == SelectionProbeKind.Valid ? phasePrefix + "_hit" : phasePrefix + "_empty",
             procName: procName,
@@ -1110,10 +1121,22 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         return result;
     }
 
+    internal static bool IsCopyCurrent(uint observed, uint current, uint targetPid, uint ownerPid, bool sameTarget) =>
+        sameTarget && observed != 0 && current == observed && targetPid != 0 && ownerPid == targetPid;
+
+    private bool CanUseCopy(ForegroundTarget target, uint version)
+    {
+        var owner = GetClipboardOwner();
+        if (owner == IntPtr.Zero) return false;
+        GetWindowThreadProcessId(owner, out var ownerPid);
+        return IsCopyCurrent(version, GetClipboardSequenceNumber(), target.ProcessId, ownerPid,
+            target == _textInsertion.CaptureForegroundTarget());
+    }
+
     private void RestoreAndMarkSelfExcluded(TextInsertionService.ClipboardSnapshot snapshot)
     {
-        TextInsertionService.RestoreClipboardSnapshotUnconditionally(snapshot, applyExclusionFormats: true);
-        _textInsertion.MarkSelfExcludedClipboardSequence(GetClipboardSequenceNumber());
+        if (TextInsertionService.RestoreClipboardSnapshotUnconditionally(snapshot, applyExclusionFormats: true))
+            _textInsertion.MarkSelfExcludedClipboardSequence(GetClipboardSequenceNumber());
     }
 
     private static string? TryReadClipboardText()
@@ -1149,9 +1172,10 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             int? cloudFlag = TryReadClipboardDword("CanUploadToCloudClipboard");
             return IsThirdPartySensitiveClipboard(isSelfOwned, hasMonitorExclude, historyFlag, cloudFlag);
         }
-        catch
+        catch (Exception ex)
         {
-            return false;
+            AppLog.Warn("selection", $"剪贴板标记检查失败: {ex.GetType().Name}");
+            return true;
         }
     }
 
@@ -1173,9 +1197,10 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                 return BitConverter.ToInt32(bytes, 0);
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // 忽略读取异常
+            AppLog.Warn("selection", $"读取剪贴板保护标记失败: {ex.GetType().Name}");
+            return 0;
         }
         return null;
     }

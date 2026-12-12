@@ -910,6 +910,7 @@ internal sealed class VoiceTyperController : IDisposable
     {
         var (outcome, message) = reason switch
         {
+            AssistRejectReason.Conflict => (DictationOutcome.NoSelection, L10n.T("选区无法确认，请重新选择文字")),
             AssistRejectReason.SelectionTooLong => (
                 DictationOutcome.SelectionTooLong,
                 L10n.F("选中的文字超过 {0} 字，已跳过", _config.Assist.MaxSelectionChars)),
