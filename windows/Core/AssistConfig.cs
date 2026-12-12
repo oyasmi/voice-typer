@@ -575,7 +575,7 @@ internal enum ResultCardKeycapKind
     EnterOrEscClose,
     /// <summary><c>[Ctrl+V] 粘贴 · [Esc] 关闭</c>（<c>enterArmed = false</c>）。</summary>
     PasteAndEscClose,
-    /// <summary><c>[Ctrl+V] 替换原文 · [Esc] 关闭</c>（<c>enterArmed = false</c>）。</summary>
+    /// <summary>无法确认可编辑性时保留独立分类，显示「Ctrl+V 粘贴」与「Esc 关闭」。</summary>
     ReplaceAndEscClose,
 }
 
@@ -687,9 +687,17 @@ internal static class ResultDisposition
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Correction = new(@"(?:[，,。 ](?:不对|算了)[，,。 ]*(?:还是)?|不对)(?=(?:请|麻烦|帮我|替我|用|回|答复|翻译|改|翻成|润色|解释|总结|不要|只|直接))",
         RegexOptions.CultureInvariant);
+    private static readonly Regex NoEditPreface = new(@"^(?:先)?(?:别|不要|不用|无需)(?:改写|改动|修改|改|替换|翻译|润色)(?:原文|这段话|这句话)?[，,。 ]*(?:只要|只需|只)?",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex ReplacePlaceholder = new(@"(?:占位符(?:改成|改为|换成|替换成|替换为)|(?:替换|删除|去掉)(?:所有)?占位符|\b(?:replace|remove|change) (?:the |all )?placeholders?\b)",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex KeepPlaceholder = new(@"保留|不要|别|不改|勿|不动|原样|不变|\b(?:keep|preserve|not|never|unchanged|don['’]t)\b",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex ReplyRequest = new(@"^(?:(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方).*|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请))|(?:please )?(?:reply to (?:him|her|this)|draft a reply(?: .*)?))$",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex DirectQuestion = new(@"^(?:(?:解释|说明)(?:一下|下|这| ).*|总结一下(?:这(?:段|句)(?:话|代码)?|我该做什么)?|(?:这|那|他|她|这里|这个|这段|这句|这句话|这段话|这个函数|这段代码|这段报错|这句话到底)?(?:是)?(?:什么意思|干嘛的)|(?:有没有|有什么)语病吗?|(?:这里|这个|这段|这句|它|他|她).*(?:为什么.+|有什么.+|是什么|吗|多少人|哪天)|(?:please )?(?:explain |what does |what is |why ).+)$",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex AdviceOrFacts = new(@"^(?:(?:我|我们)?(?:应该|该|要)?(?:怎么|如何)(?:称呼|回复|理解|回答|处理|判断|使用).*|(?:你觉得|你认为|你建议).+(?:合适|更好|可行|怎么样|吗)|(?:一共|总共|总计)(?:有|是|需要)?(?:多少|几).{1,8}|(?:有|包含|包括)哪些.{1,16})$",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex EditRequest = new(@"改成|改为|改写|替换|翻译|翻成|润色|缩写|扩写|改得|改一下|总结成",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -703,7 +711,7 @@ internal static class ResultDisposition
     {
         var request = instruction.Trim().ToLowerInvariant();
         if (request.Length > 512) return false;
-        request = Quotes.Replace(request, "…").TrimEnd('。', '.', '!', '！', '?', '？');
+        request = Quotes.Replace(request, "…").TrimEnd('。', '.', '!', '！', '?', '？', '呢', '吧');
         var corrections = Correction.Matches(request);
         if (corrections.Count > 0)
         {
@@ -711,14 +719,18 @@ internal static class ResultDisposition
             request = request[(last.Index + last.Length)..];
         }
         request = Preface.Replace(request, "");
-        return ReplyRequest.IsMatch(request) || (!EditRequest.IsMatch(request) && DirectQuestion.IsMatch(request));
+        if (NoEditPreface.IsMatch(request))
+            request = Preface.Replace(NoEditPreface.Replace(request, ""), "");
+        return ReplyRequest.IsMatch(request)
+            || (!EditRequest.IsMatch(request) && (DirectQuestion.IsMatch(request) || AdviceOrFacts.IsMatch(request)));
     }
 
     private static bool LostPlaceholders(string instruction, string? original, string? output)
     {
         var command = instruction.ToLowerInvariant();
-        if (original is null || output is null || command.Contains("占位符") || command.Contains("placeholder")
-            || !PreserveTokens.IsMatch(command)) return false;
+        if (original is null || output is null || !PreserveTokens.IsMatch(command)) return false;
+        var unquoted = Quotes.Replace(command, "…");
+        if (ReplacePlaceholder.IsMatch(unquoted) && !KeepPlaceholder.IsMatch(unquoted)) return false;
         var expected = Placeholder.Matches(original);
         return expected.Count > 0 && !expected.Select(m => m.Value).SequenceEqual(Placeholder.Matches(output).Select(m => m.Value));
     }

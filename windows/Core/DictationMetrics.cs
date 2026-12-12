@@ -234,6 +234,7 @@ internal sealed class DictationMetrics
     public long? AssistModeAt;
     public long? AssistTextAt;
     public SelectionVerification? Verification;
+    public long? VerificationTicks;
     public bool SelectionUnavailable;
     /// <summary>打开麦克风的分段耗时，见 <see cref="AudioStartTimings"/>。</summary>
     public AudioStartTimings? AudioStart;
@@ -412,6 +413,7 @@ internal sealed class DictationMetrics
         }));
         if (AudioStart is { } start)
             fields.Add(("mic_path", start.WarmReused ? "warm" : start.PrewarmedActivated ? "prepared" : "open"));
+        if (VerificationTicks is { } ticks) fields.Add(("sel_check_ms", Ms(ticks)));
         return "dictation " + string.Join(" ", fields.ConvertAll(f => f.Key + "=" + f.Value));
     }
 }

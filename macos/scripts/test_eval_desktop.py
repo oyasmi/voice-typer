@@ -35,12 +35,13 @@ class EvaluationTests(unittest.TestCase):
         records += [prefix + "outcome=cancelled first_preview=500",
                     prefix + "outcome=inserted first_preview=-",
                     prefix + "outcome=inserted audio=7.0s first_preview=70",
-                    "dictation session=ffff outcome=inserted intent=selection sel_check=unknown"]
+                    "dictation session=ffff outcome=inserted intent=selection sel_check=unknown sel_check_ms=43"]
         report = summarize(records)
         group = report["dictate/warm/inserted/le5s"]
         self.assertEqual(group["sessions"], 21)
         self.assertEqual(group["first_preview"], {"n": 20, "p50": 10, "p95": 19, "max": 20})
         self.assertEqual(report["selection/-/inserted/-"]["sel_check"]["unknown"], 1)
+        self.assertEqual(report["selection/-/inserted/-"]["sel_check_ms"]["p95"], 43)
         self.assertNotIn("private", str(report))
 
 

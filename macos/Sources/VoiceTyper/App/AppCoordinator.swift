@@ -1134,7 +1134,8 @@ final class AppCoordinator {
         case .generate:
             customStatus = L("生成")
         }
-        guard activeHotkey.isModifierOnly else {
+        let delay = voiceTyperController?.remainingModifierHUDDelay ?? 0
+        guard activeHotkey.isModifierOnly, delay > 0 else {
             recordingHUDController?.showHUD(
                 inputDeviceName: deviceName,
                 switchedByAuto: switchedByAuto,
@@ -1155,7 +1156,7 @@ final class AppCoordinator {
             )
         }
         pendingRecordingHUDItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     /// 录音状态行右侧的键帽操作提示：toggle 模式每次提示 `[X] 结束`；hold 模式只在前 5 次
@@ -1203,10 +1204,14 @@ final class AppCoordinator {
         case .correctionStarted:
             // 菜单栏保持「识别中」：细分到底在等本地推理还是网络是 HUD 的职责。
             recordingHUDController?.setCorrecting(hotkeyDisplay: config.hotkey.displayString)
+        case .selectionWaiting(let visible):
+            recordingHUDController?.setSelectionWaiting(visible)
         case .assistStarted(let mode):
             recordingHUDController?.setAssisting(mode: mode)
         case .assistModeResolved(let mode):
-            recordingHUDController?.updateAssistMode(mode)
+            if case .selection(let ctx) = activeDictationIntent {
+                recordingHUDController?.updateAssistMode(mode, preservesOriginal: ctx.editability != .editable)
+            }
         case .assistRejected(_, let detail):
             dismissResultCardIfVisible()
             recordingHUDController?.showAssistRejection(detail)

@@ -534,4 +534,21 @@ final class AssistConfigTests: XCTestCase {
             XCTAssertEqual(plan.destination.rawValue, row.expected, row.instruction)
         }
     }
+
+    /// 固定模型误标，逐题检查漏拦和误降级，不能用其他题的改善抵消回退。
+    func testOralVariantsUnderForcedRewrite() throws {
+        for task in try loadFixture().intent_tasks {
+            for (text, rewrite) in [(task.reply, false), (task.rewrite, true)] {
+                var variants = [text, text.filter { !"，。？！、,.!?：:；;".contains($0) }]
+                if text.unicodeScalars.first?.isASCII == false {
+                    variants += ["那个，" + text, text.trimmingCharacters(in: CharacterSet(charactersIn: "。.!！?？")) + "吧"]
+                }
+                for instruction in variants {
+                    let plan = ResultDisposition.decideForCommit(
+                        editability: .editable, mode: .rewrite, instruction: instruction, isTruncated: false)
+                    XCTAssertEqual(plan.destination, rewrite ? .replaceInPlace : .resultCard, instruction)
+                }
+            }
+        }
+    }
 }

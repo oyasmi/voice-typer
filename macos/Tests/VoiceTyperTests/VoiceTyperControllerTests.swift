@@ -215,7 +215,7 @@ final class VoiceTyperControllerTests: XCTestCase {
                 break
             case .correctionStarted:
                 correctionStartedCount += 1
-            case .assistStarted, .assistModeResolved, .assistRejected:
+            case .selectionWaiting, .assistStarted, .assistModeResolved, .assistRejected:
                 break
             case .engineWait:
                 break

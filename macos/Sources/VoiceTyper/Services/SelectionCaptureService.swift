@@ -173,9 +173,10 @@ final class SelectionCaptureService {
 
     /// L1 AX 只读探测单次调用超时（80ms）。
     private static let l1Timeout: Float = 0.08
-    /// 首次激活 Chromium/Electron AX 树后的短重试次数与间隔（仅每个未激活进程首次触发一次）。
+    /// 首次激活 Chromium/Electron AX 树后的重试次数与调度预算。
     private static let axActivationRetryCount = 3
-    private static let axActivationRetryIntervalSeconds: TimeInterval = 0.03
+    private static let activationRetryNanos: UInt64 = 30_000_000
+    private static let activationBudgetNanos: UInt64 = 220_000_000
     /// 网页 TextMarker 与祖先爬树预算（60ms）。
     private static let webProbeBudgetNanos: UInt64 = 60_000_000
     /// 菜单栏编辑项探针单次超时（40ms）与总预算（30ms）。
@@ -324,6 +325,8 @@ final class SelectionCaptureService {
     private let pasteboard: NSPasteboard
     /// 紧接同步 L1 探测后的短命快照，供同一次按键的 `shouldFallbackToClipboardInSharedMode` 与异步 L2 复用，避免重复跨进程 IPC。
     private var pendingL1Snapshot: PendingL1Snapshot?
+    private var activationDeadline: UInt64?
+    var activationPending: Bool { activationDeadline != nil }
     /// 已尝试过 AX 树按需激活的进程 PID 集合，防止部分不回显该属性的应用每次按键都重复 90ms 重试等待。
     private var attemptedAXActivationPIDs: Set<pid_t> = []
     /// 通用框架探测（Electron / CEF）按 PID 缓存结果，避免每次按键做文件系统访问。
@@ -621,7 +624,11 @@ final class SelectionCaptureService {
     // MARK: - L1 同步只读探测
 
     func captureSyncL1(maxChars: Int) -> SelectionCaptureResult {
-        let snapshot = runSyncL1Probe(maxChars: maxChars)
+        activationDeadline = nil
+        return rememberProbe(runSyncL1Probe(maxChars: maxChars))
+    }
+
+    private func rememberProbe(_ snapshot: PendingL1Snapshot) -> SelectionCaptureResult {
         switch snapshot.result {
         case .captured, .oversized, .conflict, .secureField:
             pendingL1Snapshot = nil
@@ -629,6 +636,24 @@ final class SelectionCaptureService {
             pendingL1Snapshot = snapshot
         }
         return snapshot.result
+    }
+
+    /// 重试只挂起当前任务。每次醒来先核对取消与前台，旧任务不得消费新一轮快照。
+    func retryActivatedSelection(maxChars: Int) async -> SelectionCaptureResult {
+        guard let deadline = activationDeadline, let initial = pendingL1Snapshot else { return .unavailable }
+        activationDeadline = nil
+        var result = initial.result
+        for _ in 0..<Self.axActivationRetryCount {
+            if DispatchTime.now().uptimeNanoseconds &+ Self.activationRetryNanos > deadline { break }
+            do { try await Task.sleep(nanoseconds: Self.activationRetryNanos) }
+            catch { return .unavailable }
+            guard !Task.isCancelled,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == initial.pid else { return .conflict }
+            if DispatchTime.now().uptimeNanoseconds >= deadline { break }
+            result = rememberProbe(runSyncL1Probe(maxChars: maxChars, afterActivation: true))
+            if pendingL1Snapshot == nil || pendingL1Snapshot?.confirmedEmptyByAX == true { break }
+        }
+        return result
     }
 
     func shouldFallbackToClipboardInSharedMode(after l1Result: SelectionCaptureResult) -> Bool {
@@ -690,7 +715,7 @@ final class SelectionCaptureService {
         return snapshot
     }
 
-    private func runSyncL1Probe(maxChars: Int) -> PendingL1Snapshot {
+    private func runSyncL1Probe(maxChars: Int, afterActivation: Bool = false) -> PendingL1Snapshot {
         let frontApp = NSWorkspace.shared.frontmostApplication
         let pid = frontApp?.processIdentifier
         let bundleID = frontApp?.bundleIdentifier
@@ -729,35 +754,18 @@ final class SelectionCaptureService {
             )
         }
 
-        var probe = Self.probeL1Once(pid: pid, bundleID: bundleID, maxChars: maxChars)
-        var activatedAX = false
-
-        // 仅当首次 L1 未捕获到非空选区、且当前进程尚未尝试激活过时，按需激活 Chromium / Electron 无障碍树。
-        if case .captured = probe.result {
-            // 已命中，无需激活
-        } else if case .conflict = probe.result {
-            // 有明确范围但没有正文，不重新解释为听写。
-        } else if case .oversized = probe.result {
-            // 已命中超限选区，直接拒止
-        } else if !probe.confirmedEmptyByAX,
-                  let pid,
-                  !attemptedAXActivationPIDs.contains(pid),
-                  let attrName = resolveActivationAttribute(pid: pid, bundleID: bundleID, bundleURL: frontApp?.bundleURL) {
-            if attemptedAXActivationPIDs.count > 64 {
-                attemptedAXActivationPIDs.removeAll()
-            }
-            attemptedAXActivationPIDs.insert(pid)
-            if Self.activateAccessibilityIfNeeded(pid: pid, attribute: attrName) {
-                activatedAX = true
-                for _ in 0..<Self.axActivationRetryCount {
-                    Thread.sleep(forTimeInterval: Self.axActivationRetryIntervalSeconds)
-                    let retryProbe = Self.probeL1Once(pid: pid, bundleID: bundleID, maxChars: maxChars)
-                    probe = retryProbe
-                    if case .captured = retryProbe.result { break }
-                    if case .oversized = retryProbe.result { break }
-                    if case .conflict = retryProbe.result { break }
-                    if retryProbe.confirmedEmptyByAX { break }
+        let probe = Self.probeL1Once(pid: pid, bundleID: bundleID, maxChars: maxChars)
+        if !probe.confirmedEmptyByAX, let pid, !attemptedAXActivationPIDs.contains(pid) {
+            switch probe.result {
+            case .none, .unavailable, .whitespaceOnly:
+                if let attr = resolveActivationAttribute(pid: pid, bundleID: bundleID, bundleURL: frontApp?.bundleURL) {
+                    if attemptedAXActivationPIDs.count > 64 { attemptedAXActivationPIDs.removeAll() }
+                    attemptedAXActivationPIDs.insert(pid)
+                    if Self.activateAccessibilityIfNeeded(pid: pid, attribute: attr) {
+                        activationDeadline = nowNanos &+ Self.activationBudgetNanos
+                    }
                 }
+            default: break
             }
         }
 
@@ -768,7 +776,7 @@ final class SelectionCaptureService {
                 role: probe.role,
                 signal: probe.elementSignal,
                 usedMarker: probe.usedTextMarker,
-                activatedAX: activatedAX,
+                activatedAX: afterActivation || activationDeadline != nil,
                 menuState: probe.menuState,
                 basis: probe.editabilityBasis,
                 result: probe.result

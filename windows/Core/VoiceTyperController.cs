@@ -1689,7 +1689,9 @@ internal sealed class VoiceTyperController : IDisposable
         var result = attempt.RewriteSelection is { } selection
             ? _text.ReplaceSelection(trimmed, target, () =>
             {
+                var started = _now();
                 metrics.Verification = _selectionCapture?.VerifySelection(selection) ?? SelectionVerification.Unknown;
+                metrics.VerificationTicks = (metrics.VerificationTicks ?? 0) + (_now() - started);
                 return _selectionCapture is not null && metrics.Verification != SelectionVerification.Changed;
             })
             : _text.Insert(trimmed, target);

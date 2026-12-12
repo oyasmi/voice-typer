@@ -712,10 +712,10 @@ extension L10n {
         "回复 · 已复制": "Reply · Copied",
         "改写 · 内容不完整": "Rewrite · Incomplete",
         "回复 · 内容不完整": "Reply · Incomplete",
-        "替换原文": "Replace",
+        "按 ⌘V 粘贴，按 Esc 关闭": "Press ⌘V to paste or Esc to close.",
+        "正在读取选区…": "Reading selection…",
+        "改写中 · 保留原文": "Rewriting · Keeping original",
         "关闭": "Close",
         "%d 字": "%d chars",
-        "结果已完成并已暂存剪贴板，按粘贴键可替换，按回车或 Esc 关闭":
-            "Result ready and staged to clipboard. Press Paste to replace, or press Return or Esc to dismiss.",
     ]
 }

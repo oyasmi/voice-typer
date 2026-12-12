@@ -37,6 +37,7 @@ final class RecordingHUDController: NSWindowController {
         case hidden
         case recording
         case recognizing
+        case readingSelection
         case transient  // 成功 / 错误 / 已取消等一次性提示
     }
 
@@ -333,13 +334,25 @@ final class RecordingHUDController: NSWindowController {
     }
 
     /// 流式解析到首行 `<mode>` 标签后，将等待文案从「处理中…」实时更新为「改写中…」/「回复中…」。
-    func updateAssistMode(_ mode: AssistMode) {
+    func updateAssistMode(_ mode: AssistMode, preservesOriginal: Bool) {
         guard !suppressesProgressHUD else { return }
         guard phase == .recognizing, currentTheme == .assist else { return }
-        recognizingStatusText = mode == .reply ? L("回复中…") : L("改写中…")
+        recognizingStatusText = mode == .reply ? L("回复中…")
+            : (preservesOriginal ? L("改写中 · 保留原文") : L("改写中…"))
         if warningRestoreWorkItem == nil {
             setStatus(recognizingStatusText)
             widenForHeaderIfNeeded()
+        }
+    }
+
+    func setSelectionWaiting(_ visible: Bool) {
+        if visible {
+            guard !suppressesProgressHUD else { return }
+            showTransient(status: L("正在读取选区…"), message: "", glyph: "text.cursor",
+                          color: HUDMotion.assistColor, expanded: false, autoHideAfter: nil,
+                          shortcutBadge: HUDShortcutBadge(key: "Esc", action: L("取消")))
+        } else if phase == .readingSelection {
+            hideHUD()
         }
     }
 
@@ -565,7 +578,7 @@ final class RecordingHUDController: NSWindowController {
             setStatus(recognizingStatusText)
             keycapBadgeView.setBadge(currentShortcutBadge)
             if isCorrecting { startShimmer() }
-        case .hidden, .transient:
+        case .hidden, .transient, .readingSelection:
             statusLabel.textColor = effectiveStatusTextColor
         }
     }
@@ -602,7 +615,7 @@ final class RecordingHUDController: NSWindowController {
         if hudPosition != config.hudPosition { anchorResolver.markUnresolved() }
         hudPosition = config.hudPosition
         applyDimOpacity()
-        if suppressesProgressHUD, phase == .recording || phase == .recognizing {
+        if suppressesProgressHUD, phase == .recording || phase == .recognizing || phase == .readingSelection {
             hideHUD()
         }
     }
@@ -615,7 +628,7 @@ final class RecordingHUDController: NSWindowController {
 
         guard !suppressesProgressHUD else { return }
         switch phase {
-        case .recording, .recognizing:
+        case .recording, .recognizing, .readingSelection:
             return
         case .hidden, .transient:
             break
@@ -855,7 +868,7 @@ final class RecordingHUDController: NSWindowController {
         glyph: String,
         color: NSColor,
         expanded: Bool,
-        autoHideAfter: TimeInterval,
+        autoHideAfter: TimeInterval?,
         shortcutBadge: HUDShortcutBadge? = nil
     ) {
         ensureUIBuilt()
@@ -863,7 +876,7 @@ final class RecordingHUDController: NSWindowController {
         startDate = nil
         endCorrectingShimmer()
         hidePreviewCaret()
-        phase = .transient
+        phase = autoHideAfter == nil ? .readingSelection : .transient
 
         setStatus(status)
         setShortcutBadge(shortcutBadge)
@@ -919,6 +932,7 @@ final class RecordingHUDController: NSWindowController {
             present(height: targetHeight, cornerRadius: targetRadius)
         }
 
+        guard let autoHideAfter else { return }
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.phase == .transient else { return }
             self.hideHUD()
@@ -1655,23 +1669,11 @@ final class ResultCardController: NSWindowController {
         }
         charCountLabel.stringValue = presentation.copied ? LF("%d 字", text.count) : L("可从最近结果复制")
 
-        switch keycapKind {
-        case .pasteAndEscClose:
-            primaryActionBadge.setBadge(HUDShortcutBadge(key: "⌘V", action: L("粘贴")))
-            footerDotLabel.isHidden = false
-            dismissHintBadge.setBadge(HUDShortcutBadge(key: "Esc", action: L("关闭")))
-        case .replaceAndEscClose:
-            primaryActionBadge.setBadge(HUDShortcutBadge(key: "⌘V", action: L("替换原文")))
-            footerDotLabel.isHidden = false
-            dismissHintBadge.setBadge(HUDShortcutBadge(key: "Esc", action: L("关闭")))
-        case .enterOrEscClose:
-            primaryActionBadge.setBadge(presentation.copied ? HUDShortcutBadge(key: "⌘V", action: L("粘贴")) : nil)
-            footerDotLabel.isHidden = !presentation.copied
-            dismissHintBadge.setBadge(HUDShortcutBadge(
-                key: presentation.enterArmed ? "Enter / Esc" : "Esc",
-                action: L("关闭")
-            ))
-        }
+        primaryActionBadge.setBadge(presentation.copied ? HUDShortcutBadge(key: "⌘V", action: L("粘贴")) : nil)
+        footerDotLabel.isHidden = !presentation.copied
+        dismissHintBadge.setBadge(HUDShortcutBadge(
+            key: presentation.enterArmed ? "Enter / Esc" : "Esc", action: L("关闭")
+        ))
 
         let effectivePosition: HUDPosition = hudPosition == .hidden ? .bottomCenter : hudPosition
         anchorResolver.refresh(for: effectivePosition)
@@ -1754,7 +1756,8 @@ final class ResultCardController: NSWindowController {
                 element: app,
                 notification: .announcementRequested,
                 userInfo: [
-                    .announcement: L("结果已完成并已暂存剪贴板，按粘贴键可替换，按回车或 Esc 关闭"),
+                    .announcement: titleLabel.stringValue + " " + (presentation.copied
+                        ? L("按 ⌘V 粘贴，按 Esc 关闭") : L("可从最近结果复制")),
                     .priority: NSAccessibilityPriorityLevel.high.rawValue,
                 ]
             )

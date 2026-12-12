@@ -811,7 +811,8 @@ internal sealed class AppCoordinator : IDisposable
         controller.PreviewWarning = message => _hud?.FlashWarning(message);
         controller.CorrectionStarted = () => _hud?.SetCorrecting(_config.Hotkey.DisplayString);
         controller.AssistStarted = mode => _hud?.SetAssisting(mode);
-        controller.AssistModeResolved = mode => _hud?.UpdateAssistMode(mode);
+        controller.AssistModeResolved = mode => _hud?.UpdateAssistMode(mode,
+            _activeIntent is VoiceTyperController.SessionIntent.Selection { Context.Editability: not EditabilityConfidence.Editable });
         controller.AssistRejected = (_, detail) =>
         {
             DismissResultCardIfVisible();

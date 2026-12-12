@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using VoiceTyper.Core;
 using VoiceTyper.Llm;
@@ -456,6 +457,33 @@ public class AssistConfigTests
             var expected = row.GetProperty("expected").GetString() == "replace"
                 ? ResultDestination.ReplaceInPlace : ResultDestination.ResultCard;
             Assert.True(expected == plan.Destination, instruction);
+        }
+    }
+
+    // 固定模型误标，逐题检查漏拦和误降级，不能用其他题的改善抵消回退。
+    [Fact]
+    public void OralVariantsUnderForcedRewrite()
+    {
+        using var doc = LoadFixture();
+        foreach (var row in doc.RootElement.GetProperty("intent_tasks").EnumerateArray())
+        {
+            foreach (var intent in new[] { "reply", "rewrite" })
+            {
+                var text = row.GetProperty(intent).GetString()!;
+                var variants = new List<string> { text, string.Concat(text.Where(c => !"，。？！、,.!?：:；;".Contains(c))) };
+                if (!char.IsAscii(text[0]))
+                {
+                    variants.Add("那个，" + text);
+                    variants.Add(text.Trim('。', '.', '!', '！', '?', '？') + "吧");
+                }
+                var expected = intent == "rewrite" ? ResultDestination.ReplaceInPlace : ResultDestination.ResultCard;
+                foreach (var instruction in variants)
+                {
+                    var plan = ResultDisposition.DecideForCommit(EditabilityConfidence.Editable,
+                        AssistMode.Rewrite, instruction, false);
+                    Assert.True(expected == plan.Destination, instruction);
+                }
+            }
         }
     }
 }

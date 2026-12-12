@@ -429,8 +429,7 @@ internal sealed class ResultCardForm : Form
 
         string closeKey = _enterArmed ? "Enter / Esc" : "Esc";
         string close = L10n.T("关闭");
-        string paste = _keycapKind == ResultCardKeycapKind.ReplaceAndEscClose
-            ? L10n.T("替换原文") : L10n.T("粘贴");
+        string paste = L10n.T("粘贴");
         float BadgeWidth(string key, string action) =>
             g.MeasureString(key, _keycapKeyFont, PointF.Empty, _measureFormat).Width + S(18f)
             + g.MeasureString(action, _keycapActionFont, PointF.Empty, _measureFormat).Width;

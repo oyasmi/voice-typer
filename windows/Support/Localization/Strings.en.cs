@@ -684,7 +684,7 @@ internal static partial class L10n
         ["改写 · 内容不完整"] = "Rewrite · Incomplete",
         ["回复 · 内容不完整"] = "Reply · Incomplete",
         ["粘贴"] = "Paste",
-        ["替换原文"] = "Replace",
+        ["改写中 · 保留原文"] = "Rewriting · Keeping original",
         ["{0} 字"] = "{0} chars",
 
         // ── 设置页 Fluent 2 视觉升级与服务商预设 ─────────────────

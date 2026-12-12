@@ -127,6 +127,15 @@ final class AssistControllerTests: XCTestCase {
     private final class FakeSelectionCaptureService: SelectionCapturing {
         private(set) var syncL1Calls = 0
         private(set) var asyncCaptureCalls = 0
+        var activationPending = false
+        private(set) var retryCount = 0
+
+        func retryActivatedSelection(maxChars: Int) async -> SelectionCaptureResult {
+            activationPending = false
+            retryCount += 1
+            return await withCheckedContinuation { pendingContinuation = $0 }
+        }
+
         var syncL1Result: SelectionCaptureResult = .none
         var asyncResult: SelectionCaptureResult = .none
         var shouldFallbackInSharedMode = false
@@ -316,10 +325,13 @@ final class AssistControllerTests: XCTestCase {
         var historyRecorded: [(String, DictationHistory.Kind, DictationHistory.Source)] = []
         var assistStartedTasks: [AssistTask] = []
         var resolvedModes: [AssistMode] = []
+        var waitingEvents: [Bool] = []
 
         func record(_ event: VoiceTyperController.Event) {
             events.append(event)
             switch event {
+            case .selectionWaiting(let visible):
+                waitingEvents.append(visible)
             case .finished(let completion):
                 completions.append(completion)
             case .metrics(let m):
@@ -1143,5 +1155,65 @@ final class AssistControllerTests: XCTestCase {
         h.selection.completeDeferredCapture(with: .none)
         await Task.yield()
         XCTAssertEqual(h.audio.startCallCount, 0)
+    }
+
+    func testReleaseWhileActivatingClearsNoticeAndIgnoresLateSelection() async throws {
+        let h = try await makeHarness {
+            $0.assist.enabled = true
+            $0.assist.trigger = .sharedHotkey
+            $0.hotkey.mode = .hold
+        }
+        h.selection.activationPending = true
+        h.hotkey.press(.dictation)
+        await waitForCondition { h.recorder.waitingEvents == [true] && h.selection.retryCount == 1 }
+        XCTAssertEqual(h.audio.startCallCount, 0)
+        XCTAssertTrue(h.hotkey.acceptsCancelWhenInactive)
+        h.hotkey.release(.dictation)
+        h.selection.completeDeferredCapture(with: .captured(SelectionContext(text: "测试", source: .accessibility)))
+        await Task.yield()
+        XCTAssertEqual(h.recorder.waitingEvents, [true, false])
+        XCTAssertFalse(h.controller.hasActiveSession)
+        XCTAssertFalse(h.hotkey.acceptsCancelWhenInactive)
+        XCTAssertEqual(h.selection.asyncCaptureCalls, 0)
+        XCTAssertEqual(h.audio.startCallCount, 0)
+    }
+
+    func testActivationHitSkipsClipboardAndCountsAgainstHUDDelay() async throws {
+        let h = try await makeHarness {
+            $0.assist.enabled = true
+            $0.assist.trigger = .sharedHotkey
+            $0.hotkey.mode = .hold
+        }
+        h.selection.activationPending = true
+        h.selection.shouldFallbackInSharedMode = true
+        h.hotkey.press(.dictation)
+        await waitForCondition { h.selection.retryCount == 1 }
+        h.clock.advance(ms: 180)
+        h.selection.completeDeferredCapture(with: .captured(SelectionContext(text: "测试", source: .accessibility)))
+        await waitForCondition { h.audio.startCallCount == 1 }
+        XCTAssertEqual(h.audio.startCallCount, 1)
+        XCTAssertEqual(h.selection.asyncCaptureCalls, 0)
+        XCTAssertEqual(h.controller.remainingModifierHUDDelay, 0)
+        guard case .selection = h.controller.activeSessionIntent else { return XCTFail("应使用激活后选区") }
+        h.controller.interruptRecording()
+    }
+
+    func testActivationConflictStopsBeforeClipboardOrMicrophone() async throws {
+        let h = try await makeHarness {
+            $0.assist.enabled = true
+            $0.assist.trigger = .sharedHotkey
+            $0.hotkey.mode = .hold
+        }
+        h.selection.activationPending = true
+        h.selection.shouldFallbackInSharedMode = true
+        h.hotkey.press(.dictation)
+        await waitForCondition { h.selection.retryCount == 1 }
+        h.selection.completeDeferredCapture(with: .conflict)
+        await waitForCondition { !h.controller.hasActiveSession }
+        XCTAssertEqual(h.selection.retryCount, 1)
+        XCTAssertFalse(h.controller.hasActiveSession)
+        XCTAssertEqual(h.selection.asyncCaptureCalls, 0)
+        XCTAssertEqual(h.audio.startCallCount, 0)
+        XCTAssertFalse(h.hotkey.acceptsCancelWhenInactive)
     }
 }

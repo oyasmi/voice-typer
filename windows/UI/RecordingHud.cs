@@ -327,12 +327,12 @@ internal sealed class RecordingHud : Form
     }
 
     /// <summary>流式解析到首行 <c>&lt;mode&gt;</c> 标签后，将等待文案从「处理中…」实时更新为「改写中…」/「回复中…」。</summary>
-    public void UpdateAssistMode(AssistMode mode)
+    public void UpdateAssistMode(AssistMode mode, bool preservesOriginal)
     {
         if (SuppressesProgress || _phase != Phase.Recognizing || _theme != HudTheme.Assist) return;
         _recognizingStatusText = mode == AssistMode.Reply
             ? L10n.T("回复中…")
-            : L10n.T("改写中…");
+            : preservesOriginal ? L10n.T("改写中 · 保留原文") : L10n.T("改写中…");
         if (!_statusWarning)
         {
             SetStatus(_recognizingStatusText);

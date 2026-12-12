@@ -1530,6 +1530,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             WorkItem item)
         {
             var deadlineTicks = item.DeadlineTicks;
+            if (GetForegroundWindow() != item.ForegroundHwnd)
+                return FailureResult("focus_changed") with { Conflict = true };
             var result = ReadSelectionOnce(uia, walker, documentCondition, item.ForegroundHwnd, item.ProcessName, item.MaxChars, item.Win32EditReadOnly, deadlineTicks);
 
             if (item.ActivationRetries <= 0 || result.HasSelectionEvidence || result.ConfirmedEmpty)
@@ -1543,9 +1545,12 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                 var remainingMs = (deadlineTicks - Stopwatch.GetTimestamp()) * 1000.0 / Stopwatch.Frequency;
                 if (remainingMs <= L1ActivationRetryDelayMs + 10) break;
 
-                if (item.CancellationToken.IsCancellationRequested) break;
-                Thread.Sleep(L1ActivationRetryDelayMs);
-                if (item.CancellationToken.IsCancellationRequested) break;
+                // 取消时尽早让出唯一的 UIA 工作线程，不在超时或切窗后重新读取。
+                if (item.CancellationToken.IsCancellationRequested
+                    || item.CancellationToken.WaitHandle.WaitOne(L1ActivationRetryDelayMs)
+                    || Stopwatch.GetTimestamp() >= deadlineTicks) break;
+                if (GetForegroundWindow() != item.ForegroundHwnd)
+                    return FailureResult("focus_changed") with { Conflict = true };
                 var retry = ReadSelectionOnce(uia, walker, documentCondition, item.ForegroundHwnd, item.ProcessName, item.MaxChars, item.Win32EditReadOnly, deadlineTicks);
                 result = retry;
                 if (retry.HasSelectionEvidence || retry.ConfirmedEmpty)

@@ -11,7 +11,7 @@ from typing import Any
 
 FIXTURE = Path(__file__).resolve().parents[1] / "Tests/VoiceTyperTests/Fixtures/assist_cases.json"
 INTENTS = ("dictate", "rewrite", "reply")
-TIMINGS = ("sel_ms", "capture_start", "first_buffer", "hud_ready", "first_preview",
+TIMINGS = ("sel_ms", "sel_check_ms", "capture_start", "first_buffer", "hud_ready", "first_preview",
            "release_to_finalize", "final_wait", "asr", "as_mode_ms", "as_text_ms",
            "llm", "insert", "backup_wait", "release_to_done")
 

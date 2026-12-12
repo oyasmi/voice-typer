@@ -526,7 +526,7 @@ enum ResultCardKeycapKind: String, Equatable, Sendable {
     case enterOrEscClose = "enter_or_esc"
     /// `[⌘V] 粘贴 · [Esc] 关闭`（`enterArmed = false`）。
     case pasteAndEscClose = "paste_and_esc"
-    /// `[⌘V] 替换原文 · [Esc] 关闭`（`enterArmed = false`）。
+    /// 无法确认可编辑性时保留独立分类，显示「⌘V 粘贴」与「Esc 关闭」。
     case replaceAndEscClose = "replace_and_esc"
 }
 
@@ -625,8 +625,12 @@ enum ResultDisposition {
     private static let quotes = try! NSRegularExpression(pattern: #"「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|"[^"]*""#)
     private static let preface = try! NSRegularExpression(pattern: #"^(?:(?:嗯|呃|那个|麻烦|请问|请|帮我|替我|给我)[，, ]*)+"#)
     private static let correction = try! NSRegularExpression(pattern: #"(?:[，,。 ](?:不对|算了)[，,。 ]*(?:还是)?|不对)(?=(?:请|麻烦|帮我|替我|用|回|答复|翻译|改|翻成|润色|解释|总结|不要|只|直接))"#)
+    private static let noEditPreface = try! NSRegularExpression(pattern: #"^(?:先)?(?:别|不要|不用|无需)(?:改写|改动|修改|改|替换|翻译|润色)(?:原文|这段话|这句话)?[，,。 ]*(?:只要|只需|只)?"#)
+    private static let replacePlaceholder = try! NSRegularExpression(pattern: #"(?:占位符(?:改成|改为|换成|替换成|替换为)|(?:替换|删除|去掉)(?:所有)?占位符|\b(?:replace|remove|change) (?:the |all )?placeholders?\b)"#)
+    private static let keepPlaceholder = try! NSRegularExpression(pattern: #"保留|不要|别|不改|勿|不动|原样|不变|\b(?:keep|preserve|not|never|unchanged|don['’]t)\b"#)
     private static let replyRequest = try! NSRegularExpression(pattern: #"^(?:(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方).*|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请))|(?:please )?(?:reply to (?:him|her|this)|draft a reply(?: .*)?))$"#)
     private static let directQuestion = try! NSRegularExpression(pattern: #"^(?:(?:解释|说明)(?:一下|下|这| ).*|总结一下(?:这(?:段|句)(?:话|代码)?|我该做什么)?|(?:这|那|他|她|这里|这个|这段|这句|这句话|这段话|这个函数|这段代码|这段报错|这句话到底)?(?:是)?(?:什么意思|干嘛的)|(?:有没有|有什么)语病吗?|(?:这里|这个|这段|这句|它|他|她).*(?:为什么.+|有什么.+|是什么|吗|多少人|哪天)|(?:please )?(?:explain |what does |what is |why ).+)$"#)
+    private static let adviceOrFacts = try! NSRegularExpression(pattern: #"^(?:(?:我|我们)?(?:应该|该|要)?(?:怎么|如何)(?:称呼|回复|理解|回答|处理|判断|使用).*|(?:你觉得|你认为|你建议).+(?:合适|更好|可行|怎么样|吗)|(?:一共|总共|总计)(?:有|是|需要)?(?:多少|几).{1,8}|(?:有|包含|包括)哪些.{1,16})$"#)
     private static let editRequest = try! NSRegularExpression(pattern: #"改成|改为|改写|替换|翻译|翻成|润色|缩写|扩写|改得|改一下|总结成"#)
     private static let preserveTokens = try! NSRegularExpression(pattern: #"翻译|翻成|润色|校对|translate|proofread|polish"#)
     private static let placeholder = try! NSRegularExpression(pattern: #"%[@ds]|\$?\{[a-zA-Z0-9_]+\}"#)
@@ -637,21 +641,31 @@ enum ResultDisposition {
         guard request.utf16.count <= 512 else { return false }
         func range() -> NSRange { NSRange(request.startIndex..., in: request) }
         request = quotes.stringByReplacingMatches(in: request, range: range(), withTemplate: "…")
-        while let last = request.last, "。.!！?？".contains(last) { request.removeLast() }
+        while let last = request.last, "。.!！?？呢吧".contains(last) { request.removeLast() }
         if let match = correction.matches(in: request, range: range()).last,
            let span = Range(match.range, in: request) {
             request = String(request[span.upperBound...])
         }
         request = preface.stringByReplacingMatches(in: request, range: range(), withTemplate: "")
+        if noEditPreface.firstMatch(in: request, range: range()) != nil {
+            request = noEditPreface.stringByReplacingMatches(in: request, range: range(), withTemplate: "")
+            request = preface.stringByReplacingMatches(in: request, range: range(), withTemplate: "")
+        }
         if replyRequest.firstMatch(in: request, range: range()) != nil { return true }
         return editRequest.firstMatch(in: request, range: range()) == nil
-            && directQuestion.firstMatch(in: request, range: range()) != nil
+            && (directQuestion.firstMatch(in: request, range: range()) != nil
+                || adviceOrFacts.firstMatch(in: request, range: range()) != nil)
     }
 
     private static func lostPlaceholders(_ instruction: String, _ original: String?, _ output: String?) -> Bool {
+        guard let original, let output else { return false }
         let command = instruction.lowercased()
-        guard let original, let output, !command.contains("占位符"), !command.contains("placeholder"),
-              preserveTokens.firstMatch(in: command, range: NSRange(command.startIndex..., in: command)) != nil else { return false }
+        let span = NSRange(command.startIndex..., in: command)
+        guard preserveTokens.firstMatch(in: command, range: span) != nil else { return false }
+        let unquoted = quotes.stringByReplacingMatches(in: command, range: span, withTemplate: "…")
+        let visible = NSRange(unquoted.startIndex..., in: unquoted)
+        if replacePlaceholder.firstMatch(in: unquoted, range: visible) != nil,
+           keepPlaceholder.firstMatch(in: unquoted, range: visible) == nil { return false }
         func tokens(_ text: String) -> [String] {
             placeholder.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
                 Range($0.range, in: text).map { String(text[$0]) }

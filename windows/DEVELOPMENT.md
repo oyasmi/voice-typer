@@ -256,4 +256,4 @@ release_to_finalize=8 asr=310 llm=- llm_result=off insert=24 release_to_done=352
 
 在原摘要尾部按需增加毫秒字段。`first_preview` 从触发到录音期首段非空 ASR 预览回调，`as_mode_ms` 和 `as_text_ms` 从助手请求开始到流式模式、正文首次到达控制器。缺失表示没有对应事件。`sel_unavailable=1` 表示未确认选区后按听写处理。以上均不含用户文本，也不表示实际屏幕已画出或目标程序已经粘贴。
 
-`mic_path` 区分热保持复用 `warm`、已预激活 `prepared` 和重新打开 `open`。`sel_check` 区分可复核一致 `match`、目标或选区发生变化 `changed`、不可复核 `unknown`。未知和确认一致分别统计。
+`mic_path` 区分热保持复用 `warm`、已预激活 `prepared` 和重新打开 `open`。`sel_check` 区分可复核一致 `match`、目标或选区发生变化 `changed`、不可复核 `unknown`。未知和确认一致分别统计。`sel_check_ms` 记录同一会话中实际执行的写前选区复核累计耗时（毫秒），含 UIA 排队与等待。未执行时省略，统计时不补零，不与插入耗时相加。

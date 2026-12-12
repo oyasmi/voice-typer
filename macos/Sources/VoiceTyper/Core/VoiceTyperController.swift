@@ -73,6 +73,8 @@ final class VoiceTyperController {
         case audioLevel(Float)
         /// 本地识别已出结果、开始等 LLM 校对：浮窗据此把「识别中」改成「校对中」。
         case correctionStarted
+        /// 慢路径读取选区，尚未开始录音。
+        case selectionWaiting(Bool)
         /// 改写与回复/生成指令已识别完毕、开始调用 `LLMAssistant`。
         case assistStarted(AssistTask)
         /// 流式首行 `<mode>` 标签解析完成时触发，供 HUD 从「处理中…」实时切换为「改写中…」/「回复中…」。
@@ -225,11 +227,19 @@ final class VoiceTyperController {
     private var pendingCaptureGeneration: UInt64 = 0
     private var pendingCaptureSlot: HotkeySlot?
     private var pendingCaptureTask: Task<Void, Never>?
+    private var waitingNoticeTask: Task<Void, Never>?
+    private var showingSelectionNotice = false
     private var isCapturingSelection: Bool { pendingCaptureTask != nil }
 
     /// 当前活跃会话的意图与对应热键配置，供 `AppCoordinator` 驱动紫光 HUD。
     var activeSessionIntent: SessionIntent { active?.intent ?? .dictate }
     var activeSelectionUnavailable: Bool { active?.metrics.selectionUnavailable ?? false }
+    var remainingModifierHUDDelay: TimeInterval {
+        guard let start = active?.metrics.pressedAt else { return 0 }
+        let current = now()
+        let elapsed = current > start ? current - start : 0
+        return max(0, 0.15 - Double(elapsed) / 1_000_000_000)
+    }
     var activeHotkeyConfig: HotkeyConfig { active?.hotkeyConfig ?? config.hotkey }
     /// 是否存在进行中的会话（听写、改写或生成）。
     var hasActiveSession: Bool { active != nil || isCapturingSelection }
@@ -543,7 +553,17 @@ final class VoiceTyperController {
         isRunning = false
     }
 
+    private func clearSelectionNotice() {
+        waitingNoticeTask?.cancel()
+        waitingNoticeTask = nil
+        if showingSelectionNotice {
+            showingSelectionNotice = false
+            emit(.selectionWaiting(false))
+        }
+    }
+
     private func cancelPendingSelectionCapture() {
+        clearSelectionNotice()
         if isCapturingSelection { hotkeyService.acceptsCancelWhenInactive = false }
         pendingCaptureGeneration &+= 1
         pendingCaptureSlot = nil
@@ -740,115 +760,73 @@ final class VoiceTyperController {
         }
 
         let probeStartedAt = now()
-        if slot == .dictation {
-            // shared_hotkey：先执行同步 L1 探测（含 Chromium/Electron AX 激活与 Web TextMarker）；
-            // 若 L1 未命中但命中安全条件兜底（菜单栏 Copy 可用或已知无 AX 应用），再走异步安全 L2。
-            let l1Result = selectionCaptureService.captureSyncL1(maxChars: config.assist.maxSelectionChars)
-            if selectionCaptureService.shouldFallbackToClipboardInSharedMode(after: l1Result) {
-                startAsyncClipboardFallbackCapture(
-                    slot: slot,
-                    probeStartedAt: probeStartedAt,
-                    pressedAt: pressedAt,
-                    announcesRefusal: announcesRefusal
-                )
-                return
-            }
-            let probeNanos = now() &- probeStartedAt
-            let decision = AssistTriggerRouter.route(
-                assistEnabled: config.assist.enabled,
-                trigger: config.assist.trigger,
-                slot: slot,
-                isSecureField: false,
-                probe: l1Result.probeOutcome,
-                generateWithoutSelection: config.assist.generateWithoutSelection,
-                llmConfigured: llmAssistant != nil
-            )
-            applyRouteDecision(
-                decision,
-                slot: slot,
-                captureResult: l1Result,
-                probeNanos: probeNanos,
-                pressedAt: pressedAt,
-                announcesRefusal: announcesRefusal
-            )
+        let targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let maxChars = config.assist.maxSelectionChars
+        let probe = selectionCaptureService.captureSyncL1(maxChars: maxChars)
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID else { return }
+        let retry = selectionCaptureService.activationPending
+        guard retry || needsClipboard(after: probe, slot: slot) else {
+            completeSelection(probe, slot: slot, probeStartedAt: probeStartedAt, isSecure: isSecure,
+                              pressedAt: pressedAt, announcesRefusal: announcesRefusal)
             return
         }
 
-        // dedicated_hotkey：L1 命中则直接同步进入；仅 L1 落空时才执行异步 L2 剪贴板兜底并用 generation 防孤儿录音。
-        let l1Result = selectionCaptureService.captureSyncL1(maxChars: config.assist.maxSelectionChars)
-        switch l1Result {
-        case .captured, .oversized, .conflict, .secureField:
-            let probeNanos = now() &- probeStartedAt
-            let decision = AssistTriggerRouter.route(
-                assistEnabled: config.assist.enabled,
-                trigger: config.assist.trigger,
-                slot: slot,
-                isSecureField: false,
-                probe: l1Result.probeOutcome,
-                generateWithoutSelection: config.assist.generateWithoutSelection,
-                llmConfigured: llmAssistant != nil
-            )
-            applyRouteDecision(
-                decision,
-                slot: slot,
-                captureResult: l1Result,
-                probeNanos: probeNanos,
-                pressedAt: pressedAt,
-                announcesRefusal: announcesRefusal
-            )
-        case .none, .unavailable, .whitespaceOnly, .blockedSensitiveClipboard:
-            startAsyncClipboardFallbackCapture(
-                slot: slot,
-                probeStartedAt: probeStartedAt,
-                pressedAt: pressedAt,
-                announcesRefusal: announcesRefusal
-            )
-        }
-    }
-
-    private func startAsyncClipboardFallbackCapture(
-        slot: HotkeySlot,
-        probeStartedAt: UInt64,
-        pressedAt: UInt64,
-        announcesRefusal: Bool
-    ) {
         pendingCaptureGeneration &+= 1
         let generation = pendingCaptureGeneration
         pendingCaptureSlot = slot
         hotkeyService.acceptsCancelWhenInactive = true
-        let maxChars = config.assist.maxSelectionChars
-        let targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let threshold: UInt64 = slotHotkey.isModifierOnly ? 150_000_000 : 80_000_000
+        let delay = threshold - min(threshold, now() &- pressedAt)
+        waitingNoticeTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: delay) } catch { return }
+            guard let self, !Task.isCancelled, self.pendingCaptureGeneration == generation,
+                  self.isCapturingSelection else { return }
+            self.showingSelectionNotice = true
+            self.emit(.selectionWaiting(true))
+        }
         pendingCaptureTask = Task { @MainActor [weak self] in
-            guard let self, self.pendingCaptureGeneration == generation, !Task.isCancelled else { return }
-            let captureResult = await self.selectionCaptureService.capture(
-                allowClipboardFallback: true,
-                maxChars: maxChars
-            )
+            guard let self, !Task.isCancelled, self.pendingCaptureGeneration == generation else { return }
+            var result = probe
+            if retry {
+                result = await self.selectionCaptureService.retryActivatedSelection(maxChars: maxChars)
+                guard !Task.isCancelled, self.pendingCaptureGeneration == generation else { return }
+            }
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID,
+               !retry || self.needsClipboard(after: result, slot: slot) {
+                result = await self.selectionCaptureService.capture(allowClipboardFallback: true, maxChars: maxChars)
+            }
             guard self.pendingCaptureGeneration == generation else { return }
             self.pendingCaptureSlot = nil
             self.pendingCaptureTask = nil
             self.hotkeyService.acceptsCancelWhenInactive = false
-            guard self.isRunning, self.active == nil,
+            self.clearSelectionNotice()
+            guard self.isRunning, self.active == nil, self.blockedReason == nil,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID else { return }
-            let probeNanos = self.now() &- probeStartedAt
-            let decision = AssistTriggerRouter.route(
-                assistEnabled: self.config.assist.enabled,
-                trigger: self.config.assist.trigger,
-                slot: slot,
-                isSecureField: false,
-                probe: captureResult.probeOutcome,
-                generateWithoutSelection: self.config.assist.generateWithoutSelection,
-                llmConfigured: self.llmAssistant != nil
-            )
-            self.applyRouteDecision(
-                decision,
-                slot: slot,
-                captureResult: captureResult,
-                probeNanos: probeNanos,
-                pressedAt: pressedAt,
-                announcesRefusal: announcesRefusal
-            )
+            self.completeSelection(result, slot: slot, probeStartedAt: probeStartedAt,
+                                   isSecure: self.focusInspector.isFocusedElementSecure(),
+                                   pressedAt: pressedAt, announcesRefusal: announcesRefusal)
         }
+    }
+
+    private func needsClipboard(after probe: SelectionCaptureResult, slot: HotkeySlot) -> Bool {
+        switch probe {
+        case .none, .unavailable, .whitespaceOnly:
+            return slot == .assist || selectionCaptureService.shouldFallbackToClipboardInSharedMode(after: probe)
+        case .captured, .oversized, .conflict, .secureField, .blockedSensitiveClipboard:
+            return false
+        }
+    }
+
+    private func completeSelection(_ result: SelectionCaptureResult, slot: HotkeySlot,
+                                   probeStartedAt: UInt64, isSecure: Bool, pressedAt: UInt64, announcesRefusal: Bool) {
+        let decision = AssistTriggerRouter.route(
+            assistEnabled: config.assist.enabled, trigger: config.assist.trigger, slot: slot,
+            isSecureField: isSecure, probe: result.probeOutcome,
+            generateWithoutSelection: config.assist.generateWithoutSelection, llmConfigured: llmAssistant != nil
+        )
+        applyRouteDecision(decision, slot: slot, captureResult: result,
+                           probeNanos: now() &- probeStartedAt, pressedAt: pressedAt,
+                           announcesRefusal: announcesRefusal)
     }
 
     private func applyRouteDecision(

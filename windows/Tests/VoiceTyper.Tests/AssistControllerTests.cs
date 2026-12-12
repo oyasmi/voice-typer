@@ -446,6 +446,7 @@ public class AssistControllerTests
         h.Hotkey.Release(HotkeySlot.Dictation);
         await WaitUntilAsync(() => h.Metrics.Count == 1);
 
+        Assert.Contains("sel_check_ms=", Assert.Single(h.Metrics).SummaryLine());
         Assert.Equal(1, h.Assistant.AssistCalls);
         Assert.Equal(new[] { AssistTask.Selection }, h.AssistTasks);
         Assert.Equal(new[] { "// 你好World" }, h.Text.Replaced);
