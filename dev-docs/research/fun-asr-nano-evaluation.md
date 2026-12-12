@@ -3,7 +3,7 @@
 [← 调研索引](README.md) · [macOS 架构总账](../../macos/DESIGN.md) · [Windows 架构总账](../../windows/DESIGN.md)
 
 - **调研与决策日期**：2026-10-23
-- **适用范围**：`macos/`、`windows/` 本地一体化桌面应用（不涉及 `client-server/`）
+- **适用范围**：`macos/`、`windows/` 本地一体化桌面应用
 - **结论**：**暂缓引入 Fun-ASR-Nano，双端继续唯一内置 SenseVoice-Small（ONNX int8），不新增可选模型或下载入口。**
 - **证据范围**：官方模型卡、技术报告、部署仓库文档与仓库既有 M4 性能基线；未执行本项目语料实测对照。
 

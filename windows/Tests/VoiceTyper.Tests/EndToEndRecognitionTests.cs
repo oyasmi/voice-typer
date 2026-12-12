@@ -11,7 +11,7 @@ namespace VoiceTyper.Tests;
 /// 对应 macOS 的 <c>EndToEndRecognitionTests</c>——这是「Windows 识别结果与 Python 参考一致」的正式验收。
 /// 两个平台共用同一份夹具（<c>macos/Tests/VoiceTyperTests/Fixtures/</c>）。
 ///
-/// 需要本机已有 SenseVoice 模型（首启下载过，或跑过 client-server/server/ 留下 ModelScope 缓存，
+/// 需要本机已有 SenseVoice 模型（首启下载过、本机已有 ModelScope 缓存，
 /// 或运行 <c>windows/scripts/fetch_model.ps1</c>）。夹具缺失永远失败；模型缺失时日常套件跳过，
 /// <c>VOICETYPER_REQUIRE_MODEL=1</c> 时记为失败。
 /// </summary>

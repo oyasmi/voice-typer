@@ -91,7 +91,7 @@ public class FbankParityTests
         var shapesPath = FixturePath("fbank_parity_shapes.json");
         AssertRequiredFixtures(inputPath, refPath, shapesPath);
 
-        // 需要本机已有 am.mvn（下载过模型，或跑过 client-server/server/ 留下 ModelScope 缓存）。
+        // 需要本机已有 am.mvn（下载过模型，或本机已有 ModelScope 缓存）。
         var bundle = ModelLocator.Locate("");
         TestRequirements.RequireModel(bundle is not null, "缺少 am.mvn：未下载模型，无法比对 CMVN。运行 windows/scripts/fetch_model.ps1 后重试。");
 

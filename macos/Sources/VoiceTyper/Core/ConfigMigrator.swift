@@ -2,7 +2,7 @@ import Foundation
 import Yams
 
 /// 首次启动一次性迁移：若新配置路径（Application Support）尚无配置文件，
-/// 而旧客户端（client_macos_swift / VoiceTyperClient）的 `~/.config/voice_typer/config.yaml`
+/// 而早期分体客户端（VoiceTyperClient）遗留的 `~/.config/voice_typer/config.yaml`
 /// 存在，则继承其中的 hotkey 与 ui.opacity —— 老用户换过来热键不用重设。
 ///
 /// server 段（地址/端口/API Key/streaming）在新 App 里没有对应概念，直接丢弃。

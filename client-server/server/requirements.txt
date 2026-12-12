@@ -1,2 +1,0 @@
-# 兼容旧用法；推荐改用 `pip install .` 或 `pip install -e .`
--e .

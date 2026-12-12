@@ -137,7 +137,7 @@ Enable **Enable Rewrite & Reply** in **Settings → Rewrite & Reply** (or via th
 ### Pressing the hotkey does nothing?
 
 1. Make sure VoiceTyper is running in the system tray and **Pause Dictation** is unchecked.
-2. Check that no other app has registered the same global hotkey (such as the legacy split client).
+2. Check that no other app has registered the same global hotkey.
 3. If an **elevated (Run as Administrator)** window like Task Manager is in the foreground, Windows may block non-elevated apps from receiving hotkey events — switch to a standard window and try again.
 
 ### Recognition succeeded, but nothing was typed into my window?
@@ -164,17 +164,13 @@ Result delivery is decided jointly by **mode (what you say)** and **selection ed
 
 Some custom-drawn desktop apps that do not expose selections through UI Automation cannot be detected automatically in **Share primary hotkey** mode. Switch to **Dedicated hotkey** (default <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>) in **Settings → Rewrite & Reply** to use safe clipboard fallback (terminals and password managers remain strictly protected). With a dedicated hotkey, you can also enable the advanced **Generate** option to create new content from your instruction when nothing is selected.
 
-### Can it coexist with the legacy split client?
-
-Yes, though running only one at a time is recommended so they don't compete for the same hotkey. On first launch, your hotkey (the legacy default was <kbd>Ctrl</kbd> + <kbd>F2</kbd>) and overlay opacity carry over automatically.
-
 ### Known limitations
 
 - CPU inference only;
 - Built around SenseVoice-Small, with no model switching;
 - Left <kbd>Alt</kbd>, <kbd>Win</kbd>, and <kbd>Shift</kbd> cannot be used alone as single-key hotkeys;
-- Dictation can start in password fields, and the transcript may be inserted if the target app accepts the paste.
-- Local on-device recognition only, with no remote server mode (for remote GPU servers or alternative ASR models, use the [client–server edition](../client-server/README.md)).
+- Dictation can start in password fields, and the transcript may be inserted if the target app accepts the paste;
+- Local on-device recognition only, with no remote server mode.
 
 ## Uninstall
 

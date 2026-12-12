@@ -12,7 +12,6 @@
 | [Windows 开发说明](../windows/DEVELOPMENT.md) | .NET 10 构建、签名、交叉编译、非 Windows 测试变通法、配置与日志 |
 | [Windows 架构总账](../windows/DESIGN.md) | Windows 模块与线程模型（§1）、红线不变量与回滚结论（§3）、决策记录（§4）与演进状态 |
 | [跨平台共享测试夹具](../macos/Tests/VoiceTyperTests/Fixtures/README.md) | 双端数值金标准与共享规则用例说明（Windows 通过 `Link` 同读） |
-| [旧客户端—服务端文档](../client-server/README.md) | Linux / Intel Mac / 远程部署架构与 [通信协议](../client-server/PROTOCOL.md) |
 
 ## 设计规格、评审与调研
 

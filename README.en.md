@@ -29,7 +29,6 @@ VoiceTyper lives quietly in your macOS menu bar or Windows system tray, built ar
 | --- | --- | --- | --- |
 | **macOS** | Apple Silicon (M-series), macOS 14+ | <kbd>Fn</kbd> | [Download DMG](https://github.com/oyasmi/voice-typer/releases) · [macOS User Guide](macos/README.en.md) |
 | **Windows** | Windows 10 (1809+) / 11, x64 or arm64<br>Requires [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) | Right <kbd>Ctrl</kbd> | [Installer / Portable](https://github.com/oyasmi/voice-typer/releases) · [Windows User Guide](windows/README.en.md) |
-| **Linux / Intel Mac** | No standalone local app yet | — | Use the [client–server edition](client-server/README.md) |
 
 > [!TIP]
 > Builds are not yet Apple-notarized or Windows code-signed. On first launch, if the OS blocks the app: on macOS open **System Settings → Privacy & Security** and click **Open Anyway**; on Windows click **More info → Run anyway** (one-time only).
@@ -100,7 +99,7 @@ Almost anywhere you can paste works seamlessly. Password fields, certain fullscr
 ### Can I add hotwords or swap out the speech model?
 
 **Hotwords — yes**: Add frequently misrecognized names and terms in **Settings → Vocabulary**, processed entirely on-device (see the [macOS guide](macos/README.en.md#custom-vocabulary) and [Windows guide](windows/README.en.md#custom-vocabulary)).  
-**Model switching — no**: The standalone desktop apps focus on making SenseVoice-Small fast and dependable out of the box rather than exposing uncalibrated model choices. If you need alternative models or remote GPU inference, use the [client–server edition](client-server/README.md).
+**Model switching — no**: VoiceTyper focuses on making SenseVoice-Small fast and dependable out of the box rather than exposing uncalibrated model choices.
 
 ### With Rewrite & Reply enabled, how does VoiceTyper decide between Dictate, Rewrite, and Reply?
 
@@ -124,8 +123,7 @@ Inference currently runs on CPU only, and a few system behaviors differ slightly
 voice-typer/
 ├── macos/           # Standalone macOS app: Swift + AppKit/SwiftUI + ONNX Runtime (with macos/docs/ user guides)
 ├── windows/         # Standalone Windows app: .NET 10 + WinForms + ONNX Runtime (with windows/docs/ user guides)
-├── dev-docs/        # Cross-platform developer docs: chronological specs/, reviews/, verification/ & research/
-└── client-server/   # Legacy client–server edition for Linux, Intel Macs & shared servers
+└── dev-docs/        # Cross-platform developer docs: chronological specs/, reviews/, verification/ & research/
 ```
 
 Both desktop platforms share the same state-machine design and ASR pipeline, verified for numerical parity against shared golden fixtures. Use the root `Makefile` for common tasks:
@@ -141,7 +139,6 @@ Developer & architecture docs (primarily in Chinese):
 - **Developer Hub**: [dev-docs Overview](dev-docs/README.md) · [Specs](dev-docs/specs/README.md) · [Reviews](dev-docs/reviews/README.md) · [Verification](dev-docs/verification/README.md) · [Research](dev-docs/research/README.md)
 - **macOS**: [User Docs (zh-CN)](macos/docs/README.md) · [Development](macos/DEVELOPMENT.md) · [Architecture & Design](macos/DESIGN.md) · [Changelog](macos/CHANGELOG.md)
 - **Windows**: [User Docs (zh-CN)](windows/docs/README.md) · [Development](windows/DEVELOPMENT.md) · [Architecture & Design](windows/DESIGN.md) · [Changelog](windows/CHANGELOG.md)
-- **Client–server**: [Overview](client-server/README.md) · [Protocol](client-server/PROTOCOL.md)
 - **Model evaluation**: [Fun-ASR-Nano Evaluation & Deferral Notes](dev-docs/research/fun-asr-nano-evaluation.md)
 
 Bug reports and feature ideas are welcome in [GitHub Issues](https://github.com/oyasmi/voice-typer/issues).

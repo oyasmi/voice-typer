@@ -17,8 +17,8 @@ struct ModelBundle {
 /// 按优先级定位模型目录，第一个通过校验的立即返回：
 /// 1. 用户在设置里显式指定的 `asr.model_dir`（换 fp32 版本或手动放置）
 /// 2. App 首启下载的落点 `~/Library/Application Support/VoiceTyper/models/sensevoice-small/`
-/// 3. Python 服务端已下载过的 ModelScope 缓存
-///    `~/.cache/modelscope/hub/models/iic/SenseVoiceSmall-onnx/`（跑过 client-server/server/ 的机器零下载）
+/// 3. 本机已有的 ModelScope 缓存
+///    `~/.cache/modelscope/hub/models/iic/SenseVoiceSmall-onnx/`（已有缓存可零下载复用）
 ///
 /// 都没有命中时返回 nil，调用方据此进入 `.modelMissing` 状态触发首启下载引导。
 enum ModelLocator {

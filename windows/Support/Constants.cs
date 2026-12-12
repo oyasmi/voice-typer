@@ -17,7 +17,7 @@ internal static class AppConstants
     public const string LegacyRewriteSecretFileName = "rewrite_llm_api_key.dat";
     public const string ModelSubdirectory = "models\\sensevoice-small";
 
-    /// <summary>老客户端（client_windows_native，改名 VoiceTyperClient 后）的配置目录名，不变。</summary>
+    /// <summary>早期分体客户端（VoiceTyperClient）遗留的配置目录名，用于首次迁移。</summary>
     public const string LegacyConfigDirectoryName = "voice_typer";
 
     public const int TargetSampleRate = 16_000;
@@ -77,7 +77,7 @@ internal static class AppConstants
 
     public static string ModelDownloadDestination => Path.Combine(LocalDataDirectory, ModelSubdirectory);
 
-    /// <summary>Python 服务端下载模型的缓存位置；跑过 client-server/server/ 的机器可零下载复用。</summary>
+    /// <summary>ModelScope 模型缓存位置；本机已有缓存时可零下载复用。</summary>
     public static string ModelScopeCacheDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         ".cache", "modelscope", "hub", "models", "iic", "SenseVoiceSmall-onnx"

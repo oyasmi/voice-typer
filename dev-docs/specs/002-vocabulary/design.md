@@ -5,7 +5,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 状态 | **双端已实施（3.6.0 发布，3.6.1 收敛参数），四档偏置参数待真实录音校准**。算法、配置与两份共享夹具已双端对齐，详见双端 `DESIGN.md` §6 |
-| 适用平台 | **macOS**（Swift 6）与 **Windows**（.NET 10）双端同步；`client-server/` 仅同步 `correction.md` 的 `<glossary>` 规则 |
+| 适用平台 | **macOS**（Swift 6）与 **Windows**（.NET 10）双端同步 |
 | 取代 | 原 `001-ux-r8` 的 `R8-F1`（自定义词汇），在其确定性替换与 LLM 词表两层之上新增 CTC 解码期热词偏置主力层 |
 | 编号 | `VOC-<序号>`（`VOC-1`–`VOC-11`），已定决策 `VOC-D1`–`VOC-D9` |
 
@@ -146,7 +146,7 @@ if node'.isEnd:      committed' = committed + S(node') - anchor'; anchor' = S(no
 ## 7. LLM 层：词表提示（`VOC-8`）
 
 - 仅用于**日常智能校对**（改写与回复不外发词表，见 `AS-D8`）：将去重后的 `term` 列表（清理 `<`/`>`/换行，不含 `aliases`）放在末条 `user` 消息的 `<glossary>…</glossary>` 中、`<asr_text>` 之前，保持 system prompt 与 few-shot 前缀缓存稳定；词表为空时逐字节不变。
-- `correction.md` 三方同步（`macos/`、`windows/`、`client-server/`）。
+- `correction.md` 双端同步（`macos/`、`windows/`）。
 
 ---
 

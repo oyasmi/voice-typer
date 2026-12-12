@@ -2,7 +2,7 @@ import Accelerate
 import Foundation
 
 /// Kaldi 兼容的 fbank 特征前端，参数对齐 `kaldi_native_fbank`（knf 1.22.3）在
-/// `client-server/server/voice_typer_server/recognizer.py` 里的生效配置：
+/// SenseVoice（`funasr-onnx`）参考链路里的生效配置：
 ///
 /// ```
 /// frame_opts: samp_freq=16000  frame_length_ms=25  frame_shift_ms=10
@@ -24,8 +24,7 @@ struct FbankOptions {
     var removeDCOffset: Bool = true
 }
 
-/// 不足一帧（25ms @16kHz = 400 samples）的输入无法产出任何 fbank 帧。
-/// 对应服务端 recognizer.py 的 `_MIN_SAMPLES = 400` 硬下限。
+/// 不足一帧（25ms @16kHz = 400 samples）的输入无法产出任何 fbank 帧，硬下限 400 样本。
 let fbankMinimumSamples = 400
 
 final class FbankFrontend {

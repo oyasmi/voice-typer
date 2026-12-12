@@ -29,7 +29,6 @@ VoiceTyper 安静地常驻在 macOS 菜单栏或 Windows 系统托盘里，体�
 | --- | --- | --- | --- |
 | **macOS** | Apple Silicon（M 系列），macOS 14+ | <kbd>Fn</kbd> | [下载 DMG](https://github.com/oyasmi/voice-typer/releases) · [macOS 简介](macos/README.md) · [用户文档](macos/docs/README.md) |
 | **Windows** | Windows 10 (1809+) / 11，x64 或 arm64<br>需安装 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0) | 右 <kbd>Ctrl</kbd> | [下载安装包 / 便携版](https://github.com/oyasmi/voice-typer/releases) · [Windows 简介](windows/README.md) · [用户文档](windows/docs/README.md) |
-| **Linux / Intel Mac** | 暂无本地一体化版本 | — | 可使用[客户端—服务端版本](client-server/README.md) |
 
 > [!TIP]
 > 安装包尚未进行 Apple 公证或 Windows 代码签名。首次打开如遇系统拦截：macOS 请前往「系统设置 → 隐私与安全性」点击 **仍要打开**；Windows 请在弹窗中点击 **更多信息 → 仍要运行**（仅需放行一次）。
@@ -100,7 +99,7 @@ VoiceTyper 安静地常驻在 macOS 菜单栏或 Windows 系统托盘里，体�
 ### 可以添加热词或更换语音模型吗？
 
 **支持热词**：在「设置 → 词汇」里添加常被认错的专有名词即可，全部在本机生效（详见 [macOS 词汇说明](macos/README.md#自定义词汇)、[Windows 词汇说明](windows/README.md#自定义词汇)）。  
-**不支持更换语音模型**：一体化应用专注于把 SenseVoice-Small 打磨得稳定顺手，不堆砌未充分调优的模型选项。如需使用其他模型或远程 GPU 推理，可使用[客户端—服务端版本](client-server/README.md)。
+**不支持更换语音模型**：应用专注于把 SenseVoice-Small 打磨得稳定顺手，不堆砌未充分调优的模型选项。
 
 ### 开启「改写与回复」后，如何决定听写、改写与回复？
 
@@ -124,8 +123,7 @@ VoiceTyper 安静地常驻在 macOS 菜单栏或 Windows 系统托盘里，体�
 voice-typer/
 ├── macos/           # macOS 一体化应用：Swift + AppKit/SwiftUI + ONNX Runtime（含 macos/docs/ 用户文档）
 ├── windows/         # Windows 一体化应用：.NET 10 + WinForms + ONNX Runtime（含 windows/docs/ 用户文档）
-├── dev-docs/        # 跨平台开发文档中心：按时间编号的 specs/、reviews/、verification/ 与 research/
-└── client-server/   # 旧客户端—服务端架构：用于 Linux、Intel Mac 与远程共享服务端场景
+└── dev-docs/        # 跨平台开发文档中心：按时间编号的 specs/、reviews/、verification/ 与 research/
 ```
 
 macOS 与 Windows 两端共享同一套产品状态机与识别管线，使用同一组金标准夹具校验跨平台数值一致性。仓库根目录提供统一的 `Makefile` 入口：
@@ -141,7 +139,6 @@ make help     # 查看全部构建、测试与清理目标
 - **统一开发文档中心**：[dev-docs 总入口](dev-docs/README.md) · [功能规格（Specs）](dev-docs/specs/README.md) · [评审与复盘](dev-docs/reviews/README.md) · [真机验证](dev-docs/verification/README.md) · [技术调研](dev-docs/research/README.md)
 - **macOS**：[开发说明](macos/DEVELOPMENT.md) · [架构设计](macos/DESIGN.md) · [更新日志](macos/CHANGELOG.md)
 - **Windows**：[开发说明](windows/DEVELOPMENT.md) · [架构设计](windows/DESIGN.md) · [变更记录](windows/CHANGELOG.md)
-- **客户端—服务端**：[架构说明](client-server/README.md) · [通信协议](client-server/PROTOCOL.md)
 - **模型选型记录**：[Fun-ASR-Nano 调研与暂缓引入决定](dev-docs/research/fun-asr-nano-evaluation.md)
 
 欢迎通过 [GitHub Issues](https://github.com/oyasmi/voice-typer/issues) 报告问题或交流想法。

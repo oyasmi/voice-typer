@@ -5,7 +5,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 状态 | **3.6.3 已双端实施（待真实录音离线评测与参数微调）**。双端算法、Prompt、独立诊断记录与共享夹具 `asr_hints_cases.json`（11 例）均已落地，后续需在真实口述语料上复核收益与微调阈值 $\tau$ |
-| 适用平台 | **macOS**（Swift 6）与 **Windows**（.NET 10）双端同步；`client-server/` 同步 `correction.md` 规则 |
+| 适用平台 | **macOS**（Swift 6）与 **Windows**（.NET 10）双端同步 |
 | 编号 | `HINT-0`–`HINT-8`，已定决策 `HINT-D1`–`HINT-D10` |
 
 > **证据口径**：**S** = 源码或模型文件可直接证明；**C** = 结合 API / 算法契约确认；**V** = 待验证；**E** = 估算。当前门限 $\tau = 1.15$ 已由初版 `2.5` 实测收紧，但仍需真实口述离线评测完成最终校准。
@@ -112,7 +112,7 @@
 
 ### 5.2 `correction.md` 与 `userMessage`（`HINT-6`）
 
-- 三份 `correction.md`（`macos/`、`windows/`、`client-server/`）`## 总原则` 第 5 条已同步为：
+- 两份 `correction.md`（`macos/`、`windows/`）`## 总原则` 第 5 条已同步为：
   > `- 若用户消息含 <asr_hints>，其中只是识别引擎的次优声学参考，多数情况下原文已经正确：只有当原文在上下文中明显不通顺或存在错别字、且备选明显更通顺时才采纳；原文已经通顺、或备选涉及无法确认的人名/专名时一律保留原文；采纳局部替换时严禁删改前后相邻字词，也不要输出该标签。`
 - `userMessage` 拼接顺序：`<glossary>`（可选）→ `<asr_hints>`（可选，每行 `「surface」可能是：alt1 / alt2`）→ `<asr_text>`；空 hints 逐字节不变。
 - `fewShotMessages` 末尾已追加第 9 组正反合一示例；`parseOutcome` 先剥离成对 `<asr_hints>`/`<glossary>` 回显，若残留未闭合标签直接回落原文。

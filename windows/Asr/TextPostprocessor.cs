@@ -3,10 +3,9 @@ using System.Text.RegularExpressions;
 namespace VoiceTyper.Asr;
 
 /// <summary>
-/// SenseVoice CTC 解码后的文本清洗。C# 直译自
-/// <c>macos/Sources/VoiceTyper/ASR/TextPostprocessor.swift</c>，逐条对齐
-/// <c>client-server/server/voice_typer_server/recognizer.py</c> 的 <c>SenseVoiceRecognizer._postprocess</c>，
-/// 两侧规则必须保持一致。
+/// SenseVoice CTC 解码后的文本清洗。C# 对应
+/// <c>macos/Sources/VoiceTyper/ASR/TextPostprocessor.swift</c>，与 macOS 及 Python 参考夹具脚本
+/// 保持完全一致。
 /// </summary>
 internal static class TextPostprocessor
 {

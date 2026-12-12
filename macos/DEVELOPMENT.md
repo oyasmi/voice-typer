@@ -25,8 +25,7 @@ VoiceTyperController（状态机，Idle→Recording→Recognizing→Inserting；
 VocabularyReplacer（词汇替换层，LocalASRSession 与 OutputFormatter 各调用一次）
 ```
 
-识别管线（fbank → LFR/CMVN → CTC 解码）移植自
-`client-server/server/voice_typer_server/recognizer.py`，由金标准夹具
+识别管线（fbank → LFR/CMVN → CTC 解码）对齐 `funasr-onnx` SenseVoice Python 参考链路，由金标准夹具
 （`Tests/VoiceTyperTests/Fixtures/`，与 Windows 共用）持续校验数值一致性。
 
 ## 构建
@@ -101,7 +100,7 @@ xcodebuild -project VoiceTyper.xcodeproj -scheme VoiceTyper -destination 'platfo
   `HotwordCompilerTests.testRealTokensSplitHanPerCharacterAndEnglishIntoRealPieces`。无模型时 `XCTSkip`；
   `VOICETYPER_REQUIRE_MODEL=1` 时同一情况记为失败。发版任务用下面的 `-only-testing` 列表，并拒绝日志中的 `skipped (`。
   热词离线评估不在这层里，见下文。
-- 夹具由 `scripts/dump_reference_fixtures.py` 生成（需要 `client-server/server/` 的 Python 环境）。
+- 夹具由 `scripts/dump_reference_fixtures.py` 生成（需要安装了 `funasr-onnx`、`onnxruntime`、`numpy`、`soundfile` 且已有 `iic/SenseVoiceSmall-onnx` 模型缓存的 Python 环境）。
 - `StreamingRecognitionTests` 把 `speech_zh_en_mixed.wav` 按 200ms 送进真实 `LocalASRSession`，并再走一次
   假热键 / 假采集 / 假插入的控制器接缝。终稿对照的是同一进程里同一引擎的整段贪心，不对照 Python 参考文本。
 - 端到端测试用编辑距离而非逐字相等验收：Python 与 macOS 使用两套独立编译的 ONNX Runtime，

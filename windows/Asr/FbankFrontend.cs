@@ -5,9 +5,9 @@ using System.Numerics;
 namespace VoiceTyper.Asr;
 
 /// <summary>
-/// Kaldi 兼容的 fbank 特征前端。C# 直译自 <c>macos/Sources/VoiceTyper/ASR/FbankFrontend.swift</c>，
-/// 参数对齐 <c>kaldi_native_fbank</c>（knf 1.22.3）在 <c>client-server/server/voice_typer_server/recognizer.py</c>
-/// 里的生效配置：
+/// Kaldi 兼容的 fbank 特征前端。C# 对应 <c>macos/Sources/VoiceTyper/ASR/FbankFrontend.swift</c>，
+/// 参数对齐 <c>kaldi_native_fbank</c>（knf 1.22.3）在 SenseVoice（<c>funasr-onnx</c>）
+/// 参考链路里的生效配置：
 ///
 /// <code>
 /// frame_opts: samp_freq=16000  frame_length_ms=25  frame_shift_ms=10
@@ -35,8 +35,7 @@ internal sealed class FbankOptions
 internal sealed class FbankFrontend
 {
     /// <summary>
-    /// 不足一帧（25ms @16kHz = 400 samples）的输入无法产出任何 fbank 帧。
-    /// 对应服务端 recognizer.py 的 <c>_MIN_SAMPLES = 400</c> 硬下限。
+    /// 不足一帧（25ms @16kHz = 400 samples）的输入无法产出任何 fbank 帧，硬下限 400 样本。
     /// </summary>
     public const int MinimumSamples = 400;
 

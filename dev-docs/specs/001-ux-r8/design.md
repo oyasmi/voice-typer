@@ -34,7 +34,7 @@
 
 ### 2.1 定位与处理链
 
-- `TextPostprocessor` 保留与服务端一致的识别金标准契约，**严禁**为中英文空格修改 `TextPostprocessor`。
+- `TextPostprocessor` 保留既有识别金标准契约，**严禁**为中英文空格修改 `TextPostprocessor`。
 - 确定性格式化位于双端 `OutputFormatter`（macOS `Text/OutputFormatter.swift`、Windows `Core/OutputFormatter.cs`），作用于最终上屏文本、实时预览、历史记录与超时兜底文本；**不作用于**发给日常 LLM 校对的输入，也**不作用于**「改写与回复」及无选区「生成」输出（`AS-D9`）。
 
 ### 2.2 精确边界规则（线性扫描、只增不删、幂等）

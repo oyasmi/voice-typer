@@ -2,14 +2,11 @@
 
 ## 项目定位
 
-VoiceTyper 的主体是**前后端一体的本地桌面应用**：识别引擎直接运行在应用进程内，不依赖独立服务端，也不经过网络传输音频。
+VoiceTyper 是**前后端一体的本地桌面应用**，仅支持 **macOS** 与 **Windows** 两个平台：识别引擎直接运行在应用进程内，不依赖独立服务端，也不经过网络传输音频。
 
-- `macos/`：macOS 主力实现，Swift 6 + AppKit/SwiftUI + ONNX Runtime（C API），仅支持 Apple Silicon（macOS 14+）。
-- `windows/`：Windows 主力实现，.NET 10 + WinForms + ONNX Runtime（框架依赖 `.NET 10 Desktop Runtime`），支持 x64/arm64（Windows 10 1809+ / 11）。
-- `client-server/`：旧客户端—服务端架构，保留用于 Linux、Intel Mac、远程部署与共享服务端场景。修改该目录时还必须遵守 `client-server/AGENTS.md`。
+- `macos/`：macOS 实现，Swift 6 + AppKit/SwiftUI + ONNX Runtime（C API），仅支持 Apple Silicon（macOS 14+）。
+- `windows/`：Windows 实现，.NET 10 + WinForms + ONNX Runtime（框架依赖 `.NET 10 Desktop Runtime`），支持 x64/arm64（Windows 10 1809+ / 11）。
 - `design/`：应用图标源稿与归档（正式采用 Candidate 02「语落成章」V2）。
-
-Linux 一体化版本尚未实现。不要把 `client-server/client_linux/` 描述成新的本地一体化实现。
 
 ## 核心架构约定
 
@@ -35,7 +32,7 @@ Linux 一体化版本尚未实现。不要把 `client-server/client_linux/` 描�
   - 改写与回复（`AS-1`–`AS-8`、`AS-D1`–`AS-D29`、`INV-1`–`INV-6`）仅在按下热键瞬间按需读取选区（绝不后台读屏），经 `OpenAIChatClient` / `OpenAiChatClient` + `LLMAssistant` / `LlmAssistant` 执行；跳过日常校对 LLM、`<asr_hints>`、个人词汇表外发与 `OutputFormatter`；独立模型配置使用独立密钥槽（`assist_llm_api_key` / `assist_llm_api_key.dat`，向前迁移旧槽）。
   - 模型首行标注 `<mode>rewrite</mode>` 或 `<mode>reply</mode>`（缺失时本地保守兜底），并由 `ResultDisposition.decide` / `Decide` 结合三档 `EditabilityConfidence`（`editable` / `readOnly` / `uncertain`）决定结果去向（`INV-6` 硬上限）：仅可编辑选区的改写经 `restoreSelectionEnvelope` / `RestoreSelectionEnvelope` 原地替换并支持一步撤销；其余场景及所有回复一律走结果卡片 + 关卡后 30s 剪贴板自动恢复（`⌘V` / `Ctrl+V` 粘贴同步自动关卡）。
 - 修改提示词时须同步评估对应文件：
-  - 日常校对：`macos/Resources/correction.md`、`windows/Resources/correction.md` 与 `client-server/server/voice_typer_server/prompts/correction.md`；
+  - 日常校对：`macos/Resources/correction.md` 与 `windows/Resources/correction.md`（双端同步）；
   - 改写与回复及无选区生成：`macos/Resources/assist.md` 与 `windows/Resources/assist.md`、`macos/Resources/generate.md` 与 `windows/Resources/generate.md`（双端逐字节一致）。
 - **日志零文本红线**：常规日志（OSLog / `app.log`）、`DictationMetrics` 与 `result_card_dismissed` 严禁记录 API Key、完整敏感配置、自定义词汇、用户选中文本、识别文本或改写/回复结果；用户显式开启的本机校对诊断记录（`llm.trace_log`，默认关闭）仅独立落盘到临时目录或自定义路径，绝不记录改写/回复文本，绝不混入常规日志或上传。
 
@@ -111,7 +108,7 @@ build.bat
 - **语言与注释**：代码注释、用户文档与开发文档使用中文；标识符遵循各语言惯例。代码注释只陈述当前技术原因与不变量，**不要在代码中残留内部评审编号、批次号、裸 git commit hash、失效 `§` 章节号或修改日记**。
 - **Swift**：工程启用 **Swift 6 严格并发**；UI 更新必须在主线程（`@MainActor`）；ASR 推理继续通过串行队列（`asrQueue`）执行；禁止对 `NSVisualEffectView` 做 transform。
 - **C#**：开启 `nullable`；异步 API 接受并传播 `CancellationToken`；UI 更新必须回到 WinForms UI 线程（`UiDispatcher`）；严守 Windows HUD 圆角互斥不变量（半透明分层窗口走 Region 并禁用 DWM 圆角，不透明走 Win11 DWM 圆角，不引入 `UpdateLayeredWindow`）。
-- **Python**：用于 `client-server/` 与离线评估/夹具脚本，使用 4 空格、类型提示、`snake_case` 函数/变量和 `PascalCase` 类。
+- **Python**：用于离线评估与夹具脚本（`macos/scripts/`），使用 4 空格、类型提示、`snake_case` 函数/变量和 `PascalCase` 类。
 - **双语本地化**：双端均支持中英双语；增改用户可见文案时同步更新 `macos/Sources/VoiceTyper/Support/Localization/Strings+en.swift` 或 `windows/Support/Localization/Strings.en.cs`，确保键数与占位符一致并通过 `LocalizationTests`。
 - **异常与日志**：不静默吞掉异常；沿用平台现有日志设施并严格遵守上述日志零文本红线。
 - **测试与验证口径**：优先补充或更新自动化测试（涉及热键、权限、麦克风、剪贴板、HUD 观感/多 DPI 与真实推理时须附手工验证步骤）；交付结论必须严格区分**代码审查/静态检查、交叉编译、自动化测试、CI 与真机实测**，不得把估算或交叉环境结果写成真机已验证。
@@ -146,4 +143,3 @@ build.bat
 - `macos/CHANGELOG.md`、`windows/CHANGELOG.md`：只记录用户能感知的变化（新增 / 改进 / 修复）；实施细节与验证步骤放 `dev-docs/` 与 `DESIGN.md`。
 - `macos/DESIGN.md`、`windows/DESIGN.md`：平台架构基线、已知限制、决策记录与简明实施回写的权威总账。
 - `dev-docs/`：跨平台开发者文档中心（总入口 `dev-docs/README.md`）：现行 Spec（`dev-docs/specs/`，索引见 `dev-docs/specs/README.md`）、评审与已否决方案（`dev-docs/reviews/`）、真机验证（`dev-docs/verification/`）、技术调研（`dev-docs/research/`）。
-- `client-server/README.md` 与 `client-server/PROTOCOL.md`：只描述旧客户端—服务端架构；协议文件不约束 `macos/` 或 `windows/` 的进程内接口。

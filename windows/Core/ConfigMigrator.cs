@@ -7,7 +7,7 @@ namespace VoiceTyper.Core;
 
 /// <summary>
 /// 首次启动一次性迁移：若新配置路径（%APPDATA%\VoiceTyper）尚无配置文件，
-/// 而老客户端（client_windows_native / VoiceTyperClient）的 <c>%APPDATA%\voice_typer\config.yaml</c>
+/// 而早期分体客户端（VoiceTyperClient）遗留的 <c>%APPDATA%\voice_typer\config.yaml</c>
 /// 存在，则继承其中的 hotkey 与 ui.opacity —— 老用户换过来热键不用重设。
 ///
 /// server 段（地址/端口/API Key/streaming）在新 App 里没有对应概念，直接丢弃。

@@ -161,15 +161,11 @@ Result delivery is decided jointly by **mode (what you say)** and **selection ed
 
 A few apps neither expose selections through Accessibility nor enable the Edit menu's Copy command, so **Share primary hotkey** cannot detect the selection automatically. Switch to **Dedicated hotkey** (default <kbd>⌃</kbd><kbd>⌥</kbd><kbd>Space</kbd>) in **Settings → Rewrite & Reply** to use safe clipboard fallback. With a dedicated hotkey, you can also enable the advanced **Generate** option to create new content from your instruction when nothing is selected.
 
-### Can it coexist with the legacy split client?
-
-Yes, though both default to <kbd>Fn</kbd> and will compete for the hotkey if run simultaneously, so keeping only one running is recommended. On first launch, your hotkey and overlay opacity migrate automatically from the legacy client.
-
 ### Known limitations
 
 - Apple Silicon (M-series) Macs only;
 - Built around SenseVoice-Small, without switching to other ASR models;
-- Local on-device recognition only, with no remote server mode (for Intel Macs, alternative ASR models, or remote GPU servers, use the [client–server edition](../client-server/README.md)).
+- Local on-device recognition only, with no remote server mode.
 
 ## Uninstall
 

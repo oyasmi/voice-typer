@@ -1,7 +1,7 @@
 # VoiceTyper 根 Makefile：统一的构建入口，实际工作委托给各平台已有的脚本。
 #
 #   make                按本机系统构建：macOS → macos，Windows → windows；
-#                       识别不出（含 Linux，尚无一体化版本）时默认按 macos 处理
+#                       识别不出（如 Linux）时默认按 macos 处理
 #   make macos          macos/build_xcode.sh，产物在 macos/dist/
 #   make windows        Windows 上运行 windows/build.bat，产物在 windows/dist/；
 #                       其他系统上改为交叉发布到 windows/dist-cross/（只验证结构，不能运行）

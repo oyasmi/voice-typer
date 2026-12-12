@@ -26,9 +26,9 @@ internal sealed class ModelBundle
 /// 按优先级定位模型目录，第一个通过校验的立即返回：
 /// 1. 用户在设置里显式指定的 <c>asr.model_dir</c>
 /// 2. App 首启下载的落点 <c>%LOCALAPPDATA%\VoiceTyper\models\sensevoice-small\</c>
-/// 3. Python 服务端已下载过的 ModelScope 缓存
+/// 3. 本机已有的 ModelScope 缓存
 ///    <c>%USERPROFILE%\.cache\modelscope\hub\models\iic\SenseVoiceSmall-onnx\</c>
-///    （跑过 client-server/server/ 的机器零下载；同时探测旧版布局 <c>hub\iic\SenseVoiceSmall-onnx\</c>）
+///    （已有缓存可零下载复用；同时探测旧版布局 <c>hub\iic\SenseVoiceSmall-onnx\</c>）
 ///
 /// 都没有命中时返回 null，调用方据此进入 ModelMissing 状态触发首启下载引导。
 /// </summary>

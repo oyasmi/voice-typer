@@ -5,7 +5,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 状态 | **全仓唯一权威规格（3.6.8 已双端实施，待双端真机验收）**：完整包含 `AS-1`–`AS-8`、`AS-D1`–`AS-D29` 与 `INV-1`–`INV-6` 全部条款 |
-| 适用平台 | **macOS**（Apple Silicon，macOS 14+，Swift 6）与 **Windows**（x64 / arm64，.NET 10 WinForms）双端同步；`client-server/` 不涉及 |
+| 适用平台 | **macOS**（Apple Silicon，macOS 14+，Swift 6）与 **Windows**（x64 / arm64，.NET 10 WinForms）双端同步 |
 | 编号体系 | 模块 `AS-1`–`AS-8`，决策 `AS-D1`–`AS-D29`，核心不变量 `INV-1`–`INV-6` |
 | 读者 | 实施 Agent 与开发者；产品决策看 §1–§3、§6 与 §9 |
 

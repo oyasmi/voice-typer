@@ -2,7 +2,7 @@ import XCTest
 @testable import VoiceTyper
 
 /// 完整识别链路（fbank → LFR/CMVN → 真实 ONNX 推理 → CTC 解码 → 文本后处理）
-/// 对真实语音样本的逐字校验——这是 G2「与 client-server/server/ 输出逐字相同」的正式验收。
+/// 对真实语音样本的金标准校验（比对 `Fixtures/speech_zh_en_mixed.reference.txt`）。
 /// 需要本机已下载 SenseVoice 模型。无模型时跳过；`VOICETYPER_REQUIRE_MODEL=1` 时失败。
 /// 语音夹具在仓库里，缺失直接失败。
 final class EndToEndRecognitionTests: XCTestCase {
