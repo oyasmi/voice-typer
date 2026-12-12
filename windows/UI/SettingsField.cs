@@ -57,7 +57,10 @@ internal sealed class SettingsField : Panel
 
     public void ApplyTheme(FluentSettingsPalette palette)
     {
-        BackColor = Parent?.BackColor ?? palette.CardBack;
+        var back = Parent?.BackColor ?? palette.CardBack;
+        BackColor = back;
+        _title.BackColor = back;
+        _description.BackColor = back;
         _title.ForeColor = palette.TextPrimary;
         _description.ForeColor = palette.TextSecondary;
     }

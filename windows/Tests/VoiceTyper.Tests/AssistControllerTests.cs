@@ -55,10 +55,12 @@ public class AssistControllerTests
         public Action<float>? OnLevel { get; set; }
         public ActiveInputDevice? ActiveDevice { get; set; } = new("Test Mic", AudioTransport.BuiltIn, false);
         public int StartCount { get; private set; }
+        public int PrewarmCount { get; private set; }
         public int StopCount { get; private set; }
         public int StopWithoutResultCount { get; private set; }
 
         public void PrepareInput(AudioInputPolicy policy) { }
+        public void PrewarmForStart(AudioInputPolicy policy) => PrewarmCount++;
         public void BeginStart(AudioInputPolicy policy, Action<AudioStartResult> completed)
         {
             StartCount++;
@@ -1039,5 +1041,25 @@ public class AssistControllerTests
         Assert.Equal(ResultCardKeycapKind.PasteAndEscClose, pres.Plan.CardKeycap);
         Assert.False(pres.Plan.EnterArmed);
         Assert.Contains("as_disp_by=editability", h.Metrics[^1].SummaryLine());
+    }
+
+    /// 路径 22：开启改写与回复后，选区探测并行触发零指示灯音频预热（PrewarmForStart），同时拒止路径仍严格不开麦（StartCount == 0）。
+    [Fact]
+    public void Path22_SelectionProbePrewarmsAudioInParallelWithoutOpeningMicOnReject()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
+            cfg.Assist.MaxSelectionChars = 8000;
+        });
+        h.Selection.SyncL1Result = SelectionCaptureResult.Oversized(12_000);
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+
+        Assert.Equal(1, h.Audio.PrewarmCount);
+        Assert.Equal(0, h.Audio.StartCount);
+        Assert.Single(h.Rejections);
+        Assert.Equal(AssistRejectReason.SelectionTooLong, h.Rejections[0].Reason);
     }
 }

@@ -44,7 +44,7 @@ public class VoiceTyperControllerTests
         public AudioStartException? StartError;
         public AudioInputPolicy? LastPolicy;
         public AudioInputPolicy? PreparedPolicy;
-        public int StartCount, StopCount, StopWithoutResultCount, PrepareCount, InvalidateCount;
+        public int StartCount, StopCount, StopWithoutResultCount, PrepareCount, PrewarmCount, ReleaseWarmCount, InvalidateCount;
         /// <summary>true 时启动挂起，由测试调用 <see cref="CompleteStart"/> 完成——模拟真实的异步打开麦克风。</summary>
         public bool DeferStart;
         public Action<AudioStartResult>? PendingStart;
@@ -55,6 +55,9 @@ public class VoiceTyperControllerTests
             PrepareCount++;
             PreparedPolicy = policy;
         }
+
+        public void PrewarmForStart(AudioInputPolicy policy) => PrewarmCount++;
+        public void ReleaseWarmSession() => ReleaseWarmCount++;
 
         public void BeginStart(AudioInputPolicy policy, Action<AudioStartResult> completed)
         {
@@ -1462,6 +1465,25 @@ public class VoiceTyperControllerTests
         Assert.True(timer.Disposed);
         timer.Action();
         Assert.Equal(1, h.Audio.StopCount);
+    }
+
+    [Fact]
+    public void SystemInterruptionStopAndExplicitRelease_AlwaysReleaseWarmSessionEvenWhenIdle()
+    {
+        var h = Started();
+        Assert.Equal(0, h.Audio.ReleaseWarmCount);
+
+        // 空闲态锁屏/睡眠也必须立即释放 15 秒热保持麦克风流
+        h.Controller.HandleSystemInterruption();
+        Assert.Equal(1, h.Audio.ReleaseWarmCount);
+
+        // 麦克风电平测试前的显式释放入口
+        h.Controller.ReleaseWarmAudio();
+        Assert.Equal(2, h.Audio.ReleaseWarmCount);
+
+        // 暂停/停止控制器时同样释放热保持流
+        h.Controller.Stop();
+        Assert.Equal(3, h.Audio.ReleaseWarmCount);
     }
 
 }

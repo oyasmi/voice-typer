@@ -1201,10 +1201,11 @@ internal sealed class RecordingHud : Form
             g.FillRectangle(bgBrush, rect);
         }
 
-        // 2. 左侧克制状态径向柔光（alpha ≤ 32）
+        // 2. 左侧克制状态径向柔光（Preparing 态显著压暗以强化"等待中 → 真正开录"的视觉跃迁，alpha ≤ 32）
         var glowColor = _statusWarning ? RecognizingColor : _accent;
         if (glowColor.A > 0)
         {
+            int glowAlpha = _phase == Phase.Preparing ? 10 : 30;
             var glowWidth = Math.Clamp(Width * 0.48f, S(120f), S(200f));
             var glowHeight = S(84f);
             var glowRect = new RectangleF(-glowWidth * 0.25f, S(CompactHeight) / 2f - glowHeight / 2f, glowWidth, glowHeight);
@@ -1213,7 +1214,7 @@ internal sealed class RecordingHud : Form
             using var glowBrush = new PathGradientBrush(glowPath)
             {
                 CenterPoint = new PointF(S(HorizontalInset + 18f), S(CompactHeight) / 2f),
-                CenterColor = Color.FromArgb(30, glowColor.R, glowColor.G, glowColor.B),
+                CenterColor = Color.FromArgb(glowAlpha, glowColor.R, glowColor.G, glowColor.B),
                 SurroundColors = new[] { Color.FromArgb(0, glowColor.R, glowColor.G, glowColor.B) },
             };
             g.FillPath(glowBrush, glowPath);
@@ -1289,7 +1290,8 @@ internal sealed class RecordingHud : Form
             return;
         }
 
-        using var statusBrush = new SolidBrush(Color.FromArgb(192, 255, 255, 255));
+        int statusAlpha = _phase == Phase.Preparing ? 142 : 196;
+        using var statusBrush = new SolidBrush(Color.FromArgb(statusAlpha, 255, 255, 255));
         g.DrawString(statusText, _statusFont, statusBrush, statusRect, _statusFormat);
     }
 

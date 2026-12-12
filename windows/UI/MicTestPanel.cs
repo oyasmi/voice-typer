@@ -158,6 +158,7 @@ internal sealed class MicTestPanel : FlowLayoutPanel
         _row.BackColor = palette.CardBack;
         _button.ApplyTheme(palette);
         _meter.ApplyTheme(palette);
+        _status.BackColor = palette.CardBack;
         _status.ForeColor = ResolveStatusColor(_statusTone);
     }
 

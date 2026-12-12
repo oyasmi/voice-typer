@@ -61,8 +61,13 @@ internal interface IAudioCapturing : IDisposable
     Action<float>? OnLevel { get; set; }
     /// <summary>本次录音实际使用的输入设备；<see cref="BeginStart"/> 成功后才有值。</summary>
     ActiveInputDevice? ActiveDevice { get; }
-    /// <summary>空闲时提前解析输入端点（不打开麦克风），让下一次 <see cref="BeginStart"/> 省掉设备枚举。</summary>
+    /// <summary>空闲时提前解析输入端点并预激活设备（不调用 Start、不点亮麦克风指示灯），让下一次 <see cref="BeginStart"/> 省掉枚举与激活。</summary>
     void PrepareInput(AudioInputPolicy policy);
+    /// <summary>
+    /// 按键瞬间、选区探测（L1/L2）并行阶段预热输入端点与 IAudioClient（不启动采集、不点亮指示灯），
+    /// 让探测通过后可立即进入收音且严守「拒止不开麦」不变量。默认空实现兼容测试替身。
+    /// </summary>
+    void PrewarmForStart(AudioInputPolicy policy) { }
     /// <summary>
     /// 异步打开麦克风（打开设备与 IAudioClient 初始化可能要数百毫秒，不得占用 UI 线程）。
     /// <paramref name="completed"/> 恰好触发一次，在后台线程上，调用方须自行回到 UI 线程。
@@ -71,6 +76,8 @@ internal interface IAudioCapturing : IDisposable
     void BeginStart(AudioInputPolicy policy, Action<AudioStartResult> completed);
     void Stop();
     void StopWithoutResult();
+    /// <summary>立即释放 15 秒连续听写热保持中的空闲麦克风流（锁屏、暂停、麦克风测试、退出时调用）。默认空实现。</summary>
+    void ReleaseWarmSession() { }
     /// <summary>作废输入端点缓存并在后台重新解析。睡眠唤醒后端点通知不一定会补发，缓存可能指向已失效的设备。
     /// 默认空实现。</summary>
     void InvalidateInput() { }

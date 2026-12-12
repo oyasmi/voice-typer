@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
@@ -52,42 +53,53 @@ internal sealed class AudioStartTimings
 {
     /// <summary>发起启动到控制线程开始处理：控制线程正忙（例如设备变化后的预解析）时才不为 0。</summary>
     public long QueueTicks;
-    /// <summary>选定并打开输入端点（枚举设备、读端点属性；命中缓存时只剩按 ID 取设备）。</summary>
+    /// <summary>选定并打开输入端点（枚举设备、读端点属性；命中缓存或热态时接近 0）。</summary>
     public long ResolveTicks;
-    /// <summary>创建 <see cref="WasapiCapture"/>：激活 IAudioClient、读取混音格式。</summary>
+    /// <summary>激活 IAudioClient 并读取混音格式（命中预激活缓存或热态时为 0）。</summary>
     public long ActivateTicks;
-    /// <summary><see cref="WasapiCapture.StartRecording"/>：IAudioClient.Initialize 与采集线程启动。</summary>
+    /// <summary>IAudioClient.Initialize + Start 与采集线程启动（命中 15 秒热保持时为 0）。</summary>
     public long InitTicks;
     /// <summary>输入端点是否命中缓存（见 <see cref="AudioCaptureService.PrepareInput"/>）。</summary>
     public bool DeviceCached;
+    /// <summary>是否命中 15 秒连续听写热保持（2C，无需重新 Initialize/Start）。</summary>
+    public bool WarmReused;
+    /// <summary>是否命中空闲预激活的 IAudioClient（2B，零指示灯预热）。</summary>
+    public bool PrewarmedActivated;
 }
 
 /// <summary>
-/// 流式录音服务。录音期间每凑满 200ms（3200 个 16kHz float32 样本）通过 <see cref="OnChunk"/> 发出；
+/// 流式录音服务（直接薄封装 WASAPI <see cref="AudioClient"/> / <see cref="AudioCaptureClient"/>）。
+/// 录音期间每凑满 200ms（3200 个 16kHz float32 样本）通过 <see cref="OnChunk"/> 发出；
 /// 停止时将剩余尾音通过 <see cref="OnTailChunk"/> 发出。
 ///
-/// <b>控制线程</b>：解析输入端点、创建 <see cref="WasapiCapture"/>、<c>StartRecording</c>（内部是
-/// IAudioClient.Initialize，实测按下热键后 0.4~1.2s 都耗在这几步）、<c>StopRecording</c> 与释放，
-/// 全部串行地在专用 MTA 线程 <see cref="_controlThread"/> 上执行，不占用 UI 线程（HUD 要在按下热键时立即出现）。
-/// 调用方因此用 <see cref="BeginStart"/> + 完成回调。
-/// 所有对 WASAPI 对象的调用都在同一线程上排队，也就不存在"Start 还没做完、Stop 已经插进来"的交错。
+/// <b>三级低延迟就绪阶梯</b>：
+/// <list type="number">
+/// <item>端点缓存（<see cref="_resolved"/>）：通过 <see cref="IMMNotificationClient"/> 监听设备拓扑变化，省去枚举；</item>
+/// <item>零指示灯预激活（<see cref="_prewarmed"/>）：空闲或选区探测并行期间提前完成 <see cref="MMDevice"/> 打开与
+///   <c>IAudioClient</c> 激活（绝不调用 <c>Initialize</c>/<c>Start</c>，绝不点亮麦克风灯）；</item>
+/// <item>20ms 低延迟共享缓冲 + 可选 15 秒连续听写热保持（2C）：正常听写结束后可保持采集流 15 秒（期间仅直接丢弃包、
+///   绝不拷贝或缓存任何音频样本，严格无 Pre-roll），避免 Windows 声卡空闲 ~10 秒进 D3 休眠造成连续说话开头漏字；
+///   取消 / 误触 / 手势作废 / 锁屏 / 睡眠 / 暂停 / 麦克风测试 / 设备变更 / 超时均立即彻底释放。</item>
+/// </list>
 ///
-/// <b>输入端点缓存</b>：「自动」策略每次都要枚举全部采集端点并读属性、再读默认播放端点。解析结果
-/// 按策略缓存，系统端点拓扑变化（增删设备、默认设备切换、启停用）时由 <see cref="IMMNotificationClient"/>
-/// 作废并在后台重新预解析；通知注册失败时不启用缓存（宁可慢，不能用错设备）。
+/// <b>控制线程</b>：所有 WASAPI COM 对象的解析、激活、初始化、启停、热保持过期与释放，全部串行在专用 MTA 线程
+/// <see cref="_controlThread"/> 上执行，不占用 UI 线程，也消除跨线程竞态。
 ///
-/// <see cref="_lock"/> 同时保护 <see cref="_running"/>、<see cref="_chunker"/> 与启动撤销标记：
-/// <see cref="AppendSamples"/>（WASAPI 回调线程）与 <see cref="Stop"/>（UI 线程）若不在同一把锁下
-/// 原子地"判断 running + 处理缓冲区"，会出现两类竞态（R3-01）：
-/// (a) <see cref="Stop"/> 取走尾音之后，一个仍在途的 <see cref="AppendSamples"/> 才把新样本写进
-///     已被清空、此后再也不会被读取的缓冲区——那部分音频（通常是松键前最后几十毫秒）静默丢失；
-/// (b) <see cref="OnChunk"/>/<see cref="OnTailChunk"/> 分别从音频线程与 UI 线程独立发起，
-///     没有强制的先后关系，可能乱序到达。
-/// 让投递动作本身（入队到 <see cref="_deliveryQueue"/>）也发生在同一把锁内，即可让"入队顺序"
-/// 严格遵循锁定义的临界区顺序，从根上同时解决两个问题。这把锁不在任何 WASAPI 调用期间持有。
+/// <see cref="_lock"/> 同时保护 <see cref="_running"/>、<see cref="_chunker"/> 与启动撤销标记，保证投递到
+/// <see cref="_deliveryQueue"/> 的 chunk 与 tail 严格有序（R3-01）。这把锁不在任何 WASAPI 调用期间持有。
 /// </summary>
 internal sealed class AudioCaptureService : IAudioCapturing
 {
+    /// <summary>默认连续听写热保持窗口（15 秒）。</summary>
+    internal static readonly TimeSpan DefaultKeepWarmDuration = TimeSpan.FromSeconds(15);
+
+    /// <summary>共享模式目标低延迟缓冲时长：20ms（200,000 × 100ns），替代 NAudio WasapiCapture 默认 100ms。</summary>
+    private const long TargetSharedBufferDurationHns = 200_000;
+    /// <summary>驱动拒绝 20ms 与 0（引擎默认）时的保守兜底缓冲时长（100ms）。</summary>
+    private const long FallbackSharedBufferDurationHns = 1_000_000;
+    /// <summary>采集线程等待事件超时（ms）：兼顾无信号虚拟驱动的兜底拉取与低唤醒开销。</summary>
+    private const int CaptureWaitTimeoutMs = 20;
+
     public Action<byte[]>? OnChunk { get; set; }
     public Action<byte[]>? OnTailChunk { get; set; }
     /// <summary>
@@ -100,36 +112,33 @@ internal sealed class AudioCaptureService : IAudioCapturing
     /// <summary>录音期间的实时线性 RMS 电平，约每 30ms 一次，在音频线程触发（调用方须自行回到 UI 线程）。</summary>
     public Action<float>? OnLevel { get; set; }
 
-    /// <summary>本次录音实际使用的输入设备；启动成功后才有值，停止后保留到下次启动（供收尾日志读取）。
-    /// 在控制线程写入、完成回调之后读取。</summary>
+    /// <summary>本次录音实际使用的输入设备；启动成功后才有值，停止后保留到下次启动（供收尾日志读取）。</summary>
     public ActiveInputDevice? ActiveDevice { get; private set; }
 
     public int ChunkSamples { get; } = AppConstants.ChunkSamples;
 
+    private readonly bool _keepWarmEnabled;
+    private readonly TimeSpan _keepWarmDuration;
+
     private readonly object _lock = new();
-    /// <summary>当前这次录音的采集上下文；<see cref="_lock"/> 保护。已停止、但还在等
-    /// <c>RecordingStopped</c> 的旧上下文不再被它引用，由各自的回调释放。</summary>
+    /// <summary>当前正在录音的采集上下文；<see cref="_lock"/> 保护。</summary>
     private CaptureContext? _current;
     private WaveFormat? _captureFormat;
     private AudioChunker _chunker;
     private bool _running;
     /// <summary>每次 <see cref="BeginStart"/> 递增；<see cref="_lock"/> 保护。</summary>
     private long _startGeneration;
-    /// <summary>尚未完成、也未被撤销的那次启动的代号，0 表示没有。撤销 = 把它清零，控制线程在
-    /// 各个检查点发现代号对不上就放弃本次启动。<see cref="_lock"/> 保护。</summary>
+    /// <summary>尚未完成、也未被撤销的那次启动的代号，0 表示没有。<see cref="_lock"/> 保护。</summary>
     private long _pendingStart;
 
     /// <summary>"stop() 之后的迟到样本"丢帧计数：R3-01 场景 (a) 的正常代价，不代表出错（R4-07）。</summary>
     private int _droppedNotRunningCount;
 
-    /// <summary>
-    /// 串行投递队列：<see cref="OnChunk"/>/<see cref="OnTailChunk"/> 统一从这里触发，而不是分别
-    /// 直接从音频线程和 UI 线程调用，从而保证两者之间的相对顺序与 <see cref="_lock"/> 临界区顺序一致。
-    /// </summary>
+    /// <summary>串行投递队列：保证 OnChunk 与 OnTailChunk 的相对顺序与 <see cref="_lock"/> 临界区一致。</summary>
     private readonly BlockingCollection<Action> _deliveryQueue = new();
     private readonly Thread _deliveryThread;
 
-    /// <summary>控制线程的任务队列，见类注释。</summary>
+    /// <summary>控制线程的任务队列（MTA，串行执行全部 WASAPI COM 生命周期）。</summary>
     private readonly BlockingCollection<Action> _controlQueue = new();
     private readonly Thread _controlThread;
     private bool _disposed;
@@ -143,6 +152,12 @@ internal sealed class AudioCaptureService : IAudioCapturing
     private int _resolvedTopologyVersion;
     /// <summary>最近一次预解析 / 启动所用的策略；拓扑变化后按它在后台重新预解析。</summary>
     private AudioInputPolicy? _preparedPolicy;
+    /// <summary>零指示灯预激活的设备与 IAudioClient（仅 Activate + MixFormat，未 Initialize/Start）。</summary>
+    private PrewarmedHandle? _prewarmed;
+    /// <summary>15 秒连续听写热保持中的采集流（Capturing == false，不拷贝也不缓存音频）。</summary>
+    private CaptureContext? _warmSession;
+    private long _warmGeneration;
+    private System.Threading.Timer? _warmTimer;
 
     // ─── 跨线程（端点通知在任意 COM 线程触发）─────────────────────
     private int _topologyVersion;
@@ -151,40 +166,135 @@ internal sealed class AudioCaptureService : IAudioCapturing
     /// <summary>某一策略解析出的端点 ID 与描述（设备名、传输类型）。</summary>
     private sealed record ResolvedInput(AudioInputPolicy Policy, string DeviceId, ActiveInputDevice Device);
 
+    /// <summary>仅完成 Activate + MixFormat 的预热句柄（零麦克风指示灯），只在控制线程访问。</summary>
+    private sealed class PrewarmedHandle : IDisposable
+    {
+        public required AudioInputPolicy Policy { get; init; }
+        public required string DeviceId { get; init; }
+        public required ActiveInputDevice DeviceInfo { get; init; }
+        public required int TopologyVersion { get; init; }
+        public required MMDevice Device { get; init; }
+        public required AudioClient AudioClient { get; init; }
+        public required WaveFormat Format { get; init; }
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try { AudioClient.Dispose(); }
+            catch (Exception ex) { AppLog.Debug("audio", $"释放预激活 AudioClient 异常: {ex.Message}"); }
+            try { Device.Dispose(); }
+            catch (Exception ex) { AppLog.Debug("audio", $"释放预激活设备异常: {ex.Message}"); }
+        }
+    }
+
     /// <summary>
-    /// 单次采集的资源与事件订阅，所有权属于它自己：快速 Stop→Start 时旧采集的 <c>RecordingStopped</c>
-    /// 可能晚于新 Start 到达。回调只操作自己捕获的上下文，不读取 <see cref="_current"/> 的资源，
-    /// 旧采集的事件就不会污染新一次录音。
+    /// 单次采集流的 COM 资源、事件句柄、高优先级采集线程与重采样管线。
+    /// 启用 15 秒热保持时，同一实例可在连续多次听写间复用：热保持期间 <see cref="Capturing"/> 为 false，
+    /// 采集线程直接丢弃硬件包，不拷贝也不缓存任何音频样本。
     /// </summary>
     private sealed class CaptureContext
     {
-        public WasapiCapture Capture { get; }
+        public AudioInputPolicy Policy { get; }
+        public int TopologyVersion { get; }
+        public ActiveInputDevice DeviceInfo { get; }
         public MMDevice Device { get; }
-        /// <summary>在订阅事件之前赋值，之后只读。</summary>
-        public BufferedWaveProvider? Input { get; set; }
-        public ISampleProvider? Resampled { get; set; }
-        public EventHandler<WaveInEventArgs>? DataHandler { get; set; }
-        public EventHandler<StoppedEventArgs>? StoppedHandler { get; set; }
+        public AudioClient AudioClient { get; }
+        public AudioCaptureClient CaptureClient { get; }
+        public WaveFormat Format { get; }
+        public AutoResetEvent DataEvent { get; }
+        public ManualResetEventSlim StopEvent { get; }
+        public Thread? CaptureThread { get; set; }
+
+        /// <summary>保护重采样管线的重置与读取；采集线程仅在 <see cref="Capturing"/> 为 true 时获取。</summary>
+        public readonly object PipelineLock = new();
+        public BufferedWaveProvider Input { get; }
+        public ISampleProvider Resampled { get; private set; }
+
+        /// <summary>true = 正在录入当前听写；false = 处于热保持待命或已停止（采集线程直接丢弃包，零拷贝）。</summary>
+        public volatile bool Capturing;
+        private int _stopRequested;
+        private int _threadExited;
         private int _released;
 
-        public CaptureContext(WasapiCapture capture, MMDevice device)
+        public CaptureContext(
+            AudioInputPolicy policy,
+            int topologyVersion,
+            ActiveInputDevice deviceInfo,
+            MMDevice device,
+            AudioClient audioClient,
+            AudioCaptureClient captureClient,
+            WaveFormat format,
+            AutoResetEvent dataEvent,
+            ManualResetEventSlim stopEvent,
+            BufferedWaveProvider input,
+            ISampleProvider resampled)
         {
-            Capture = capture;
+            Policy = policy;
+            TopologyVersion = topologyVersion;
+            DeviceInfo = deviceInfo;
             Device = device;
+            AudioClient = audioClient;
+            CaptureClient = captureClient;
+            Format = format;
+            DataEvent = dataEvent;
+            StopEvent = stopEvent;
+            Input = input;
+            Resampled = resampled;
         }
 
+        public bool IsStopRequested => Volatile.Read(ref _stopRequested) != 0;
         public bool IsReleased => Volatile.Read(ref _released) != 0;
+        public bool IsCaptureThreadAlive => Volatile.Read(ref _threadExited) == 0 && CaptureThread is { IsAlive: true };
 
-        /// <summary>退订并释放采集器与设备；幂等。正常路径在控制线程上调用。</summary>
+        public void MarkThreadExited() => Volatile.Write(ref _threadExited, 1);
+
+        public void RequestStop()
+        {
+            Capturing = false;
+            if (Interlocked.Exchange(ref _stopRequested, 1) == 0)
+            {
+                try { StopEvent.Set(); } catch (ObjectDisposedException) { }
+            }
+        }
+
+        /// <summary>热保持复用到新一轮听写前清空残留缓冲并重建重采样链，确保不带入上一段尾音或滤波器状态。</summary>
+        public void ResetPipeline()
+        {
+            lock (PipelineLock)
+            {
+                Input.ClearBuffer();
+                Resampled = BuildResamplingChain(Input, Format.Channels);
+            }
+        }
+
+        /// <summary>停止流、等待采集线程退出并释放全部 COM 与内核句柄；幂等。仅在控制线程调用。</summary>
         public void Release()
         {
             if (Interlocked.Exchange(ref _released, 1) != 0) return;
-            if (DataHandler is not null) Capture.DataAvailable -= DataHandler;
-            if (StoppedHandler is not null) Capture.RecordingStopped -= StoppedHandler;
-            try { Capture.Dispose(); }
-            catch (Exception ex) { AppLog.Warn("audio", $"释放采集器异常: {ex.Message}"); }
+            RequestStop();
+            try { AudioClient.Stop(); }
+            catch (Exception ex) { AppLog.Debug("audio", $"AudioClient.Stop 异常: {ex.Message}"); }
+
+            var thread = CaptureThread;
+            if (thread is not null && !ReferenceEquals(thread, Thread.CurrentThread))
+            {
+                if (!thread.Join(TimeSpan.FromMilliseconds(1500)))
+                {
+                    AppLog.Warn("audio", "音频采集线程 1.5 秒内未退出，跳过句柄释放避免竞态");
+                    return;
+                }
+            }
+
+            try { CaptureClient.Dispose(); }
+            catch (Exception ex) { AppLog.Warn("audio", $"释放 AudioCaptureClient 异常: {ex.Message}"); }
+            try { AudioClient.Dispose(); }
+            catch (Exception ex) { AppLog.Warn("audio", $"释放 AudioClient 异常: {ex.Message}"); }
             try { Device.Dispose(); }
             catch (Exception ex) { AppLog.Warn("audio", $"释放设备异常: {ex.Message}"); }
+            try { DataEvent.Dispose(); } catch { }
+            try { StopEvent.Dispose(); } catch { }
         }
     }
 
@@ -197,7 +307,6 @@ internal sealed class AudioCaptureService : IAudioCapturing
         public void OnDeviceAdded(string pwstrDeviceId) => _changed();
         public void OnDeviceRemoved(string deviceId) => _changed();
         public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId) => _changed();
-        // 端点属性变化（驱动频繁上报的各类属性）不影响选哪个端点；设备名变化只影响 HUD 文案，不值得重解析。
         public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) { }
     }
 
@@ -206,8 +315,10 @@ internal sealed class AudioCaptureService : IAudioCapturing
         get { lock (_lock) return _running; }
     }
 
-    public AudioCaptureService()
+    public AudioCaptureService(bool keepWarm = false, TimeSpan? keepWarmDuration = null)
     {
+        _keepWarmEnabled = keepWarm;
+        _keepWarmDuration = keepWarmDuration is { } d && d > TimeSpan.Zero ? d : DefaultKeepWarmDuration;
         _chunker = new AudioChunker(ChunkSamples);
         _deliveryThread = new Thread(RunDeliveryLoop) { IsBackground = true, Name = "VoiceTyper.AudioDelivery" };
         _deliveryThread.Start();
@@ -217,18 +328,26 @@ internal sealed class AudioCaptureService : IAudioCapturing
         _controlThread.Start();
     }
 
-    // ─── 启动 ─────────────────────────────────────────────────────
+    // ─── 预解析 / 预激活 / 启动 ──────────────────────────────────
 
     /// <summary>
-    /// 在控制线程上提前解析输入端点并缓存，不打开麦克风。空闲时调用，让按下热键时省掉设备枚举。
+    /// 在控制线程上提前解析输入端点并预激活 <see cref="AudioClient"/>（绝不 Initialize/Start、不点亮麦克风指示灯）。
+    /// 空闲时调用，让按下热键时省掉设备枚举与 COM 激活。
     /// </summary>
     public void PrepareInput(AudioInputPolicy policy) => EnqueueControl(() => PrepareOnControlThread(policy));
 
     /// <summary>
+    /// 与选区探测（L1/L2）并行预热设备与 <see cref="AudioClient"/>；若已有热保持流或预激活句柄则立即短路。
+    /// 绝不开启录音流、不点亮麦克风指示灯，严守「拒止不开麦」不变量。
+    /// </summary>
+    public void PrewarmForStart(AudioInputPolicy policy) => EnqueueControl(() => PrewarmForStartOnControlThread(policy));
+
+    /// <summary>立即释放 15 秒热保持中的空闲麦克风流（锁屏、暂停、麦克风测试、退出时调用）。</summary>
+    public void ReleaseWarmSession() => EnqueueControl(ReleaseWarmOnControlThread);
+
+    /// <summary>
     /// 异步打开麦克风。<paramref name="completed"/> 恰好触发一次，在控制线程上（队列已关闭时在调用线程上），
-    /// 调用方须自行回到 UI 线程。完成前调用 <see cref="StopWithoutResult"/> 或 <see cref="Stop"/> 会撤销本次
-    /// 启动：已经打开的采集会被随即停掉，回调得到 <see cref="AudioStartResult.Cancelled"/>（或在撤销前刚好完成时
-    /// 得到 Started——此时撤销本身已经把它停掉）。
+    /// 调用方须自行回到 UI 线程。完成前调用 <see cref="StopWithoutResult"/> 或 <see cref="Stop"/> 会撤销本次启动。
     /// </summary>
     public void BeginStart(AudioInputPolicy policy, Action<AudioStartResult> completed)
     {
@@ -248,14 +367,12 @@ internal sealed class AudioCaptureService : IAudioCapturing
         completed(new AudioStartResult.Failed(new AudioStartException(L10n.T("开始录音失败"), AudioStartFailureKind.DeviceFailure)));
     }
 
-    /// <summary>同步打开的等待上限：正常 0.4~1.2s；驱动卡在 IAudioClient 初始化里时不能让调用方永远挂着。</summary>
+    /// <summary>同步打开的等待上限：正常 0.01~1.2s；驱动卡在 IAudioClient 初始化里时不能让调用方永远挂着。</summary>
     internal static readonly TimeSpan SyncStartTimeout = TimeSpan.FromSeconds(8);
 
-    /// <summary>同步打开麦克风，阻塞调用线程直到完成或超时（超时撤销本次启动并按设备故障抛出）。
-    /// 只供不在 UI 线程上的一次性探测使用（<see cref="Core.MicPermissionProbe"/>）。</summary>
+    /// <summary>同步打开麦克风，阻塞调用线程直到完成或超时。只供不在 UI 线程上的一次性探测使用（<see cref="Core.MicPermissionProbe"/>）。</summary>
     public void Start(AudioInputPolicy policy)
     {
-        // 不 Dispose：超时后完成回调仍可能迟到并 Set 它。未取过 WaitHandle 的 ManualResetEventSlim 不持有内核句柄。
         var done = new ManualResetEventSlim();
         AudioStartResult? result = null;
         BeginStart(policy, r =>
@@ -302,6 +419,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
         if (result is AudioStartResult.Started)
         {
             AppLog.Info("audio", $"录音启动: format={_captureFormat}, transport={ActiveDevice?.Transport.LogName() ?? "-"}{(ActiveDevice?.SwitchedByAuto == true ? "*" : "")}, "
+                + $"warm={(timings.WarmReused ? 1 : 0)} prewarm={(timings.PrewarmedActivated ? 1 : 0)} "
                 + $"queue={Ms(timings.QueueTicks)}ms resolve={Ms(timings.ResolveTicks)}ms{(timings.DeviceCached ? "(cached)" : "")} "
                 + $"activate={Ms(timings.ActivateTicks)}ms init={Ms(timings.InitTicks)}ms");
         }
@@ -320,57 +438,167 @@ internal sealed class AudioCaptureService : IAudioCapturing
             if (_running) return new AudioStartResult.Started(timings);
         }
 
-        var resolveStartedAt = Stopwatch.GetTimestamp();
-        MMDevice device;
-        ActiveInputDevice deviceInfo;
-        try
+        _preparedPolicy = policy;
+        var currentVersion = Volatile.Read(ref _topologyVersion);
+
+        // ─── 1. 极速路径：复用 15 秒连续听写热保持流（0ms Initialize/Start）───
+        if (_warmSession is { } warm)
         {
-            (device, deviceInfo, timings.DeviceCached) = OpenInputDevice(policy);
+            CancelWarmTimerOnControlThread();
+            if (!warm.IsReleased
+                && warm.IsCaptureThreadAlive
+                && warm.Policy == policy
+                && warm.TopologyVersion == currentVersion)
+            {
+                _warmSession = null;
+                ActiveDevice = warm.DeviceInfo;
+                warm.ResetPipeline();
+
+                lock (_lock)
+                {
+                    if (_pendingStart != generation)
+                    {
+                        warm.Release();
+                        return new AudioStartResult.Cancelled();
+                    }
+                    _captureFormat = warm.Format;
+                    _chunker = new AudioChunker(ChunkSamples);
+                    _droppedNotRunningCount = 0;
+                    _lastLevelTicks = 0;
+                    _current = warm;
+                    _running = true;
+                }
+                warm.Capturing = true;
+                timings.DeviceCached = true;
+                timings.WarmReused = true;
+                return IsPending(generation) ? new AudioStartResult.Started(timings) : new AudioStartResult.Cancelled();
+            }
+
+            // 策略或拓扑已变化，释放旧热保持流再重新打开。
+            _warmSession = null;
+            warm.Release();
         }
-        catch (COMException ex) when ((uint)ex.HResult == 0x80070005u)
+
+        // ─── 2. 次快路径：复用零指示灯预激活的 MMDevice + AudioClient ───
+        MMDevice? device = null;
+        AudioClient? audioClient = null;
+        WaveFormat? format = null;
+        ActiveInputDevice? deviceInfo = null;
+
+        if (_prewarmed is { } pre)
         {
-            throw new AudioStartException(L10n.T("麦克风访问被拒绝，请在 Windows 设置中允许应用访问麦克风"), AudioStartFailureKind.AccessDenied, ex);
+            _prewarmed = null;
+            if (pre.Policy == policy && pre.TopologyVersion == currentVersion)
+            {
+                try
+                {
+                    if (pre.Device.State == DeviceState.Active)
+                    {
+                        device = pre.Device;
+                        audioClient = pre.AudioClient;
+                        format = pre.Format;
+                        deviceInfo = pre.DeviceInfo;
+                        timings.DeviceCached = true;
+                        timings.PrewarmedActivated = true;
+                    }
+                    else
+                    {
+                        pre.Dispose();
+                    }
+                }
+                catch
+                {
+                    pre.Dispose();
+                }
+            }
+            else
+            {
+                pre.Dispose();
+            }
         }
-        catch (Exception ex)
+
+        // ─── 3. 常规路径：解析输入端点 + 激活 AudioClient ───
+        if (device is null || audioClient is null || format is null || deviceInfo is null)
         {
-            throw new AudioStartException(L10n.T("未找到可用麦克风设备"), AudioStartFailureKind.NoDevice, ex);
+            var resolveStartedAt = Stopwatch.GetTimestamp();
+            try
+            {
+                (device, deviceInfo, timings.DeviceCached) = OpenInputDevice(policy);
+            }
+            catch (COMException ex) when ((uint)ex.HResult == 0x80070005u)
+            {
+                throw new AudioStartException(L10n.T("麦克风访问被拒绝，请在 Windows 设置中允许应用访问麦克风"), AudioStartFailureKind.AccessDenied, ex);
+            }
+            catch (Exception ex)
+            {
+                throw new AudioStartException(L10n.T("未找到可用麦克风设备"), AudioStartFailureKind.NoDevice, ex);
+            }
+            timings.ResolveTicks = Stopwatch.GetTimestamp() - resolveStartedAt;
+
+            var activateStartedAt = Stopwatch.GetTimestamp();
+            try
+            {
+                audioClient = device.AudioClient;
+                format = audioClient.MixFormat;
+            }
+            catch (COMException ex) when ((uint)ex.HResult == 0x80070005u)
+            {
+                device.Dispose();
+                throw new AudioStartException(L10n.T("麦克风访问被拒绝，请在 Windows 设置中允许应用访问麦克风"), AudioStartFailureKind.AccessDenied, ex);
+            }
+            catch (Exception ex)
+            {
+                device.Dispose();
+                throw new AudioStartException(L10n.F("启动录音失败: {0}", $"{ex.Message} (0x{ex.HResult:X8})"),
+                    AudioStartFailureKind.DeviceFailure, ex);
+            }
+            timings.ActivateTicks = Stopwatch.GetTimestamp() - activateStartedAt;
         }
-        timings.ResolveTicks = Stopwatch.GetTimestamp() - resolveStartedAt;
+
         ActiveDevice = deviceInfo;
 
-        // 上下文一经创建就拥有 capture 与 device；失败路径统一经 FailStart 释放。
         CaptureContext? created = null;
+        AutoResetEvent? dataEvent = null;
+        ManualResetEventSlim? stopEvent = null;
+        AudioCaptureClient? captureClient = null;
         try
         {
-            var activateStartedAt = Stopwatch.GetTimestamp();
-            // 在控制线程（没有 SynchronizationContext）上构造：NAudio 会在采集线程上直接触发
-            // RecordingStopped，释放动作由 OnCaptureStopped 再排回控制线程。
-            var capture = new WasapiCapture(device, useEventSync: true);
-            var ctx = new CaptureContext(capture, device);
-            created = ctx;
-            var format = capture.WaveFormat;
-            timings.ActivateTicks = Stopwatch.GetTimestamp() - activateStartedAt;
-
-            ctx.Input = new BufferedWaveProvider(format)
+            var input = new BufferedWaveProvider(format)
             {
                 BufferDuration = TimeSpan.FromSeconds(2),
                 DiscardOnBufferOverflow = true,
-                // 关键（R1-1）：默认 ReadFully=true 时 Read 在数据不足会补零并返回请求长度，
-                // WdlResamplingSampleProvider 透传这一行为，使 OnCaptureDataAvailable 里的
-                // "读到短读/0 才退出"循环永不退出——在 WASAPI 回调线程上无限生成静音。
+                // 关键（R1-1）：ReadFully=false，防止重采样器把短读补零陷入死循环。
                 ReadFully = false,
             };
+            var resampled = BuildResamplingChain(input, format.Channels);
 
-            ctx.Resampled = BuildResamplingChain(ctx.Input, format.Channels);
+            var initStartedAt = Stopwatch.GetTimestamp();
+            dataEvent = new AutoResetEvent(false);
+            stopEvent = new ManualResetEventSlim(false);
+            InitializeSharedEventCapture(audioClient, format, dataEvent);
+            captureClient = audioClient.AudioCaptureClient;
 
-            ctx.DataHandler = (_, e) => OnCaptureDataAvailable(ctx, e);
-            ctx.StoppedHandler = (_, e) => OnCaptureStopped(ctx, e);
-            capture.DataAvailable += ctx.DataHandler;
-            capture.RecordingStopped += ctx.StoppedHandler;
+            var ctx = new CaptureContext(
+                policy,
+                currentVersion,
+                deviceInfo,
+                device,
+                audioClient,
+                captureClient,
+                format,
+                dataEvent,
+                stopEvent,
+                input,
+                resampled);
+            created = ctx;
+            // 所有权已移交 ctx，清空局部引用防止 catch 重复释放。
+            dataEvent = null;
+            stopEvent = null;
+            captureClient = null;
+            audioClient = null;
 
             lock (_lock)
             {
-                // 打开设备期间调用方已经撤销：不再启动。
                 if (_pendingStart != generation)
                 {
                     created = null;
@@ -382,32 +610,35 @@ internal sealed class AudioCaptureService : IAudioCapturing
                 _droppedNotRunningCount = 0;
                 _lastLevelTicks = 0;
                 _current = ctx;
-                // running 必须在 StartRecording 之前、且在锁内置位：DataAvailable 可能在
-                // StartRecording() 返回后的极窄窗口内几乎立即触发，若仍在锁外才置位，这段窗口里
-                // 到达的样本会被误判为"stop() 已经跑过"而丢弃（对齐 macOS R4-07 的教训）。
-                // 置位之后的撤销走正常的 StopWithoutResult：它排在本任务之后的 StopRecording 会停掉采集。
+                // _running 与 Capturing 必须在 AudioClient.Start() 之前置位（R4-07）。
                 _running = true;
             }
+            ctx.Capturing = true;
 
-            var initStartedAt = Stopwatch.GetTimestamp();
-            capture.StartRecording();
+            ctx.AudioClient.Start();
+            var thread = new Thread(() => RunCaptureLoop(ctx))
+            {
+                IsBackground = true,
+                Priority = ThreadPriority.AboveNormal,
+                Name = "VoiceTyper.AudioCapture",
+            };
+            ctx.CaptureThread = thread;
+            thread.Start();
             timings.InitTicks = Stopwatch.GetTimestamp() - initStartedAt;
         }
         catch (AudioStartException)
         {
-            FailStart(created, device);
+            FailStart(created, device, audioClient, captureClient, dataEvent, stopEvent);
             throw;
         }
         catch (COMException ex) when ((uint)ex.HResult == 0x80070005u)
         {
-            FailStart(created, device);
+            FailStart(created, device, audioClient, captureClient, dataEvent, stopEvent);
             throw new AudioStartException(L10n.T("麦克风访问被拒绝，请在 Windows 设置中允许应用访问麦克风"), AudioStartFailureKind.AccessDenied, ex);
         }
         catch (Exception ex)
         {
-            FailStart(created, device);
-            // HRESULT 十六进制拼进消息：COMException 的 Message 不总包含它，而设置页横幅与探测日志
-            // 只拿得到这条消息（AUDCLNT_E_* 等错误码是真机排障的唯一线索）。
+            FailStart(created, device, audioClient, captureClient, dataEvent, stopEvent);
             throw new AudioStartException(L10n.F("启动录音失败: {0}", $"{ex.Message} (0x{ex.HResult:X8})"),
                 AudioStartFailureKind.DeviceFailure, ex);
         }
@@ -415,8 +646,54 @@ internal sealed class AudioCaptureService : IAudioCapturing
         return IsPending(generation) ? new AudioStartResult.Started(timings) : new AudioStartResult.Cancelled();
     }
 
-    /// <summary>控制线程上调用：撤销本次 Start 的所有状态并释放资源。缓存的端点可能正是失败原因，一并作废。</summary>
-    private void FailStart(CaptureContext? created, MMDevice device)
+    /// <summary>
+    /// 以共享模式 + 事件驱动初始化 WASAPI 采集流：优先申请 20ms 低延迟缓冲（至少 2 倍引擎周期），
+    /// 遇驱动兼容异常依次回退到 0（引擎默认）与 100ms，兼顾低延迟与驱动兼容性。
+    /// </summary>
+    private static void InitializeSharedEventCapture(AudioClient audioClient, WaveFormat format, AutoResetEvent dataEvent)
+    {
+        long preferredHns = TargetSharedBufferDurationHns;
+        try
+        {
+            var defaultPeriod = audioClient.DefaultDevicePeriod;
+            if (defaultPeriod > 0)
+            {
+                preferredHns = Math.Max(TargetSharedBufferDurationHns, defaultPeriod * 2);
+            }
+        }
+        catch
+        {
+            // 部分虚拟声卡读取 DefaultDevicePeriod 可能失败，沿用 20ms 目标值。
+        }
+
+        var flags = AudioClientStreamFlags.EventCallback;
+        try
+        {
+            audioClient.Initialize(AudioClientShareMode.Shared, flags, preferredHns, 0, format, Guid.Empty);
+        }
+        catch (COMException ex) when ((uint)ex.HResult != 0x80070005u)
+        {
+            AppLog.Debug("audio", $"20ms 缓冲初始化回退引擎默认周期 (0x{ex.HResult:X8})");
+            try
+            {
+                audioClient.Initialize(AudioClientShareMode.Shared, flags, 0, 0, format, Guid.Empty);
+            }
+            catch (COMException ex2) when ((uint)ex2.HResult != 0x80070005u)
+            {
+                AppLog.Debug("audio", $"引擎默认周期初始化回退 100ms 缓冲 (0x{ex2.HResult:X8})");
+                audioClient.Initialize(AudioClientShareMode.Shared, flags, FallbackSharedBufferDurationHns, 0, format, Guid.Empty);
+            }
+        }
+        audioClient.SetEventHandle(dataEvent.SafeWaitHandle.DangerousGetHandle());
+    }
+
+    private void FailStart(
+        CaptureContext? created,
+        MMDevice device,
+        AudioClient? audioClient,
+        AudioCaptureClient? captureClient,
+        AutoResetEvent? dataEvent,
+        ManualResetEventSlim? stopEvent)
     {
         lock (_lock)
         {
@@ -427,24 +704,245 @@ internal sealed class AudioCaptureService : IAudioCapturing
             }
         }
         _resolved = null;
-        if (created is not null) created.Release();
-        else device.Dispose(); // WasapiCapture 构造失败：上下文尚未接管设备
+        if (created is not null)
+        {
+            created.Release();
+            return;
+        }
+        try { captureClient?.Dispose(); } catch { }
+        try { audioClient?.Dispose(); } catch { }
+        try { device.Dispose(); } catch { }
+        try { dataEvent?.Dispose(); } catch { }
+        try { stopEvent?.Dispose(); } catch { }
     }
 
-    // ─── 输入端点解析与缓存（控制线程）────────────────────────────
+    // ─── 采集线程主循环（高优先级、零分配 ArrayPool、热保持期零拷贝丢弃）─────
+
+    private void RunCaptureLoop(CaptureContext ctx)
+    {
+        Exception? failure = null;
+        var waitHandles = new WaitHandle[] { ctx.DataEvent, ctx.StopEvent.WaitHandle };
+        int blockAlign = Math.Max(1, ctx.Format.BlockAlign);
+
+        try
+        {
+            while (!ctx.IsStopRequested)
+            {
+                int signalled = WaitHandle.WaitAny(waitHandles, CaptureWaitTimeoutMs);
+                if (signalled == 1 || ctx.IsStopRequested) break;
+
+                DrainCapturePackets(ctx, blockAlign);
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+            // 正常退出竞态。
+        }
+        catch (Exception ex)
+        {
+            if (!ctx.IsStopRequested) failure = ex;
+        }
+        finally
+        {
+            ctx.MarkThreadExited();
+        }
+
+        if (failure is not null)
+        {
+            OnCaptureLoopFailed(ctx, failure);
+        }
+    }
+
+    private void DrainCapturePackets(CaptureContext ctx, int blockAlign)
+    {
+        var captureClient = ctx.CaptureClient;
+        int packetFrames = captureClient.GetNextPacketSize();
+        while (packetFrames > 0 && !ctx.IsStopRequested)
+        {
+            IntPtr dataPtr = captureClient.GetBuffer(out int framesAvailable, out AudioClientBufferFlags flags);
+            try
+            {
+                if (framesAvailable > 0 && ctx.Capturing)
+                {
+                    int byteCount = framesAvailable * blockAlign;
+                    byte[] rented = ArrayPool<byte>.Shared.Rent(byteCount);
+                    try
+                    {
+                        if ((flags & AudioClientBufferFlags.Silent) != 0 || dataPtr == IntPtr.Zero)
+                        {
+                            Array.Clear(rented, 0, byteCount);
+                        }
+                        else
+                        {
+                            Marshal.Copy(dataPtr, rented, 0, byteCount);
+                        }
+                        ProcessCapturedBytes(ctx, rented, byteCount);
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(rented);
+                    }
+                }
+                // 热保持期间 ctx.Capturing == false：不租借缓冲、不 Marshal.Copy、不进重采样，直接释放硬件包（严格无 Pre-roll）。
+            }
+            finally
+            {
+                captureClient.ReleaseBuffer(framesAvailable);
+            }
+
+            packetFrames = captureClient.GetNextPacketSize();
+        }
+    }
+
+    private void ProcessCapturedBytes(CaptureContext ctx, byte[] buffer, int bytesRecorded)
+    {
+        if (bytesRecorded <= 0 || ctx.IsReleased || !ctx.Capturing) return;
+
+        try
+        {
+            lock (ctx.PipelineLock)
+            {
+                if (!ctx.Capturing || ctx.IsReleased) return;
+                ctx.Input.AddSamples(buffer, 0, bytesRecorded);
+                DrainResampled(ctx.Resampled, (samples, count) => AppendSamples(ctx, samples, count));
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("audio", "处理音频数据异常", ex);
+        }
+    }
+
+    private void OnCaptureLoopFailed(CaptureContext ctx, Exception ex)
+    {
+        if (IsCurrentAndRunning(ctx))
+        {
+            AppLog.Warn("audio", $"音频设备意外停止（可能是设备被拔出/切换）: {ex.Message}");
+            UiDispatcher.Post(() =>
+            {
+                HandleDeviceChangedDuringRecording(ctx);
+                ReleaseStopped(ctx);
+            });
+            return;
+        }
+
+        // 热保持待命期间设备被拔出或重置：静默清理，不打扰用户。
+        AppLog.Debug("audio", $"待命音频流结束（设备变更或休眠）: {ex.Message}");
+        ReleaseStopped(ctx);
+    }
+
+    // ─── 输入端点解析、预激活与热保持管理（控制线程）──────────────
 
     private void PrepareOnControlThread(AudioInputPolicy policy)
     {
         try
         {
-            var (device, _, _) = OpenInputDevice(policy);
-            device.Dispose();
+            var version = Volatile.Read(ref _topologyVersion);
+            if (_prewarmed is { } existing && existing.Policy == policy && existing.TopologyVersion == version)
+            {
+                return;
+            }
+
+            var (device, info, _) = OpenInputDevice(policy);
+            try
+            {
+                var audioClient = device.AudioClient;
+                var format = audioClient.MixFormat;
+                _prewarmed?.Dispose();
+                _prewarmed = new PrewarmedHandle
+                {
+                    Policy = policy,
+                    DeviceId = device.ID,
+                    DeviceInfo = info,
+                    TopologyVersion = Volatile.Read(ref _topologyVersion),
+                    Device = device,
+                    AudioClient = audioClient,
+                    Format = format,
+                };
+            }
+            catch
+            {
+                device.Dispose();
+                throw;
+            }
         }
         catch (Exception ex)
         {
-            // 预解析只是优化：失败时按下热键会再走一遍完整解析，并在那里给出用户可见的错误。
+            // 预解析 / 预激活只是优化：失败时按下热键会再走完整路径，并在那里给出用户可见的错误。
             AppLog.Warn("audio", $"预解析输入设备失败，将在开始录音时重试: {ex.Message}");
         }
+    }
+
+    private void PrewarmForStartOnControlThread(AudioInputPolicy policy)
+    {
+        var version = Volatile.Read(ref _topologyVersion);
+        if (_warmSession is { IsReleased: false } warm
+            && warm.IsCaptureThreadAlive
+            && warm.Policy == policy
+            && warm.TopologyVersion == version)
+        {
+            return;
+        }
+        PrepareOnControlThread(policy);
+    }
+
+    private void EnterWarmStandbyOnControlThread(CaptureContext ctx)
+    {
+        if (_disposed
+            || !_keepWarmEnabled
+            || ctx.IsReleased
+            || !ctx.IsCaptureThreadAlive
+            || ctx.TopologyVersion != Volatile.Read(ref _topologyVersion))
+        {
+            ctx.Release();
+            return;
+        }
+
+        if (_warmSession is not null && !ReferenceEquals(_warmSession, ctx))
+        {
+            _warmSession.Release();
+        }
+        _warmSession = ctx;
+        var warmGen = ++_warmGeneration;
+        CancelWarmTimerOnControlThread();
+        _warmTimer = new System.Threading.Timer(
+            _ => EnqueueControl(() => ExpireWarmSessionOnControlThread(ctx, warmGen)),
+            null,
+            _keepWarmDuration,
+            Timeout.InfiniteTimeSpan);
+        AppLog.Debug("audio", $"麦克风进入 {_keepWarmDuration.TotalSeconds:F0}s 连续听写热保持待命（不缓存音频）");
+    }
+
+    private void ExpireWarmSessionOnControlThread(CaptureContext expected, long expectedGen)
+    {
+        if (expectedGen != _warmGeneration || !ReferenceEquals(_warmSession, expected)) return;
+        CancelWarmTimerOnControlThread();
+        _warmSession = null;
+        expected.Release();
+        AppLog.Debug("audio", "麦克风 15s 热保持到期，已释放");
+        // 顺手恢复零指示灯预激活句柄，让下一轮冷启动依旧省掉 Resolve + Activate。
+        if (!_disposed && _preparedPolicy is { } policy)
+        {
+            PrepareOnControlThread(policy);
+        }
+    }
+
+    private void ReleaseWarmOnControlThread()
+    {
+        ++_warmGeneration;
+        CancelWarmTimerOnControlThread();
+        if (_warmSession is { } warm)
+        {
+            _warmSession = null;
+            warm.Release();
+        }
+    }
+
+    private void CancelWarmTimerOnControlThread()
+    {
+        var timer = _warmTimer;
+        _warmTimer = null;
+        try { timer?.Dispose(); } catch { }
     }
 
     private MMDeviceEnumerator EnsureEnumerator()
@@ -476,7 +974,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
     /// <inheritdoc cref="IAudioCapturing.InvalidateInput"/>
     public void InvalidateInput() => OnDeviceTopologyChanged();
 
-    /// <summary>端点通知回调（任意 COM 线程）：作废缓存，并合并成一次后台重新预解析。</summary>
+    /// <summary>端点通知回调（任意 COM 线程）：作废缓存与热保持流，并合并成一次后台重新预解析。</summary>
     private void OnDeviceTopologyChanged()
     {
         Interlocked.Increment(ref _topologyVersion);
@@ -489,13 +987,12 @@ internal sealed class AudioCaptureService : IAudioCapturing
     private void RefreshPreparedInput()
     {
         Volatile.Write(ref _refreshQueued, 0);
+        _prewarmed?.Dispose();
+        _prewarmed = null;
+        ReleaseWarmOnControlThread();
         if (_preparedPolicy is { } policy) PrepareOnControlThread(policy);
     }
 
-    /// <summary>
-    /// 按策略打开输入端点：缓存有效时直接按 ID 取设备，否则完整解析并写入缓存。
-    /// 不写 <see cref="ActiveDevice"/>——预解析可能发生在录音进行中，那时 HUD 正在显示当前设备名。
-    /// </summary>
     private (MMDevice Device, ActiveInputDevice Info, bool Cached) OpenInputDevice(AudioInputPolicy policy)
     {
         var enumerator = EnsureEnumerator();
@@ -518,17 +1015,11 @@ internal sealed class AudioCaptureService : IAudioCapturing
         }
 
         var (chosen, info) = ResolveInputDevice(enumerator, policy);
-        // 拓扑版本在解析之前读取：解析期间若又有变化，下次按键时版本对不上，会重新解析。
         _resolved = _cacheEnabled ? new ResolvedInput(policy, chosen.ID, info) : null;
         _resolvedTopologyVersion = version;
         return (chosen, info, false);
     }
 
-    /// <summary>
-    /// 按策略完整解析输入端点。用 <see cref="Role.Console"/> 而不是 <see cref="Role.Communications"/>：
-    /// 后者在蓝牙耳机连接时几乎总是指向「免提通话」端点，一打开就把耳机切到电话级音质
-    /// （VW-16）。设置页手选的设备 ID 不存在（设备被拔了）时回落系统默认。
-    /// </summary>
     private static (MMDevice Device, ActiveInputDevice Info) ResolveInputDevice(MMDeviceEnumerator enumerator, AudioInputPolicy policy)
     {
         MMDevice systemDefault = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
@@ -571,8 +1062,8 @@ internal sealed class AudioCaptureService : IAudioCapturing
     // ─── 停止 ─────────────────────────────────────────────────────
 
     /// <summary>
-    /// 停止录音，发出尾音帧。即使没有尾音也会以空 Data 触发 <see cref="OnTailChunk"/>，
-    /// 让调用方知道录音流已经结束。启动尚未完成时只撤销启动，不发尾音。
+    /// 正常结束录音，发出尾音帧。若开启连续听写热保持（2C），保留采集流 15 秒待命（期间不缓存任何音频）；
+    /// 否则立即释放设备与流。启动尚未完成时只撤销启动，不发尾音。
     /// </summary>
     public void Stop()
     {
@@ -583,16 +1074,29 @@ internal sealed class AudioCaptureService : IAudioCapturing
             _pendingStart = 0;
             if (!_running) return;
             ctx = _current;
+            _current = null;
             _running = false;
             tailLength = DrainAndEnqueueTailLocked();
         }
 
-        RequestStopRecording(ctx);
+        if (ctx is not null)
+        {
+            ctx.Capturing = false;
+            if (_keepWarmEnabled && !_disposed)
+            {
+                if (!EnqueueControl(() => EnterWarmStandbyOnControlThread(ctx))) ctx.Release();
+            }
+            else
+            {
+                if (!EnqueueControl(ctx.Release)) ctx.Release();
+            }
+        }
+
         LogDroppedBuffersIfAny();
         AppLog.Info("audio", $"录音停止，尾音 {tailLength} bytes");
     }
 
-    /// <summary>不发出尾音直接终止（如错误清理、用户主动取消）；启动尚未完成时撤销启动。</summary>
+    /// <summary>不发出尾音直接终止（取消 / 误触 / 组合手势作废 / 错误清理）；绝不进入热保持，立即释放麦克风。</summary>
     public void StopWithoutResult()
     {
         CaptureContext? ctx;
@@ -601,29 +1105,48 @@ internal sealed class AudioCaptureService : IAudioCapturing
             _pendingStart = 0;
             if (!_running) return;
             ctx = _current;
+            _current = null;
             _running = false;
             _chunker.Drain();
         }
-        RequestStopRecording(ctx);
+        if (ctx is not null)
+        {
+            ctx.Capturing = false;
+            if (!EnqueueControl(ctx.Release)) ctx.Release();
+        }
         LogDroppedBuffersIfAny();
     }
 
-    /// <summary>StopRecording 排到控制线程：保证它一定在同一采集器的 StartRecording 之后执行。
-    /// NAudio 的 StopRecording 只是置停止标记，真正停下后由 RecordingStopped 回调释放资源。</summary>
-    private void RequestStopRecording(CaptureContext? ctx)
+    private void ReleaseStopped(CaptureContext ctx)
     {
-        if (ctx is null) return;
-        if (!EnqueueControl(() => StopRecordingOnControlThread(ctx))) StopRecordingOnControlThread(ctx);
+        lock (_lock)
+        {
+            if (ReferenceEquals(_current, ctx))
+            {
+                _current = null;
+                _running = false;
+            }
+        }
+        if (!EnqueueControl(() =>
+        {
+            if (ReferenceEquals(_warmSession, ctx))
+            {
+                ++_warmGeneration;
+                CancelWarmTimerOnControlThread();
+                _warmSession = null;
+            }
+            ctx.Release();
+        }))
+        {
+            ctx.Release();
+        }
     }
 
-    private static void StopRecordingOnControlThread(CaptureContext ctx)
+    private bool IsCurrentAndRunning(CaptureContext ctx)
     {
-        if (ctx.IsReleased) return;
-        try { ctx.Capture.StopRecording(); }
-        catch (Exception ex) { AppLog.Warn("audio", $"StopRecording 异常: {ex.Message}"); }
+        lock (_lock) return _running && ReferenceEquals(_current, ctx);
     }
 
-    /// <summary>必须在持有 <see cref="_lock"/> 时调用；返回尾音字节数供调用方日志使用。</summary>
     private int DrainAndEnqueueTailLocked()
     {
         var tail = _chunker.Drain();
@@ -632,14 +1155,8 @@ internal sealed class AudioCaptureService : IAudioCapturing
         return tail.Length;
     }
 
-    /// <summary>
-    /// 重采样到 16kHz / mono / float32（IEEE float）。
-    /// 选 WDL 而非 MediaFoundationResampler：纯托管、不依赖 MF DLL，且对语音 16kHz 重采样质量足够。
-    /// 声道处理（R1-3）：单声道直通；立体声用 NAudio 内置下混；3 声道及以上用
-    /// <see cref="MultichannelToMonoSampleProvider"/> 平均下混——Windows 11 麦克风阵列在共享模式下的
-    /// 混音格式可能是 4 声道，此前直接抛异常，在设置页表现为笼统的「设备打开失败」。
-    /// 单独成方法是为了让重采样质量测试与生产共用同一条链。
-    /// </summary>
+    // ─── 重采样与分帧（测试与生产共用）────────────────────────────
+
     internal static ISampleProvider BuildResamplingChain(BufferedWaveProvider input, int channels)
     {
         var sampleProvider = input.ToSampleProvider();
@@ -657,19 +1174,12 @@ internal sealed class AudioCaptureService : IAudioCapturing
         return new WdlResamplingSampleProvider(sampleProvider, AppConstants.TargetSampleRate);
     }
 
-    /// <summary>
-    /// 把重采样器当前可读的样本全部拉出来交给 <paramref name="sink"/>（缓冲区与长度，只在回调内有效）。
-    /// 转换本身与 running 无关，running 判定只在真正写入 chunker 时做（见 <see cref="AppendSamples"/>）。
-    /// </summary>
     internal static void DrainResampled(ISampleProvider resampled, Action<float[], int> sink)
     {
         var pool = ArrayPool<float>.Shared;
         var tmp = pool.Rent(4096);
         try
         {
-            // 迭代上限保险（R1-1）：单次回调最多消费约 3s @ 16kHz 的重采样输出。
-            // 正常路径远达不到；一旦触顶说明补零行为又回来了，记一次 warn 并退出，
-            // 但这不能替代 ReadFully=false。
             int maxIterations = (AppConstants.TargetSampleRate * 3) / tmp.Length + 1;
             int read;
             int iterations = 0;
@@ -690,84 +1200,17 @@ internal sealed class AudioCaptureService : IAudioCapturing
         }
     }
 
-    private void OnCaptureDataAvailable(CaptureContext ctx, WaveInEventArgs e)
-    {
-        if (e.BytesRecorded <= 0 || ctx.IsReleased) return;
-        var input = ctx.Input;
-        var resampled = ctx.Resampled;
-        if (input is null || resampled is null) return;
-
-        try
-        {
-            input.AddSamples(e.Buffer, 0, e.BytesRecorded);
-
-            DrainResampled(resampled, (buffer, count) => AppendSamples(ctx, buffer, count));
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("audio", "处理音频数据异常", ex);
-        }
-    }
-
-    /// <summary>
-    /// 在 NAudio 的采集线程上触发（采集器在没有 SynchronizationContext 的控制线程上构造）。
-    /// </summary>
-    private void OnCaptureStopped(CaptureContext ctx, StoppedEventArgs e)
-    {
-        if (e.Exception is not null)
-        {
-            AppLog.Warn("audio", $"音频设备意外停止（可能是设备被拔出/切换）: {e.Exception.Message}");
-            // 只有仍是当前录音的采集器才需要收尾；旧采集器的异常停止不得影响新的一次录音。
-            // 收尾要在 UI 线程上做，而它依赖 _current 仍指向本上下文——所以释放必须排在收尾之后，
-            // 不能在这里先把 _current 清掉（此前回调本就在 UI 线程上，同步执行掩盖了这个先后关系）。
-            if (IsCurrent(ctx))
-            {
-                UiDispatcher.Post(() =>
-                {
-                    HandleDeviceChangedDuringRecording(ctx);
-                    ReleaseStopped(ctx);
-                });
-                return;
-            }
-        }
-        ReleaseStopped(ctx);
-    }
-
-    /// <summary>
-    /// NAudio 的 StopRecording 是异步的：真正的资源释放要等到 RecordingStopped 到达才做，
-    /// 否则正常 Stop() 路径从不释放采集器与设备，每次听写泄漏一组 COM 对象与采集线程（R1-3）。
-    /// 释放排回控制线程：与其他 WASAPI 调用串行，也避免在采集线程上释放它自己。
-    /// 快速连按热键时新的 Start() 可能已经换了 _current——此时只释放旧上下文自己的资源。
-    /// </summary>
-    private void ReleaseStopped(CaptureContext ctx)
-    {
-        lock (_lock)
-        {
-            if (ReferenceEquals(_current, ctx)) _current = null;
-        }
-        if (!EnqueueControl(ctx.Release)) ctx.Release();
-    }
-
-    private bool IsCurrent(CaptureContext ctx)
-    {
-        lock (_lock) return ReferenceEquals(_current, ctx);
-    }
-
-    /// <summary>
-    /// 保留已采到的音频交给当前会话完成识别（走与正常停止相同的尾音刷出路径），
-    /// 但明确告知用户设备已变化、本次录音已结束——不做自动重建/自动恢复（F-15 / R2-03）。
-    /// </summary>
     private void HandleDeviceChangedDuringRecording(CaptureContext ctx)
     {
         bool wasRunning;
         lock (_lock)
         {
-            // 迟到的设备变化回调属于旧采集：不得结束现在这一次录音。
             if (!ReferenceEquals(ctx, _current)) return;
             wasRunning = _running;
             if (_running)
             {
                 _running = false;
+                _current = null;
                 DrainAndEnqueueTailLocked();
             }
         }
@@ -779,15 +1222,13 @@ internal sealed class AudioCaptureService : IAudioCapturing
 
     private long _lastLevelTicks;
 
-    /// <summary>线性 RMS 电平回调，节流到约 30ms 一次——波形动画用不到更高频率，
-    /// 却会让 UI 线程的投递队列白白积压。</summary>
     private void ReportLevel(float[] buffer, int count)
     {
         var callback = OnLevel;
         if (callback is null || count <= 0) return;
 
-        var now = System.Diagnostics.Stopwatch.GetTimestamp();
-        if (System.Diagnostics.Stopwatch.GetElapsedTime(_lastLevelTicks, now).TotalMilliseconds < 30) return;
+        var now = Stopwatch.GetTimestamp();
+        if (Stopwatch.GetElapsedTime(_lastLevelTicks, now).TotalMilliseconds < 30) return;
         _lastLevelTicks = now;
 
         double sum = 0;
@@ -801,27 +1242,20 @@ internal sealed class AudioCaptureService : IAudioCapturing
         {
             if (!_running || !ReferenceEquals(ctx, _current))
             {
-                // stop() 已经把 running 置 false 并取走尾音，或这批样本来自已被替换的旧采集：
-                // 必然是"迟到"的，若仍写进 chunker 会成为永远不会被 flush 的孤儿数据，
-                // 甚至混进新一次录音（R3-01 场景 a）。
                 _droppedNotRunningCount++;
                 return;
             }
 
             var chunks = _chunker.Append(buffer.AsSpan(0, count));
             var handler = OnChunk;
-            // 入队动作必须在锁内完成，才能保证与 Stop()/设备变化那侧的入队顺序一致（见类注释）。
             foreach (var chunk in chunks)
             {
                 EnqueueDelivery(() => handler?.Invoke(chunk));
             }
         }
-        // 电平回调在锁外触发，避免调用方的代码在持锁时运行。
         ReportLevel(buffer, count);
     }
 
-    /// <summary>只记计数，不含音频内容（AGENTS.md 日志约束）。"迟到"丢帧是 stop() 与音频线程
-    /// 竞态下的正常代价，不代表出错，用 info 级别（R4-07）。</summary>
     private void LogDroppedBuffersIfAny()
     {
         int notRunning;
@@ -866,22 +1300,18 @@ internal sealed class AudioCaptureService : IAudioCapturing
         }
     }
 
-    /// <returns>队列已关闭（Dispose 之后）时返回 false，由调用方决定就地执行还是放弃。</returns>
     private bool EnqueueControl(Action action)
     {
         try
         {
             return _controlQueue.TryAdd(action);
         }
-        // ObjectDisposedException 派生自 InvalidOperationException，一并覆盖（已关闭或已释放）。
         catch (InvalidOperationException)
         {
             return false;
         }
     }
 
-    /// <summary>控制线程上的最终清理：释放当前上下文、注销端点通知、释放枚举器——它们都在控制线程上创建。
-    /// 已停止、仍在等 RecordingStopped 的旧上下文由各自的回调释放。</summary>
     private void ShutdownOnControlThread()
     {
         CaptureContext? ctx;
@@ -889,8 +1319,12 @@ internal sealed class AudioCaptureService : IAudioCapturing
         {
             ctx = _current;
             _current = null;
+            _running = false;
         }
         ctx?.Release();
+        ReleaseWarmOnControlThread();
+        _prewarmed?.Dispose();
+        _prewarmed = null;
 
         if (_enumerator is not null && _notificationClient is not null)
         {
@@ -903,14 +1337,12 @@ internal sealed class AudioCaptureService : IAudioCapturing
         _resolved = null;
     }
 
-    /// <summary>投递队列关闭后（Dispose 之后的迟到调用）丢弃任务，而不是抛出到音频线程。</summary>
     private void EnqueueDelivery(Action action)
     {
         try
         {
             if (!_deliveryQueue.TryAdd(action)) AppLog.Debug("audio", "投递队列已关闭，丢弃任务");
         }
-        // ObjectDisposedException 派生自 InvalidOperationException，一并覆盖（已关闭或已释放）。
         catch (InvalidOperationException) { AppLog.Debug("audio", "投递队列已关闭或已释放，丢弃任务"); }
     }
 
@@ -921,12 +1353,10 @@ internal sealed class AudioCaptureService : IAudioCapturing
         StopWithoutResult();
         if (!EnqueueControl(ShutdownOnControlThread)) ShutdownOnControlThread();
         _controlQueue.CompleteAdding();
-        // 控制线程卡在某次 WASAPI 调用里时不释放队列，交给进程退出回收（与投递线程同理）。
         if (_controlThread.Join(TimeSpan.FromSeconds(3))) _controlQueue.Dispose();
         else AppLog.Warn("audio", "音频控制线程 3 秒内未退出，保留队列由进程退出回收");
 
         _deliveryQueue.CompleteAdding();
-        // 投递线程仍在跑（回调卡住）时不释放队列：它随后会访问已释放的集合。交给进程退出回收。
         if (_deliveryThread.Join(TimeSpan.FromSeconds(2))) _deliveryQueue.Dispose();
         else AppLog.Warn("audio", "音频投递线程 2 秒内未退出，保留队列由进程退出回收");
     }

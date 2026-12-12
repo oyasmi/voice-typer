@@ -90,6 +90,11 @@ internal sealed class FluentButton : Button
     private FluentButtonKind _kind = FluentButtonKind.Secondary;
     private bool _hovered;
     private bool _pressed;
+    private string? _cachedText;
+    private Font? _cachedFont;
+    private FluentButtonKind _cachedKind;
+    private int _cachedDpi;
+    private Size _cachedPreferredSize;
 
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public FluentButtonKind Kind
@@ -125,15 +130,30 @@ internal sealed class FluentButton : Button
 
     public override Size GetPreferredSize(Size proposedSize)
     {
+        var text = Text ?? "";
+        var font = Font;
+        var dpi = DeviceDpi;
+        if (_cachedDpi == dpi
+            && _cachedKind == _kind
+            && ReferenceEquals(_cachedFont, font)
+            && string.Equals(_cachedText, text, StringComparison.Ordinal))
+        {
+            return _cachedPreferredSize;
+        }
         var flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
-        var textSize = TextRenderer.MeasureText(Text ?? "", Font, Size.Empty, flags);
+        var textSize = TextRenderer.MeasureText(text, font, Size.Empty, flags);
         var minH = LogicalToDeviceUnits(30);
         var minW = _kind == FluentButtonKind.Subtle ? LogicalToDeviceUnits(48) : LogicalToDeviceUnits(78);
         var padH = LogicalToDeviceUnits(26);
         var padV = LogicalToDeviceUnits(10);
         var w = Math.Max(minW, textSize.Width + padH);
         var h = Math.Max(minH, textSize.Height + padV);
-        return new Size(w, h);
+        _cachedText = text;
+        _cachedFont = font;
+        _cachedKind = _kind;
+        _cachedDpi = dpi;
+        _cachedPreferredSize = new Size(w, h);
+        return _cachedPreferredSize;
     }
 
     protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
@@ -342,6 +362,10 @@ internal sealed class FluentDisclosureButton : Button
     private FluentSettingsPalette _palette = FluentSettingsTheme.Current;
     private bool _expanded;
     private bool _hovered;
+    private string? _cachedText;
+    private Font? _cachedFont;
+    private int _cachedDpi;
+    private Size _cachedPreferredSize;
 
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Expanded
@@ -376,10 +400,23 @@ internal sealed class FluentDisclosureButton : Button
 
     public override Size GetPreferredSize(Size proposedSize)
     {
-        var textSize = TextRenderer.MeasureText(Text ?? "", Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        var text = Text ?? "";
+        var font = Font;
+        var dpi = DeviceDpi;
+        if (_cachedDpi == dpi
+            && ReferenceEquals(_cachedFont, font)
+            && string.Equals(_cachedText, text, StringComparison.Ordinal))
+        {
+            return _cachedPreferredSize;
+        }
+        var textSize = TextRenderer.MeasureText(text, font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         var w = textSize.Width + LogicalToDeviceUnits(30);
         var h = Math.Max(LogicalToDeviceUnits(28), textSize.Height + LogicalToDeviceUnits(8));
-        return new Size(w, h);
+        _cachedText = text;
+        _cachedFont = font;
+        _cachedDpi = dpi;
+        _cachedPreferredSize = new Size(w, h);
+        return _cachedPreferredSize;
     }
 
     protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
@@ -1134,9 +1171,15 @@ internal sealed class FluentScrollPanel : Panel
             var desired = new Padding(side, padTop, side, padBottom);
             if (Padding != desired)
             {
+                // 暂停布局再写 Padding，避免 Padding setter 同步重入跑一遍全页布局后下面 base.OnLayout 又重跑一遍。
                 _updatingPadding = true;
+                SuspendLayout();
                 try { Padding = desired; }
-                finally { _updatingPadding = false; }
+                finally
+                {
+                    ResumeLayout(performLayout: false);
+                    _updatingPadding = false;
+                }
             }
         }
         base.OnLayout(levent);
@@ -1192,13 +1235,15 @@ internal sealed class SettingsFooterBar : Panel
     {
         _palette = palette;
         BackColor = palette.FooterBack;
+        _statusLabel.BackColor = palette.FooterBack;
         Invalidate();
     }
 
     private void RequestRelayout()
     {
+        if (!IsHandleCreated && !Visible) return;
         PerformLayout();
-        Parent?.PerformLayout();
+        if (Visible) Parent?.PerformLayout();
         Invalidate();
     }
 

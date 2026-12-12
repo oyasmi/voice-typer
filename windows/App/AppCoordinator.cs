@@ -57,6 +57,12 @@ internal sealed class AppCoordinator : IDisposable
     private VoiceTyperController.SessionIntent _activeIntent = new VoiceTyperController.SessionIntent.Dictate();
 
     private AppConfig _config = new();
+    /// <summary>配置或密钥变化时递增；二次打开设置窗口若版本号一致则跳过全量 LoadEditableContent。</summary>
+    private int _configGeneration;
+    private int _setupFormLoadedGeneration = -1;
+    /// <summary>两个 DPAPI 密钥槽的进程内缓存，避免每次打开设置窗或右键托盘菜单在 UI 线程重复读盘解密。</summary>
+    private (SecretReadStatus Status, string ApiKey)? _cachedCorrApiKey;
+    private (SecretReadStatus Status, string ApiKey)? _cachedAssistApiKey;
     /// <summary>托盘菜单「改写与回复」快捷开关所需的配置就绪态缓存，避免每次右键菜单同步读磁盘与 DPAPI。</summary>
     private bool _assistConfiguredCache;
     private AppStateInfo _currentState = AppStateInfo.Booting;
@@ -265,12 +271,22 @@ internal sealed class AppCoordinator : IDisposable
             _resultCard?.ApplyConfig(_config.UI);
         }
         RefreshAssistConfiguredCache();
+        _configGeneration++;
+    }
+
+    private (SecretReadStatus Status, string ApiKey) LoadCachedApiKey(SecretSlot slot)
+    {
+        if (slot == SecretSlot.LlmCorrection)
+        {
+            return _cachedCorrApiKey ??= SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection);
+        }
+        return _cachedAssistApiKey ??= SecretStore.LoadApiKeyResult(SecretSlot.LlmAssist);
     }
 
     private void RefreshAssistConfiguredCache()
     {
-        var (corrStatus, corrKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection);
-        var (rwStatus, rwKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmAssist);
+        var (corrStatus, corrKey) = LoadCachedApiKey(SecretSlot.LlmCorrection);
+        var (rwStatus, rwKey) = LoadCachedApiKey(SecretSlot.LlmAssist);
         var resolved = AssistLlmResolver.Resolve(
             _config.Llm,
             corrStatus == SecretReadStatus.Ok ? corrKey : "",
@@ -311,8 +327,8 @@ internal sealed class AppCoordinator : IDisposable
                         L10n.F("独立热键不能与主听写热键（{0}）冲突。", draft.Hotkey.DisplayString));
                 }
             }
-            var (corrStatus, existingCorrKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection);
-            var (rwStatus, existingRwKey) = SecretStore.LoadApiKeyResult(SecretSlot.LlmAssist);
+            var (corrStatus, existingCorrKey) = LoadCachedApiKey(SecretSlot.LlmCorrection);
+            var (rwStatus, existingRwKey) = LoadCachedApiKey(SecretSlot.LlmAssist);
             var effectiveCorrKey = newApiKey ?? (corrStatus == SecretReadStatus.Ok ? existingCorrKey : "");
             var effectiveRwKey = newAssistApiKey ?? (rwStatus == SecretReadStatus.Ok ? existingRwKey : "");
             var resolvedAssist = AssistLlmResolver.Resolve(draft.Llm, effectiveCorrKey, draft.Assist, effectiveRwKey);
@@ -329,9 +345,10 @@ internal sealed class AppCoordinator : IDisposable
 
         bool keyChanged = newApiKey is not null;
         bool assistKeyChanged = newAssistApiKey is not null;
+        bool audioDeviceChanged = !string.Equals(_config.Audio.InputDevice, draft.Audio.InputDevice, StringComparison.Ordinal);
         bool audioChanged = !AudioConfigEquals(_config.Audio, draft.Audio);
         bool sectionsChanged = !(AsrConfigEquals(_config.Asr, draft.Asr) && LlmConfigEquals(_config.Llm, draft.Llm)
-            && HotkeyConfigEquals(_config.Hotkey, draft.Hotkey) && AudioConfigEquals(_config.Audio, draft.Audio)
+            && HotkeyConfigEquals(_config.Hotkey, draft.Hotkey) && !audioChanged
             && _config.Vocabulary.ContentEquals(draft.Vocabulary)
             && _config.Assist.ValueEquals(draft.Assist));
 
@@ -341,8 +358,8 @@ internal sealed class AppCoordinator : IDisposable
             throw new InvalidOperationException(L10n.T("正在录音/识别/输入，请等待当前听写完成后再保存此项设置"));
         }
 
-        var prevCorrKeyResult = keyChanged ? SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection) : default;
-        var prevRwKeyResult = assistKeyChanged ? SecretStore.LoadApiKeyResult(SecretSlot.LlmAssist) : default;
+        var prevCorrKeyResult = keyChanged ? LoadCachedApiKey(SecretSlot.LlmCorrection) : default;
+        var prevRwKeyResult = assistKeyChanged ? LoadCachedApiKey(SecretSlot.LlmAssist) : default;
 
         if (keyChanged && !SecretStore.SaveApiKey(newApiKey!, SecretSlot.LlmCorrection))
         {
@@ -372,19 +389,29 @@ internal sealed class AppCoordinator : IDisposable
                 : L10n.T("配置保存失败，请检查配置目录的写入权限。"), error);
         }
 
+        if (keyChanged)
+            _cachedCorrApiKey = string.IsNullOrEmpty(newApiKey) ? (SecretReadStatus.NotSaved, "") : (SecretReadStatus.Ok, newApiKey!);
+        if (assistKeyChanged)
+            _cachedAssistApiKey = string.IsNullOrEmpty(newAssistApiKey) ? (SecretReadStatus.NotSaved, "") : (SecretReadStatus.Ok, newAssistApiKey!);
+
         if (keyChanged || assistKeyChanged || sectionsChanged)
         {
             // 走重建路径：控制器构造时会重新从 SecretStore 读密钥，新密钥立即生效。
             ReloadAndReevaluate();
             // 换了输入设备：之前的探测结果测的是旧设备，重新测一次。
-            if (audioChanged) ProbeMicrophone(isFirstProbe: false);
+            if (audioDeviceChanged) ProbeMicrophone(isFirstProbe: false);
         }
         else
         {
             _config = draft.Validated();
+            _configGeneration++;
             RefreshAssistConfiguredCache();
             _hud?.ApplyConfig(_config.UI);
-            _setupForm?.LoadEditableContent(_config);
+            if (_setupForm is { IsDisposed: false })
+            {
+                _setupForm.LoadEditableContent(_config);
+                _setupFormLoadedGeneration = _configGeneration;
+            }
         }
     }
 
@@ -416,7 +443,8 @@ internal sealed class AppCoordinator : IDisposable
     private static bool HotkeyConfigEquals(HotkeyConfig a, HotkeyConfig b) =>
         a.Key == b.Key && a.Modifiers.SequenceEqual(b.Modifiers) && a.ModeValue == b.ModeValue;
 
-    private static bool AudioConfigEquals(AudioConfig a, AudioConfig b) => a.InputDevice == b.InputDevice;
+    private static bool AudioConfigEquals(AudioConfig a, AudioConfig b) =>
+        a.InputDevice == b.InputDevice && a.KeepWarm == b.KeepWarm;
 
     private void ReloadAndReevaluate()
     {
@@ -427,7 +455,11 @@ internal sealed class AppCoordinator : IDisposable
         ReloadConfigurationFromDisk();
         _asrService.UpdateConfig(_config.Asr);
         _asrService.UpdateVocabulary(_config.Vocabulary);
-        _setupForm?.LoadEditableContent(_config);
+        if (_setupForm is { IsDisposed: false })
+        {
+            _setupForm.LoadEditableContent(_config);
+            _setupFormLoadedGeneration = _configGeneration;
+        }
         UpdateTray();
         ReevaluateReadiness();
     }
@@ -764,6 +796,7 @@ internal sealed class AppCoordinator : IDisposable
         controller.MicrophoneReady = () =>
         {
             _microphoneReady = true;
+            if (_config.UI.ReadySound) ReadyCuePlayer.Play();
             // 防闪烁延迟还没到：交给计时器到点后直接显示"录音中"。
             if (_hudShowTimer is null) ShowHudRecording(controller);
             // 引导页的"录音中"也以麦克风真正出声为准。
@@ -1156,7 +1189,17 @@ internal sealed class AppCoordinator : IDisposable
         var isFirstCreate = _setupForm is null || _setupForm.IsDisposed;
         EnsureSetupForm();
         var t1 = System.Diagnostics.Stopwatch.GetTimestamp();
-        _setupForm!.LoadEditableContent(_config);
+        bool reloaded = false;
+        if (isFirstCreate || _setupFormLoadedGeneration != _configGeneration)
+        {
+            _setupForm!.LoadEditableContent(_config);
+            _setupFormLoadedGeneration = _configGeneration;
+            reloaded = true;
+        }
+        else
+        {
+            _setupForm!.RefreshLightweightOnReopen();
+        }
         var t2 = System.Diagnostics.Stopwatch.GetTimestamp();
         // 先于 Present() 同步状态横幅与标签，避免窗口刚 Show() 完立刻触发额外一次全窗重排。
         SyncSetupWindow(forceSetupForm: true);
@@ -1166,7 +1209,7 @@ internal sealed class AppCoordinator : IDisposable
         var t3 = System.Diagnostics.Stopwatch.GetTimestamp();
         AppLog.Info(
             "ui",
-            $"打开设置窗口 first={(isFirstCreate ? 1 : 0)} " +
+            $"打开设置窗口 first={(isFirstCreate ? 1 : 0)} reload={(reloaded ? 1 : 0)} " +
             $"ctor={(int)System.Diagnostics.Stopwatch.GetElapsedTime(t0, t1).TotalMilliseconds}ms " +
             $"load={(int)System.Diagnostics.Stopwatch.GetElapsedTime(t1, t2).TotalMilliseconds}ms " +
             $"show={(int)System.Diagnostics.Stopwatch.GetElapsedTime(t2, t3).TotalMilliseconds}ms " +
@@ -1202,8 +1245,8 @@ internal sealed class AppCoordinator : IDisposable
             SaveRecognition(draft, apiKey, assistApiKey);
             return Task.CompletedTask;
         };
-        form.OnLoadLlmApiKey = () => SecretStore.LoadApiKeyResult(SecretSlot.LlmCorrection);
-        form.OnLoadAssistApiKey = () => SecretStore.LoadApiKeyResult(SecretSlot.LlmAssist);
+        form.OnLoadLlmApiKey = () => LoadCachedApiKey(SecretSlot.LlmCorrection);
+        form.OnLoadAssistApiKey = () => LoadCachedApiKey(SecretSlot.LlmAssist);
         form.OnStartModelDownload = _download.Start;
         form.OnCancelModelDownload = _download.Cancel;
         form.OnReloadModel = ReloadModel;
@@ -1298,6 +1341,8 @@ internal sealed class AppCoordinator : IDisposable
             ReportMicTestStopped(L10n.T("正在听写，请等这一段结束后再测试麦克风。"));
             return;
         }
+        // 释放 15 秒热保持中的空闲麦克风流，避免与测试流重叠占用。
+        _controller?.ReleaseWarmAudio();
         _micTest ??= new MicLevelTest();
         _micTest.Start(AudioInputPolicy.FromConfigValue(deviceValue), level =>
         {

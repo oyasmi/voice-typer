@@ -519,7 +519,18 @@ internal sealed class AudioConfig
     [YamlMember(Alias = "input_device")]
     public string InputDevice { get; set; } = Auto;
 
-    public AudioConfig Clone() => new() { InputDevice = InputDevice };
+    /// <summary>
+    /// 连续听写快速响应（15 秒短时热保持）：听写正常结束后 15 秒内保持麦克风待命（绝不缓存/保留音频），
+    /// 避免 Windows 声卡空闲 ~10 秒进入 D3 休眠导致下一次听写开头漏字；超时、取消、锁屏或退出立即释放。
+    /// </summary>
+    [YamlMember(Alias = "keep_warm")]
+    public bool KeepWarm { get; set; } = true;
+
+    public AudioConfig Clone() => new()
+    {
+        InputDevice = InputDevice,
+        KeepWarm = KeepWarm,
+    };
 }
 
 /// <summary>HUD 浮窗的落点。</summary>
@@ -578,10 +589,15 @@ internal sealed class UIConfig
         set => InterfaceLanguage = value.ToYamlValue();
     }
 
+    /// <summary>麦克风真正开始收音时播放一声极轻的就绪提示音，避免在启动完成前抢先开口（默认关闭）。</summary>
+    [YamlMember(Alias = "ready_sound")]
+    public bool ReadySound { get; set; } = false;
+
     public UIConfig Clone() => new()
     {
         Opacity = Opacity,
         HudPosition = HudPosition,
         InterfaceLanguage = InterfaceLanguage,
+        ReadySound = ReadySound,
     };
 }

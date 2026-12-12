@@ -174,6 +174,8 @@ internal sealed partial class SetupForm : Form
     private readonly FluentNumericUpDown _idleUnloadField = new();
     private readonly FluentNumericUpDown _previewWindowField = new();
     private readonly FluentComboBox _micDeviceCombo = new();
+    private readonly FluentToggleSwitch _micKeepWarmCheck = new();
+    private readonly FluentToggleSwitch _readySoundCheck = new();
     private readonly FluentComboBox _hudPositionCombo = new();
     private readonly FluentToggleSwitch _preloadCheck = new();
 
@@ -235,13 +237,17 @@ internal sealed partial class SetupForm : Form
     }
 
     /// <summary>首次显示前按所在屏幕的可用区域收紧窗口：在高 DPI 小屏上若发生压缩则重新居中，
-    /// 避免窗口标题栏或底部保存按钮落到屏幕外或偏置左上角。</summary>
+    /// 避免窗口标题栏或底部保存按钮落到屏幕外或偏置左上角。整个过程包裹在重绘冻结内，避免首显跳动。</summary>
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
-        ApplyDpiDependentMetrics();
-        FitToWorkingArea(centerIfShrunk: !_hasFittedOnce);
-        _hasFittedOnce = true;
+        WithRedrawFrozen(this, () =>
+        {
+            ApplyDpiDependentMetrics();
+            FitToWorkingArea(centerIfShrunk: !_hasFittedOnce);
+            _hasFittedOnce = true;
+            ConvergeActivePageLayout();
+        });
     }
 
     private void FitToWorkingArea(bool centerIfShrunk = false)
@@ -412,10 +418,12 @@ internal sealed partial class SetupForm : Form
 
             _startupCheck.Checked = StartupRegistration.IsEnabled;
             _interfaceLanguageCombo.SelectedItem = config.UI.InterfaceLanguageValue;
+            _readySoundCheck.Checked = config.UI.ReadySound;
             SetSliderValue(_opacityField, config.UI.Opacity);
             _idleUnloadField.Value = Math.Clamp(config.Asr.IdleUnloadMinutes, ConfigLimits.IdleUnloadMinutesMin, ConfigLimits.IdleUnloadMinutesMax);
             _previewWindowField.Value = Math.Clamp(config.Asr.PreviewWindowSeconds, ConfigLimits.PreviewWindowSecondsMin, ConfigLimits.PreviewWindowSecondsMax);
             _preloadCheck.Checked = config.Asr.PreloadOnLaunch;
+            _micKeepWarmCheck.Checked = config.Audio.KeepWarm;
             _hudPositionCombo.SelectedItem = config.UI.HudPositionValue;
             _opacityField.Enabled = config.UI.HudPositionValue != HudPlacement.Hidden;
             LoadVocabulary(config.Vocabulary);
@@ -447,16 +455,43 @@ internal sealed partial class SetupForm : Form
                 SetMessage(_recognitionMessage, "", MessageTone.Muted);
             }
             SetMessage(_hotkeyMessage, "", MessageTone.Muted);
-            _generalMessage.Text = "";
             _loadedStartup = _startupCheck.Checked;
+            // 刚从 _loadedConfig 完整加载完毕，草稿天然干净：直接复位脏状态，推迟 JsonSerializer.Serialize 到用户首次修改时，
+            // 避免每次打开设置窗口都在 UI 线程跑两遍全量 JSON 序列化（含首次反射元数据冷启动）。
+            _dirty = false;
+            _saveRecognitionButton.Enabled = _discardButton.Enabled = false;
+            _generalMessage.Text = L10n.T("所有更改已保存");
+            SetLabelTone(_generalMessage, MessageTone.Muted);
+            UpdateAssistSharedSummary();
             _loading = false;
-            RefreshDirtyState();
         }
         finally
         {
             _loading = false;
             ResumeLayoutTree(this, performLayout: Visible);
         }
+    }
+
+    /// <summary>二次打开设置窗且配置未变化时跳过全量 LoadEditableContent，仅轻量刷新可能被外部改动的自启勾选与异步设备表。</summary>
+    public void RefreshLightweightOnReopen()
+    {
+        if (!_dirty && !_saving)
+        {
+            _loading = true;
+            try
+            {
+                _loadedStartup = StartupRegistration.IsEnabled;
+                if (_startupCheck.Checked != _loadedStartup)
+                {
+                    _startupCheck.Checked = _loadedStartup;
+                }
+            }
+            finally
+            {
+                _loading = false;
+            }
+        }
+        BeginRefreshMicChoices(force: false);
     }
 
     public void UpdateStatus(

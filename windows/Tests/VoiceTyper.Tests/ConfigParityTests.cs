@@ -27,8 +27,10 @@ public class ConfigParityTests
         Assert.Equal(0, config.Asr.IdleUnloadMinutes);
         Assert.Equal(HotkeyMode.Hold, config.Hotkey.ModeValue);
         Assert.Equal("auto", config.Audio.InputDevice);
+        Assert.True(config.Audio.KeepWarm);
         Assert.Equal(HudPlacement.BottomCenter, config.UI.HudPositionValue);
         Assert.Equal("zh", config.UI.InterfaceLanguage);
+        Assert.False(config.UI.ReadySound);
         Assert.False(config.Llm.Stream);
     }
 
@@ -39,7 +41,9 @@ public class ConfigParityTests
         config.Asr.PreloadOnLaunch = false;
         config.Hotkey.ModeValue = HotkeyMode.Toggle;
         config.Audio.InputDevice = "{0.0.1.00000000}.{abc}";
+        config.Audio.KeepWarm = false;
         config.UI.HudPositionValue = HudPlacement.NearCursor;
+        config.UI.ReadySound = true;
         config.Llm.Stream = true;
 
         var back = Parse(Serialize(config));
@@ -47,7 +51,9 @@ public class ConfigParityTests
         Assert.False(back.Asr.PreloadOnLaunch);
         Assert.Equal(HotkeyMode.Toggle, back.Hotkey.ModeValue);
         Assert.Equal("{0.0.1.00000000}.{abc}", back.Audio.InputDevice);
+        Assert.False(back.Audio.KeepWarm);
         Assert.Equal(HudPlacement.NearCursor, back.UI.HudPositionValue);
+        Assert.True(back.UI.ReadySound);
         Assert.True(back.Llm.Stream);
     }
 
@@ -68,7 +74,9 @@ public class ConfigParityTests
         Assert.True(config.Asr.PreloadOnLaunch);
         Assert.Equal(HotkeyMode.Hold, config.Hotkey.ModeValue);
         Assert.Equal("auto", config.Audio.InputDevice);
+        Assert.True(config.Audio.KeepWarm);
         Assert.Equal(HudPlacement.BottomCenter, config.UI.HudPositionValue);
+        Assert.False(config.UI.ReadySound);
     }
 
     [Theory]

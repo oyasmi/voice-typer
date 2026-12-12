@@ -692,5 +692,13 @@ internal static partial class L10n
         ["登录 Windows 时自动启动到系统托盘。"] = "Start automatically in the system tray when signing in to Windows.",
         ["还没有自定义词汇"] = "No custom vocabulary yet",
         ["添加专有名词或人名后，离线识别与后处理会优先匹配你的写法。"] = "Add names or terminology so offline recognition and replacement prefer your spelling.",
+
+        // ── 低延迟开麦与连续听写快速响应 ─────────────────────────
+        ["连续听写快速响应"] = "Fast consecutive dictation",
+        ["听写结束后 15 秒内保持麦克风待命（绝不缓存音频），减少连续说话时开头漏字；期间系统托盘麦克风图标会短暂停留，超时或锁屏自动释放。"] =
+            "Keep the microphone ready for 15 s after dictation (no audio is buffered) to avoid clipping opening syllables. The system tray mic icon stays briefly and releases on timeout or lock.",
+        ["麦克风就绪提示音"] = "Microphone ready sound",
+        ["麦克风真正开始收音时播放一声轻提示音，避免在启动完成前抢先开口。"] =
+            "Play a soft tone once the microphone starts capturing so you don't speak too early.",
     };
 }

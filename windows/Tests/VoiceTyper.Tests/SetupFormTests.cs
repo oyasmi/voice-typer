@@ -434,6 +434,35 @@ public class SetupFormTests
         }
         finally { L10n.SetLanguage(AppLanguage.Zh); }
     });
+
+    [Fact]
+    public void AudioQuickWarmAndReadySound_LoadDraftSaveDiscard_AndLabelsAreOpaque() => OnUiThread(() =>
+    {
+        using var form = new SetupForm();
+        var config = new AppConfig();
+        form.LoadEditableContent(config, refreshDevices: false);
+        Assert.False(form.HasUnsavedChanges);
+        Assert.True(Field<CheckBox>(form, "_micKeepWarmCheck").Checked);
+        Assert.False(Field<CheckBox>(form, "_readySoundCheck").Checked);
+
+        // 卡片与字段标签采用显式纯色底而非 Color.Transparent，避免 WinForms 伪透明重绘风暴。
+        foreach (var label in Descendants(form).OfType<Label>())
+        {
+            Assert.NotEqual(Color.Transparent, label.BackColor);
+        }
+
+        Field<CheckBox>(form, "_micKeepWarmCheck").Checked = false;
+        Field<CheckBox>(form, "_readySoundCheck").Checked = true;
+        Assert.True(form.HasUnsavedChanges);
+        var draft = form.BuildDraft();
+        Assert.False(draft.Audio.KeepWarm);
+        Assert.True(draft.UI.ReadySound);
+
+        form.DiscardChanges();
+        Assert.False(form.HasUnsavedChanges);
+        Assert.True(Field<CheckBox>(form, "_micKeepWarmCheck").Checked);
+        Assert.False(Field<CheckBox>(form, "_readySoundCheck").Checked);
+    });
 }
 
 // 界面语言和共享字体缓存属于进程状态，布局检查不能与其他测试并行切换它们。

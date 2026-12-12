@@ -163,4 +163,31 @@ public class MicTestAndDownloadStatsTests
         test.Dispose();
         Assert.True(capture.Disposed);
     }
+
+    [Fact]
+    public void ReadyCueWav_HasValidRiffPcmHeaderAndSmoothSoftEnvelope()
+    {
+        var wav = ReadyCuePlayer.BuildCueWav(sampleRate: 16_000, durationMs: 48);
+        int expectedSamples = 16_000 * 48 / 1000;
+        Assert.Equal(44 + expectedSamples * 2, wav.Length);
+        Assert.Equal("RIFF", System.Text.Encoding.ASCII.GetString(wav, 0, 4));
+        Assert.Equal("WAVE", System.Text.Encoding.ASCII.GetString(wav, 8, 4));
+        Assert.Equal("fmt ", System.Text.Encoding.ASCII.GetString(wav, 12, 4));
+        Assert.Equal("data", System.Text.Encoding.ASCII.GetString(wav, 36, 4));
+        Assert.Equal(1, BitConverter.ToInt16(wav, 20)); // PCM
+        Assert.Equal(1, BitConverter.ToInt16(wav, 22)); // mono
+        Assert.Equal(16_000, BitConverter.ToInt32(wav, 24));
+
+        // 首尾零爆音，中段有柔和能量且峰值克制
+        short first = BitConverter.ToInt16(wav, 44);
+        short last = BitConverter.ToInt16(wav, wav.Length - 2);
+        Assert.Equal(0, first);
+        Assert.Equal(0, last);
+        int peak = 0;
+        for (int i = 44; i < wav.Length; i += 2)
+        {
+            peak = Math.Max(peak, Math.Abs(BitConverter.ToInt16(wav, i)));
+        }
+        Assert.InRange(peak, 1000, 10000);
+    }
 }

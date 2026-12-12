@@ -16,6 +16,7 @@ namespace VoiceTyper.UI;
 internal class SettingsStack : TableLayoutPanel
 {
     private FluentSettingsPalette _palette = FluentSettingsTheme.Current;
+    private readonly List<Control> _dividerScratch = new();
 
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool IsCard { get; set; }
@@ -76,24 +77,24 @@ internal class SettingsStack : TableLayoutPanel
 
         if (!DrawRowDividers) return;
 
-        // 在相邻可见主设置项之间绘制 1px 极淡行分割线（不增加额外布局高度）。
-        var visible = new List<Control>();
+        // 在相邻可见主设置项之间绘制 1px 极淡行分割线（不增加额外布局高度）；复用集合避免每帧分配。
+        _dividerScratch.Clear();
         foreach (Control child in Controls)
         {
-            if (child.Visible && child.Height > 0) visible.Add(child);
+            if (child.Visible && child.Height > 0) _dividerScratch.Add(child);
         }
-        visible.Sort((a, b) => a.Top.CompareTo(b.Top));
+        if (_dividerScratch.Count < 2) return;
+        _dividerScratch.Sort(static (a, b) => a.Top.CompareTo(b.Top));
 
-        if (visible.Count < 2) return;
         var lineLeft = Padding.Left;
         var lineRight = Width - Padding.Right;
         if (lineRight <= lineLeft) return;
 
         using var dividerPen = new Pen(_palette.Divider, Math.Max(1f, scale * 0.9f));
-        for (var i = 0; i < visible.Count - 1; i++)
+        for (var i = 0; i < _dividerScratch.Count - 1; i++)
         {
-            var current = visible[i];
-            var next = visible[i + 1];
+            var current = _dividerScratch[i];
+            var next = _dividerScratch[i + 1];
             // 仅在独立字段或独立分段之间画线，避免在「按钮 + 状态提示」或「折叠开关 + 展开内容」之间生硬切断。
             if (!ShouldDrawDividerBetween(current, next)) continue;
             var y = (current.Bottom + next.Top) / 2f;

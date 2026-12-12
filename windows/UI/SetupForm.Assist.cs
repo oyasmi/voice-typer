@@ -213,20 +213,38 @@ internal sealed partial class SetupForm
 
         void SyncVisibility()
         {
-            var enabled = _assistEnabledCheck.Checked;
-            triggerBody.Visible = enabled;
-            _assistModelCardHost.Visible = enabled;
-            _assistSafetyCardHost.Visible = enabled;
+            void Apply()
+            {
+                var enabled = _assistEnabledCheck.Checked;
+                triggerBody.Visible = enabled;
+                _assistModelCardHost.Visible = enabled;
+                _assistSafetyCardHost.Visible = enabled;
 
-            var isDedicated = _assistTriggerCombo.SelectedItem is AssistTrigger.DedicatedHotkey;
-            _assistSharedHintLabel.Visible = !isDedicated;
-            _assistDedicatedPanel.Visible = isDedicated;
+                var isDedicated = _assistTriggerCombo.SelectedItem is AssistTrigger.DedicatedHotkey;
+                _assistSharedHintLabel.Visible = !isDedicated;
+                _assistDedicatedPanel.Visible = isDedicated;
 
-            var source = _assistSourceCombo.SelectedItem is AssistLlmSource s ? s : AssistLlmSource.ReuseCorrection;
-            _assistSharedSummaryPanel.Visible = source != AssistLlmSource.Custom;
-            _assistCustomUrlPanel.Visible = source == AssistLlmSource.Custom;
-            _assistModelNamePanel.Visible = source != AssistLlmSource.ReuseCorrection;
-            UpdateAssistSharedSummary();
+                var source = _assistSourceCombo.SelectedItem is AssistLlmSource s ? s : AssistLlmSource.ReuseCorrection;
+                _assistSharedSummaryPanel.Visible = source != AssistLlmSource.Custom;
+                _assistCustomUrlPanel.Visible = source == AssistLlmSource.Custom;
+                _assistModelNamePanel.Visible = source != AssistLlmSource.ReuseCorrection;
+                UpdateAssistSharedSummary();
+            }
+
+            if (!_loading && Visible && _pageHost.IsHandleCreated)
+            {
+                WithRedrawFrozen(_pageHost, () =>
+                {
+                    page.SuspendLayout();
+                    try { Apply(); }
+                    finally { page.ResumeLayout(performLayout: true); }
+                    ConvergeActivePageLayout();
+                });
+            }
+            else
+            {
+                Apply();
+            }
         }
 
         _syncAssistVisibility = SyncVisibility;

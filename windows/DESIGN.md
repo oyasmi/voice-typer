@@ -2617,6 +2617,49 @@ macOS 主机的 Release 测试工程编译通过。依照开发文档运行非 W
 | Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 Windows runner 执行含新增 STA 回归用例 `SetupFormTests.NumericFields_AllowTypingMultiDigitValue_WithoutPrematureClamping` 在内的全量 Fast 套件 |
 | Windows x64 / arm64 真机验收 | **待真机实测** | 需实机核验：① 在「改写与回复 → 最大输出 Token」清空输入 `4096` 不被重置且可直接点「保存并应用」；② 首次与二次打开设置窗口响应流畅，核对日志 `打开设置窗口 first=... ctor=...ms load=...ms show=...ms total=...ms`；③ 麦克风下拉框异步回填正常、插拔设备后能刷新且不误触发未保存提示 |
 
+---
+
+## 47. 设置窗口单帧原子切换与低延迟开麦 / 15 秒热保持优化（2026-12-12，纳入 3.6.9）
+
+针对真机反馈的两项与 macOS 体验差距最显著的痛点：① 设置窗口首次/二次打开偏慢、切页有明显延迟且肉眼可见组件逐个展开定位；② 按下热键 HUD 很快弹出但容易漏掉开头一两个字的音节，在严守**零常驻预录（不做 2D Pre-roll）**与**拒止不开麦（INV-5）**的前提下落地系统性治理：
+
+### 47.1 设置窗口视觉与加载治理（`NativeMethods.cs`、`SetupForm.cs`、`SetupForm.Layout.cs`、`SetupForm.Assist.cs`、`FluentSettingsControls.cs`、`SettingsStack.cs`、`SettingsField.cs`、`MicTestPanel.cs`、`AppCoordinator.cs`）
+
+1. **`WM_SETREDRAW` 原子刷帧 + 滚动条宽度二次收敛**：
+   - 新增可重入 `WithRedrawFrozen(Control, Action)`（`WM_SETREDRAW = 0` → 布局切换 → `WM_SETREDRAW = 1` + `RedrawWindow(RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW)`），覆盖 `ShowSettingsPage`（先隐旧页再显新页、点击当前页短路）、`OnLoad` 首显、`AddDisclosure` 折叠展开以及 `SyncCorrectionVisibility` / `SyncAssistVisibility`；
+   - 在重绘冻结期内若 `AutoScroll` 垂直滚动条首次出现/消失导致 `ClientSize.Width` 变化，立即补跑一次 `PerformLayout()` 完成收敛，彻底消除切页与首显时的"组件逐步展开、先宽后窄二次折行"视觉跳动。
+2. **消除伪透明 `Label` 重绘风暴与双倍布局回流**：
+   - `ApplyThemeRecursive` / `SettingsField.ApplyTheme` / `SettingsFooterBar.ApplyTheme` / `MicTestPanel.ApplyTheme` 全部改用与父容器一致的显式纯色 `BackColor` 替代 `Color.Transparent`，消除每绘制一个标签就重跑一次 `SettingsStack.OnPaintBackground`（圆角路径 + 分割线排序）的放大效应，并复用分割线排序 scratch 列表；
+   - 修复 `FluentScrollPanel.OnLayout` 在修改 `Padding` 时未暂停布局导致的同步双倍 `base.OnLayout` 重入；为 `FluentButton` / `FluentDisclosureButton` 补齐 `(Text, Font, Kind, Dpi)` 测字缓存；`SettingsFooterBar.RequestRelayout` 跳过未建句柄且不可见时的无效父容器重排。
+3. **消除构造期无效布局与二次打开冗余 I/O**：
+   - 构造期 `EndBuildLayoutSuspension()` 改为 `performLayout: false`，避免 96 DPI 空数据白排一遍；
+   - `LoadEditableContent` 末尾不再调用 2 次 `JsonSerializer.Serialize`（推迟 `_loadedConfigJson` 序列化到用户首次修改控件触发 `RefreshDirtyState` 时）；
+   - `AppCoordinator` 缓存两路 DPAPI 密钥槽与 `_configGeneration`：配置与密钥未变化时二次打开设置窗口跳过 `LoadEditableContent`（零 DPAPI、零 `DataGridView` 重建、零 JSON 序列化），仅执行轻量 `RefreshLightweightOnReopen()` 同步开机自启勾选与节流后台设备刷新，日志新增 `reload=0/1` 标记。
+
+### 47.2 低延迟开麦、并行预激活与 15 秒连续听写热保持（`AudioCaptureService.cs`、`VoiceTyperController.cs`、`ReadyCuePlayer.cs`、`RecordingHud.cs`、`AppConfig.cs`、`ConfigStore.cs`、`AppCoordinator.cs`）
+
+1. **措施 2B（薄封装 `AudioClient` + 20ms 低延迟共享缓冲 + 零指示灯预激活）**：
+   - `AudioCaptureService` 直接封装 `NAudio.CoreAudioApi.AudioClient` + `AudioCaptureClient`（零新增依赖），共享事件模式优先申请 `20ms`（至少 2 倍 `DefaultDevicePeriod`）缓冲（失败依次回退 `0` 引擎默认与 `100ms` 兼容兜底），并由 `ThreadPriority.AboveNormal` 线程配合 `ArrayPool<byte>` 零分配拉包；
+   - `PrepareInput` 与 `PrewarmForStart` 在后台 MTA 控制线程提前完成 `MMDevice` 打开与 `AudioClient` 激活 + 读取 `MixFormat`（绝不调用 `Initialize`/`Start`，零麦克风指示灯），日志补充 `warm=0/1`、`prewarm=0/1`。
+2. **措施 2A（选区探测与音频预热并行）**：
+   - `IAudioCapturing` 新增默认空实现的 `PrewarmForStart(AudioInputPolicy)`；启用改写与回复时，`VoiceTyperController.BeginRecording` 在执行 L1 UIA / L2 异步剪贴板选区探测的同时并发触发 `PrewarmForStart`，既把设备激活与选区探测耗时完全重叠，又保持拒止路径严格不开麦（`StartCount == 0`，严守 `INV-5`）。
+3. **措施 2C（15 秒连续听写热保持，严格不做 2D 常驻预录）**：
+   - 新增配置 `audio.keep_warm`（默认 `true`，设置页「听写 → 语音输入 → 连续听写快速响应」可随时关闭）：仅在**正常完成一次听写**（`Stop()`）后保持采集流 15 秒待命；待命期间采集线程直接 `GetBuffer` + `ReleaseBuffer` 丢弃硬件包，**零拷贝、不缓存任何音频样本**；15 秒内再次听写直接重置重采样链并复用活跃流（`init = 0ms`，避开 Windows 声卡 ~10 秒 D3 休眠唤醒）；
+   - 取消 / 误触 / 单独修饰键组合手势作废（`StopWithoutResult()`）、15 秒到期、锁屏/睡眠（`HandleSystemInterruption`）、暂停听写、开始麦克风电平测试、设备拓扑变化或退出时均**立即彻底释放**。
+4. **措施 2E（开麦轻提示音 + HUD 等待态反差强化）**：
+   - 新增配置 `ui.ready_sound`（默认 `false`，设置页「听写 → 语音输入 → 麦克风就绪提示音」）与 `Services/ReadyCuePlayer.cs`（内存生成 ~48ms 汉宁窗柔和双音 WAV，经 `winmm.dll!PlaySoundW(SND_MEMORY | SND_ASYNC | SND_NODEFAULT)` 异步播放，零文件 I/O）；
+   - `RecordingHud` 压暗 `Phase.Preparing` 的环境柔光（alpha `10` vs `30`）与状态文字亮度（alpha `142` vs `196`），拉大「麦克风启动中…」到「录音中」的视觉跃迁感（严守 DWM / Region 圆角互斥不变量）。
+
+### 47.3 验证状态（2026-12-12 诚实口径）
+
+| 维度 | 状态 | 说明 |
+| --- | --- | --- |
+| Windows `.NET 10` Release / Debug 交叉编译（Linux 主机） | **已通过** | `make windows-check`（Release `win-x64`）与 `VoiceTyper.Tests.csproj`（Debug）均为 **0 警告 / 0 错误** |
+| Windows 非 WinForms 自动化测试（Linux 主机） | **已通过（619/619）** | 含 `LocalizationTests`（零漏翻/零冗余/占位符一致）、`DictationMetricsTests`（反射零 string）、`ConfigParityTests`（`audio.keep_warm` / `ui.ready_sound` 序列化与老配置默认）、`MicTestAndDownloadStatsTests`（`ReadyCuePlayer.BuildCueWav` 头与包络）、`VoiceTyperControllerTests`（空闲锁屏/测试/停止立即释放热保持流）与 `AssistControllerTests`（`Path22` 选区探测并行预热且拒止不开麦） |
+| Windows 原生 CI（`windows-build.yml`） | **待 CI 运行** | 推送后由 Windows runner 执行含新增 STA 用例 `SetupFormTests.AudioQuickWarmAndReadySound_LoadDraftSaveDiscard_AndLabelsAreOpaque` 在内的全量 Fast 套件 |
+| Windows x64 / arm64 真机验收 | **待真机实测** | 需真机核验：① 打开设置窗与在 7 个侧栏页间快速切换、展开折叠区无逐控件展开跳动，核对日志 `打开设置窗口 first=... reload=... total=...ms`；② 连续听写（间隔 < 15s）核对 `录音启动: ... warm=1 ... init=0ms` 与开头字完整度，以及停止 15 秒后 / 按右 Ctrl+C 后 / 锁屏后任务栏麦克风图标按预期消失；③ 开启「麦克风就绪提示音」核验开麦瞬间轻提示音与关闭后静音 |
+
+
 
 
 

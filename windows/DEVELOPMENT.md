@@ -191,10 +191,12 @@ hotkey:
   mode: "hold"               # hold = 按住说话；toggle = 按一次开始、再按一次结束
 audio:
   input_device: "auto"       # auto / system / 音频端点 ID
+  keep_warm: true            # 听写正常结束后 15 秒内保持麦克风待命（绝不缓存音频），减少连续说话开头漏字；锁屏/取消/超时立即释放
 ui:
   opacity: 0.85
   hud_position: "bottom_center"  # bottom_center / bottom_right / near_cursor / hidden
   interface_language: "zh"   # zh / en，重启后生效
+  ready_sound: false         # 麦克风真正开始收音时播放一声轻提示音（默认关闭）
 vocabulary:                  # 自定义词汇，与 macOS 同一 schema（dev-docs/specs/002-vocabulary/design.md）
   bias: "standard"           # off / light / standard / strong；未知值回落 standard
   entries:

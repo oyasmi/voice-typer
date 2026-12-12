@@ -9,6 +9,7 @@ using VoiceTyper.Core;
 using VoiceTyper.Llm;
 using VoiceTyper.Services;
 using VoiceTyper.Support;
+using static VoiceTyper.Support.NativeMethods;
 
 namespace VoiceTyper.UI;
 
@@ -37,6 +38,7 @@ internal sealed partial class SetupForm
     private string _downloadDetails = "";
     private List<Control>? _buildSuspended;
     private HashSet<Control>? _buildSuspendedSet;
+    private readonly Dictionary<Control, int> _redrawFreezeDepths = new(ReferenceEqualityComparer.Instance);
     private Action? _syncCorrectionVisibility;
 
     /// <summary>构造设置页期间对所有涉及的容器（含多层嵌套 TableLayoutPanel）做一次性配对暂停，
@@ -70,7 +72,72 @@ internal sealed partial class SetupForm
         }
         if (list.Count > 0)
         {
-            list[0].ResumeLayout(performLayout: true);
+            // 构造阶段尚未加载真实配置也未进入目标屏幕 DPI，跳过一次无意义的 96 DPI 全窗布局；
+            // 真正的首次布局在 OnLoad（带重绘冻结）一次性收敛完成。
+            list[0].ResumeLayout(performLayout: false);
+        }
+    }
+
+    /// <summary>
+    /// 用 Win32 <c>WM_SETREDRAW</c> 冻结控件子树重绘：将惰性 HWND 创建、显隐切换与多轮布局收敛
+    /// 压缩成单帧原子刷新，消除切页、展开折叠区与首显时肉眼可见的"组件逐步展开定位"过程。
+    /// 支持同一控件重入计数。
+    /// </summary>
+    private void WithRedrawFrozen(Control target, Action action)
+    {
+        if (!target.IsHandleCreated || target.IsDisposed)
+        {
+            action();
+            return;
+        }
+
+        _redrawFreezeDepths.TryGetValue(target, out var depth);
+        _redrawFreezeDepths[target] = depth + 1;
+        if (depth == 0)
+        {
+            SendMessageW(target.Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        try
+        {
+            action();
+        }
+        finally
+        {
+            var remaining = _redrawFreezeDepths.TryGetValue(target, out var current) ? current - 1 : 0;
+            if (remaining <= 0)
+            {
+                _redrawFreezeDepths.Remove(target);
+                if (target.IsHandleCreated && !target.IsDisposed)
+                {
+                    SendMessageW(target.Handle, WM_SETREDRAW, new IntPtr(1), IntPtr.Zero);
+                    if (target.Visible)
+                    {
+                        RedrawWindow(
+                            target.Handle,
+                            IntPtr.Zero,
+                            IntPtr.Zero,
+                            RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                    }
+                }
+            }
+            else
+            {
+                _redrawFreezeDepths[target] = remaining;
+            }
+        }
+    }
+
+    /// <summary>在重绘冻结期内收敛当前可见页的布局（覆盖 AutoScroll 滚动条出现导致的二次宽度变化）。</summary>
+    private void ConvergeActivePageLayout()
+    {
+        if (!_pages.TryGetValue(_selectedTab, out var activePage)) return;
+        PerformLayout();
+        var prevW = activePage.ClientSize.Width;
+        activePage.PerformLayout();
+        if (activePage.ClientSize.Width != prevW)
+        {
+            activePage.PerformLayout();
         }
     }
 
@@ -211,11 +278,53 @@ internal sealed partial class SetupForm
 
     private void ShowSettingsPage(SetupTab tab)
     {
-        if (!_pages.ContainsKey(tab)) return;
+        if (!_pages.TryGetValue(tab, out var targetPage)) return;
+        if (_selectedTab == tab && targetPage.Visible) return;
         StopHotkeyRecording();
         _micTest.Stop(); // 离开页面就关掉麦克风，不让指示灯一直亮着
         _selectedTab = tab;
-        foreach (var (key, page) in _pages) page.Visible = key == tab;
+
+        void SwitchCore()
+        {
+            _pageHost.SuspendLayout();
+            targetPage.SuspendLayout();
+            try
+            {
+                foreach (var (key, page) in _pages)
+                {
+                    if (key != tab && page.Visible) page.Visible = false;
+                }
+                if (!targetPage.Visible) targetPage.Visible = true;
+            }
+            finally
+            {
+                targetPage.ResumeLayout(performLayout: false);
+                _pageHost.ResumeLayout(performLayout: false);
+            }
+
+            if (Visible && _pageHost.IsHandleCreated)
+            {
+                _pageHost.PerformLayout();
+                var prevW = targetPage.ClientSize.Width;
+                targetPage.PerformLayout();
+                if (targetPage.ClientSize.Width != prevW)
+                {
+                    // AutoScroll 滚动条首次显现/隐藏引起可用宽度变化：在重绘冻结期内同步完成第二次收敛，
+                    // 杜绝肉眼看到"先按宽屏排一遍、滚条出现后再缩回去折行定位"的跳动。
+                    targetPage.PerformLayout();
+                }
+            }
+        }
+
+        if (Visible && _pageHost.IsHandleCreated)
+        {
+            WithRedrawFrozen(_pageHost, SwitchCore);
+        }
+        else
+        {
+            SwitchCore();
+        }
+
         foreach (var (key, button) in _navigation) button.Selected = key == tab;
         RefreshPermissionPolling();
     }
@@ -313,6 +422,16 @@ internal sealed partial class SetupForm
         _micTest.FitToWidth = true;
         _micDeviceCombo.SelectedIndexChanged += (_, _) => { if (!_populatingMicChoices) _micTest.Stop(); };
         Add(input, _micTest);
+        AddToggleField(
+            input,
+            L10n.T("连续听写快速响应"),
+            L10n.T("听写结束后 15 秒内保持麦克风待命（绝不缓存音频），减少连续说话时开头漏字；期间系统托盘麦克风图标会短暂停留，超时或锁屏自动释放。"),
+            _micKeepWarmCheck);
+        AddToggleField(
+            input,
+            L10n.T("麦克风就绪提示音"),
+            L10n.T("麦克风真正开始收音时播放一声轻提示音，避免在启动完成前抢先开口。"),
+            _readySoundCheck);
         ConfigureCombo(_languageCombo, Enum.GetValues<AsrLanguage>(), value => ((AsrLanguage)value).DisplayName());
         AddField(input, L10n.T("识别语言"), L10n.T("通常使用自动识别，也可以指定语言。"), _languageCombo);
     }
@@ -418,18 +537,35 @@ internal sealed partial class SetupForm
         Add(fields, tracePanel);
         void SyncCorrectionVisibility()
         {
-            fields.Visible = _llmEnabledCheck.Checked;
-            tracePanel.Visible = _llmTraceLogCheck.Checked;
+            void Apply()
+            {
+                fields.Visible = _llmEnabledCheck.Checked;
+                tracePanel.Visible = _llmTraceLogCheck.Checked;
+            }
+            if (!_loading && Visible && _pageHost.IsHandleCreated)
+            {
+                WithRedrawFrozen(_pageHost, () =>
+                {
+                    card.SuspendLayout();
+                    try { Apply(); }
+                    finally { card.ResumeLayout(performLayout: true); }
+                    ConvergeActivePageLayout();
+                });
+            }
+            else
+            {
+                Apply();
+            }
         }
         _syncCorrectionVisibility = SyncCorrectionVisibility;
-        _llmTraceLogCheck.CheckedChanged += (_, _) => { if (!_loading) tracePanel.Visible = _llmTraceLogCheck.Checked; };
+        _llmTraceLogCheck.CheckedChanged += (_, _) => { if (!_loading) SyncCorrectionVisibility(); };
         tracePanel.Visible = false;
 
         StyleButton(_llmTestButton, L10n.T("测试纠错"));
         _llmTestButton.Click += async (_, _) => await HandleTestLlmCorrection();
         Add(fields, ButtonRow(_llmTestButton));
         Add(card, fields);
-        _llmEnabledCheck.CheckedChanged += (_, _) => { if (!_loading) fields.Visible = _llmEnabledCheck.Checked; };
+        _llmEnabledCheck.CheckedChanged += (_, _) => { if (!_loading) SyncCorrectionVisibility(); };
         fields.Visible = false;
         StyleLabel(_recognitionMessage, MessageTone.Muted, 8.75f);
         _recognitionMessage.Visible = false;
@@ -631,7 +767,18 @@ internal sealed partial class SetupForm
                     if (label.Tag is MessageTone tone) label.ForeColor = ResolveTone(tone);
                     else if (label.Parent == _bannerPanel || label == _bannerLabel) label.ForeColor = palette.BannerText;
                     else label.ForeColor = palette.TextPrimary;
-                    label.BackColor = Color.Transparent;
+                    // 用父容器显式纯色取代 Color.Transparent，彻底消除 WinForms 伪透明导致的卡片 GDI+ 重复重绘风暴。
+                    label.BackColor = label.Parent switch
+                    {
+                        SettingsStack s when s.IsCard => palette.CardBack,
+                        SettingsStack s when s == _sidebarStack => palette.SidebarBack,
+                        SettingsStack s => s.BackColor,
+                        SettingsField => palette.CardBack,
+                        FluentBannerPanel => palette.BannerBack,
+                        FluentHotkeyBadge => palette.AccentSoftFill,
+                        Control p when p.BackColor != Color.Transparent => p.BackColor,
+                        _ => palette.WindowBack,
+                    };
                     break;
             }
             if (control is not MicTestPanel)
@@ -781,8 +928,23 @@ internal sealed partial class SetupForm
         content.Visible = false;
         toggle.Click += (_, _) =>
         {
-            content.Visible = !content.Visible;
-            toggle.Expanded = content.Visible;
+            void ToggleCore()
+            {
+                parent.SuspendLayout();
+                try
+                {
+                    content.Visible = !content.Visible;
+                    toggle.Expanded = content.Visible;
+                }
+                finally
+                {
+                    parent.ResumeLayout(performLayout: true);
+                }
+                ConvergeActivePageLayout();
+            }
+
+            if (Visible && _pageHost.IsHandleCreated) WithRedrawFrozen(_pageHost, ToggleCore);
+            else ToggleCore();
         };
         Add(parent, toggle);
         Add(parent, content);
@@ -879,9 +1041,11 @@ internal sealed partial class SetupForm
         draft.Asr.PreviewWindowSeconds = (int)ReadNumericValue(_previewWindowField, commitEdits);
         draft.Asr.PreloadOnLaunch = _preloadCheck.Checked;
         draft.Audio.InputDevice = (_micDeviceCombo.SelectedItem as MicChoice)?.Value ?? AudioConfig.Auto;
+        draft.Audio.KeepWarm = _micKeepWarmCheck.Checked;
         draft.UI.Opacity = (double)_opacityField.Value;
         draft.UI.InterfaceLanguageValue = (AppLanguage)(_interfaceLanguageCombo.SelectedItem ?? AppLanguage.Zh);
         draft.UI.HudPositionValue = (HudPlacement)(_hudPositionCombo.SelectedItem ?? HudPlacement.BottomCenter);
+        draft.UI.ReadySound = _readySoundCheck.Checked;
         var modifiers = new List<string>();
         if (_modCtrl.Checked) modifiers.Add("ctrl");
         if (_modAlt.Checked) modifiers.Add("alt");

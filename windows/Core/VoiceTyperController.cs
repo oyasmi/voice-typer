@@ -286,7 +286,7 @@ internal sealed class VoiceTyperController : IDisposable
     /// 控制器：重建控制器不能丢掉尚未完成的剪贴板恢复状态，控制器 Dispose 时也不释放它。</summary>
     public VoiceTyperController(AppConfig config, AsrService asrService, TextInsertionService textInsertion,
         CorrectionTraceLogger? traceLogger = null)
-        : this(config, asrService, new HotkeyService(), new AudioCaptureService(), textInsertion,
+        : this(config, asrService, new HotkeyService(), new AudioCaptureService(keepWarm: config.Audio.KeepWarm), textInsertion,
             CreateLlmCorrector(config), releaseTailCapture: TimeSpan.FromMilliseconds(150), traceLogger: traceLogger,
             selectionCapture: new SelectionCaptureService(textInsertion), ownsSelectionCapture: true,
             llmAssistant: CreateLlmAssistant(config))
@@ -457,6 +457,7 @@ internal sealed class VoiceTyperController : IDisposable
         CancelSilenceProbes();
         _hotkey.Stop();
         _audio.StopWithoutResult();
+        _audio.ReleaseWarmSession();
         if (_active is not null) Finish(new Outcome.Shutdown());
         AbandonPendingInsert();
         _isRunning = false;
@@ -494,13 +495,18 @@ internal sealed class VoiceTyperController : IDisposable
         }
     }
 
+    /// <summary>立即释放 15 秒连续听写热保持中的空闲麦克风流（例如开始麦克风电平测试前）。</summary>
+    public void ReleaseWarmAudio() => _audio.ReleaseWarmSession();
+
     /// <summary>
-    /// 系统锁屏 / 睡眠 / 会话断开：正在录音的这一段不可能再有意义（锁屏后的键盘和麦克风不属于用户的当前输入），
-    /// 静默丢弃。识别阶段不动——结果插入时的焦点检查会兜底（焦点变了就只复制）。
+    /// 系统锁屏 / 睡眠 / 会话断开：立即释放热保持中的麦克风流；正在录音的这一段不可能再有意义
+    /// （锁屏后的键盘和麦克风不属于用户的当前输入），静默丢弃。识别阶段不动——结果插入时的焦点检查会兜底。
     /// </summary>
     public void HandleSystemInterruption()
     {
         if (!_isRunning) return;
+        // 即使当前没有活跃听写，也要立刻释放 15 秒热保持中的麦克风流，避免锁屏期间亮麦或阻塞睡眠。
+        _audio.ReleaseWarmSession();
         if (_active?.Phase is not (Phase.Starting or Phase.Recording or Phase.TailCapturing)) return;
         AppLog.Info("controller", "系统锁屏或睡眠，丢弃进行中的录音");
         _audio.StopWithoutResult();
@@ -721,6 +727,9 @@ internal sealed class VoiceTyperController : IDisposable
         }
 
         var probeStart = _now();
+        // 措施 2A：在执行选区探测（L1 UIA / L2 异步剪贴板）的同时，后台并行预热输入端点与 IAudioClient
+        // （绝不调用 Start / 不点亮指示灯，严守「拒止不开麦」不变量），将设备激活耗时与选区探测完全重叠。
+        _audio.PrewarmForStart(AudioInputPolicy.FromConfigValue(_config.Audio.InputDevice));
         // 复用主热键模式：先执行同步 L1 UIA 探测；未命中但命中安全条件兜底（自绘应用/浏览器且非终端/密码管理器/整行复制 IDE）时，
         // 在 UI/STA 线程走短预算安全 L2 剪贴板探测（对齐 macOS shared_hotkey 条件 L2）。
         if (slot == HotkeySlot.Dictation)
