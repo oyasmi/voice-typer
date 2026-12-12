@@ -377,7 +377,12 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         string? FocusedAriaRole,
         bool FromDocumentContainer,
         string PathTag,
-        string? FailureTag = null);
+        string? FailureTag = null,
+        bool Conflict = false,
+        bool Multiple = false)
+    {
+        public bool HasSelectionEvidence => Conflict || !string.IsNullOrEmpty(Text);
+    }
 
     private readonly TextInsertionService _textInsertion;
     private readonly UiaMtaWorker _uiaWorker = new();
@@ -921,7 +926,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             _attemptedActivationPids.Add(target.ProcessId);
         }
 
-        SelectionCaptureResult result = !probe.Ok || (string.IsNullOrEmpty(probe.Text) && !probe.ConfirmedEmpty)
+        SelectionCaptureResult result = probe.Conflict ? SelectionCaptureResult.Conflict
+            : !probe.Ok || (string.IsNullOrEmpty(probe.Text) && !probe.ConfirmedEmpty)
             ? SelectionCaptureResult.Unavailable
             : ClassifyCapturedText(probe.Text, maxChars, SelectionSource.UiAutomation, target, editability: probe.Editability);
 
@@ -976,6 +982,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             L1VerifyTimeoutMs,
             activationRetries: 0,
             win32EditReadOnly: TryInspectWin32FocusedEditReadOnly(target.Window), CancellationToken.None).GetAwaiter().GetResult();
+        if (probe.Multiple || probe.Conflict) return SelectionVerification.Changed;
         return VerifyText(context.Text, probe.Ok, probe.Text, probe.Editability);
     }
 
@@ -1120,6 +1127,11 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             caret: caretState);
         return result;
     }
+
+    // 多段或窗口级回退缺乏单一替换目标，不能继承焦点控件的写入权限。
+    internal static EditabilityConfidence LimitRangeEditability(EditabilityConfidence confidence, int count, bool windowDocument) =>
+        confidence == EditabilityConfidence.Editable && (count > 1 || windowDocument)
+            ? EditabilityConfidence.Uncertain : confidence;
 
     internal static bool IsCopyCurrent(uint observed, uint current, uint targetPid, uint ownerPid, bool sameTarget) =>
         sameTarget && observed != 0 && current == observed && targetPid != 0 && ownerPid == targetPid;
@@ -1520,7 +1532,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             var deadlineTicks = item.DeadlineTicks;
             var result = ReadSelectionOnce(uia, walker, documentCondition, item.ForegroundHwnd, item.ProcessName, item.MaxChars, item.Win32EditReadOnly, deadlineTicks);
 
-            if (item.ActivationRetries <= 0 || !string.IsNullOrEmpty(result.Text) || result.ConfirmedEmpty)
+            if (item.ActivationRetries <= 0 || result.HasSelectionEvidence || result.ConfirmedEmpty)
             {
                 return result;
             }
@@ -1536,7 +1548,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                 if (item.CancellationToken.IsCancellationRequested) break;
                 var retry = ReadSelectionOnce(uia, walker, documentCondition, item.ForegroundHwnd, item.ProcessName, item.MaxChars, item.Win32EditReadOnly, deadlineTicks);
                 result = retry;
-                if (!string.IsNullOrEmpty(retry.Text) || retry.ConfirmedEmpty)
+                if (retry.HasSelectionEvidence || retry.ConfirmedEmpty)
                 {
                     return retry with { PathTag = $"{retry.PathTag}+act{attempt + 1}" };
                 }
@@ -1584,10 +1596,10 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 
                     if (directHit is not null)
                     {
-                        if (!string.IsNullOrEmpty(directHit.Text)) return directHit;
-                        if (focusedSignal == ReadOnlySignal.Editable)
+                        if (directHit.HasSelectionEvidence) return directHit;
+                        if (directHit.ConfirmedEmpty && focusedSignal == ReadOnlySignal.Editable)
                         {
-                            return directHit with { ConfirmedEmpty = true };
+                            return directHit;
                         }
                         // 焦点自身实现 TextPattern 且明确空选区：先记录，待祖先与 Document 均无选区后再确证空选区。
                         directEmptyHit = directHit;
@@ -1605,7 +1617,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                             focusedAriaRole,
                             isBrowser,
                             deadlineTicks);
-                        if (childHit is not null && !string.IsNullOrEmpty(childHit.Text))
+                        if (childHit is not null && childHit.HasSelectionEvidence)
                         {
                             return childHit;
                         }
@@ -1623,7 +1635,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                             focusedAriaRole,
                             isBrowser,
                             deadlineTicks);
-                        if (ancestorHit is not null && !string.IsNullOrEmpty(ancestorHit.Text))
+                        if (ancestorHit is not null && ancestorHit.HasSelectionEvidence)
                         {
                             return ancestorHit;
                         }
@@ -1645,7 +1657,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                                 focusedCtrlType,
                                 focusedAriaRole,
                                 deadlineTicks);
-                            if (docHit is not null && !string.IsNullOrEmpty(docHit.Text))
+                            if (docHit is not null && docHit.HasSelectionEvidence)
                             {
                                 return docHit;
                             }
@@ -1653,7 +1665,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 
                         if (directEmptyHit is not null)
                         {
-                            return directEmptyHit with { ConfirmedEmpty = true };
+                            return directEmptyHit;
                         }
 
                         if (ancestorHit is not null)
@@ -1697,7 +1709,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                         focusedCtrlType,
                         focusedAriaRole,
                         deadlineTicks);
-                    if (docHit is not null && !string.IsNullOrEmpty(docHit.Text))
+                    if (docHit is not null && docHit.HasSelectionEvidence)
                     {
                         return docHit;
                     }
@@ -1705,7 +1717,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 
                 if (directEmptyHit is not null)
                 {
-                    return directEmptyHit with { ConfirmedEmpty = true };
+                    return directEmptyHit;
                 }
 
                 var (endConf, endBasis) = ResolveEditabilityConfidence(
@@ -1844,7 +1856,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 
                 if (hit is not null)
                 {
-                    if (!string.IsNullOrEmpty(hit.Text))
+                    if (hit.HasSelectionEvidence)
                     {
                         SafeRelease(current);
                         return (hit, ancestorEditable);
@@ -1881,7 +1893,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                 docEl = windowEl.FindFirst(TreeScope_Descendants, documentCondition);
                 if (docEl is null || Stopwatch.GetTimestamp() >= deadlineTicks) return null;
 
-                return TryExtractSelectionFromElement(
+                var result = TryExtractSelectionFromElement(
                     docEl,
                     walker,
                     maxChars,
@@ -1893,6 +1905,11 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     isBrowserProcess: true,
                     pathTag: "win_doc",
                     deadlineTicks);
+                // 焦点输入框与窗口内首个文档没有可证明的归属关系。
+                if (result is { HasSelectionEvidence: true }
+                    && (focusedSignal == ReadOnlySignal.Editable || focusedAncestorEditable))
+                    return result with { Text = null, Conflict = true };
+                return result;
             }
             catch
             {
@@ -1926,38 +1943,11 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                 if (rawPattern is not IUIAutomationTextPattern textPattern) return null;
 
                 ranges = textPattern.GetSelection();
-                if (ranges is null)
-                {
-                    return new UiaProbeResult(
-                        Ok: true,
-                        Text: "",
-                        Editability: EditabilityConfidence.Uncertain,
-                        Basis: EditabilityBasis.Unknown,
-                        ConfirmedEmpty: false,
-                        FocusedSignal: focusedSignal,
-                        FocusedAncestorEditable: focusedAncestorEditable,
-                        FocusedControlTypeId: focusedCtrlType,
-                        FocusedAriaRole: focusedAriaRole,
-                        FromDocumentContainer: fromDocumentContainer,
-                        PathTag: pathTag);
-                }
-
+                // 空集合没有插入点证据。只有同一范围首尾重合才可确认空选区。
+                if (ranges is null || ranges.Length <= 0) return null;
                 int count = ranges.Length;
-                if (count <= 0)
-                {
-                    return new UiaProbeResult(
-                        Ok: true,
-                        Text: "",
-                        Editability: EditabilityConfidence.Uncertain,
-                        Basis: EditabilityBasis.Unknown,
-                        ConfirmedEmpty: false,
-                        FocusedSignal: focusedSignal,
-                        FocusedAncestorEditable: focusedAncestorEditable,
-                        FocusedControlTypeId: focusedCtrlType,
-                        FocusedAriaRole: focusedAriaRole,
-                        FromDocumentContainer: fromDocumentContainer,
-                        PathTag: pathTag);
-                }
+                bool missingText = false;
+                bool degenerate = false;
 
                 var sb = new StringBuilder();
                 int remaining = maxChars;
@@ -1972,10 +1962,16 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                     try
                     {
                         range = ranges.GetElement(i);
-                        if (range is null) continue;
+                        if (range is null) return null;
 
                         var part = range.GetText(remaining);
-                        if (string.IsNullOrEmpty(part)) continue;
+                        if (string.IsNullOrEmpty(part))
+                        {
+                            // UIA 的 Start 和 End 端点分别为 0、1。
+                            if (range.CompareEndpoints(0, range, 1) == 0) degenerate = true;
+                            else missingText = true;
+                            continue;
+                        }
 
                         AppendRangePart(sb, part, ref remaining);
 
@@ -2011,15 +2007,17 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                 return new UiaProbeResult(
                     Ok: true,
                     Text: text,
-                    Editability: editability,
+                    Editability: LimitRangeEditability(editability, count, pathTag == "win_doc"),
                     Basis: basis,
-                    ConfirmedEmpty: false,
+                    ConfirmedEmpty: degenerate && text.Length == 0 && !missingText,
                     FocusedSignal: focusedSignal,
                     FocusedAncestorEditable: focusedAncestorEditable,
                     FocusedControlTypeId: focusedCtrlType,
                     FocusedAriaRole: focusedAriaRole,
                     FromDocumentContainer: fromDocumentContainer,
-                    PathTag: pathTag);
+                    PathTag: pathTag,
+                    Conflict: missingText,
+                    Multiple: count > 1);
             }
             catch
             {
@@ -2316,7 +2314,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     {
         void _Slot0_Clone();
         void _Slot1_Compare();
-        void _Slot2_CompareEndpoints();
+        int CompareEndpoints(int sourceEndpoint, IUIAutomationTextRange target, int targetEndpoint);
         void _Slot3_ExpandToEnclosingUnit();
         void _Slot4_FindAttribute();
         void _Slot5_FindText();

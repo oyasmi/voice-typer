@@ -1053,7 +1053,7 @@ internal sealed class LlmAssistant : IAssistExecuting
         ("assistant", "<mode>reply</mode>\n这是一个防抖高阶函数：传入延迟时间和回调函数后，返回一个新函数；连续高频调用时只会重置计时，等停止调用满指定时长后才真正执行一次 action。"),
         // 14. 可编辑段落 + 检查语病（reply，只指出问题不重写）
         ("user", "<selected_text>\n通过这次性能优化，使应用的启动耗时降低了将近一倍以上。\n</selected_text>\n<instruction>\n这句话有语病吗\n</instruction>"),
-        ("assistant", "<mode>reply</mode>\n有两处语病：1）「通过……使……」连用导致缺少主语，去掉其中一个即可；2）「降低」不能与「一倍以上」搭配，且「将近」和「以上」矛盾，可改为具体的百分比（如「降低了约 50%」）。"),
+        ("assistant", "<mode>reply</mode>\n有两处语病：1）「通过……使……」连用导致缺少主语，去掉其中一个即可；2）「降低」不能与「一倍以上」搭配，且「将近」和「以上」矛盾，建议核实实际降幅后再填写百分比。"),
         // 15. 可编辑段落 + 续写补句（rewrite，逐字保留原文 + 补句）
         ("user", "<selected_text>\n周三的版本发布已全部完成，目前线上监控指标平稳。\n</selected_text>\n<instruction>\n后面补一句感谢对方支持\n</instruction>"),
         ("assistant", "<mode>rewrite</mode>\n周三的版本发布已全部完成，目前线上监控指标平稳。感谢各位这段时间的配合与支持！"),

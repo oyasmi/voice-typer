@@ -71,6 +71,7 @@ public class AssistConfigTests
 
     private static SelectionProbeOutcome ParseProbe(string raw, int count) => raw switch
     {
+        "conflict" => new SelectionProbeOutcome(SelectionProbeKind.Conflict),
         "none" => SelectionProbeOutcome.None,
         "unavailable" => SelectionProbeOutcome.Unavailable,
         "whitespace_only" => SelectionProbeOutcome.WhitespaceOnly,
@@ -440,4 +441,21 @@ public class AssistConfigTests
     [InlineData("改成「回复他」", false)]
     public void ReplyGuardRespectsReversalsAndQuotes(string request, bool expected) =>
         Assert.Equal(expected, ResultDisposition.IsExplicitReply(request));
+
+    [Fact]
+    public void CommitChecks()
+    {
+        using var doc = LoadFixture();
+        foreach (var row in doc.RootElement.GetProperty("commit_checks").EnumerateArray())
+        {
+            var instruction = row.GetProperty("instruction").GetString()!;
+            var plan = ResultDisposition.DecideForCommit(EditabilityConfidence.Editable, AssistMode.Rewrite,
+                instruction, false,
+                row.TryGetProperty("original", out var original) ? original.GetString() : null,
+                row.TryGetProperty("output", out var output) ? output.GetString() : null);
+            var expected = row.GetProperty("expected").GetString() == "replace"
+                ? ResultDestination.ReplaceInPlace : ResultDestination.ResultCard;
+            Assert.True(expected == plan.Destination, instruction);
+        }
+    }
 }

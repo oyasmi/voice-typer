@@ -437,4 +437,10 @@ final class SelectionCaptureTests: XCTestCase {
         XCTAssertFalse(service.restorePasteboardSnapshotImmediately(snapshot, expectedCount: observed))
         XCTAssertEqual(board.string(forType: .string), "用户新复制")
     }
+
+    func testMissingTextIsNotAnEmptyInsertionPoint() {
+        XCTAssertEqual(SelectionCaptureService.emptyProbe(rangeLength: 5, confirmedEmpty: true), .conflict)
+        XCTAssertEqual(SelectionCaptureService.emptyProbe(rangeLength: 0, confirmedEmpty: true), .none)
+        XCTAssertEqual(SelectionCaptureService.emptyProbe(rangeLength: nil, confirmedEmpty: false), .unavailable)
+    }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 using VoiceTyper.Llm;
 using VoiceTyper.Services;
@@ -680,31 +681,57 @@ internal static class AssistModeFallback
 /// </summary>
 internal static class ResultDisposition
 {
-    private static readonly Regex ReplyRequest = new(
-        @"^(?:(?:嗯|呃)[，, ]*)?(?:麻烦|请)?(?:帮我|替我)?(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方)(?:说.+|[，,：: ].+)?|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请))$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex Quotes = new(@"「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|""[^""]*""",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex Preface = new(@"^(?:(?:嗯|呃|那个|麻烦|请问|请|帮我|替我|给我)[，, ]*)+",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex Correction = new(@"(?:[，,。 ](?:不对|算了)[，,。 ]*(?:还是)?|不对)(?=(?:请|麻烦|帮我|替我|用|回|答复|翻译|改|翻成|润色|解释|总结|不要|只|直接))",
+        RegexOptions.CultureInvariant);
+    private static readonly Regex ReplyRequest = new(@"^(?:(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方).*|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请))|(?:please )?(?:reply to (?:him|her|this)|draft a reply(?: .*)?))$",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex DirectQuestion = new(@"^(?:(?:解释|说明)(?:一下|下|这| ).*|总结一下(?:这(?:段|句)(?:话|代码)?|我该做什么)?|(?:这|那|他|她|这里|这个|这段|这句|这句话|这段话|这个函数|这段代码|这段报错|这句话到底)?(?:是)?(?:什么意思|干嘛的)|(?:有没有|有什么)语病吗?|(?:这里|这个|这段|这句|它|他|她).*(?:为什么.+|有什么.+|是什么|吗|多少人|哪天)|(?:please )?(?:explain |what does |what is |why ).+)$",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex EditRequest = new(@"改成|改为|改写|替换|翻译|翻成|润色|缩写|扩写|改得|改一下|总结成",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex PreserveTokens = new(@"翻译|翻成|润色|校对|translate|proofread|polish",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex Placeholder = new(@"%[@ds]|\$?\{[a-zA-Z0-9_]+\}",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    private static readonly Regex DirectQuestion = new(
-        @"^(?:(?:请|帮我|给我)?(?:解释|总结)一下(?:这(?:段|句)(?:话|代码)?|我该做什么)?|这(?:段|句)(?:话|代码|报错)?(?:是)?什么意思|什么意思|有没有语病|reply to (?:him|her|this))$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-
-    // 只检查完整指令。引用中的命令与被明确撤回的请求不得触发保护。
+    // 仅处理判断副本，保留原始口述供模型理解引文与自纠。
     internal static bool IsExplicitReply(string instruction)
     {
-        var request = instruction.Trim().TrimEnd('。', '.', '!', '！', '?', '？').ToLowerInvariant();
-        if (request.Length > 512 || request.IndexOfAny(['「', '『', '“', '"', '‘']) >= 0) return false;
-        int correction = request.LastIndexOf("不对", StringComparison.Ordinal);
-        if (correction > 0 && "，,。 ".Contains(request[correction - 1]))
-            request = request[(correction + 2)..].TrimStart('，', ',', '。', ' ');
-        return ReplyRequest.IsMatch(request) || DirectQuestion.IsMatch(request);
+        var request = instruction.Trim().ToLowerInvariant();
+        if (request.Length > 512) return false;
+        request = Quotes.Replace(request, "…").TrimEnd('。', '.', '!', '！', '?', '？');
+        var corrections = Correction.Matches(request);
+        if (corrections.Count > 0)
+        {
+            var last = corrections[^1];
+            request = request[(last.Index + last.Length)..];
+        }
+        request = Preface.Replace(request, "");
+        return ReplyRequest.IsMatch(request) || (!EditRequest.IsMatch(request) && DirectQuestion.IsMatch(request));
+    }
+
+    private static bool LostPlaceholders(string instruction, string? original, string? output)
+    {
+        var command = instruction.ToLowerInvariant();
+        if (original is null || output is null || command.Contains("占位符") || command.Contains("placeholder")
+            || !PreserveTokens.IsMatch(command)) return false;
+        var expected = Placeholder.Matches(original);
+        return expected.Count > 0 && !expected.Select(m => m.Value).SequenceEqual(Placeholder.Matches(output).Select(m => m.Value));
     }
 
     // 先按可编辑性和模式分类，再只向卡片降级。缺少标签不能证明用户授权改写。
     public static DispositionPlan DecideForCommit(
-        EditabilityConfidence editability, AssistMode? mode, string instruction, bool isTruncated)
+        EditabilityConfidence editability, AssistMode? mode, string instruction, bool isTruncated,
+        string? original = null, string? output = null)
     {
         var fallback = mode is null ? AssistModeFallback.Infer(instruction) : null;
         var plan = Decide(editability, mode, fallback, isTruncated);
         if (mode == AssistMode.Reply || fallback == AssistMode.Reply) return plan;
-        if (mode == AssistMode.Rewrite && !IsExplicitReply(instruction)) return plan;
+        if (mode == AssistMode.Rewrite && !IsExplicitReply(instruction) && !LostPlaceholders(instruction, original, output)) return plan;
         return new DispositionPlan(ResultDestination.ResultCard,
             isTruncated ? ResultCardTitleKind.ResultIncomplete : ResultCardTitleKind.ResultCopied,
             ResultCardKeycapKind.PasteAndEscClose, false, AssistDispositionReason.Fallback, plan.EffectiveModeForHistory);

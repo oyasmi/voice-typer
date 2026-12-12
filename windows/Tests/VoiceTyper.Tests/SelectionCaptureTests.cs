@@ -611,4 +611,15 @@ public class SelectionCaptureTests
         Assert.Equal(SelectionVerification.Changed,
             SelectionCaptureService.VerifyClipboardFocus(context, 1, 3, ForegroundCaretState.Visible));
     }
+
+    [Fact]
+    public void DisjointRangesAndDetachedDocumentsCannotAuthorizeReplacement()
+    {
+        var editable = EditabilityConfidence.Editable;
+        Assert.Equal(editable, SelectionCaptureService.LimitRangeEditability(editable, 1, false));
+        Assert.Equal(EditabilityConfidence.Uncertain, SelectionCaptureService.LimitRangeEditability(editable, 2, false));
+        Assert.Equal(EditabilityConfidence.Uncertain, SelectionCaptureService.LimitRangeEditability(editable, 1, true));
+        Assert.Equal(EditabilityConfidence.ReadOnly,
+            SelectionCaptureService.LimitRangeEditability(EditabilityConfidence.ReadOnly, 2, true));
+    }
 }

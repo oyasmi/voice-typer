@@ -735,6 +735,8 @@ final class SelectionCaptureService {
         // 仅当首次 L1 未捕获到非空选区、且当前进程尚未尝试激活过时，按需激活 Chromium / Electron 无障碍树。
         if case .captured = probe.result {
             // 已命中，无需激活
+        } else if case .conflict = probe.result {
+            // 有明确范围但没有正文，不重新解释为听写。
         } else if case .oversized = probe.result {
             // 已命中超限选区，直接拒止
         } else if !probe.confirmedEmptyByAX,
@@ -753,6 +755,7 @@ final class SelectionCaptureService {
                     probe = retryProbe
                     if case .captured = retryProbe.result { break }
                     if case .oversized = retryProbe.result { break }
+                    if case .conflict = retryProbe.result { break }
                     if retryProbe.confirmedEmptyByAX { break }
                 }
             }
@@ -857,6 +860,7 @@ final class SelectionCaptureService {
         }
 
         // 复制来源也可能在等待期间恢复 AX 能力，已知选区消失时不可追加到光标。
+        guard !Self.hasMultipleRanges(element) else { return false }
         let currentRange = Self.selectedRange(of: element)
         var currentText: String?
 
@@ -1088,7 +1092,7 @@ final class SelectionCaptureService {
                 frontmostPID: pid,
                 rangeLocation: range?.location,
                 rangeLength: range?.length,
-                editability: editability
+                editability: editability == .editable && hasMultipleRanges(element) ? .uncertain : editability
             )
             return L1ElementProbe(
                 result: result,
@@ -1128,7 +1132,7 @@ final class SelectionCaptureService {
                 frontmostPID: pid,
                 rangeLocation: nil,
                 rangeLength: nil,
-                editability: editability
+                editability: editability == .editable && hasMultipleRanges(element) ? .uncertain : editability
             )
             return L1ElementProbe(
                 result: result,
@@ -1149,7 +1153,8 @@ final class SelectionCaptureService {
         let confirmedEmptyByAX = (focusedSignal == .editable || isTextInputRole)
             && textStatus == .success
             && (selectedObject as? String)?.isEmpty == true
-        let fallbackResult: SelectionCaptureResult = (textStatus == .noValue || textStatus == .success) ? .none : .unavailable
+        let rangeLength = selectedRange(of: element)?.length
+        let fallbackResult = emptyProbe(rangeLength: rangeLength, confirmedEmpty: confirmedEmptyByAX)
         return L1ElementProbe(
             result: fallbackResult,
             role: focusedRole,
@@ -1487,6 +1492,16 @@ final class SelectionCaptureService {
 
     private static func axRole(of element: AXUIElement) -> String? {
         copyAttribute(element, kAXRoleAttribute as String) as? String
+    }
+
+    private static func hasMultipleRanges(_ element: AXUIElement) -> Bool {
+        let ranges = copyAttribute(element, kAXSelectedTextRangesAttribute as String) as? [Any]
+        return (ranges?.count ?? 0) > 1
+    }
+
+    nonisolated static func emptyProbe(rangeLength: Int?, confirmedEmpty: Bool) -> SelectionCaptureResult {
+        if let rangeLength, rangeLength > 0 { return .conflict }
+        return confirmedEmpty || rangeLength == 0 ? .none : .unavailable
     }
 
     private static func selectedRange(of element: AXUIElement) -> CFRange? {

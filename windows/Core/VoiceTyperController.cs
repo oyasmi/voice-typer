@@ -1538,7 +1538,8 @@ internal sealed class VoiceTyperController : IDisposable
         if (assisted.Mode == AssistTask.Selection && assistContext is not null)
         {
             var plan = ResultDisposition.DecideForCommit(
-                assistContext.Editability, assisted.ParsedMode, assisted.Instruction, assisted.IsTruncated);
+                assistContext.Editability, assisted.ParsedMode, assisted.Instruction, assisted.IsTruncated,
+                assistContext.Text, finalText);
 
             metrics.AssistMode = assisted.ParsedMode switch
             {

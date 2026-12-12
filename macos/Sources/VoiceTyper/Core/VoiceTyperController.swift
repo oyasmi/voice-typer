@@ -1575,7 +1575,9 @@ final class VoiceTyperController {
                 editability: ctx.editability,
                 mode: parsedMode,
                 instruction: instruction,
-                isTruncated: isTruncated
+                isTruncated: isTruncated,
+                original: ctx.text,
+                output: finalText
             )
             let modeTag: DictationMetrics.AssistModeTag
             switch parsedMode {

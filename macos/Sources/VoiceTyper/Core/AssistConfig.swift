@@ -622,35 +622,54 @@ enum AssistModeFallback {
 /// 结果去向判定纯函数：
 /// 可编辑性是硬上限；模式只能从原地替换降级为结果卡片，永不反向升级。
 enum ResultDisposition {
-    private static let replyRequest = try! NSRegularExpression(
-        pattern: #"^(?:(?:嗯|呃)[，, ]*)?(?:麻烦|请)?(?:帮我|替我)?(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方)(?:说.+|[，,：: ].+)?|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请))$"#
-    )
+    private static let quotes = try! NSRegularExpression(pattern: #"「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|"[^"]*""#)
+    private static let preface = try! NSRegularExpression(pattern: #"^(?:(?:嗯|呃|那个|麻烦|请问|请|帮我|替我|给我)[，, ]*)+"#)
+    private static let correction = try! NSRegularExpression(pattern: #"(?:[，,。 ](?:不对|算了)[，,。 ]*(?:还是)?|不对)(?=(?:请|麻烦|帮我|替我|用|回|答复|翻译|改|翻成|润色|解释|总结|不要|只|直接))"#)
+    private static let replyRequest = try! NSRegularExpression(pattern: #"^(?:(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方).*|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请))|(?:please )?(?:reply to (?:him|her|this)|draft a reply(?: .*)?))$"#)
+    private static let directQuestion = try! NSRegularExpression(pattern: #"^(?:(?:解释|说明)(?:一下|下|这| ).*|总结一下(?:这(?:段|句)(?:话|代码)?|我该做什么)?|(?:这|那|他|她|这里|这个|这段|这句|这句话|这段话|这个函数|这段代码|这段报错|这句话到底)?(?:是)?(?:什么意思|干嘛的)|(?:有没有|有什么)语病吗?|(?:这里|这个|这段|这句|它|他|她).*(?:为什么.+|有什么.+|是什么|吗|多少人|哪天)|(?:please )?(?:explain |what does |what is |why ).+)$"#)
+    private static let editRequest = try! NSRegularExpression(pattern: #"改成|改为|改写|替换|翻译|翻成|润色|缩写|扩写|改得|改一下|总结成"#)
+    private static let preserveTokens = try! NSRegularExpression(pattern: #"翻译|翻成|润色|校对|translate|proofread|polish"#)
+    private static let placeholder = try! NSRegularExpression(pattern: #"%[@ds]|\$?\{[a-zA-Z0-9_]+\}"#)
 
-    private static let directQuestion = try! NSRegularExpression(
-        pattern: #"^(?:(?:请|帮我|给我)?(?:解释|总结)一下(?:这(?:段|句)(?:话|代码)?|我该做什么)?|这(?:段|句)(?:话|代码|报错)?(?:是)?什么意思|什么意思|有没有语病|reply to (?:him|her|this))$"#
-    )
-
+    /// 仅对判断副本消除引文和口头停顿，不修改送给模型的原始指令。
     static func isExplicitReply(_ instruction: String) -> Bool {
         var request = instruction.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard request.utf16.count <= 512 else { return false }
+        func range() -> NSRange { NSRange(request.startIndex..., in: request) }
+        request = quotes.stringByReplacingMatches(in: request, range: range(), withTemplate: "…")
         while let last = request.last, "。.!！?？".contains(last) { request.removeLast() }
-        guard request.utf16.count <= 512, !request.contains(where: { "「『“\"‘".contains($0) }) else { return false }
-        if let correction = request.range(of: "不对", options: .backwards),
-           correction.lowerBound > request.startIndex, "，,。 ".contains(request[request.index(before: correction.lowerBound)]) {
-            request = String(request[correction.upperBound...].drop(while: { "，,。 ".contains($0) }))
+        if let match = correction.matches(in: request, range: range()).last,
+           let span = Range(match.range, in: request) {
+            request = String(request[span.upperBound...])
         }
-        let range = NSRange(request.startIndex..., in: request)
-        return replyRequest.firstMatch(in: request, range: range) != nil
-            || directQuestion.firstMatch(in: request, range: range) != nil
+        request = preface.stringByReplacingMatches(in: request, range: range(), withTemplate: "")
+        if replyRequest.firstMatch(in: request, range: range()) != nil { return true }
+        return editRequest.firstMatch(in: request, range: range()) == nil
+            && directQuestion.firstMatch(in: request, range: range()) != nil
+    }
+
+    private static func lostPlaceholders(_ instruction: String, _ original: String?, _ output: String?) -> Bool {
+        let command = instruction.lowercased()
+        guard let original, let output, !command.contains("占位符"), !command.contains("placeholder"),
+              preserveTokens.firstMatch(in: command, range: NSRange(command.startIndex..., in: command)) != nil else { return false }
+        func tokens(_ text: String) -> [String] {
+            placeholder.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+                Range($0.range, in: text).map { String(text[$0]) }
+            }
+        }
+        let expected = tokens(original)
+        return !expected.isEmpty && expected != tokens(output)
     }
 
     /// 只允许明确改写自动提交，独立的回复短句不能因模型误标而覆盖原文。
     static func decideForCommit(
-        editability: EditabilityConfidence, mode: AssistMode?, instruction: String, isTruncated: Bool
+        editability: EditabilityConfidence, mode: AssistMode?, instruction: String, isTruncated: Bool,
+        original: String? = nil, output: String? = nil
     ) -> DispositionPlan {
         let fallback = mode == nil ? AssistModeFallback.infer(instruction) : nil
         let plan = decide(editability: editability, mode: mode, fallback: fallback, isTruncated: isTruncated)
         if mode == .reply || fallback == .reply { return plan }
-        if mode == .rewrite && !isExplicitReply(instruction) { return plan }
+        if mode == .rewrite && !isExplicitReply(instruction) && !lostPlaceholders(instruction, original, output) { return plan }
         return DispositionPlan(
             destination: .resultCard, cardTitle: isTruncated ? .resultIncomplete : .resultCopied,
             cardKeycap: .pasteAndEscClose, enterArmed: false,

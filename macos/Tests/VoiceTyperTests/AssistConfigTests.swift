@@ -10,6 +10,7 @@ final class AssistConfigTests: XCTestCase {
     private struct AssistFixture: Decodable {
         let version: Int
         let intent_tasks: [IntentTask]
+        let commit_checks: [CommitCheck]
         let routing_cases: [RoutingCase]
         let resolver_cases: [ResolverCase]
         let prompt_assembly_cases: [PromptAssemblyCase]
@@ -173,6 +174,7 @@ final class AssistConfigTests: XCTestCase {
 
     private func parseProbe(_ raw: String, count: Int) -> SelectionProbeOutcome {
         switch raw {
+        case "conflict": return .conflict
         case "none": return .none
         case "unavailable": return .unavailable
         case "whitespace_only": return .whitespaceOnly
@@ -513,6 +515,23 @@ final class AssistConfigTests: XCTestCase {
         }
         for instruction in ["把帮我回她说改天改得委婉", "不要回复他", "帮我回复他，不对，翻译成中文", "改成「回复他」"] {
             XCTAssertFalse(ResultDisposition.isExplicitReply(instruction))
+        }
+    }
+
+    private struct CommitCheck: Decodable {
+        let instruction: String
+        let original: String?
+        let output: String?
+        let expected: String
+    }
+
+    func testCommitChecks() throws {
+        for row in try loadFixture().commit_checks {
+            let plan = ResultDisposition.decideForCommit(
+                editability: .editable, mode: .rewrite, instruction: row.instruction, isTruncated: false,
+                original: row.original, output: row.output
+            )
+            XCTAssertEqual(plan.destination.rawValue, row.expected, row.instruction)
         }
     }
 }
