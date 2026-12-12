@@ -1,10 +1,10 @@
 # VoiceTyper ·「改写与回复」模式权威规格（Assist Mode）
 
-[← Spec 索引](../README.md) · [macOS 架构设计](../../../macos/DESIGN.md) · [Windows 架构设计](../../../windows/DESIGN.md) · [详细实施计划](plan.md) · [3.6.8 修订归档](../archive/005-assist-mode/modes-spec-3.6.8.md) · [评审追踪](review.md) · [自定义词汇规格](../002-vocabulary/design.md) · [HUD 重设计规格](../004-hud-redesign/design.md)
+[← Spec 索引](../README.md) · [macOS 架构总账](../../../macos/DESIGN.md) · [Windows 架构总账](../../../windows/DESIGN.md) · [双端真机验收清单](../../verification/assist-mode.md) · [自定义词汇规格](../002-vocabulary/design.md) · [HUD 重设计规格](../004-hud-redesign/design.md)
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | **全仓唯一权威规格（3.6.8 合流版）**：已吸收 [`ASSIST_MODES_SPEC.md`](../archive/005-assist-mode/modes-spec-3.6.8.md)（`AS-D20`–`AS-D29`、`INV-6`）全部权威条款并统一为 `AS-` 编号体系（原 `REWRITE_MODE_SPEC.md` `RW-` 编号与之逐一对应） |
+| 状态 | **全仓唯一权威规格（3.6.8 已双端实施，待双端真机验收）**：完整包含 `AS-1`–`AS-8`、`AS-D1`–`AS-D29` 与 `INV-1`–`INV-6` 全部条款 |
 | 适用平台 | **macOS**（Apple Silicon，macOS 14+，Swift 6）与 **Windows**（x64 / arm64，.NET 10 WinForms）双端同步；`client-server/` 不涉及 |
 | 编号体系 | 模块 `AS-1`–`AS-8`，决策 `AS-D1`–`AS-D29`，核心不变量 `INV-1`–`INV-6` |
 | 读者 | 实施 Agent 与开发者；产品决策看 §1–§3、§6 与 §9 |
@@ -48,8 +48,8 @@ VoiceTyper 既有的「语音听写 + 智能校对」解决高保真录入；开
 
 ### 1.3 目标与非目标
 
-- **目标**：默认关闭零侵入；按用户意图区分改写/回复，按选区可编辑性守住写回硬上限（INV-6）；双端代码、配置、Prompt、夹具与文案完全对称。
-- **非目标**：不做后台静默读屏或常驻剪贴板监听；不做多轮对话窗或卡片追问；不新增本地 ASR 模型；不修改识别金标准；Windows 不恢复输入框/密码框检测（`windows/DESIGN.md §35`）且不引入 WPF；本期不做续写「插入末尾」与结果卡片流式展示（协议已预留能力）。
+- **目标**：默认关闭零侵入；按用户意图区分改写/回复，按选区可编辑性守住写回硬上限（`INV-6`）；双端代码、配置、Prompt、夹具与文案完全对称。
+- **非目标**：不做后台静默读屏或常驻剪贴板监听；不做多轮对话窗或卡片追问；不新增本地 ASR 模型；不修改识别金标准；Windows 不恢复输入框/密码框检测（`windows/DESIGN.md` §3）且不引入 WPF；本期不做续写「插入末尾」与结果卡片流式展示（协议已预留能力）。
 
 ### 1.4 核心不变量（任何改动均不得破坏）
 
@@ -88,14 +88,14 @@ VoiceTyper 既有的「语音听写 + 智能校对」解决高保真录入；开
 | **AS-D18** | 三档置信度与粘贴关窗 | `EditabilityConfidence`（`editable` / `readOnly` / `uncertain`）；`⌘V` / `Ctrl+V` 放行粘贴并同步自动关闭卡片；30 秒恢复从关窗时起算。 |
 | **AS-D19** | 信封还原、写前复核与探测收敛 | 原地替换前执行 `restoreSelectionEnvelope`（含 `\r\n` 归一）；双端写前复核选区内容/范围；Windows `Document` 规则收窄至浏览器；macOS 区分非浏览器/非终端弱只读与整行复制保护；通用 Chromium/Electron 框架探测与 HUD 选区摘要。 |
 | **AS-D20** | 三种使用模式 | 一键三用：听写 · 改写 · 回复（Dictate · Rewrite · Reply）。 |
-| **AS-D21** | 模型首行 `<mode>` 标签 | 选区会话中模型输出首行须为 `<mode>rewrite</mode>` 或 `<mode>reply</mode>`（只读选区照常标注，只影响卡片文案与度量，不突破 INV-6）。 |
+| **AS-D21** | 模型首行 `<mode>` 标签 | 选区会话中模型输出首行须为 `<mode>rewrite</mode>` 或 `<mode>reply</mode>`（只读选区照常标注，只影响卡片文案与度量，不突破 `INV-6`）。 |
 | **AS-D22** | 续写和补句属于改写 | 输出包含原文的完整新版本，不新增插入末尾写回方式。 |
 | **AS-D23** | 结果去向纯函数 | 由 `ResultDisposition.decide(editability, mode, fallback, isTruncated)` 唯一输出完整 `DispositionPlan`，共享夹具锁死。 |
 | **AS-D24** | 保守本地兜底 | `AssistModeFallback.infer(instruction)` 仅在 `mode == nil` 时生效，只返回 `.reply` 或 `.none`。 |
 | **AS-D25** | 输入标签改名 | `<selection_mode>readonly</selection_mode>` 改为 `<editability>readonly</editability>`，仅只读时附带。 |
 | **AS-D26** | 录音态 HUD 不写模式名 | 录音（及 Windows `Preparing`）不写模式名；录音显示 `已选「…」N 字`（只读追加 `· 只读`）；等待期先 `处理中…`，流式拿到模式后切 `改写中…` / `回复中…`。 |
 | **AS-D27** | 失败提示不写模式名 | 失败统一说明原因与「原文未修改」。 |
-| **AS-D28** | 全仓命名统一与向前迁移 | 统一标识符、文件、YAML 键（`assist:`）、密钥槽（`assist_llm_api_key`）、度量与规格（合流为 `ASSIST_SPEC.md`）；持久化提供幂等向前迁移。 |
+| **AS-D28** | 全仓命名统一与向前迁移 | 统一标识符、文件、YAML 键（`assist:`）、密钥槽（`assist_llm_api_key`）、度量与规格；持久化提供幂等向前迁移。 |
 | **AS-D29** | 流式预览默认开启 | 新装默认 `assist.llm.stream = true`，老配置迁移保留原值；不支持 SSE 的网关由 `OpenAIChatClient` 透明回退 JSON。 |
 
 ---
@@ -103,7 +103,7 @@ VoiceTyper 既有的「语音听写 + 智能校对」解决高保真录入；开
 ## 3. 触发路由真值表（`AS-1`）
 
 会话意图：`SessionIntent` = `.dictate` / `.selection(SelectionContext)` / `.generate`。
-`AssistTriggerRouter.route(...)` 保持 16 行纯函数真值表不变（仅字段/枚举名改为 `assistEnabled`、`AssistTrigger`、`HotkeySlot.assist`、`generateWithoutSelection`、`AssistRouteDecision.selection`、`assistNotConfigured`），由 `assist_cases.json` 的 `routing_cases` 锁死。
+`AssistTriggerRouter.route(...)` 保持 16 行纯函数真值表（字段/枚举名：`assistEnabled`、`AssistTrigger`、`HotkeySlot.assist`、`generateWithoutSelection`、`AssistRouteDecision.selection`、`assistNotConfigured`），由 `assist_cases.json` 的 `routing_cases` 锁死。
 
 ---
 
@@ -133,7 +133,7 @@ assist:                              # 原 rewrite:
 ```
 
 - **四态解码迁移**：反序列化层用可空中间结构精确区分「仅 `assist:`」「仅 `rewrite:`」「两者共存（以 `assist:` 为准并删 `rewrite:`）」「两者皆无（新装默认 `stream: true`）」。需回写时在 `ConfigStore.loadOrCreate()` 校验后立即原子写回，失败仅记 warning 并返回内存迁移值，不阻断启动。
-- **三档解析（`AssistLLMResolver`）**：沿用既有三档规则（不查 `llm.enabled`），`custom` 槽切换为 `SecretSlot.llmAssist`。
+- **三档解析（`AssistLLMResolver`）**：沿用既有三档规则（不查 `llm.enabled`），`custom` 槽使用 `SecretSlot.llmAssist`。
 
 ### 4.2 独立密钥槽懒迁移
 
@@ -205,9 +205,11 @@ assist:                              # 原 rewrite:
 | 7 | 无法确认 | 改写 | — | 结果卡片 | `改写 · 已复制` | `[⌘V] 替换原文 · [Esc] 关闭` | `false` | `editability` |
 | 8 | 无法确认 | 回复/缺失 | — | 结果卡片 | `回复 · 已复制` | `[Enter / Esc] 关闭` | `true` | `editability` |
 
+*Windows 键帽中的 `⌘V` 对应 `Ctrl+V`，`⌘Z` 对应 `Ctrl+Z`。*
+
 ### 6.2 截断处理（`isTruncated == true`）
 
-- 原地替换（第 1、4 行）遇截断：**拒绝覆盖原文（INV-2）**，降级为结果卡片（标题 `改写 · 内容不完整`，键帽 `[⌘V / Ctrl+V] 粘贴 · [Esc] 关闭`，`enterArmed = false`）；
+- 原地替换（第 1、4 行）遇截断：**拒绝覆盖原文（`INV-2`）**，降级为结果卡片（标题 `改写 · 内容不完整`，键帽 `[⌘V / Ctrl+V] 粘贴 · [Esc] 关闭`，`enterArmed = false`）；
 - 结果卡片（第 2、3、5–8 行）遇截断：保持原键帽与 `enterArmed`，标题切换为 `改写 · 内容不完整` 或 `回复 · 内容不完整`；
 - **所有截断卡片均将已生成文本（末尾附 `\n\n（输出过长，内容不完整）`）照常暂存剪贴板（关卡后 30 秒自动恢复）并记入历史**。
 
@@ -216,25 +218,59 @@ assist:                              # 原 rewrite:
 ## 7. 提示词与 16 组 Few-Shot（`assist.md`）
 
 - `macos/Resources/assist.md` 与 `windows/Resources/assist.md` 逐字节一致，包含：角色定义、§1.1 模式定义与首行 `<mode>` 硬要求（含 `<selected_text>` 注入免疫）、续写补句规则、`reply` 模式纯文本无 Markdown 规范、`<editability>readonly</editability>` 规范、内容保真原则。
-- 双端 `LLMAssistant` / `LlmAssistant` 维护 16 组正交 Few-Shot（原 1–11 组补 `<mode>` 首行 + 新增 #12 只读翻译 `rewrite` + #13 可编辑代码提问 `reply` + #14 可编辑查语病 `reply` + #15 可编辑续写补句 `rewrite` + #16 末位注入防御 `rewrite`），并同步更新内置 `fallbackAssistPrompt` / `FallbackAssistPrompt`。`generate.md` 与 3 组生成 Few-Shot 保持不变。
+- 双端 `LLMAssistant` / `LlmAssistant` 维护 16 组正交 Few-Shot（1–8 可编辑改写、9–11 只读回复、12 只读翻译 `rewrite`、13 可编辑代码提问 `reply`、14 可编辑查语病 `reply`、15 可编辑续写补句 `rewrite`、16 末位注入防御 `rewrite`），并同步维护内置 `fallbackAssistPrompt` / `FallbackAssistPrompt`。`generate.md` 与 3 组生成 Few-Shot 保持不变。
 
 ---
 
 ## 8. 选区捕获、双槽热键与界面交互（`AS-5` / `AS-6` / `AS-7`）
 
-- **选区捕获与写回（`AS-5`）**：沿用 3.6.8 的 L1/L2 分层、三档 `EditabilityConfidence`、双端写前内容/范围复核、`restoreSelectionEnvelope` 信封还原、通用框架探测与整行复制保护；删除 `usesResultCard` 路由捷径，统一由 `ResultDisposition.decide` 决策。
-- **双槽位单钩子热键（`AS-6`）**：`HotkeySlot` 改名为 `.dictation` / `.assist`；`ResultCardKeyFilter` 细化关闭原因（`paste` / `esc` / `enter`）。
-- **HUD、结果卡片、设置、使用向导与历史（`AS-7`）**：完整中英文案与布局约束见 [`ASSIST_MODES_SPEC.md §8`](../archive/005-assist-mode/modes-spec-3.6.8.md#8-界面与交互双端中英文案逐字对齐全部纳入-localizationtests) 与 [`ASSIST_MODES_PLAN.md §4.4–§4.5`](plan.md#44-hud结果卡片设置页与历史记录改造清单)，核心要点：
-  - Windows `Preparing` 态改 `麦克风启动中…` / `麦克风启动中… · 只读`；录音态 `已选「…」N 字`（只读追加 `· 只读`）；等待期 `处理中…` → `改写中…` / `回复中…`；原地替换成功 `已改写` + `[⌘Z / Ctrl+Z] 撤销`；失败提示中性不写模式名；
-  - 结果卡片底栏支持 1–2 组键帽，仅 `enterArmed == true` 变体受外部打字降级；
-  - 设置页更名「改写与回复」，「测试」并行跑改写+回复双样例并告警缺失 `<mode>`；
-  - 双端使用向导与全仓 6 份 README 统一按「一键三用：听写 · 改写 · 回复」改写；
-  - 双端最近结果历史拆为正交 `source`（`dictate/rewrite/reply/generate`）× `delivery`（`inserted/resultCard/copiedFallback/cancelled/partial`）。
+### 8.1 选区捕获与双槽热键（`AS-5` / `AS-6`）
+
+- **选区捕获与写回（`AS-5`）**：L1/L2 分层、三档 `EditabilityConfidence`、双端写前内容/范围复核、`restoreSelectionEnvelope` 信封还原、通用 Chromium/Electron 框架探测与整行复制保护；统一由 `ResultDisposition.decide` 决策结果去向。
+- **双槽位单钩子热键（`AS-6`）**：`HotkeySlot` 为 `.dictation` / `.assist`；`ResultCardKeyFilter` 区分关闭原因（`paste` / `esc` / `enter`）。
+
+### 8.2 HUD 与结果卡片中英文案（双端逐字对齐，纳入 `LocalizationTests`）
+
+| 阶段 / 场景 | 中文 | English |
+| --- | --- | --- |
+| Windows `Preparing` | `麦克风启动中…`（只读加 `· 只读`） | `Starting mic…`（只读加 `· Read-only`） |
+| 录音态（不写模式名） | `已选「{摘要}」{N} 字`（只读加 `· 只读`） | `Selected "{snippet}" · {N} chars`（只读加 `· Read-only`） |
+| 识别指令 / 等待期 | `识别指令中` → `处理中…` → `改写中…` / `回复中…` | `Recognizing instruction` → `Working…` → `Rewriting…` / `Replying…` |
+| 原地替换成功 | `已改写` + `[⌘Z / Ctrl+Z] 撤销` | `Rewritten` + `[⌘Z / Ctrl+Z] Undo` |
+| 生成态 | `生成` / `生成中…` / `已生成` | `Generate` / `Generating…` / `Generated` |
+| 结果卡片标题（4 态） | `改写 · 已复制` / `回复 · 已复制` / `改写 · 内容不完整` / `回复 · 内容不完整` | `Rewrite · Copied` / `Reply · Copied` / `Rewrite · Incomplete` / `Reply · Incomplete` |
+| 失败 / 拒止提示（中性） | 超时 `请求超时，原文未修改`；鉴权 `API Key 无效，原文未修改`；限流 `请求过于频繁，原文未修改`；截断 `输出过长被截断，原文未修改`；其他 `处理失败，原文未修改`；未选中 `请先选中文字`；超长 `选中的文字超过 {N} 字，已跳过`；未配置 `请先在「改写与回复」设置中配置模型与 API Key`；变化 `选区已变化 / 目标窗口已切换，结果已复制到剪贴板` | `Request timed out / Invalid API key / Too many requests / Output truncated / Couldn't complete; original text unchanged`; `Select some text first`; `Selection exceeds {N} characters; skipped`; `Set up a model and API key in Rewrite & Reply settings first`; `Selection / Target window changed; result copied to clipboard` |
+
+- **结果卡片底栏布局**：支持渲染 1–2 组键帽（`[Enter / Esc] 关闭`、`[⌘V / Ctrl+V] 粘贴 · [Esc] 关闭`、`[⌘V / Ctrl+V] 替换原文 · [Esc] 关闭`）；外部打字仅在 `enterArmed == true` 时将键帽降级为 `[Esc] 关闭`，绝不覆写粘贴键帽；卡片不设「复制」按钮。
+
+### 8.3 设置页、使用引导与正交历史
+
+- **设置页与菜单**：标签、总开关与菜单/托盘项统一为「改写与回复 / Rewrite & Reply」；流式默认开启；「测试」并行发 1 条改写 + 1 条回复样例，展示各自模式并在缺失 `<mode>` 时给出温和提醒。
+- **使用引导「一键三用」卡片（双端对齐）**：
+  - 区域标题：`一键三用：听写 · 改写 · 回复` / `One hotkey, three ways: Dictate · Rewrite · Reply`；
+  - 卡片 1（`听写` / `默认离线`）：按 `hold`/`toggle` 动态显示热键操作，无选区直接写进光标处；
+  - 卡片 2（`改写` / `可选 AI`）：「选中文字说出要求，得到它的新版本：翻译、润色、改语气、续写，或直接说出新内容。」
+  - 卡片 3（`回复` / `可选 AI`）：「选中文字提问或说出回复意图：回答你的提问，或替你回复对方（如问代码含义、总结要点、起草邮件与消息回复）。」
+  - 下方脚注说明结果去向（可编辑原地替换可一步撤销；只读/无法确认及所有回复进结果卡片并暂存剪贴板）与设置入口。
+- **正交历史**：双端最近结果历史拆为正交 `source`（`dictate / rewrite / reply / generate`）× `delivery`（`inserted / resultCard / copiedFallback / cancelled / partial`）。
 
 ---
 
 ## 9. 零文本度量、独立卡片关闭埋点与共享夹具（`AS-8`）
 
-- **`DictationMetrics.summaryLine()`**：`intent=dictate/selection/generate`、`as_source`、`as_fail`、删除 `sel_ro`、新增 `as_mode=rewrite/reply/missing/-`、`as_disp=replace/card/insert/-`、`as_disp_by=mode/fallback/editability/-`、`outcome=result_card/assist_failed/assist_not_configured`（反射强制零 `String` 存储属性）。
+- **`DictationMetrics.summaryLine()`**：`intent=dictate/selection/generate`、`as_source`、`as_fail`、`as_mode=rewrite/reply/missing/-`、`as_disp=replace/card/insert/-`、`as_disp_by=mode/fallback/editability/-`、`outcome=result_card/assist_failed/assist_not_configured`（反射强制零 `String` 存储属性）。
 - **独立卡片关闭日志**：卡片关闭时输出单行零文本事件 `result_card_dismissed session=<4hex> reason=paste|esc|enter|close|superseded|shutdown dwell_ms=<N> as_mode=<mode> sel_conf=<conf> trunc=<0|1>`，不阻塞会话收尾。
-- **共享夹具**：`macos/Tests/VoiceTyperTests/Fixtures/assist_cases.json`（Windows 测试工程无条件 Link），含原有 6 组机械改名用例 + 新增 `assist_mode_parse_cases`、`disposition_cases`、`mode_fallback_cases` 共 9 组。
+- **共享夹具**：`macos/Tests/VoiceTyperTests/Fixtures/assist_cases.json`（Windows 测试工程无条件 Link），共 9 组 136 条用例（`routing_cases`、`resolver_cases`、`budget_cases`、`envelope_restore_cases`、`prompt_assembly_cases`、`output_validation_cases`、`assist_mode_parse_cases`、`disposition_cases`、`mode_fallback_cases`）。
+- **真机验收**：双端 12 项核心验收与 15 类应用跨生态矩阵见 [dev-docs/verification/assist-mode.md](../../verification/assist-mode.md)。
+
+---
+
+## 10. 后续评估（未立项观察项）
+
+| 原项 | 议题 | 评估前提 / 备注 |
+| --- | --- | --- |
+| 2.1 | 预录并行裁决（先开麦再异步裁决选区） | 需先以真机 `sel_ms` p95 评估收益；须确保不违反 `INV-5` 拒止不开麦（Windows 已落地选区探测与设备预激活并行，未开麦） |
+| 2.2 | macOS L2 优先按 `AXMenuBar` Copy 菜单项 | 需真机核验菜单栏闪烁副作用与 `AXEnabled` 延迟刷新问题后再决定是否替代合成 `⌘C` |
+| 2.6 | 设置页「选区识别诊断」工具 | 倒计时读取当前应用选区元信息（零日志）辅助用户反馈适配，按实际反馈量决定是否立项 |
+| 3.2 | 双端共享应用画像 JSON（含用户覆盖） | 当硬编码名单继续增长时，评估收拢为双端共享数据表 + 夹具校验 |
+| 4-2 | 结果卡片多轮追问 | 触及 §1.3「不做多轮对话窗」非目标边界，需独立产品决策 |

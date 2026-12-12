@@ -37,8 +37,7 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-          # 本仓库钉死使用 .NET 10（见 VoiceTyper.csproj 的 net10.0-windows），
-          # GA 版本发布节奏未知时允许安装预览通道，避免工作流因 SDK 版本不可用而失败。
+          # 本仓库锁定 .NET 10 正式通道（ga），与 VoiceTyper.csproj 的 net10.0-windows 保持一致。
           dotnet-quality: "ga"
 
       - name: Restore

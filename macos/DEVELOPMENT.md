@@ -17,8 +17,8 @@ VoiceTyperController（状态机，Idle→Recording→Recognizing→Inserting；
          └── ASRService（asrQueue 串行队列）
                 └── SenseVoiceEngine
                        ├── FbankFrontend（Accelerate/vDSP AMX 批处理，Kaldi 兼容 fbank）
-                       ├── LFRCMVN
-                       ├── ORTNative（ONNX Runtime 1.24.2 C API）
+                       ├── LFRCMVN.swift（CMVNStats）
+                       ├── ORTNative.swift（ORTSession，ONNX Runtime 1.24.2 C API）
                        ├── CTCDecoder（无词汇时，贪心）
                        ├── Hotword/：HotwordCompiler + ContextGraph + CTCPrefixBeamSearch（有词汇时，热词偏置束搜索）
                        └── TextPostprocessor
@@ -56,7 +56,9 @@ open VoiceTyper.xcodeproj
 ./scripts/fetch_model.sh
 ```
 
-改版本号：`scripts/generate_xcodeproj.rb` 里的 `MARKETING_VERSION`（两处），改完重新生成工程。
+改版本号：`scripts/generate_xcodeproj.rb` 里的 `MARKETING_VERSION` 与 `CURRENT_PROJECT_VERSION`（各两处），改完重新生成工程。
+
+日常门禁：[`.github/workflows/macos-build.yml`](../.github/workflows/macos-build.yml) 在 push `master` 与 pull_request（按 `macos/**` 与本工作流路径触发，也支持 `workflow_dispatch`）上使用原生 Apple Silicon runner（`macos-15`）拉取 ONNX Runtime 并运行 Fast 单元测试（不含模型下载）。
 
 自动发布：推送与两端版本号一致的 `v*` 标签（如 `git tag v3.6.5 && git push origin v3.6.5`），或在 GitHub Actions
 手动触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)。Runner 上先跑日常测试（无模型时相关用例跳过），
@@ -83,7 +85,7 @@ VOICETYPER_NOTARY_PROFILE="voicetyper-notary" \
 ./build_xcode.sh
 ```
 
-只设置 `VOICETYPER_SIGN_IDENTITY` 则只签名、不公证。内嵌的 `onnxruntime.framework` 与主程序用同一身份
+只设置 `VOICETYPER_SIGN_IDENTITY` 则只签名、不公证。内嵌的 `libonnxruntime.1.24.2.dylib` 与主程序用同一身份
 分别签名（不用 `--deep`），这是 Apple 公证指南的建议做法。工程已在 `ENABLE_HARDENED_RUNTIME=YES` 下
 验证可正常编译、运行和通过测试，但**Developer ID 签名与公证流程本身尚未实际走通**，需要持有账号的维护者
 跑一次后更新本节。
@@ -103,14 +105,14 @@ xcodebuild -project VoiceTyper.xcodeproj -scheme VoiceTyper -destination 'platfo
 - `StreamingRecognitionTests` 把 `speech_zh_en_mixed.wav` 按 200ms 送进真实 `LocalASRSession`，并再走一次
   假热键 / 假采集 / 假插入的控制器接缝。终稿对照的是同一进程里同一引擎的整段贪心，不对照 Python 参考文本。
 - 端到端测试用编辑距离而非逐字相等验收：Python 与 macOS 使用两套独立编译的 ONNX Runtime，
-  个别模棱两可的 token 可能因浮点求和顺序翻转（如英文大小写），详见 [`DESIGN.md`](DESIGN.md) §8。
+  个别模棱两可的 token 可能因浮点求和顺序翻转（如英文大小写），详见 [`DESIGN.md`](DESIGN.md#5-构建签名与测试门禁)「构建、签名与测试门禁」。
 - 中英文空格规则读共享夹具 `Fixtures/text_format_cases.json`，修改规则时两个平台同步。
 - 自定义词汇的替换层与束搜索读共享夹具 `Fixtures/vocabulary_cases.json`、`Fixtures/ctc_hotword_cases.json`，
   局部声学备选读 `Fixtures/asr_hints_cases.json`，改写与回复路由、三档解析、Prompt 组装、输出熔断、信封还原、`<mode>` 解析、结果去向与模式兜底读
   `Fixtures/assist_cases.json`（Windows 均以 `Link` 同读）；规则变更先改对应规格文档（`dev-docs/specs/002-vocabulary/design.md`、
   `dev-docs/specs/003-asr-hints/design.md`、`dev-docs/specs/005-assist-mode/design.md`）。
   `EndToEndRecognitionTests.testIrrelevantVocabularyKeepsOutputIdentical` 钉死「50 条无关词汇、最强档时输出与贪心逐字相同」。
-- 涉及热键、权限、麦克风、剪贴板、浮窗的改动，单测之外还要给出手工验证步骤（记录在 `DESIGN.md`）。
+- 涉及热键、权限、麦克风、剪贴板、浮窗的改动，单测之外还要给出手工验证步骤（记录在 [`dev-docs/verification/`](../dev-docs/verification/) 与 [`DESIGN.md`](DESIGN.md)）。
 
 ### 热词离线评估（调参用，默认跳过）
 

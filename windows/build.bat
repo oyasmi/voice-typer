@@ -86,7 +86,7 @@ for %%R in (win-x64 win-arm64) do (
 )
 echo.
 
-REM ===== Code signing (optional, see windows/README.md) =====
+REM ===== Code signing (optional, see windows/DEVELOPMENT.md) =====
 REM Skipped entirely when VOICETYPER_SIGN_THUMBPRINT is unset -- symmetric with the
 REM optional signing in the macOS build_xcode.sh. An unsigned executable triggers
 REM the SmartScreen "unknown publisher" warning, same class of issue as Gatekeeper (W-31).

@@ -1,10 +1,8 @@
 # Windows 分发体积检查与瘦身记录
 
-[← 调研索引](README.md) · [Windows 架构设计](../../windows/DESIGN.md) · [评审历史与遗留项](../reviews/windows-review-history.md) · [真机验证清单](../verification/windows.md)
+[← 调研索引](README.md) · [Windows 架构总账](../../windows/DESIGN.md) · [评审遗留项与已否决方案](../reviews/windows-review-history.md) · [真机验证清单](../verification/windows.md)
 
-日期：2026-09-30（发布规则与验证证据随版本更新）。用户明确选择使用电脑上已安装的
-.NET 10 Desktop Runtime，不将共享运行时打包到 VoiceTyper 中。下面的体积均不包含语音识别
-模型；MiB = 1,048,576 字节。
+日期：2026-09-30（发布规则已沿用至 3.6.9 现行版本）。现行发布采用**依赖系统 `.NET 10 Desktop Runtime`（`SelfContained=false`）+ `PublishReadyToRun=true` + 精简 `NAudio.Wasapi`**，不将共享运行时打包进应用。下面的体积均不包含语音识别模型；MiB = 1,048,576 字节。
 
 ## 原产物为什么有 135 MiB
 
@@ -45,9 +43,7 @@ Optimal 压缩；x64 ZIP 为 6,167,740 字节，arm64 ZIP 为 6,874,308 字节�
 ## 已落实的发布规则
 
 - `VoiceTyper.csproj`、`build.bat` 与 CI 使用依赖框架发布（`SelfContained=false`）。
-- 2026-10-09 起开启 ReadyToRun（`PublishReadyToRun=true`）：换取开机后首次听写前更少的 JIT。上表“最终”两行是开启前
-  的数字；开启后（macOS 主机交叉发布，同一代码仅切换开关）win-x64 为 18,572 KB（+2.6 MB）、ZIP +1.1 MB，
-  win-arm64 为 19,280 KB（+3.3 MB）、ZIP +1.1 MB。启动收益尚未真机实测，不影响 ORT 原生推理实现。
+- **ReadyToRun 现行状态**：自 2026-10-09 起持续开启（`PublishReadyToRun=true`），换取开机后首次听写前更少的 JIT。上表“最终”两行为开启前基线；开启后（交叉发布对比）`win-x64` 解压约 18.6 MB（+2.6 MB，ZIP +1.1 MB），`win-arm64` 解压约 19.3 MB（+3.3 MB，ZIP +1.1 MB）。冷启动收益仍待 Windows 真机实测，不影响 ORT 原生推理实现。
 - NAudio 总包改为 `NAudio.Wasapi`，继续传递引用 `NAudio.Core`；不改采集与重采样代码。
 - 移除编译器提示冗余的 ProtectedData 包引用，DPAPI 使用 WindowsDesktop 共享框架提供的程序集。
 - 发布不含调试 PDB 或原生链接用 `.lib`，保留运行必需的 DLL、图标和 LLM 提示词。

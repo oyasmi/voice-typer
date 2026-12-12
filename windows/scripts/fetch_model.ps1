@@ -1,7 +1,7 @@
 ﻿# 开发/测试用：命令行下载 SenseVoice-Small 模型到应用运行时会用到的同一个位置
 # (%LOCALAPPDATA%\VoiceTyper\models\sensevoice-small\)，供跑金标准测试或跳过首启下载引导时使用。
 #
-# 生产环境下应用本身会在首次启动时通过设置窗口引导用户完成同样的下载
+# 生产环境下应用本身会在首次启动时通过首启引导窗口（Onboarding）自动下载并校验模型
 # （见 Asr/ModelDownloader.cs），这里只是等价的命令行版本，端点、文件清单、sha256
 # 必须与 ModelDownloader.cs 保持一致（也与 macos/scripts/fetch_model.sh 完全相同——
 # 两个平台共用同一份模型文件）。

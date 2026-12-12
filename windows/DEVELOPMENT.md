@@ -8,7 +8,7 @@
 
 ## 架构概览
 
-模块所有权与完整线程表见 [DESIGN.md §0](DESIGN.md#0-当前架构与线程归属2026-10-19以本节为准)。
+模块所有权与完整线程表见 [DESIGN.md](DESIGN.md#1-当前架构目录与线程模型)。
 
 ```
 AppCoordinator（装配与显示状态；就绪判定 ReadinessPolicy、下载编排 ModelDownloadOrchestrator）
@@ -112,7 +112,7 @@ dotnet test Tests/VoiceTyper.Tests/bin/Debug/net10.0-windows/VoiceTyper.Tests.dl
 ## 测试
 
 正常结束的补录为控制器构造参数 `releaseTailCapture=150ms`；测试默认传零以保持确定性，补录专项测试显式开启。
-`release_to_done` 包含补录与粘贴等待。输入框类型检测的回滚与真机验收见 [DESIGN §35](DESIGN.md#35-windows-输入框类型检测回滚)。
+`release_to_done` 包含补录与粘贴等待。输入框类型检测的回滚与真机验收见 [DESIGN.md](DESIGN.md#3-已知限制与红线不变量)。
 
 ```bat
 cd windows
@@ -129,7 +129,7 @@ dotnet test
 - `StreamingRecognitionTests` 把共享 wav 按 200ms 送进真实 `LocalAsrSession`，并经假热键 / 假采集 / 假插入走到控制器。
   终稿对照同一引擎的整段贪心加词汇替换，不打开麦克风、不注册热键、不碰剪贴板。
 - `SetupFormTests.WrapLabels_ShowFullText_OnEveryPageAndWindowWidth`：中英文 × 宽窄两种窗宽 × 展开全部折叠区，
-  逐个断言设置页的 `WrapLabel` 放得下自己的文字（3.6.8 曾因标签宽度冻结而截断，见 DESIGN §45）。测试宿主按
+  逐个断言设置页的 `WrapLabel` 放得下自己的文字（3.6.8 曾因 `SetBoundsCore` 回写 `MaximumSize` 导致标签宽度冻结截断，不变量见 [DESIGN.md](DESIGN.md#3-已知限制与红线不变量)）。测试宿主按
   96 DPI 运行，高 DPI 下的观感仍须按 [`dev-docs/verification/windows.md`](../dev-docs/verification/windows.md) 真机核对。
 - `LocalAsrSessionParityTests` 补上与 macOS 会话测试对齐、且不需要模型的语义：静音仍终稿、看门狗起算点、
   引擎不可用立即失败、关闭后丢弃迟到回调、词汇替换与解码统计、引擎已就绪时的上限裁剪、校对 500 回落原文。
@@ -141,7 +141,7 @@ dotnet test
 - 涉及热键、麦克风、剪贴板、浮窗的改动，单测之外还要给出手工验证步骤，并区分
   「代码审查通过」与「真机验证通过」。
 - Windows CI 会额外输出设置窗口中英文预览与 TRX 结果，下载该次运行的 `voicetyper-windows-ui-check`
-  附件查看；真实系统缩放、跨屏和工作区变化仍按 [DESIGN §30.3](DESIGN.md#303-验证与手工步骤) 验收。
+  附件查看；真实系统缩放、跨屏和工作区变化仍按 [`dev-docs/verification/windows.md`](../dev-docs/verification/windows.md) 验收。
 
 ## 配置文件
 
@@ -229,7 +229,7 @@ dictation session=3fa1 outcome=inserted mode=hold hotkey=combo input=builtin cap
 release_to_finalize=8 asr=310 llm=- llm_result=off insert=24 release_to_done=352 previews=5 preview_avg=240 cold=0
 ```
 
-`input=bluetooth*` 的星号表示由「自动」策略从系统默认输入切换而来。行末的 `decode_mode` / `vocab_hits` / `decode_ms`
+`input=builtin*` 的星号表示由「自动」策略从系统默认输入切换而来。行末的 `decode_mode` / `vocab_hits` / `decode_ms`
 是终稿解码方式、实际采用的热词路径命中次数与 CTC 解码耗时（一位小数）。束搜索成功后回退贪心时仍记 `beam`，命中次数为 0。
 末尾的 `asr_hints` 为实际发给 LLM 校对的局部声学备选条数（未启用校对或改写与回复模式下为 `-`）；紧随其后追加改写与回复零文本扩展字段：
 `intent`（`dictate`/`selection`/`generate`）、`sel_src`、`sel_chars`、`sel_ms`、`as_source`（`reuse`/`model`/`custom`）、
@@ -237,9 +237,7 @@ release_to_finalize=8 asr=310 llm=- llm_result=off insert=24 release_to_done=352
 `as_disp_by`（`mode`/`fallback`/`editability`/`-`），新增结局枚举含 `no_selection`、`selection_too_long`、`assist_not_configured`、
 `assist_failed` 与 `result_card`。结果卡片关闭时另输出独立零文本事件：
 `result_card_dismissed session=<4hex> reason=paste|esc|enter|close|superseded|shutdown dwell_ms=<N> as_mode=rewrite|reply|missing sel_conf=edit|ro|unk trunc=0|1`。
-词汇编译另有一行 `[asr] 词汇已编译：entries=… sequences=… biased=…`；选区探测另有一行严格零文本的 `[selection]` 诊断日志。`key_lag` 至 `hud_ready` 拆解
-「按下热键到可以开口」的耗时，见 [DESIGN.md §18.3](DESIGN.md#183-新增耗时字段)；`final_wait` 等字段见
-[DESIGN.md §23.5](DESIGN.md#235-新增耗时字段)。设置窗口「诊断与帮助」页可查看最近 20 次听写的精简版。
+词汇编译另有一行 `[asr] 词汇已编译：entries=… sequences=… biased=…`；选区探测另有一行严格零文本的 `[selection]` 诊断日志。开麦阶段由 `key_lag`（按键到钩子延迟）、`dispatch`（钩子投递到 UI 线程）、`start_queue` / `dev_resolve` / `activate` / `init`（采集排队、端点解析、激活与初始化）及 `hud_shown` / `hud_ready`（按下热键到浮窗显示「录音中」可开口，诊断页简记为 `ready`）分段拆解；松键收尾由 `release_to_finalize`、`engine_wait`（冷加载等待引擎）、`final_wait`（终稿推理排队等待，诊断页简记为 `wait`）、`asr` / `llm` / `insert` 与 `release_to_done`（松键到上屏总耗时，诊断页简记为 `done`）拆解，`preview_avg` 与 `tail_speech` 分别记录预览平均耗时与松键前 100ms 是否仍在说话。设置窗口「诊断与帮助」页可查看最近 20 次听写的精简版。
 
 需要评估 `<asr_hints>` 与校对提示词在真实听写上的效果时，可在「设置 → 智能纠错」勾选「记录校对日志（用于效果评估）」
 （`llm.trace_log`，默认关闭；`llm.trace_log_path` 留空时默认写入 `%TEMP%\VoiceTyper\correction_trace.jsonl`，

@@ -10,7 +10,7 @@ INSTALL_GUIDE_PATH="$ROOT_DIR/packaging/INSTALL.txt"
 ENTITLEMENTS_PATH="$ROOT_DIR/Resources/VoiceTyper.entitlements"
 ORT_DYLIB_REL="Contents/Frameworks/libonnxruntime.1.24.2.dylib"
 
-# 签名与公证（可选，见 macos/README.md「签名与公证」一节）：
+# 签名与公证（可选，见 macos/DEVELOPMENT.md「签名与公证」一节）：
 #
 # - 默认（不设置任何下列变量）：完全保持此前行为——ad-hoc 本机签名，不做公证。
 #   这也是绝大多数贡献者（没有付费 Apple Developer 账号）应该使用的路径。
@@ -26,7 +26,7 @@ ORT_DYLIB_REL="Contents/Frameworks/libonnxruntime.1.24.2.dylib"
 #      （必须在装订之后打包，否则发出去的产物不含公证凭据、离线时 Gatekeeper 仍会拦截）。
 # - 三者都要求本机已安装 Xcode 命令行工具，且 VOICETYPER_SIGN_IDENTITY 对应的证书
 #   已在本机 Keychain 中；这些前提本仓库无法在 CI/沙盒环境中验证，需要在真机走通一次
-#   完整流程后再据此更新 README 的验证状态（R3-16）。
+#   完整流程后再据此更新 macos/DEVELOPMENT.md「签名与公证」的验证状态。
 SIGN_IDENTITY="${VOICETYPER_SIGN_IDENTITY:--}"
 NOTARY_PROFILE="${VOICETYPER_NOTARY_PROFILE:-}"
 
@@ -44,9 +44,8 @@ xcodebuild \
 
 # 只出 arm64（见 macos/DESIGN.md 决策记录 D2）：Intel Mac 上 int8 推理体验未验证，
 # 不做承诺；也省去纯 x86_64 / universal 变体的打包与签名步骤。
-# 构建期不签名（CODE_SIGNING_ALLOWED=NO）：签名统一放在下面手动完成，逐个内嵌项
-# 单独签名 + 强化运行时，而不是让 Xcode 在构建期间签一次、随后又被 lipo 破坏、
-# 最后再整体重签一次。
+# 构建期不签名（CODE_SIGNING_ALLOWED=NO）：签名统一放在下面手动完成，
+# 自底向上逐个内嵌项单独签名 + 强化运行时，避免 Xcode 构建期重复签名。
 xcodebuild \
   -project "$PROJECT_PATH" \
   -scheme "$APP_NAME" \
@@ -260,5 +259,5 @@ echo "如需离线预置模型用于测试，参见 scripts/fetch_model.sh。"
 if [ "$SIGN_IDENTITY" = "-" ]; then
   echo ""
   echo "当前为 ad-hoc 签名（默认）：每次更新都可能导致用户需要重新授权系统权限，"
-  echo "且无法通过公证分发给其他用户直接双击打开。如需正式分发，参见 macos/README.md「签名与公证」。"
+  echo "且无法通过公证分发给其他用户直接双击打开。如需正式分发，参见 macos/DEVELOPMENT.md「签名与公证」。"
 fi

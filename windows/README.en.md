@@ -7,7 +7,7 @@
 VoiceTyper is a lightweight system tray desktop voice assistant built around **One hotkey, three ways: Dictate · Rewrite · Reply** — with nothing selected, hold the right-hand <kbd>Ctrl</kbd> key in any window, speak, and release for clean punctuated text right at your cursor; turn on optional **Rewrite & Reply**, select any text, and press the same hotkey to **Rewrite** (replaced in place when editable) or **Reply** (original text untouched, shown in a Fluent result card). Speech recognition runs 100% locally on your PC; audio is never uploaded.
 
 > [!NOTE]
-> **Current status**: The Windows edition is ready for everyday dictation and stays in feature parity with macOS across core capabilities. Inference currently runs on CPU only; if you run into anything unexpected on arm64 laptops or multi-monitor DPI setups, please [report an issue](#reporting-issues).
+> **Current status**: The Windows edition is ready for everyday dictation and Rewrite & Reply, staying in feature parity with macOS across core capabilities. Inference currently runs on CPU only; if you run into anything unexpected on arm64 laptops or multi-monitor DPI setups, please [report an issue](#reporting-issues).
 
 ## Installation & Requirements
 
@@ -42,7 +42,7 @@ On your first run, a four-step setup guide walks you through **Welcome → Micro
 ## Everyday use
 
 1. Click where you want text to appear.
-2. Hold **Right <kbd>Ctrl</kbd>**: The overlay briefly shows a grey “Starting microphone…” — **begin speaking once it turns red**. Live results stream in the overlay and revise earlier words automatically as you continue speaking.
+2. Hold **Right <kbd>Ctrl</kbd>**: On a cold start, the overlay briefly shows a grey “Starting microphone…” — **begin speaking once it turns red** (within the 15-second standby window of **Fast consecutive dictation**, pressing the hotkey enters recording directly). Live results stream in the overlay and revise earlier words automatically as you continue speaking.
 3. Release Right <kbd>Ctrl</kbd> to insert the final punctuated text into your active window.
 
 ### Hotkey Tips
@@ -56,7 +56,7 @@ On your first run, a four-step setup guide walks you through **Welcome → Micro
 - **Recover transcripts**: Right-click the tray icon for two recovery options (kept in RAM only and cleared on exit):
   - **Copy last transcription**: Copies your latest finished transcript in one click;
   - **Recent transcriptions...**: Browse up to your last 20 entries newest-first, labeled by mode (**Dictate / Rewrite / Reply / Generate**) — including cancelled/partial runs, result card outputs, and truncated partials. Select any entry to inspect and copy it, click **Copy all (oldest first)** to join every retained entry with newlines in speaking order, or **Clear history** anytime.
-- **Long dictation & clean endings**: Switch the trigger mode in Settings to **press once to start, press again to stop**. Sessions run up to 120 seconds (with a countdown during the final 15 seconds, inserting normally at the limit); taps shorter than 0.3s are ignored as accidental; releasing the hotkey normally captures ~150ms of extra audio so your last syllable isn't cut off.
+- **Long dictation & clean endings**: Switch the trigger mode in Settings to **press once to start, press again to stop**. Sessions run up to 120 seconds (with a countdown during the final 15 seconds, inserting normally at the limit); taps shorter than 0.3s are ignored as accidental; **Fast consecutive dictation** is on by default (keeps the microphone on standby for 15s after dictation with no audio buffered, releasing immediately on timeout or lock) to avoid clipping opening syllables, and an optional **Microphone ready sound** cues when capture starts; releasing the hotkey normally captures ~150ms of extra audio so your last syllable isn't cut off.
 - **Mixed Chinese & English**: Speak both languages without switching — clean spacing between Chinese and English words (`我用 Python 写代码`) and spoken numbers are formatted automatically.
 - **Keep your transcript when switching windows**. If the foreground window at insertion differs from the one where dictation started, the app copies the transcript to the clipboard for manual pasting.
 - **Quick tray controls**: Right-click the tray icon to switch recognition language, toggle text correction or Rewrite & Reply, change microphone policy (Auto vs. System Default), pause dictation, or check for updates.
@@ -67,7 +67,7 @@ Everything is configured in the Settings window — no config files to edit. Bui
 
 | Page | What's Inside |
 | --- | --- |
-| **Dictation** | Hotkey presets & recorder, trigger mode (hold vs. toggle), microphone device & **Test microphone**, recognition language (Auto / Chinese / English / Cantonese / Japanese / Korean) |
+| **Dictation** | Hotkey presets & recorder, trigger mode (hold vs. toggle), microphone device & **Test microphone**, **Fast consecutive dictation** (15s standby, no audio buffered), **Microphone ready sound**, recognition language (Auto / Chinese / English / Cantonese / Japanese / Korean) |
 | **Speech Model** | Model status, download manager & source diagnostics, memory policy |
 | **Vocabulary** | Custom vocabulary list (names, brands, jargon), recognition bias strength, live replacement preview |
 | **Text correction** | Provider presets, OpenAI-compatible base URL, API key, model name, streaming progress toggle, proofreading log, connection test |

@@ -55,9 +55,9 @@ app_target.build_configurations.each do |config|
   settings['MACOSX_DEPLOYMENT_TARGET'] = '14.0'
   settings['MARKETING_VERSION'] = '3.6.9'
   settings['CURRENT_PROJECT_VERSION'] = '30609'
-  # 强化运行时是被 notarytool 公证接受的前提条件（见 macos/README.md「签名与公证」）。
+  # 强化运行时是被 notarytool 公证接受的前提条件（见 macos/DEVELOPMENT.md「签名与公证」）。
   # 与是否使用 Developer ID 签名无关：即使沿用默认的 ad-hoc 本机签名，Xcode 也允许打开
-  # 这个开关，只是 ad-hoc 产物本来就无法通过公证——打开它不影响本机开发/测试流程（R3-16）。
+  # 这个开关，只是 ad-hoc 产物本来就无法通过公证——打开它不影响本机开发/测试流程。
   settings['ENABLE_HARDENED_RUNTIME'] = 'YES'
   settings['CODE_SIGN_ENTITLEMENTS'] = 'Resources/VoiceTyper.entitlements'
   # 只出 arm64：见 macos/DESIGN.md 决策记录 D2。
@@ -116,7 +116,7 @@ info_plist_ref = resources_group.new_file('Resources/Info.plist')
 info_plist_ref.include_in_index = '0'
 
 # 与 Info.plist 同理：entitlements 只通过 CODE_SIGN_ENTITLEMENTS 构建设置在签名期被
-# codesign 读取，不应该被拷进 Contents/Resources 里（R3-16）。
+# codesign 读取，不应该被拷进 Contents/Resources 里。
 entitlements_ref = resources_group.new_file('Resources/VoiceTyper.entitlements')
 entitlements_ref.include_in_index = '0'
 

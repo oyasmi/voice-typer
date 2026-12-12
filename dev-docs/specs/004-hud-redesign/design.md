@@ -1,15 +1,15 @@
 # VoiceTyper · 桌面 HUD 视觉与动效重设计规格（macOS + Windows）
 
-[← Spec 索引](../README.md) · [macOS 架构设计](../../../macos/DESIGN.md) · [Windows 架构设计](../../../windows/DESIGN.md) · [R8 规格](../001-ux-r8/design.md) · [Windows 评审历史](../../reviews/windows-review-history.md) · [Windows 真机验证](../../verification/windows.md)
+[← Spec 索引](../README.md) · [macOS 架构总账](../../../macos/DESIGN.md) · [Windows 架构总账](../../../windows/DESIGN.md) · [R8 规格](../001-ux-r8/design.md) · [Windows 评审历史](../../reviews/windows-review-history.md) · [Windows 真机验证](../../verification/windows.md)
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | **双端已实施（随 3.6.5 发布），待真机肉眼观感核验**（macOS 自动化测试通过，实施结果见 `macos/DESIGN.md` §11.11；Windows 静态代码审查通过，实施结果见 `windows/DESIGN.md` §37） |
+| 状态 | **双端已实施（随 3.6.5 发布），待真机肉眼观感核验**（实施摘要见 `macos/DESIGN.md` §6 与 `windows/DESIGN.md` §6） |
 | 适用范围 | `macos/`（macOS 14.0+，Apple Silicon）与 `windows/`（.NET 10 + WinForms，Windows 10 / 11 x64 & arm64） |
 | 编号体系 | macOS：`HUD-<序号>` / `HUD-D<序号>`；Windows：`WHUD-<序号>` / `WHUD-D<序号>`。代码注释引用编号时只写编号 |
 | 读者 | 实施 Agent / 开发者；产品决策者看 §1–§2 即可 |
 
-> **证据口径**（沿用 `AGENTS.md` 与 `dev-docs/reviews/windows-review-history.md` §5）：交付时严格区分「代码审查通过」「编译与单元测试通过」与「真机肉眼观感验证通过」，不得把估算或交叉环境结果写成实测。
+> **证据口径**（沿用 `AGENTS.md` 与 `dev-docs/reviews/windows-review-history.md` §4）：交付时严格区分「代码审查通过」「编译与单元测试通过」与「真机肉眼观感验证通过」，不得把估算或交叉环境结果写成实测。
 
 ---
 
