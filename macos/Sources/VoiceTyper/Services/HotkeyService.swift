@@ -273,10 +273,10 @@ final class HotkeyService: @unchecked Sendable {
     }
 
     /// 同步结果卡片的按键拦截状态到 worker 线程。
-    func setResultCardKeyState(visible: Bool, enterArmed: Bool) {
+    func setResultCardKeyState(visible: Bool, enterArmed: Bool, dismissOnPaste: Bool) {
         guard let lifecycle = workerLifecycle, let session = activeSession else { return }
         lifecycle.performOnWorker {
-            session.resultCardFilter.setState(visible: visible, enterArmed: enterArmed)
+            session.resultCardFilter.setState(visible: visible, enterArmed: enterArmed, dismissOnPaste: dismissOnPaste)
         }
     }
 

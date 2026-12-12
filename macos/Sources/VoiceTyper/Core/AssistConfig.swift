@@ -508,6 +508,8 @@ enum AssistMode: String, Equatable, Sendable {
 
 /// 结果卡片标题语义变体。
 enum ResultCardTitleKind: String, Equatable, Sendable {
+    case resultCopied = "result_copied"
+    case resultIncomplete = "result_incomplete"
     case rewriteCopied = "rewrite_copied"
     case replyCopied = "reply_copied"
     case rewriteIncomplete = "rewrite_incomplete"
@@ -524,7 +526,7 @@ enum ResultCardKeycapKind: String, Equatable, Sendable {
     case replaceAndEscClose = "replace_and_esc"
 }
 
-/// 由 `ResultDisposition.decide` 唯一产出的完整执行与展示方案。
+/// 结果去向与展示方案，提交前须经过 decideForCommit 保护。
 struct DispositionPlan: Equatable, Sendable {
     let destination: DictationMetrics.ResultDestination
     let cardTitle: ResultCardTitleKind?
@@ -616,6 +618,29 @@ enum AssistModeFallback {
 /// 结果去向判定纯函数：
 /// 可编辑性是硬上限；模式只能从原地替换降级为结果卡片，永不反向升级。
 enum ResultDisposition {
+    /// 只允许明确改写自动提交，独立的回复短句不能因模型误标而覆盖原文。
+    static func decideForCommit(
+        editability: EditabilityConfidence, mode: AssistMode?, instruction: String, isTruncated: Bool
+    ) -> DispositionPlan {
+        let fallback = mode == nil ? AssistModeFallback.infer(instruction) : nil
+        let plan = decide(editability: editability, mode: mode, fallback: fallback, isTruncated: isTruncated)
+        if mode == .reply || fallback == .reply { return plan }
+        if mode == .rewrite {
+            var request = instruction.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            while let last = request.last, "。.!！?？".contains(last) { request.removeLast() }
+            switch request {
+            case "帮我回复他", "帮我回复她", "帮我回一下", "帮我回复一下",
+                 "回复他", "回复她", "reply to him", "reply to her", "reply to this": break
+            default: return plan
+            }
+        }
+        return DispositionPlan(
+            destination: .resultCard, cardTitle: isTruncated ? .resultIncomplete : .resultCopied,
+            cardKeycap: .pasteAndEscClose, enterArmed: false,
+            decisionReason: .fallback, effectiveModeForHistory: plan.effectiveModeForHistory
+        )
+    }
+
     static func decide(
         editability: EditabilityConfidence,
         mode: AssistMode?,

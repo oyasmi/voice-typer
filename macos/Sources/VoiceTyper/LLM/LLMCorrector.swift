@@ -450,8 +450,8 @@ actor LLMCorrector {
         finishReason: String?,
         tokenUsage: TokenUsage?
     ) -> (outcome: CorrectionOutcome, tokenUsage: TokenUsage?) {
-        if finishReason == "length" {
-            AppLog.llm.warning("LLM 输出被 max_tokens 截断，放弃修正并返回原文")
+        if finishReason == "length" || finishReason == OpenAIChatClient.incompleteStream {
+            AppLog.llm.warning("LLM 输出不完整，放弃修正并返回原文")
             return (.fellBack(text), tokenUsage)
         }
 

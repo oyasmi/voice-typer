@@ -352,4 +352,41 @@ public class LlmAssistantTests
         Assert.Equal("周五下午没空，周四上午可以。", text);
         Assert.Equal(AssistMode.Reply, mode);
     }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("data: [DONE]", false)]
+    [InlineData("data: {\"choices\":[{\"finish_reason\":\"stop\"}]}", false)]
+    [InlineData("data: {\"choices\":[{\"finish_reason\":\"length\"}]}\n\ndata: [DONE]", true)]
+    public async Task StreamRequiresCompletionEvidence(string tail, bool incomplete)
+    {
+        var body = """data: {"choices":[{"delta":{"content":"<mode>rewrite</mode>\n半句"}}]}""" + "\n\n" + tail;
+        using var assistant = MakeAssistant(new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "text/event-stream"),
+        }), stream: true);
+        var outcome = await assistant.AssistAsync("原文", "润色");
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(incomplete, outcome.IsTruncated);
+        Assert.Equal(incomplete ? ResultDestination.ResultCard : ResultDestination.ReplaceInPlace,
+            ResultDisposition.DecideForCommit(EditabilityConfidence.Editable, outcome.Mode, "润色", outcome.IsTruncated).Destination);
+        if (incomplete) Assert.False((await assistant.GenerateAsync("写一段话")).Succeeded);
+    }
+
+    [Theory]
+    [InlineData("broken")]
+    [InlineData("{\"choices\":[{\"delta\":{\"content\":42}}]}")]
+    [InlineData("{\"choices\":[{\"delta\":{\"refusal\":\"no\"}}]}")]
+    [InlineData("{\"choices\":[null]}")]
+    [InlineData("{\"error\":{\"code\":500}}")]
+    [InlineData("{\"choices\":[{\"finish_reason\":\"content_filter\"}]}")]
+    public async Task InvalidStreamCannotBeRescuedByDone(string invalid)
+    {
+        var body = """data: {"choices":[{"delta":{"content":"<mode>rewrite</mode>\n半句"}}]}""" + "\n\ndata: " + invalid + "\n\ndata: [DONE]";
+        using var assistant = MakeAssistant(new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "text/event-stream"),
+        }), stream: true);
+        Assert.False((await assistant.AssistAsync("原文", "润色")).Succeeded);
+    }
 }

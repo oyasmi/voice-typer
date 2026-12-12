@@ -110,6 +110,8 @@ VoiceTyper macOS 为**单进程、前后端一体、默认完全离线**的菜�
 
 ## 6. 近期演进与验证状态摘要
 
+**未发布 · [共享热键与结果保护](../dev-docs/specs/006-safe-assist/design.md)**　中断与再次切换会撤销待决选区读取，浮窗区分未确认选区和保留原文。异常结束或模式不明不自动改写，卡片按实际复制状态提示。已做 Swift 语法解析和本地化键集静态核对，尚待 Xcode 编译、单元测试和 Apple Silicon 真机验收。见[验证步骤](../dev-docs/verification/assist-mode.md)。
+
 | 版本 / 批次 | 核心里程碑 | 权威规格 / 依据 | 当前验证口径（区分自动化与真机） |
 | --- | --- | --- | --- |
 | **3.5.2**（R8） | `OutputFormatter` 中英文空格、内存最近结果、`HotkeyEventFilter` 主动吞键、密码框保护、看门狗与事件驱动预览、松键 150ms 补录 | [001-ux-r8](../dev-docs/specs/001-ux-r8/design.md) | macOS 原生编译与单测通过；已随 3.5.2 发布 |

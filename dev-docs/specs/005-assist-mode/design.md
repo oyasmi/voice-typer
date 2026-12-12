@@ -1,4 +1,5 @@
 # VoiceTyper ·「改写与回复」模式权威规格（Assist Mode）
+> 最终写回与中断保护见 [006](../006-safe-assist/design.md)。下文第 6 节为初步分类，缺失模式不再允许直接替换。卡片复制状态以系统写入结果为准。
 
 [← Spec 索引](../README.md) · [macOS 架构总账](../../../macos/DESIGN.md) · [Windows 架构总账](../../../windows/DESIGN.md) · [双端真机验收清单](../../verification/assist-mode.md) · [自定义词汇规格](../002-vocabulary/design.md) · [HUD 重设计规格](../004-hud-redesign/design.md)
 

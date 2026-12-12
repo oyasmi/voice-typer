@@ -85,6 +85,7 @@ final class AssistControllerTests: XCTestCase {
         private(set) var scheduledDeferredRestoreDelays: [TimeInterval] = []
         var insertResult: TextInsertionResult = .inserted(.accessibility)
         var replaceResult: TextInsertionResult = .inserted(.paste)
+        var canCopy = true
 
         func insert(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult {
             insertedTexts.append(text)
@@ -96,8 +97,9 @@ final class AssistControllerTests: XCTestCase {
             return replaceResult
         }
 
-        func copyToClipboard(text: String) {
+        func copyToClipboard(text: String) -> Bool {
             copiedTexts.append(text)
+            return true
         }
 
         @discardableResult
@@ -114,7 +116,7 @@ final class AssistControllerTests: XCTestCase {
         ) -> Bool {
             temporaryCopies.append((text, restoreAfter))
             deferredTemporaryCopyFlags.append(deferRestoreUntilDismiss)
-            return true
+            return canCopy
         }
 
         func scheduleDeferredClipboardRestore(after delay: TimeInterval) {
@@ -676,6 +678,7 @@ final class AssistControllerTests: XCTestCase {
         h.hotkey.release(.dictation)
         await h.assistant.waitUntilStarted(minCalls: 2)
         h.hotkey.press(.dictation)
+        h.hotkey.release(.dictation)
         await waitForCondition { h.recorder.completions.count == 2 }
         XCTAssertEqual(h.recorder.completions.last, .cancelled)
         XCTAssertTrue(h.insertion.insertedTexts.isEmpty)
@@ -1061,5 +1064,84 @@ final class AssistControllerTests: XCTestCase {
             XCTFail("期望 .resultCard")
         }
         XCTAssertEqual(h.insertion.temporaryCopies.last?.text, truncatedText)
+    }
+
+    func testInterruptionCancelsPendingSelection() async throws {
+        let h = try await makeHarness { cfg in
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
+        }
+        h.selection.shouldFallbackInSharedMode = true
+        h.selection.deferAsyncContinuation = true
+        h.hotkey.press(.dictation)
+        await waitForCondition { h.selection.asyncCaptureCalls == 1 }
+        XCTAssertTrue(h.controller.hasActiveSession)
+        XCTAssertTrue(h.hotkey.acceptsCancelWhenInactive)
+        h.controller.interruptRecording()
+        h.selection.completeDeferredCapture(with: .none)
+        await Task.yield()
+        XCTAssertFalse(h.hotkey.acceptsCancelWhenInactive)
+        XCTAssertFalse(h.controller.hasActiveSession)
+        XCTAssertEqual(h.audio.startCallCount, 0)
+    }
+
+    func testFailedCardCopyRetainsHistoryWithoutArmingKeys() async throws {
+        let h = try await makeHarness { cfg in
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
+        }
+        h.insertion.canCopy = false
+        h.selection.syncL1Result = .captured(SelectionContext(
+            text: "旧文", source: .accessibility, frontmostPID: 42, editability: .editable
+        ))
+        h.engine.setText("总结一下")
+        await h.assistant.setOutcome(.succeeded(text: "摘要", mode: nil, isTruncated: false, usage: nil, retriedWithoutThinking: false))
+        h.hotkey.press(.dictation)
+        feedSpeech(h)
+        h.hotkey.release(.dictation)
+        await waitForCondition { h.recorder.completions.count == 1 }
+        guard case .resultCard(let card) = h.recorder.completions.last else {
+            return XCTFail("缺标签的结果必须保留在卡片")
+        }
+        XCTAssertFalse(card.copied)
+        XCTAssertFalse(card.enterArmed)
+        XCTAssertEqual(card.keycap, .enterOrEscClose)
+        XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
+        XCTAssertEqual(h.recorder.historyRecorded.last?.1, .resultCard)
+        h.controller.notifyResultCardDismissed()
+        XCTAssertTrue(h.insertion.scheduledDeferredRestoreDelays.isEmpty)
+    }
+
+    func testCommitProtectsExplicitRepliesWithoutMatchingQuotedWords() {
+        for instruction in ["帮我回复他。", "Reply to her!", "回复她"] {
+            let plan = ResultDisposition.decideForCommit(
+                editability: .editable, mode: .rewrite, instruction: instruction, isTruncated: false
+            )
+            XCTAssertEqual(plan.destination, .resultCard)
+        }
+        let rewrite = ResultDisposition.decideForCommit(
+            editability: .editable, mode: .rewrite, instruction: "把帮我回复他改得正式些", isTruncated: false
+        )
+        XCTAssertEqual(rewrite.destination, .replaceInPlace)
+    }
+
+    func testSecondToggleCancelsPendingSelection() async throws {
+        let h = try await makeHarness { cfg in
+            cfg.assist.enabled = true
+            cfg.assist.trigger = .sharedHotkey
+            cfg.hotkey.mode = .toggle
+        }
+        h.selection.shouldFallbackInSharedMode = true
+        h.selection.deferAsyncContinuation = true
+        h.hotkey.press(.dictation)
+        h.hotkey.release(.dictation)
+        await waitForCondition { h.selection.asyncCaptureCalls == 1 }
+        h.hotkey.press(.dictation)
+        h.hotkey.release(.dictation)
+        XCTAssertFalse(h.controller.hasActiveSession)
+        XCTAssertFalse(h.hotkey.acceptsCancelWhenInactive)
+        h.selection.completeDeferredCapture(with: .none)
+        await Task.yield()
+        XCTAssertEqual(h.audio.startCallCount, 0)
     }
 }

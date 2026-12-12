@@ -500,6 +500,13 @@ final class LLMCorrectorTests: XCTestCase {
         XCTAssertEqual(report.tokenUsage, LLMCorrector.TokenUsage(promptTokens: 100, completionTokens: 12, cachedTokens: 80))
     }
 
+    func testMissingStreamEndPreservesDictation() async {
+        StubURLProtocol.responseHeaders = ["Content-Type": "text/event-stream"]
+        StubURLProtocol.handler = { _ in (200, #"data: {"choices":[{"delta":{"content":"半句"}}]}"#) }
+        let report = await makeCorrector(session: makeSession(), stream: true).correctWithReport("原始完整句子")
+        assertFellBack(report.outcome, "原始完整句子")
+    }
+
     func testStreamingFallsBackTransparentlyWhenGatewayReturnsJSON() async {
         StubURLProtocol.responseHeaders = ["Content-Type": "application/json"]
         StubURLProtocol.handler = { _ in (200, Self.okBody) }

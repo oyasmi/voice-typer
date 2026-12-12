@@ -6,6 +6,10 @@ struct ResultCardPresentation: Equatable, Sendable {
     let text: String
     let plan: DispositionPlan
     let telemetry: ResultCardTelemetry
+    let copied: Bool
+
+    var enterArmed: Bool { copied && plan.enterArmed }
+    var keycap: ResultCardKeycapKind { copied ? (plan.cardKeycap ?? .enterOrEscClose) : .enterOrEscClose }
 }
 
 @MainActor
@@ -102,6 +106,7 @@ final class VoiceTyperController {
         let id: UInt64
         let session: LocalASRSession
         let intent: SessionIntent
+        var selectionUnavailable = false
         let slot: HotkeySlot
         let hotkeyConfig: HotkeyConfig
         let scene: AppSceneCategory
@@ -225,9 +230,10 @@ final class VoiceTyperController {
 
     /// 当前活跃会话的意图与对应热键配置，供 `AppCoordinator` 驱动紫光 HUD。
     var activeSessionIntent: SessionIntent { active?.intent ?? .dictate }
+    var activeSelectionUnavailable: Bool { active?.selectionUnavailable ?? false }
     var activeHotkeyConfig: HotkeyConfig { active?.hotkeyConfig ?? config.hotkey }
     /// 是否存在进行中的会话（听写、改写或生成）。
-    var hasActiveSession: Bool { active != nil }
+    var hasActiveSession: Bool { active != nil || isCapturingSelection }
     /// 供 `AppCoordinator` 在 `activateReadyState()` 中判断门禁态启动的 `.listenOnly` tap 是否需升级为主动 tap。
     var isUsingActiveTap: Bool { hotkeyService.isActiveTap }
 
@@ -269,13 +275,17 @@ final class VoiceTyperController {
     var onResultCardEnterDisarmed: (() -> Void)?
 
     /// 同步结果卡片的全局键控状态。
-    func setResultCardKeyState(visible: Bool, enterArmed: Bool) {
-        hotkeyService.setResultCardKeyState(visible: visible, enterArmed: enterArmed)
+    func setResultCardKeyState(visible: Bool, enterArmed: Bool, dismissOnPaste: Bool = true) {
+        hotkeyService.setResultCardKeyState(visible: visible, enterArmed: enterArmed, dismissOnPaste: dismissOnPaste)
     }
 
     /// 结果卡片关闭收口：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。
+    private var cardCopyPending = false
+
     func notifyResultCardDismissed() {
-        hotkeyService.setResultCardKeyState(visible: false, enterArmed: false)
+        hotkeyService.setResultCardKeyState(visible: false, enterArmed: false, dismissOnPaste: false)
+        guard cardCopyPending else { return }
+        cardCopyPending = false
         textInsertionService.scheduleDeferredClipboardRestore(after: TextInsertionService.readOnlyClipboardRestoreDelay)
     }
     var isStarted: Bool { isRunning }
@@ -525,7 +535,7 @@ final class VoiceTyperController {
     func stop() {
         cancelPendingSelectionCapture()
         hotkeyService.acceptsCancelWhenInactive = false
-        hotkeyService.setResultCardKeyState(visible: false, enterArmed: false)
+        hotkeyService.setResultCardKeyState(visible: false, enterArmed: false, dismissOnPaste: false)
         hotkeyService.stop()
         audioCaptureService.stopWithoutResult()
         if active != nil {
@@ -535,6 +545,7 @@ final class VoiceTyperController {
     }
 
     private func cancelPendingSelectionCapture() {
+        if isCapturingSelection { hotkeyService.acceptsCancelWhenInactive = false }
         pendingCaptureGeneration &+= 1
         pendingCaptureSlot = nil
         pendingCaptureTask?.cancel()
@@ -602,6 +613,10 @@ final class VoiceTyperController {
             beginRecording(slot: slot, pressedAt: pressedAt, announcesRefusal: !slotHotkey.isModifierOnly)
         case .toggle:
             if slotHotkey.isModifierOnly { return }
+            if isCapturingSelection, slot == pendingCaptureSlot {
+                cancelPendingSelectionCapture()
+                return
+            }
             if isRecording {
                 finishRecording()
             } else {
@@ -619,8 +634,8 @@ final class VoiceTyperController {
             return
         }
 
-        // L2 异步选区捕获尚未完成时用户已松手（hold 模式）：作废本次捕获，不产生孤儿录音。
-        if isCapturingSelection, slot == pendingCaptureSlot, slotHotkey.mode == .hold {
+        // 按住模式松手或单修饰键切换模式再次单击时，作废尚未完成的捕获。
+        if isCapturingSelection, slot == pendingCaptureSlot, slotHotkey.mode == .hold || slotHotkey.isModifierOnly {
             cancelPendingSelectionCapture()
             return
         }
@@ -801,9 +816,11 @@ final class VoiceTyperController {
         pendingCaptureGeneration &+= 1
         let generation = pendingCaptureGeneration
         pendingCaptureSlot = slot
+        hotkeyService.acceptsCancelWhenInactive = true
         let maxChars = config.assist.maxSelectionChars
+        let targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         pendingCaptureTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.pendingCaptureGeneration == generation, !Task.isCancelled else { return }
             let captureResult = await self.selectionCaptureService.capture(
                 allowClipboardFallback: true,
                 maxChars: maxChars
@@ -811,7 +828,9 @@ final class VoiceTyperController {
             guard self.pendingCaptureGeneration == generation else { return }
             self.pendingCaptureSlot = nil
             self.pendingCaptureTask = nil
-            guard self.isRunning, self.active == nil else { return }
+            self.hotkeyService.acceptsCancelWhenInactive = false
+            guard self.isRunning, self.active == nil,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID else { return }
             let probeNanos = self.now() &- probeStartedAt
             let decision = AssistTriggerRouter.route(
                 assistEnabled: self.config.assist.enabled,
@@ -847,6 +866,7 @@ final class VoiceTyperController {
             beginDictationSession(
                 slot: slot,
                 intent: .dictate,
+                selectionUnavailable: captureResult == .unavailable,
                 probeNanos: probeNanos,
                 pressedAt: pressedAt
             )
@@ -1010,6 +1030,7 @@ final class VoiceTyperController {
     /// 锁屏 / 睡眠 / 切换用户时由协调器调用：录音阶段静默丢弃（没有人在听，
     /// 也不弹「已取消」）；已松键进入补录窗口或识别阶段不动——结果照常上屏或进入「最近结果」。
     func interruptRecording() {
+        if isCapturingSelection { cancelPendingSelectionCapture() }
         guard let utterance = active, utterance.phase == .recording, !utterance.isStoppingCapture else { return }
         audioCaptureService.stopWithoutResult()
         finish(.interrupted)
@@ -1102,6 +1123,7 @@ final class VoiceTyperController {
     private func beginDictationSession(
         slot: HotkeySlot,
         intent: SessionIntent,
+        selectionUnavailable: Bool = false,
         probeNanos: UInt64?,
         pressedAt: UInt64
     ) {
@@ -1233,6 +1255,7 @@ final class VoiceTyperController {
             utterance.metrics.inputTransport = device.transport
             utterance.metrics.inputSwitchedByAuto = device.switchedByAuto
         }
+        utterance.selectionUnavailable = selectionUnavailable
         active = utterance
         scheduleSilenceProbes(for: utterance)
         startStuckKeyWatchdog(for: utterance)
@@ -1514,7 +1537,7 @@ final class VoiceTyperController {
         case .timeout:
             return L("请求超时，原文未修改")
         case .truncated:
-            return L("输出过长被截断，原文未修改")
+            return L("输出不完整，原文未修改")
         case .rateLimited:
             return L("请求过于频繁，原文未修改")
         default:
@@ -1538,11 +1561,10 @@ final class VoiceTyperController {
         guard isRunning else { return .discarded }
 
         if task == .selection, case .selection(let ctx) = utterance.intent {
-            let fallback: AssistMode? = parsedMode == nil ? AssistModeFallback.infer(instruction) : nil
-            let plan = ResultDisposition.decide(
+            let plan = ResultDisposition.decideForCommit(
                 editability: ctx.editability,
                 mode: parsedMode,
-                fallback: fallback,
+                instruction: instruction,
                 isTruncated: isTruncated
             )
             let modeTag: DictationMetrics.AssistModeTag
@@ -1557,11 +1579,12 @@ final class VoiceTyperController {
 
             if plan.destination == .resultCard {
                 let historySource: DictationHistory.Source = plan.effectiveModeForHistory == .reply ? .reply : .rewrite
-                _ = textInsertionService.copyTemporarilyToClipboard(
+                let copied = textInsertionService.copyTemporarilyToClipboard(
                     text: finalText,
                     restoreAfter: TextInsertionService.readOnlyClipboardRestoreDelay,
                     deferRestoreUntilDismiss: true
                 )
+                cardCopyPending = copied
                 emit(.resultAvailable(finalText, .resultCard, historySource))
                 let telemetry = ResultCardTelemetry(
                     sessionID: metrics.sessionID,
@@ -1570,22 +1593,17 @@ final class VoiceTyperController {
                     confidence: ctx.editability,
                     isTruncated: isTruncated
                 )
-                emit(.finished(.resultCard(ResultCardPresentation(text: finalText, plan: plan, telemetry: telemetry))))
+                emit(.finished(.resultCard(ResultCardPresentation(text: finalText, plan: plan, telemetry: telemetry, copied: copied))))
                 return .resultCard
             }
 
             if focusInspector.isFocusedElementSecure() {
-                textInsertionService.copyToClipboard(text: finalText)
-                emit(.resultAvailable(finalText, .copiedFocusChanged, .rewrite))
-                emit(.finished(.error(L("目标是密码输入框，结果已复制到剪贴板"))))
+                copyFallback(finalText, kind: .copiedFocusChanged, source: .rewrite, success: L("目标是密码输入框，结果已复制到剪贴板"))
                 return .focusChanged
             }
 
             if !selectionCaptureService.isSelectionStillPresent(for: ctx) {
-                textInsertionService.copyToClipboard(text: finalText)
-                AppLog.app.warning("改写完成但原选区已取消或变化，改为复制到剪贴板")
-                emit(.resultAvailable(finalText, .copiedFocusChanged, .rewrite))
-                emit(.finished(.error(L("选区已变化，结果已复制到剪贴板"))))
+                copyFallback(finalText, kind: .copiedFocusChanged, source: .rewrite, success: L("选区已变化，结果已复制到剪贴板"))
                 return .focusChanged
             }
 
@@ -1605,20 +1623,13 @@ final class VoiceTyperController {
                 emit(.finished(.inserted(text: finalText, note: nil)))
                 return .inserted
             case .focusChanged:
-                textInsertionService.copyToClipboard(text: finalText)
-                AppLog.app.warning("目标窗口已切换，结果已复制到剪贴板")
-                emit(.resultAvailable(finalText, .copiedFocusChanged, .rewrite))
-                emit(.finished(.error(L("目标窗口已切换，结果已复制到剪贴板"))))
+                copyFallback(finalText, kind: .copiedFocusChanged, source: .rewrite, success: L("目标窗口已切换，结果已复制到剪贴板"))
                 return .focusChanged
             case .unconfirmed:
-                textInsertionService.copyToClipboard(text: finalText)
-                emit(.resultAvailable(finalText, .copiedInsertFailed, .rewrite))
-                emit(.finished(.error(L("目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板"))))
+                copyFallback(finalText, kind: .copiedInsertFailed, source: .rewrite, success: L("目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板"))
                 return .insertFailed
             case .failed:
-                textInsertionService.copyToClipboard(text: finalText)
-                emit(.resultAvailable(finalText, .copiedInsertFailed, .rewrite))
-                emit(.finished(.error(L("插入失败，已复制到剪贴板，可手动粘贴"))))
+                copyFallback(finalText, kind: .copiedInsertFailed, source: .rewrite, success: L("插入失败，已复制到剪贴板，可手动粘贴"))
                 return .insertFailed
             }
         }
@@ -1626,9 +1637,7 @@ final class VoiceTyperController {
         // 无选区生成（.generate）
         metrics.assistDisposition = .insertAtCursor
         if focusInspector.isFocusedElementSecure() {
-            textInsertionService.copyToClipboard(text: finalText)
-            emit(.resultAvailable(finalText, .copiedFocusChanged, .generate))
-            emit(.finished(.error(L("目标是密码输入框，结果已复制到剪贴板"))))
+            copyFallback(finalText, kind: .copiedFocusChanged, source: .generate, success: L("目标是密码输入框，结果已复制到剪贴板"))
             return .focusChanged
         }
 
@@ -1647,22 +1656,22 @@ final class VoiceTyperController {
             emit(.finished(.inserted(text: finalText, note: nil)))
             return .inserted
         case .focusChanged:
-            textInsertionService.copyToClipboard(text: finalText)
-            AppLog.app.warning("目标窗口已切换，结果已复制到剪贴板")
-            emit(.resultAvailable(finalText, .copiedFocusChanged, .generate))
-            emit(.finished(.error(L("目标窗口已切换，结果已复制到剪贴板"))))
+            copyFallback(finalText, kind: .copiedFocusChanged, source: .generate, success: L("目标窗口已切换，结果已复制到剪贴板"))
             return .focusChanged
         case .unconfirmed:
-            textInsertionService.copyToClipboard(text: finalText)
-            emit(.resultAvailable(finalText, .copiedInsertFailed, .generate))
-            emit(.finished(.error(L("目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板"))))
+            copyFallback(finalText, kind: .copiedInsertFailed, source: .generate, success: L("目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板"))
             return .insertFailed
         case .failed:
-            textInsertionService.copyToClipboard(text: finalText)
-            emit(.resultAvailable(finalText, .copiedInsertFailed, .generate))
-            emit(.finished(.error(L("插入失败，已复制到剪贴板，可手动粘贴"))))
+            copyFallback(finalText, kind: .copiedInsertFailed, source: .generate, success: L("插入失败，已复制到剪贴板，可手动粘贴"))
             return .insertFailed
         }
+    }
+
+    private func copyFallback(_ text: String, kind: DictationHistory.Kind, source: DictationHistory.Source, success: String) {
+        let copied = textInsertionService.copyToClipboard(text: text)
+        emit(.resultAvailable(text, kind, source))
+        if !copied { AppLog.app.warning("复制失败，结果保留在最近结果中") }
+        emit(.finished(.error(copied ? success : L("复制失败，可从最近结果找回"))))
     }
 
     /// 识别失败的兜底：只有**超时**才把已识别的部分复制到剪贴板；
@@ -1674,9 +1683,7 @@ final class VoiceTyperController {
         }
         let output = OutputFormatter.formatForOutput(partial, vocabulary: vocabularyReplacer)
         if timedOut {
-            textInsertionService.copyToClipboard(text: output)
-            emit(.resultAvailable(output, .partialAfterTimeout, .dictate))
-            emit(.finished(.error(L("识别超时，已把识别出的部分复制到剪贴板"))))
+            copyFallback(output, kind: .partialAfterTimeout, source: .dictate, success: L("识别超时，已把识别出的部分复制到剪贴板"))
         } else {
             emit(.resultAvailable(output, .partialAfterFailure, .dictate))
             let base = message.trimmingCharacters(in: CharacterSet(charactersIn: "。.！!，, ").union(.whitespaces))
@@ -1709,10 +1716,7 @@ final class VoiceTyperController {
 
         // toggle 模式录音中途焦点可能移到了密码框：同一应用内的切换 PID 校验发现不了。
         if focusInspector.isFocusedElementSecure() {
-            textInsertionService.copyToClipboard(text: output)
-            AppLog.app.warning("目标是密码输入框，插入已取消，改为复制到剪贴板")
-            emit(.resultAvailable(output, .copiedFocusChanged, .dictate))
-            emit(.finished(.error(L("目标是密码输入框，结果已复制到剪贴板"))))
+            copyFallback(output, kind: .copiedFocusChanged, source: .dictate, success: L("目标是密码输入框，结果已复制到剪贴板"))
             return .focusChanged
         }
 
@@ -1728,23 +1732,15 @@ final class VoiceTyperController {
             return .inserted
         case .focusChanged:
             // 录音开始到插入之间前台应用已切换：不写入用户未预期的窗口，只复制到剪贴板。
-            textInsertionService.copyToClipboard(text: output)
-            AppLog.app.warning("目标窗口已变化，插入已取消，改为复制到剪贴板")
-            emit(.resultAvailable(output, .copiedFocusChanged, .dictate))
-            emit(.finished(.error(L("目标窗口已切换，结果已复制到剪贴板"))))
+            copyFallback(output, kind: .copiedFocusChanged, source: .dictate, success: L("目标窗口已切换，结果已复制到剪贴板"))
             return .focusChanged
         case .unconfirmed:
             // 写入请求已发出但目标应用没及时回复：文字可能稍后出现，不能再粘贴一遍。
-            textInsertionService.copyToClipboard(text: output)
-            emit(.resultAvailable(output, .copiedInsertFailed, .dictate))
-            emit(.finished(.error(L("目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板"))))
+            copyFallback(output, kind: .copiedInsertFailed, source: .dictate, success: L("目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板"))
             return .insertFailed
         case .failed:
             // 插入失败兜底：把结果写入剪贴板，避免长听写内容彻底丢失。
-            textInsertionService.copyToClipboard(text: output)
-            AppLog.app.error("文本插入失败，已复制到剪贴板")
-            emit(.resultAvailable(output, .copiedInsertFailed, .dictate))
-            emit(.finished(.error(L("插入失败，已复制到剪贴板，可手动粘贴"))))
+            copyFallback(output, kind: .copiedInsertFailed, source: .dictate, success: L("插入失败，已复制到剪贴板，可手动粘贴"))
             return .insertFailed
         }
     }

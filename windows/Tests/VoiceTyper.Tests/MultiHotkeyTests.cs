@@ -128,4 +128,14 @@ public class MultiHotkeyTests
             (ResultCardKeyAction.None, false),
             filter.OnKey(0x56, isDown: false, hasModifiers: true, isPureCtrl: true));
     }
+
+    [Fact]
+    public void FailedCopyDoesNotDismissCardOnPaste()
+    {
+        var filter = new ResultCardKeyFilter();
+        filter.SetState(true, false, dismissOnPaste: false);
+        Assert.Equal((ResultCardKeyAction.None, false), filter.OnKey(0x56, true, true, true));
+        Assert.True(filter.IsVisible);
+        Assert.Equal((ResultCardKeyAction.DismissEsc, true), filter.OnKey(0x1B, true, false));
+    }
 }

@@ -21,7 +21,7 @@ protocol HotkeyListening: AnyObject {
     /// 结果卡片键控回调。
     var onResultCardDismiss: ((ResultCardDismissReason) -> Void)? { get set }
     var onResultCardEnterDisarmed: (() -> Void)? { get set }
-    func setResultCardKeyState(visible: Bool, enterArmed: Bool)
+    func setResultCardKeyState(visible: Bool, enterArmed: Bool, dismissOnPaste: Bool)
     func start(with hotkey: HotkeyConfig) throws
     func start(primary: HotkeyConfig, secondary: HotkeyConfig?) throws
     func stop()
@@ -55,7 +55,7 @@ extension HotkeyListening {
         get { nil }
         set {}
     }
-    func setResultCardKeyState(visible: Bool, enterArmed: Bool) {}
+    func setResultCardKeyState(visible: Bool, enterArmed: Bool, dismissOnPaste: Bool) {}
     func start(primary: HotkeyConfig, secondary: HotkeyConfig?) throws {
         try start(with: primary)
     }
@@ -79,7 +79,7 @@ protocol TextInserting: AnyObject {
     func insert(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult
     /// 改写与回复模式原子替换选区（跳过 AX 直走安全剪贴板粘贴以保障一步 `⌘Z` 撤销）。
     func replaceSelection(text: String, expectedFrontmostPID: pid_t?) -> TextInsertionResult
-    func copyToClipboard(text: String)
+    @discardableResult func copyToClipboard(text: String) -> Bool
     /// 将结果卡片文本临时暂存到剪贴板并在 `restoreAfter` 秒后自动恢复原剪贴板。
     @discardableResult func copyTemporarilyToClipboard(text: String, restoreAfter: TimeInterval) -> Bool
     /// 支持卡片关闭后再开始倒计时的剪贴板暂存重载。
@@ -104,7 +104,6 @@ extension TextInserting {
     }
     @discardableResult func copyTemporarilyToClipboard(text: String, restoreAfter: TimeInterval) -> Bool {
         copyToClipboard(text: text)
-        return true
     }
     @discardableResult func copyTemporarilyToClipboard(
         text: String,

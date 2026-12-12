@@ -1632,9 +1632,13 @@ final class ResultCardController: NSWindowController {
         currentText = text
         isCardVisible = true
         activeTelemetry = presentation.telemetry
-        keycapKind = presentation.plan.cardKeycap ?? .enterOrEscClose
+        keycapKind = presentation.keycap
 
         switch presentation.plan.cardTitle {
+        case .resultCopied:
+            titleLabel.stringValue = L("处理结果 · 已复制")
+        case .resultIncomplete:
+            titleLabel.stringValue = L("处理结果 · 内容不完整")
         case .rewriteCopied:
             titleLabel.stringValue = L("改写 · 已复制")
         case .rewriteIncomplete:
@@ -1646,7 +1650,10 @@ final class ResultCardController: NSWindowController {
         }
         closeButton.toolTip = L("关闭")
         closeButton.setAccessibilityLabel(L("关闭"))
-        charCountLabel.stringValue = LF("%d 字", text.count)
+        if !presentation.copied {
+            titleLabel.stringValue = presentation.telemetry.isTruncated ? L("内容不完整 · 未复制") : L("未复制")
+        }
+        charCountLabel.stringValue = presentation.copied ? LF("%d 字", text.count) : L("可从最近结果复制")
 
         switch keycapKind {
         case .pasteAndEscClose:
@@ -1661,7 +1668,7 @@ final class ResultCardController: NSWindowController {
             primaryActionBadge.setBadge(nil)
             footerDotLabel.isHidden = true
             dismissHintBadge.setBadge(HUDShortcutBadge(
-                key: presentation.plan.enterArmed ? "Enter / Esc" : "Esc",
+                key: presentation.enterArmed ? "Enter / Esc" : "Esc",
                 action: L("关闭")
             ))
         }

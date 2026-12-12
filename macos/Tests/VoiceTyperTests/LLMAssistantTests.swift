@@ -390,4 +390,32 @@ final class LLMAssistantTests: XCTestCase {
         XCTAssertEqual(result.text, "周五下午没空，周四上午可以。")
         XCTAssertEqual(result.mode, .reply)
     }
+
+    func testStreamNeedsCompletionEvidence() async {
+        StubURLProtocol.responseHeaders = ["Content-Type": "text/event-stream"]
+        let head = #"data: {"choices":[{"delta":{"content":"<mode>rewrite</mode>\n半句"}}]}"# + "\n\n"
+        for tail in ["", "data: [DONE]", #"data: {"choices":[{"finish_reason":"stop"}]}"#] {
+            StubURLProtocol.handler = { _ in (200, head + tail) }
+            let assistant = makeAssistant(stream: true)
+            let outcome = await assistant.assist(selectedText: "原文", instruction: "润色")
+            guard case .succeeded(_, let mode, let truncated, _, _) = outcome else {
+                return XCTFail("有效正文应保留")
+            }
+            XCTAssertEqual(truncated, tail.isEmpty)
+            let plan = ResultDisposition.decideForCommit(
+                editability: .editable, mode: mode, instruction: "润色", isTruncated: truncated
+            )
+            XCTAssertEqual(plan.destination, tail.isEmpty ? .resultCard : .replaceInPlace)
+            if tail.isEmpty {
+                let result = await assistant.generate(instruction: "写一段话")
+                XCTAssertEqual(result, .failed(reason: .truncated))
+            }
+        }
+        for bad in [#"{"choices":[{"delta":{"content":42}}]}"#, #"{"choices":[{"delta":{"refusal":"no"}}]}"#,
+                    #"{"choices":[null]}"#, "broken", #"{"error":{"code":500}}"#, #"{"choices":[{"finish_reason":"content_filter"}]}"#] {
+            StubURLProtocol.handler = { _ in (200, head + "data: " + bad + "\n\ndata: [DONE]") }
+            let outcome = await makeAssistant(stream: true).assist(selectedText: "原文", instruction: "润色")
+            XCTAssertEqual(outcome, .failed(reason: .malformed))
+        }
+    }
 }

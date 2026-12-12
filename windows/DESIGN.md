@@ -112,6 +112,8 @@ TrayApplicationContext
 
 ## 6. 近期演进与验证状态摘要
 
+**未发布 · [共享热键与结果保护](../dev-docs/specs/006-safe-assist/design.md)**　选区读取改为异步等待，中断、松键、Esc 与切窗均可阻止迟到启动。单修饰键组合操作不取消助手，延后写回在备份和修饰键就绪后复核选区。合并流式预览刷新，异常结束或模式不明不自动改写，卡片按实际复制状态提示。Linux 上 .NET 10 交叉构建和 308 项定向逻辑测试通过，原生钩子、设备、剪贴板和混合 DPI 尚待验收。见[验证步骤](../dev-docs/verification/assist-mode.md)。
+
 | 版本 / 批次 | 核心里程碑 | 权威规格 / 追踪 | 代码与自动化 | Windows x64 / arm64 真机 |
 | --- | --- | --- | --- | --- |
 | **3.5.x**（R8 / W5） | 独立钩子线程、剪贴板后台备份、锁屏恢复、中英文空格、右 Ctrl 默认热键、快捷历史与 `ReadinessPolicy` 拆分 | [001-ux-r8](../dev-docs/specs/001-ux-r8/design.md) · [评审历史](../dev-docs/reviews/windows-review-history.md) | Windows/Linux 测试通过 | 未完成系统性整体验收（见 [verification/windows.md](../dev-docs/verification/windows.md)） |

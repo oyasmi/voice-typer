@@ -56,6 +56,9 @@ struct OpenAIChatResponse: Sendable {
 /// - SSE 流式读取、忽略 `delta.reasoning_content` / `delta.thinking` 与 `application/json` 透明降级；
 /// - `TokenUsage` 解析与脱敏错误分类（响应正文绝不落日志）。
 actor OpenAIChatClient {
+    /// 区分缺少完成事件的正常 EOF 与达到长度上限。
+    static let incompleteStream = "incomplete_stream"
+
     private let session: URLSession
     private let ownsSession: Bool
     private let capabilityStore: any LLMCapabilityStoring
@@ -364,7 +367,13 @@ actor OpenAIChatClient {
         lineBytes.reserveCapacity(512)
         var totalBytesRead = 0
 
-        func processSSELine(_ rawLine: String) -> Bool {
+        func streamString(_ value: Any?) throws -> String? {
+            guard let value, !(value is NSNull) else { return nil }
+            guard let text = value as? String else { throw LLMCorrector.LLMError.malformedResponse }
+            return text
+        }
+
+        func processSSELine(_ rawLine: String) throws -> Bool {
             let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : rawLine
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty || trimmed.hasPrefix(":") {
@@ -375,32 +384,40 @@ actor OpenAIChatClient {
             }
             sawSSEDataEvent = true
             let payloadText = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            if payloadText.isEmpty { return false }
             if payloadText == "[DONE]" {
                 return true
             }
             guard let jsonData = payloadText.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
-                return false
+                  let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+                  obj["error"] == nil || obj["error"] is NSNull else {
+                throw LLMCorrector.LLMError.malformedResponse
             }
             sawValidSSEChunk = true
             if let chunkUsage = Self.parseTokenUsage(obj) {
                 tokenUsage = chunkUsage
             }
-            if let choices = obj["choices"] as? [[String: Any]], let first = choices.first {
-                if let reason = first["finish_reason"] as? String, !reason.isEmpty {
-                    finishReason = reason
-                }
-                // 仅拼接 delta.content，显式忽略 delta.reasoning_content / delta.thinking。
-                if let delta = first["delta"] as? [String: Any],
-                   let piece = delta["content"] as? String,
-                   !piece.isEmpty {
-                    accumulated += piece
-                    if let onPreview {
-                        let candidate = previewSanitizer != nil ? previewSanitizer?(accumulated) : accumulated
-                        if let preview = candidate, !preview.isEmpty, preview != lastEmittedPreview {
-                            lastEmittedPreview = preview
-                            onPreview(preview)
-                        }
+            guard let choices = obj["choices"] else { return false }
+            guard let entries = choices as? [Any] else { throw LLMCorrector.LLMError.malformedResponse }
+            guard let entry = entries.first else { return false }
+            guard let first = entry as? [String: Any] else { throw LLMCorrector.LLMError.malformedResponse }
+            if let reason = try streamString(first["finish_reason"]), !reason.isEmpty {
+                guard reason == "stop" || reason == "length" else { throw LLMCorrector.LLMError.malformedResponse }
+                if finishReason != "length" { finishReason = reason }
+            }
+            guard let rawDelta = first["delta"], !(rawDelta is NSNull) else { return false }
+            guard let delta = rawDelta as? [String: Any] else { throw LLMCorrector.LLMError.malformedResponse }
+            if let refusal = try streamString(delta["refusal"]), !refusal.isEmpty {
+                throw LLMCorrector.LLMError.malformedResponse
+            }
+            // 允许空增量和统计帧，正文类型错误则整次响应不可提交。
+            if let piece = try streamString(delta["content"]), !piece.isEmpty {
+                accumulated += piece
+                if let onPreview {
+                    let candidate = previewSanitizer != nil ? previewSanitizer?(accumulated) : accumulated
+                    if let preview = candidate, !preview.isEmpty, preview != lastEmittedPreview {
+                        lastEmittedPreview = preview
+                        onPreview(preview)
                     }
                 }
             }
@@ -421,7 +438,7 @@ actor OpenAIChatClient {
             if byte == 0x0A { // '\n'
                 let line = String(decoding: lineBytes, as: UTF8.self)
                 lineBytes.removeAll(keepingCapacity: true)
-                if processSSELine(line) {
+                if try processSSELine(line) {
                     done = true
                     break
                 }
@@ -431,7 +448,7 @@ actor OpenAIChatClient {
         }
         if !done, !lineBytes.isEmpty {
             let line = String(decoding: lineBytes, as: UTF8.self)
-            _ = processSSELine(line)
+            done = try processSSELine(line)
         }
 
         if !sawSSEDataEvent {
@@ -443,6 +460,7 @@ actor OpenAIChatClient {
         guard sawValidSSEChunk else {
             throw LLMCorrector.LLMError.malformedResponse
         }
+        if !done && finishReason == nil { finishReason = Self.incompleteStream }
         return RawCompletion(content: accumulated, finishReason: finishReason, usage: tokenUsage)
     }
 

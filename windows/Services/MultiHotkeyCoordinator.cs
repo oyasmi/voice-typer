@@ -172,15 +172,17 @@ internal sealed class ResultCardKeyFilter
 
     private volatile bool _isVisible;
     private volatile bool _isEnterArmed;
+    private volatile bool _dismissOnPaste;
     private readonly HashSet<int> _consumedVks = new();
 
     public bool IsVisible => _isVisible;
     public bool IsEnterArmed => _isEnterArmed;
 
-    public void SetState(bool visible, bool enterArmed)
+    public void SetState(bool visible, bool enterArmed, bool dismissOnPaste = true)
     {
-        _isVisible = visible;
+        _dismissOnPaste = dismissOnPaste;
         _isEnterArmed = visible && enterArmed;
+        _isVisible = visible;
     }
 
     public void Reset()
@@ -231,7 +233,7 @@ internal sealed class ResultCardKeyFilter
         }
 
         // 用户按纯 Ctrl+V 粘贴时放行按键（不消费），同时自动关闭结果卡片。
-        if (isPureCtrl && vk == VkV)
+        if (_dismissOnPaste && isPureCtrl && vk == VkV)
         {
             _isVisible = false;
             _isEnterArmed = false;

@@ -423,7 +423,7 @@ internal sealed class LlmAssistant : IAssistExecuting
             if (isTruncated)
             {
                 var compTokens = response.Usage?.CompletionTokens?.ToString() ?? "-";
-                AppLog.Warn("llm", $"改写与回复输出触达长度上限，保留已生成部分走结果卡片（max_tokens={maxTokens}, comp_tokens={compTokens}, out_chars={cleaned.Length}）");
+                AppLog.Warn("llm", $"改写与回复输出不完整，保留已生成部分走结果卡片（max_tokens={maxTokens}, comp_tokens={compTokens}, out_chars={cleaned.Length}）");
             }
             return AssistOutcome.Ok(cleaned, response.Usage, response.RetriedWithoutThinking, parsedMode, isTruncated);
         }
@@ -711,8 +711,8 @@ internal sealed class LlmAssistant : IAssistExecuting
         bool allowPartialOnLength = false,
         AssistTask task = AssistTask.Selection)
     {
-        var hitLengthLimit = finishReason == "length";
-        if (hitLengthLimit && (!allowPartialOnLength || task == AssistTask.Generate))
+        var incomplete = finishReason is "length" or OpenAiChatClient.IncompleteStream;
+        if (incomplete && (!allowPartialOnLength || task == AssistTask.Generate))
         {
             return (false, null, null, false, AssistFailureReason.Truncated);
         }
@@ -784,9 +784,11 @@ internal sealed class LlmAssistant : IAssistExecuting
             return (false, null, null, false, AssistFailureReason.DegenerateLoop);
         }
 
-        if (hitLengthLimit && allowPartialOnLength)
+        if (incomplete && allowPartialOnLength)
         {
-            return (true, content + TruncatedCardSuffix, parsedMode, true, AssistFailureReason.None);
+            var suffix = finishReason == "length" ? TruncatedCardSuffix
+                : "\n\n" + L10n.T("（连接提前结束，内容不完整）");
+            return (true, content + suffix, parsedMode, true, AssistFailureReason.None);
         }
         return (true, content, parsedMode, false, AssistFailureReason.None);
     }

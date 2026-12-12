@@ -1,4 +1,5 @@
 # VoiceTyper · 桌面 HUD 视觉与动效重设计规格（macOS + Windows）
+> 共享热键的等待、短句和结果反馈由 [006](../006-safe-assist/design.md) 补充。
 
 [← Spec 索引](../README.md) · [macOS 架构总账](../../../macos/DESIGN.md) · [Windows 架构总账](../../../windows/DESIGN.md) · [R8 规格](../001-ux-r8/design.md) · [Windows 评审历史](../../reviews/windows-review-history.md) · [Windows 真机验证](../../verification/windows.md)
 

@@ -44,6 +44,19 @@ internal sealed record OpenAiChatResponse(
 /// </summary>
 internal sealed class OpenAiChatClient : IDisposable
 {
+    // 仅供本地输出校验使用，区分正常 EOF 缺少完成事件与达到长度上限。
+    internal const string IncompleteStream = "incomplete_stream";
+
+    private static string? ReadStreamString(JsonElement obj, string key)
+    {
+        if (!obj.TryGetProperty(key, out var value) || value.ValueKind == JsonValueKind.Null) return null;
+        if (value.ValueKind != JsonValueKind.String) throw InvalidStream();
+        return value.GetString();
+    }
+
+    private static LlmException InvalidStream() =>
+        new(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
+
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
     private readonly ILlmCapabilityStore _capabilityStore;
@@ -335,6 +348,7 @@ internal sealed class OpenAiChatClient : IDisposable
             LlmCorrector.TokenUsage? tokenUsage = null;
             bool sawSseDataEvent = false;
             bool sawValidSseChunk = false;
+            bool done = false;
             int totalCharsRead = 0;
 
             try
@@ -360,53 +374,51 @@ internal sealed class OpenAiChatClient : IDisposable
 
                     sawSseDataEvent = true;
                     var dataText = trimmed[5..].Trim();
-                    if (dataText == "[DONE]") break;
+                    if (dataText.Length == 0) continue;
+                    if (dataText == "[DONE]")
+                    {
+                        done = true;
+                        break;
+                    }
 
                     JsonDocument? chunkDoc = null;
                     try { chunkDoc = JsonDocument.Parse(dataText); }
-                    catch (JsonException) { continue; }
+                    catch (JsonException) { throw InvalidStream(); }
 
                     using (chunkDoc)
                     {
-                        if (chunkDoc.RootElement.ValueKind != JsonValueKind.Object) continue;
+                        if (chunkDoc.RootElement.ValueKind != JsonValueKind.Object
+                            || (chunkDoc.RootElement.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null))
+                            throw InvalidStream();
                         sawValidSseChunk = true;
                         if (ParseTokenUsage(chunkDoc.RootElement) is { } chunkUsage)
                         {
                             tokenUsage = chunkUsage;
                         }
-                        if (chunkDoc.RootElement.TryGetProperty("choices", out var choices)
-                            && choices.ValueKind == JsonValueKind.Array
-                            && choices.GetArrayLength() > 0)
+                        if (!chunkDoc.RootElement.TryGetProperty("choices", out var choices)) continue;
+                        if (choices.ValueKind != JsonValueKind.Array) throw InvalidStream();
+                        if (choices.GetArrayLength() == 0) continue;
+                        var first = choices[0];
+                        if (first.ValueKind != JsonValueKind.Object) throw InvalidStream();
+                        if (ReadStreamString(first, "finish_reason") is { Length: > 0 } reason)
                         {
-                            var first = choices[0];
-                            if (first.ValueKind == JsonValueKind.Object)
+                            if (reason is not ("stop" or "length")) throw InvalidStream();
+                            if (finishReason != "length") finishReason = reason;
+                        }
+                        if (!first.TryGetProperty("delta", out var delta) || delta.ValueKind == JsonValueKind.Null) continue;
+                        if (delta.ValueKind != JsonValueKind.Object || ReadStreamString(delta, "refusal") is { Length: > 0 })
+                            throw InvalidStream();
+                        // 允许空增量和统计帧，正文类型错误则整次响应不可提交。
+                        if (ReadStreamString(delta, "content") is not { Length: > 0 } piece) continue;
+                        accumulated.Append(piece);
+                        if (onPreview is not null)
+                        {
+                            var current = accumulated.ToString();
+                            var candidate = previewSanitizer is null ? current : previewSanitizer(current);
+                            if (candidate is { Length: > 0 } preview && preview != lastEmittedPreview)
                             {
-                                if (first.TryGetProperty("finish_reason", out var reasonEl)
-                                    && reasonEl.ValueKind == JsonValueKind.String
-                                    && reasonEl.GetString() is { Length: > 0 } reason)
-                                {
-                                    finishReason = reason;
-                                }
-                                // 仅读取 delta.content，忽略 delta.reasoning_content / delta.thinking。
-                                if (first.TryGetProperty("delta", out var deltaEl)
-                                    && deltaEl.ValueKind == JsonValueKind.Object
-                                    && deltaEl.TryGetProperty("content", out var contentEl)
-                                    && contentEl.ValueKind == JsonValueKind.String
-                                    && contentEl.GetString() is { Length: > 0 } piece)
-                                {
-                                    accumulated.Append(piece);
-                                    if (onPreview is not null)
-                                    {
-                                        var candidate = previewSanitizer is not null
-                                            ? previewSanitizer(accumulated.ToString())
-                                            : accumulated.ToString();
-                                        if (candidate is { Length: > 0 } preview && preview != lastEmittedPreview)
-                                        {
-                                            lastEmittedPreview = preview;
-                                            onPreview(preview);
-                                        }
-                                    }
-                                }
+                                lastEmittedPreview = preview;
+                                onPreview(preview);
                             }
                         }
                     }
@@ -428,6 +440,7 @@ internal sealed class OpenAiChatClient : IDisposable
             {
                 throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
             }
+            if (!done && finishReason is null) finishReason = IncompleteStream;
             return new RawCompletion(accumulated.ToString(), finishReason, tokenUsage);
         }
     }

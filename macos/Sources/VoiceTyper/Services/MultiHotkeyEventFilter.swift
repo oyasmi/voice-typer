@@ -136,6 +136,7 @@ struct ResultCardKeyFilter {
 
     private(set) var isVisible = false
     private(set) var isEnterArmed = false
+    private var dismissOnPaste = false
     private var consumedKeyCodes: Set<Int64> = []
 
     private static let modifierMask: UInt64 =
@@ -144,7 +145,8 @@ struct ResultCardKeyFilter {
         | CGEventFlags.maskAlternate.rawValue
         | CGEventFlags.maskShift.rawValue
 
-    mutating func setState(visible: Bool, enterArmed: Bool) {
+    mutating func setState(visible: Bool, enterArmed: Bool, dismissOnPaste: Bool = true) {
+        self.dismissOnPaste = dismissOnPaste
         isVisible = visible
         isEnterArmed = visible && enterArmed
     }
@@ -189,7 +191,7 @@ struct ResultCardKeyFilter {
             }
 
             // 用户按纯 ⌘V 粘贴时放行按键（不消费），同时自动关闭结果卡片。
-            if maskedModifiers == CGEventFlags.maskCommand.rawValue,
+            if dismissOnPaste, maskedModifiers == CGEventFlags.maskCommand.rawValue,
                keyCode == Int64(kVK_ANSI_V) {
                 isVisible = false
                 isEnterArmed = false

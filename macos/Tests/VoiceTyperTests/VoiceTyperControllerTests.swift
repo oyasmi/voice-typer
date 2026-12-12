@@ -100,8 +100,9 @@ final class VoiceTyperControllerTests: XCTestCase {
             return result
         }
 
-        func copyToClipboard(text: String) {
+        func copyToClipboard(text: String) -> Bool {
             copiedTexts.append(text)
+            return true
         }
     }
 

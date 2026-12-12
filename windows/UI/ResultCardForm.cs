@@ -116,19 +116,23 @@ internal sealed class ResultCardForm : Form
     public void ShowResult(ResultCardPresentation presentation)
     {
         _currentText = presentation.Text ?? string.Empty;
-        _keycapKind = presentation.Plan.CardKeycap ?? ResultCardKeycapKind.EnterOrEscClose;
-        _enterArmed = presentation.Plan.EnterArmed;
+        _keycapKind = presentation.Keycap;
+        _enterArmed = presentation.EnterArmed;
         _activeTelemetry = presentation.Telemetry;
 
         _titleText = presentation.Plan.CardTitle switch
         {
+            ResultCardTitleKind.ResultCopied => L10n.T("处理结果 · 已复制"),
+            ResultCardTitleKind.ResultIncomplete => L10n.T("处理结果 · 内容不完整"),
             ResultCardTitleKind.RewriteCopied => L10n.T("改写 · 已复制"),
             ResultCardTitleKind.RewriteIncomplete => L10n.T("改写 · 内容不完整"),
             ResultCardTitleKind.ReplyIncomplete => L10n.T("回复 · 内容不完整"),
             _ => L10n.T("回复 · 已复制"),
         };
         _closeButton.AccessibleName = L10n.T("关闭");
-        _countText = L10n.F("{0} 字", _currentText.Length);
+        if (!presentation.Copied)
+            _titleText = presentation.Telemetry.IsTruncated ? L10n.T("内容不完整 · 未复制") : L10n.T("未复制");
+        _countText = presentation.Copied ? L10n.F("{0} 字", _currentText.Length) : L10n.T("可从近期识别历史复制");
         AccessibleName = _titleText;
 
         LayoutAndPosition(_currentText);

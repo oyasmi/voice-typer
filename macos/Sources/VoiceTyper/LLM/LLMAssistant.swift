@@ -413,7 +413,7 @@ actor LLMAssistant {
             case .success(let validated):
                 if validated.isTruncated {
                     let compTokens = response.usage?.completionTokens.map(String.init) ?? "-"
-                    AppLog.llm.warning("改写与回复输出触达长度上限，保留已生成部分走结果卡片（max_tokens=\(maxTokens, privacy: .public), comp_tokens=\(compTokens, privacy: .public), out_chars=\(validated.text.count, privacy: .public)）")
+                    AppLog.llm.warning("改写与回复输出不完整，保留已生成部分走结果卡片（max_tokens=\(maxTokens, privacy: .public), comp_tokens=\(compTokens, privacy: .public), out_chars=\(validated.text.count, privacy: .public)）")
                 }
                 return .succeeded(
                     text: validated.text,
@@ -701,8 +701,8 @@ actor LLMAssistant {
         allowPartialOnLength: Bool = false,
         task: AssistTask = .selection
     ) -> Result<ValidatedAssistOutput, AssistFailureReason> {
-        let hitLengthLimit = (finishReason == "length")
-        if hitLengthLimit && (!allowPartialOnLength || task == .generate) {
+        let incomplete = finishReason == "length" || finishReason == OpenAIChatClient.incompleteStream
+        if incomplete && (!allowPartialOnLength || task == .generate) {
             return .failure(.truncated)
         }
 
@@ -771,9 +771,9 @@ actor LLMAssistant {
             return .failure(.degenerateLoop)
         }
 
-        if hitLengthLimit && allowPartialOnLength {
+        if incomplete && allowPartialOnLength {
             return .success(ValidatedAssistOutput(
-                text: content + truncatedCardSuffix,
+                text: content + (finishReason == "length" ? truncatedCardSuffix : "\n\n" + L("（连接提前结束，内容不完整）")),
                 mode: parsedMode,
                 isTruncated: true
             ))

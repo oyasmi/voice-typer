@@ -410,11 +410,14 @@ final class AppCoordinator {
         }
     }
 
-    /// 菜单点击「最近结果」条目：写入剪贴板（沿用 concealed / transient 标记），浮窗确认。
+    /// 菜单点击「最近结果」条目：写入普通纯文本，并根据系统返回值提示结果。
     private func copyHistoryEntry(_ id: UUID) {
         guard let entry = dictationHistory.entries.first(where: { $0.id == id }) else { return }
-        textInsertionService.copyToClipboard(text: entry.text)
-        recordingHUDController?.showCopiedToClipboard()
+        if textInsertionService.copyToClipboard(text: entry.text) {
+            recordingHUDController?.showCopiedToClipboard()
+        } else {
+            recordingHUDController?.showError(L("复制失败，请重试"))
+        }
     }
 
     private func setupControllerIfNeeded(forceShow: Bool = false, preferredTab: SetupTab? = nil) {
@@ -1025,7 +1028,7 @@ final class AppCoordinator {
                 replyRes.text
             )
             if rewriteRes.mode == nil || replyRes.mode == nil {
-                message += "\n" + L("提示：该模型未返回模式标签，改写与回复仍可使用，但回复分流准确度可能下降。")
+                message += "\n" + L("该模型未标注处理模式。未标注的结果会显示在卡片中，原文保持不变。")
             }
             return .success(message)
         } catch {
@@ -1110,17 +1113,24 @@ final class AppCoordinator {
         let customStatus: String?
         switch intent {
         case .dictate:
-            customStatus = nil
+            customStatus = voiceTyperController?.activeSelectionUnavailable == true
+                ? L("录音中 · 未确认选区，按听写处理") : nil
         case .selection(let ctx):
+            if ctx.editability == .uncertain {
+                customStatus = LF("录音中 · 已选 %d 字 · 保留原文", ctx.charCount)
+                break
+            }
+            let summary: String
             if let snippet = SelectionContext.hudSnippet(for: ctx.text) {
-                customStatus = ctx.isReadOnly
+                summary = ctx.isReadOnly
                     ? LF("已选「%@」%d 字 · 只读", snippet, ctx.charCount)
                     : LF("已选「%@」%d 字", snippet, ctx.charCount)
             } else {
-                customStatus = ctx.isReadOnly
+                summary = ctx.isReadOnly
                     ? LF("已选 %d 字 · 只读", ctx.charCount)
                     : LF("已选 %d 字", ctx.charCount)
             }
+            customStatus = LF("录音中 · %@", summary)
         case .generate:
             customStatus = L("生成")
         }
@@ -1253,7 +1263,7 @@ final class AppCoordinator {
             let card = ensureResultCard()
             card.updateConfig(config.ui)
             card.show(presentation: presentation)
-            voiceTyperController?.setResultCardKeyState(visible: true, enterArmed: presentation.plan.enterArmed)
+            voiceTyperController?.setResultCardKeyState(visible: true, enterArmed: presentation.enterArmed, dismissOnPaste: presentation.copied)
         case .empty:
             // 识别跑通但一个字都没有：给一个明确的、指向输入设备的提示。
             clearDictationError()

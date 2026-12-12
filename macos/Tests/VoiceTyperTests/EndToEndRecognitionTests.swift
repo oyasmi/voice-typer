@@ -271,7 +271,7 @@ final class StreamingRecognitionTests: XCTestCase {
             inserted.append(text)
             return .inserted(.accessibility)
         }
-        func copyToClipboard(text: String) {}
+        func copyToClipboard(text: String) -> Bool { true }
         func verifyLastInsertion(_ completion: @escaping (InsertionVerification?) -> Void) { completion(nil) }
         func prepareForInsert() -> UInt64? { nil }
         func discardPreparedBackup() {}

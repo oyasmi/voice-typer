@@ -405,9 +405,9 @@ internal static partial class L10n
             "No speech was heard. Make sure the microphone is not muted and the right input device is selected.",
         ["没有检测到声音，请检查麦克风与输入设备"] = "No sound detected — check the microphone and input device",
         ["麦克风启动中…"] = "Starting microphone…",
-        ["麦克风还没准备好"] = "Microphone wasn't ready",
-        ["请等浮窗显示「录音中」后再开口。本次没有录到声音。"] =
-            "Wait until the overlay shows \"Recording\" before you speak. Nothing was recorded this time.",
+        ["本次录音太短"] = "Recording too short",
+        ["没有录到足够的声音。请看到「录音中」再开口。"] =
+            "Wait until the overlay shows \"Recording\" before you speak. Too little audio was captured.",
         ["还不能听写"] = "Cannot dictate yet",
 
         // ── 就绪门禁 / 下载重试 ─────────────────────────────
@@ -584,7 +584,7 @@ internal static partial class L10n
         ["处理失败，原文未修改"] = "Couldn't complete; original text unchanged",
         ["API Key 无效，原文未修改"] = "Invalid API key; original text unchanged",
         ["请求超时，原文未修改"] = "Request timed out; original text unchanged",
-        ["输出过长被截断，原文未修改"] = "Output truncated; original text unchanged",
+        ["输出不完整，原文未修改"] = "Incomplete output. Original text unchanged.",
         ["请求过于频繁，原文未修改"] = "Too many requests; original text unchanged",
         ["独立 API Key 写入失败，请重试（配置尚未保存）"] = "Failed to save independent API key. Please try again (settings not saved).",
         ["无法读取已保存的独立 API Key，请重新填写并保存。"] = "Could not read the saved independent API key. Please re-enter and save it.",
@@ -641,8 +641,8 @@ internal static partial class L10n
         ["未标注"] = "Unspecified",
         ["测试成功（耗时 {0:F2} 秒）。\n改写样例（模式：{1}）：{2}\n回复样例（模式：{3}）：{4}"] =
             "Test succeeded ({0:F2} s).\nRewrite sample (mode: {1}): {2}\nReply sample (mode: {3}): {4}",
-        ["提示：该模型未返回模式标签，改写与回复仍可使用，但回复分流准确度可能下降。"] =
-            "Note: This model did not return a mode tag. Rewrite & Reply still works, though Reply routing accuracy may be reduced.",
+        ["该模型未标注处理模式。未标注的结果会显示在卡片中，原文保持不变。"] =
+            "This model omitted the mode tag. Untagged results appear on a card and leave the original text unchanged.",
         ["测试失败：{0}"] = "Test failed: {0}",
         ["测试失败：{0}（耗时 {1:F2} 秒）。"] = "Test failed: {0} ({1:F2} s).",
         ["安全上限"] = "Safety Limit",
@@ -667,6 +667,17 @@ internal static partial class L10n
         ["模型配置不完整。"] = "Model configuration is incomplete.",
 
         // ── 结果卡片 ────────────────────────────────────────────
+        ["（连接提前结束，内容不完整）"] = "(Connection ended early. Output incomplete.)",
+        ["处理结果 · 已复制"] = "Result · Copied",
+        ["处理结果 · 内容不完整"] = "Result · Incomplete",
+        ["内容不完整 · 未复制"] = "Incomplete · Not copied",
+        ["未复制"] = "Not copied",
+        ["可从近期识别历史复制"] = "Copy from History",
+        ["复制失败，可从近期识别历史找回"] = "Copy failed. Find the result in History.",
+        ["正在读取选区…"] = "Reading selection…",
+        ["录音中 · 未确认选区，按听写处理"] = "Recording · No selection confirmed, dictating",
+        ["录音中 · 已选 {0} 字 · 保留原文"] = "Recording · {0} chars · Keep original",
+        ["录音中 · {0}"] = "Recording · {0}",
         ["改写 · 已复制"] = "Rewrite · Copied",
         ["回复 · 已复制"] = "Reply · Copied",
         ["改写 · 内容不完整"] = "Rewrite · Incomplete",

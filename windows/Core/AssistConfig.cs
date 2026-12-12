@@ -554,6 +554,8 @@ internal static class AssistModeExtensions
 /// <summary>结果卡片标题语义变体。</summary>
 internal enum ResultCardTitleKind
 {
+    ResultCopied,
+    ResultIncomplete,
     RewriteCopied,
     ReplyCopied,
     RewriteIncomplete,
@@ -673,6 +675,25 @@ internal static class AssistModeFallback
 /// </summary>
 internal static class ResultDisposition
 {
+    // 先按可编辑性和模式分类，再只向卡片降级。缺少标签不能证明用户授权改写。
+    public static DispositionPlan DecideForCommit(
+        EditabilityConfidence editability, AssistMode? mode, string instruction, bool isTruncated)
+    {
+        var fallback = mode is null ? AssistModeFallback.Infer(instruction) : null;
+        var plan = Decide(editability, mode, fallback, isTruncated);
+        if (mode == AssistMode.Reply || fallback == AssistMode.Reply) return plan;
+        if (mode == AssistMode.Rewrite)
+        {
+            // 只匹配独立短句，避免误伤“把‘帮我回复他’改得正式些”等引用。
+            var request = instruction.Trim().TrimEnd('。', '.', '!', '！', '?', '？').ToLowerInvariant();
+            if (request is not ("帮我回复他" or "帮我回复她" or "帮我回一下" or "帮我回复一下"
+                or "回复他" or "回复她" or "reply to him" or "reply to her" or "reply to this")) return plan;
+        }
+        return new DispositionPlan(ResultDestination.ResultCard,
+            isTruncated ? ResultCardTitleKind.ResultIncomplete : ResultCardTitleKind.ResultCopied,
+            ResultCardKeycapKind.PasteAndEscClose, false, AssistDispositionReason.Fallback, plan.EffectiveModeForHistory);
+    }
+
     public static DispositionPlan Decide(
         EditabilityConfidence editability,
         AssistMode? mode,

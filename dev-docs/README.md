@@ -18,7 +18,7 @@
 | 分区 | 内容 |
 | --- | --- |
 | [功能设计规格（Specs）](./specs/README.md) | 按时间顺序编号（`001` 起）的跨平台权威设计规格 |
-| [代码评审与复盘（Reviews）](./reviews/README.md) | Windows 历轮评审遗留项、已否决方案与验证口径（修改 Windows 代码前必读） |
+| [代码评审与复盘（Reviews）](./reviews/README.md) | [桌面体验审查与迭代路线图](./reviews/desktop-experience-roadmap.md)，以及 Windows 历轮评审遗留项、已否决方案与验证口径（修改 Windows 代码前必读） |
 | [真机验证与测量（Verification）](./verification/README.md) | 双端手工验收清单（Windows 整体验收、「改写与回复」12 项流 + 15 类应用矩阵）、性能测量方法与证据口径 |
 | [技术调研（Research）](./research/README.md) | 语音模型选型决策备忘、Windows 分发体积与 ReadyToRun 记录 |
 

@@ -15,6 +15,7 @@ internal enum TextInsertionResult
     Inserted,
     /// <summary>录音开始到插入之间前台窗口已切换，只把结果复制到剪贴板。</summary>
     FocusChanged,
+    SelectionChanged,
     /// <summary>插入前检测到 Alt/Shift/Win 仍被按住——会改变 Ctrl+V 的语义，
     /// 放弃自动粘贴改为复制到剪贴板。</summary>
     ModifiersHeld,
@@ -179,8 +180,8 @@ internal sealed class TextInsertionService : ITextInserting
         Insert(text, expected.Window, expected.ProcessId);
 
     /// <summary>改写与回复原子替换选区写回：复用安全剪贴板 + SendInput Ctrl+V 保障一步 Ctrl+Z 撤销。</summary>
-    public TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected) =>
-        Insert(text, expected.Window, expected.ProcessId);
+    public TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected, Func<bool> verifySelection) =>
+        Insert(text, expected.Window, expected.ProcessId, verifySelection);
 
     ForegroundElevation ITextInserting.CheckForegroundElevation() => CheckForegroundWindowElevation();
 
@@ -188,7 +189,7 @@ internal sealed class TextInsertionService : ITextInserting
     /// 前台窗口不一致，说明用户已切换焦点，直接放弃插入。</param>
     /// <param name="expectedForegroundProcessId">同一时刻的前台窗口所属进程 id，用于防止
     /// 句柄被系统复用给另一个窗口时误判为"焦点未变化"。</param>
-    public TextInsertionResult Insert(string text, IntPtr expectedForegroundWindow, uint expectedForegroundProcessId)
+    public TextInsertionResult Insert(string text, IntPtr expectedForegroundWindow, uint expectedForegroundProcessId, Func<bool>? verifySelection = null)
     {
         if (string.IsNullOrEmpty(text)) return TextInsertionResult.Inserted;
 
@@ -208,6 +209,8 @@ internal sealed class TextInsertionService : ITextInserting
         // 备份先于一切对剪贴板的改动：没读完就原样返回，调用方稍后重试。
         var backup = TryGetBackup();
         if (backup is null) return TextInsertionResult.BackupPending;
+        // 修饰键与备份都已就绪才跨进程复核，避免等待期间改选或反复轮询 UIA。
+        if (verifySelection is not null && !verifySelection()) return TextInsertionResult.SelectionChanged;
 
         // 取消上一轮的剪贴板恢复任务（如果还在等待）
         _pendingRestoreCts?.Cancel();

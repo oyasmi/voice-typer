@@ -31,7 +31,7 @@ internal interface IHotkeyListening : IDisposable
     /// <summary>结果卡片全局键控回调。默认空实现兼容测试替身。</summary>
     Action<ResultCardDismissReason>? OnResultCardDismiss { get => null; set { } }
     Action? OnResultCardEnterDisarmed { get => null; set { } }
-    void SetResultCardKeyState(bool visible, bool enterArmed) { }
+    void SetResultCardKeyState(bool visible, bool enterArmed, bool dismissOnPaste = true) { }
     /// <summary>无进行中的组合键时是否仍受理 Esc（见 <see cref="HotkeyStateMachine.AcceptsCancelWhenInactive"/>）。</summary>
     bool AcceptsCancelWhenInactive { get; set; }
     /// <summary>最近一次触发 <see cref="OnPress"/>/<see cref="OnRelease"/> 的按键在钩子里的时间戳，只用于耗时日志。
@@ -92,7 +92,8 @@ internal interface ITextInserting
     ForegroundTarget CaptureForegroundTarget();
     TextInsertionResult Insert(string text, ForegroundTarget expected);
     /// <summary>改写与回复原子替换选区写回；默认转发 <see cref="Insert"/>。</summary>
-    TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected) => Insert(text, expected);
+    TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected, Func<bool> verifySelection) =>
+        verifySelection() ? Insert(text, expected) : TextInsertionResult.SelectionChanged;
     /// <summary>把文本写入剪贴板作为兜底；返回是否真正写入成功。</summary>
     bool CopyToClipboard(string text);
     /// <summary>将结果卡片内容临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板。</summary>
@@ -116,7 +117,7 @@ internal interface ISelectionCapturing
 {
     /// <summary>在控制器启动且启用改写时预热后台 UIA 工作线程，避免首次按热键被冷启动吃掉超时预算。</summary>
     void Warmup() { }
-    SelectionCaptureResult CaptureSyncL1(int maxChars);
+    Task<SelectionCaptureResult> CaptureL1Async(int maxChars, CancellationToken cancellationToken);
     /// <summary>复用主热键模式下 L1 未命中时，判断是否应安全触发条件 L2 剪贴板兜底。</summary>
     bool ShouldFallbackToClipboardInSharedMode(SelectionCaptureResult l1Result) => false;
     Task<SelectionCaptureResult> CaptureAsync(bool allowClipboardFallback, int maxChars, CancellationToken cancellationToken = default);

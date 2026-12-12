@@ -787,6 +787,11 @@ internal sealed class AppCoordinator : IDisposable
             UpdateTray();
         };
 
+        controller.SelectionWaiting = waiting =>
+        {
+            if (waiting) _hud?.ShowPreparing(HudTheme.Assist, L10n.T("正在读取选区…"));
+            else _hud?.HideHud();
+        };
         controller.MicrophoneReady = () =>
         {
             _microphoneReady = true;
@@ -798,8 +803,8 @@ internal sealed class AppCoordinator : IDisposable
         };
         controller.ReleasedBeforeReady = () =>
         {
-            var message = L10n.T("请等浮窗显示「录音中」后再开口。本次没有录到声音。");
-            _hud?.ShowNotice(L10n.T("麦克风还没准备好"), message);
+            var message = L10n.T("没有录到足够的声音。请看到「录音中」再开口。");
+            _hud?.ShowNotice(L10n.T("本次录音太短"), message);
             ForwardToOnboarding(new OnboardingDictationEvent.Failed(message));
         };
         controller.PreviewUpdate = preview => _hud?.ShowPreview(preview);
@@ -818,7 +823,7 @@ internal sealed class AppCoordinator : IDisposable
             _hud?.HideHud();
             _resultCard?.ApplyConfig(_config.UI);
             _resultCard?.ShowResult(presentation);
-            controller.SetResultCardKeyState(true, presentation.Plan.EnterArmed);
+            controller.SetResultCardKeyState(true, presentation.EnterArmed, presentation.Copied);
         };
         controller.ResultCardDismissRequested = reason => _resultCard?.DismissCard(reason);
         controller.ResultCardEnterDisarmed = () => _resultCard?.SetEnterArmed(false);
@@ -889,15 +894,15 @@ internal sealed class AppCoordinator : IDisposable
     private void ShowRecordingHud(VoiceTyperController controller)
     {
         CancelPendingHudShow();
-        var activeHotkey = controller.ActiveHotkeyConfig;
+        var delay = controller.HudDelayMs;
         var theme = _activeIntent.UsesAssistant ? HudTheme.Assist : HudTheme.Dictation;
         string? preparingStatus = _activeIntent.IsReadOnlySelection ? L10n.T("麦克风启动中… · 只读") : null;
-        if (!activeHotkey.IsModifierOnly)
+        if (delay == 0)
         {
             _hud?.ShowPreparing(theme, preparingStatus);
             return;
         }
-        var timer = new System.Windows.Forms.Timer { Interval = 150 };
+        var timer = new System.Windows.Forms.Timer { Interval = delay };
         timer.Tick += (_, _) =>
         {
             CancelPendingHudShow();
@@ -919,6 +924,9 @@ internal sealed class AppCoordinator : IDisposable
         var theme = _activeIntent.UsesAssistant ? HudTheme.Assist : HudTheme.Dictation;
         string? customStatus = _activeIntent switch
         {
+            VoiceTyperController.SessionIntent.Dictate { SelectionUnavailable: true } => L10n.T("录音中 · 未确认选区，按听写处理"),
+            VoiceTyperController.SessionIntent.Selection { Context.Editability: EditabilityConfidence.Uncertain } unsure =>
+                L10n.F("录音中 · 已选 {0} 字 · 保留原文", unsure.Context.CharCount),
             VoiceTyperController.SessionIntent.Selection rw => SelectionContext.HudSnippet(rw.Context.Text) is { } snippet
                 ? (rw.Context.IsReadOnly
                     ? L10n.F("已选「{0}」{1} 字 · 只读", snippet, rw.Context.CharCount)
@@ -929,6 +937,8 @@ internal sealed class AppCoordinator : IDisposable
             VoiceTyperController.SessionIntent.Generate => L10n.T("生成"),
             _ => null,
         };
+        if (_activeIntent is VoiceTyperController.SessionIntent.Selection { Context.Editability: not EditabilityConfidence.Uncertain })
+            customStatus = L10n.F("录音中 · {0}", customStatus ?? "");
         _hud?.ShowRecording(controller.RecordingInputDeviceName, device?.SwitchedByAuto ?? false, badge, theme, customStatus);
     }
 
@@ -1150,7 +1160,7 @@ internal sealed class AppCoordinator : IDisposable
                 replyRes.Text);
             if (rewriteRes.Mode is null || replyRes.Mode is null)
             {
-                message += "\n" + L10n.T("提示：该模型未返回模式标签，改写与回复仍可使用，但回复分流准确度可能下降。");
+                message += "\n" + L10n.T("该模型未标注处理模式。未标注的结果会显示在卡片中，原文保持不变。");
             }
             return new LlmTestResult(true, message);
         }

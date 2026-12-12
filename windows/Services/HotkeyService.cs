@@ -97,9 +97,9 @@ internal sealed class HotkeyService : IHotkeyListening
     private volatile MultiHotkeyCoordinator? _coordinator;
     private readonly ResultCardKeyFilter _resultCardFilter = new();
 
-    public void SetResultCardKeyState(bool visible, bool enterArmed)
+    public void SetResultCardKeyState(bool visible, bool enterArmed, bool dismissOnPaste = true)
     {
-        _resultCardFilter.SetState(visible, enterArmed);
+        _resultCardFilter.SetState(visible, enterArmed, dismissOnPaste);
     }
     private UIntPtr _healthTimerId;
     private UIntPtr _watchdogTimerId;

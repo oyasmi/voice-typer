@@ -335,6 +335,18 @@ public class LlmCorrectorTests
     }
 
     [Fact]
+    public async Task StreamingUnexpectedEofKeepsOriginal()
+    {
+        var corrector = MakeCorrector(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""data: {"choices":[{"delta":{"content":"半截"}}]}""", System.Text.Encoding.UTF8, "text/event-stream"),
+        }, stream: true);
+        var report = await corrector.CorrectWithReportAsync("原始完整句子");
+        Assert.True(report.Outcome.DidFallBack);
+        Assert.Equal("原始完整句子", report.Outcome.Text);
+    }
+
+    [Fact]
     public async Task StreamingSse_EmitsFilteredDeltasAndFallsBackToJsonWhenGatewayIgnoresStream()
     {
         var sse = string.Join("\n",

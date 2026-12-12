@@ -790,7 +790,11 @@ final class SelectionCaptureService {
 
     func capture(allowClipboardFallback: Bool, maxChars: Int) async -> SelectionCaptureResult {
         let snapshot: PendingL1Snapshot
-        if allowClipboardFallback, let cached = consumeFreshL1SnapshotIfValid(matchingCurrentFrontmost: true) {
+        if allowClipboardFallback {
+            guard !Task.isCancelled,
+                  let cached = consumeFreshL1SnapshotIfValid(matchingCurrentFrontmost: true) else {
+                return .unavailable
+            }
             snapshot = cached
         } else {
             snapshot = runSyncL1Probe(maxChars: maxChars)
@@ -954,9 +958,9 @@ final class SelectionCaptureService {
                 activatedAX: false,
                 menuState: l1Snapshot.pid == pid ? l1Snapshot.menuState : nil,
                 basis: nil,
-                result: .none
+                result: .unavailable
             )
-            return .none
+            return .unavailable
         }
 
         let sameProcess = l1Snapshot.pid != nil && pid == l1Snapshot.pid

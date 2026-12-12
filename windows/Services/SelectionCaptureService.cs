@@ -654,11 +654,13 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             || className.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase);
     }
 
-    // ─── L1 同步只读探测（须在 UI/STA 线程调用） ──────────────────
+    // ─── L1 异步只读探测（须从 UI/STA 线程发起） ──────────────────
 
-    public SelectionCaptureResult CaptureSyncL1(int maxChars)
+    public async Task<SelectionCaptureResult> CaptureL1Async(int maxChars, CancellationToken cancellationToken)
     {
-        var snapshot = RunSyncL1Probe(maxChars);
+        _pendingL1Snapshot = null;
+        var snapshot = await RunL1ProbeAsync(maxChars, cancellationToken).ConfigureAwait(true);
+        cancellationToken.ThrowIfCancellationRequested();
         if (snapshot.Result.ProbeOutcome.Kind is SelectionProbeKind.Valid
             or SelectionProbeKind.Oversized
             or SelectionProbeKind.BlockedSensitiveClipboard)
@@ -723,7 +725,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         return snapshot;
     }
 
-    private PendingL1Snapshot RunSyncL1Probe(int maxChars)
+    private async Task<PendingL1Snapshot> RunL1ProbeAsync(int maxChars, CancellationToken cancellationToken)
     {
         var startTicks = Stopwatch.GetTimestamp();
         var target = _textInsertion.CaptureForegroundTarget();
@@ -745,13 +747,14 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         int timeoutMs = allowActivationRetry ? L1ActivationTimeoutMs : L1NormalTimeoutMs;
         int retries = allowActivationRetry ? L1ActivationRetries : 0;
 
-        var probe = _uiaWorker.TryReadSelection(
+        var probe = await _uiaWorker.ReadSelectionAsync(
             target.Window,
             procName,
             maxChars + 1,
             timeoutMs,
             retries,
-            win32EditReadOnly);
+            win32EditReadOnly, cancellationToken).ConfigureAwait(true);
+        cancellationToken.ThrowIfCancellationRequested();
 
         if (allowActivationRetry)
         {
@@ -759,7 +762,7 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             _attemptedActivationPids.Add(target.ProcessId);
         }
 
-        SelectionCaptureResult result = !probe.Ok
+        SelectionCaptureResult result = !probe.Ok || (string.IsNullOrEmpty(probe.Text) && !probe.ConfirmedEmpty)
             ? SelectionCaptureResult.Unavailable
             : ClassifyCapturedText(probe.Text, maxChars, SelectionSource.UiAutomation, target, editability: probe.Editability);
 
@@ -802,13 +805,13 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             return false;
         }
         var procName = NormalizeProcessName(ResolveProcessName(target.ProcessId));
-        var probe = _uiaWorker.TryReadSelection(
+        var probe = _uiaWorker.ReadSelectionAsync(
             target.Window,
             procName,
             Math.Max(1, context.CharCount + 2),
             L1VerifyTimeoutMs,
             activationRetries: 0,
-            win32EditReadOnly: null);
+            win32EditReadOnly: null, CancellationToken.None).GetAwaiter().GetResult();
         return IsVerifiedSelectionMatch(context.Text, probe.Ok, probe.Text);
     }
 
@@ -822,7 +825,10 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
         var snapshot = allowClipboardFallback
             ? ConsumeFreshL1SnapshotIfValid(matchingCurrentFrontmost: true)
             : null;
-        snapshot ??= RunSyncL1Probe(maxChars);
+        // L2 只处理同一次按键的快照，失焦或过期不能改读其他窗口。
+        if (allowClipboardFallback && snapshot is null) return SelectionCaptureResult.Unavailable;
+        snapshot ??= await RunL1ProbeAsync(maxChars, cancellationToken).ConfigureAwait(true);
+        cancellationToken.ThrowIfCancellationRequested();
 
         if (!allowClipboardFallback) return snapshot.Result;
 
@@ -944,7 +950,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                 isBrowserProcess: IsBrowserProcess(procName))
             : (EditabilityConfidence.Uncertain, EditabilityBasis.Unknown);
 
-        var result = ClassifyCapturedText(copiedText, maxChars, SelectionSource.Clipboard, target, editability: editability);
+        var result = copiedText is null ? SelectionCaptureResult.Unavailable
+            : ClassifyCapturedText(copiedText, maxChars, SelectionSource.Clipboard, target, editability: editability);
         LogDiagnostic(
             phase: result.ProbeOutcome.Kind == SelectionProbeKind.Valid ? phasePrefix + "_hit" : phasePrefix + "_empty",
             procName: procName,
@@ -1183,10 +1190,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             long DeadlineTicks,
             int ActivationRetries,
             bool? Win32EditReadOnly,
-            ManualResetEventSlim Done)
-        {
-            public UiaProbeResult? Result { get; set; }
-        }
+            TaskCompletionSource<UiaProbeResult> Completion,
+            CancellationToken CancellationToken);
 
         private readonly BlockingCollection<WorkItem> _queue = new(boundedCapacity: 2);
         private Thread? _thread;
@@ -1202,31 +1207,36 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             EnsureThreadStarted();
         }
 
-        public UiaProbeResult TryReadSelection(
+        public async Task<UiaProbeResult> ReadSelectionAsync(
             IntPtr foregroundHwnd,
             string processName,
             int maxChars,
             int timeoutMs,
             int activationRetries,
-            bool? win32EditReadOnly)
+            bool? win32EditReadOnly,
+            CancellationToken cancellationToken)
         {
             if (_disposed)
             {
                 return FailureResult("disposed");
             }
             EnsureThreadStarted();
-            using var done = new ManualResetEventSlim(false);
+            var done = new TaskCompletionSource<UiaProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             long deadlineTicks = Stopwatch.GetTimestamp() + (long)(timeoutMs * (Stopwatch.Frequency / 1000.0));
-            var item = new WorkItem(foregroundHwnd, processName, maxChars, timeoutMs, deadlineTicks, activationRetries, win32EditReadOnly, done);
+            var item = new WorkItem(foregroundHwnd, processName, maxChars, timeoutMs, deadlineTicks, activationRetries, win32EditReadOnly, done, cancellationToken);
             if (!_queue.TryAdd(item))
             {
                 return FailureResult("busy");
             }
-            if (!done.Wait(timeoutMs))
+            try
+            {
+                // 写回前的短预算同步复核也复用此方法，完成时不能依赖 UI 消息泵。
+                return await done.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
             {
                 return FailureResult("timeout");
             }
-            return item.Result ?? FailureResult("empty_item");
         }
 
         private void EnsureThreadStarted()
@@ -1268,29 +1278,32 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             {
                 foreach (var item in _queue.GetConsumingEnumerable())
                 {
+                    if (item.CancellationToken.IsCancellationRequested)
+                    {
+                        item.Completion.TrySetCanceled(item.CancellationToken);
+                        continue;
+                    }
+                    UiaProbeResult result;
                     try
                     {
                         if (Stopwatch.GetTimestamp() >= item.DeadlineTicks)
                         {
-                            item.Result = FailureResult("expired");
+                            result = FailureResult("expired");
                         }
                         else if (uia is null)
                         {
-                            item.Result = FailureResult("init_null");
+                            result = FailureResult("init_null");
                         }
                         else
                         {
-                            item.Result = ReadSelectionWithRetry(uia, walker, documentCondition, item);
+                            result = ReadSelectionWithRetry(uia, walker, documentCondition, item);
                         }
                     }
                     catch (Exception ex)
                     {
-                        item.Result = FailureResult(ex.GetType().Name);
+                        result = FailureResult(ex.GetType().Name);
                     }
-                    finally
-                    {
-                        try { item.Done.Set(); } catch (ObjectDisposedException) { }
-                    }
+                    item.Completion.TrySetResult(result);
                 }
             }
             finally
@@ -1346,7 +1359,9 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
                 var remainingMs = (deadlineTicks - Stopwatch.GetTimestamp()) * 1000.0 / Stopwatch.Frequency;
                 if (remainingMs <= L1ActivationRetryDelayMs + 10) break;
 
+                if (item.CancellationToken.IsCancellationRequested) break;
                 Thread.Sleep(L1ActivationRetryDelayMs);
+                if (item.CancellationToken.IsCancellationRequested) break;
                 var retry = ReadSelectionOnce(uia, walker, documentCondition, item.ForegroundHwnd, item.ProcessName, item.MaxChars, item.Win32EditReadOnly, deadlineTicks);
                 result = retry;
                 if (!string.IsNullOrEmpty(retry.Text) || retry.ConfirmedEmpty)

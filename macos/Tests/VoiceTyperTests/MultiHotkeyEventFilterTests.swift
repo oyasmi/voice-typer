@@ -167,4 +167,15 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
         let pasteUp = filter.handle(.keyUp(keyCode: Int64(kVK_ANSI_V)))
         XCTAssertFalse(pasteUp.consume)
     }
+
+    func testFailedCopyDoesNotDismissOnPaste() {
+        var filter = ResultCardKeyFilter()
+        filter.setState(visible: true, enterArmed: false, dismissOnPaste: false)
+        let paste = filter.handle(.keyDown(
+            keyCode: Int64(kVK_ANSI_V), flags: CGEventFlags.maskCommand.rawValue, isRepeat: false
+        ))
+        XCTAssertNil(paste.action)
+        XCTAssertFalse(paste.consume)
+        XCTAssertTrue(filter.isVisible)
+    }
 }

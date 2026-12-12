@@ -79,6 +79,7 @@ public class AssistControllerTests
     {
         public TextInsertionResult InsertResult = TextInsertionResult.Inserted;
         public TextInsertionResult ReplaceResult = TextInsertionResult.Inserted;
+        public bool CanCopy = true;
         public ForegroundTarget CurrentTarget = new(new IntPtr(101), 77);
         public readonly List<string> Inserted = new();
         public readonly List<string> Replaced = new();
@@ -94,8 +95,10 @@ public class AssistControllerTests
             return InsertResult;
         }
 
-        public TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected)
+        public TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected, Func<bool> verifySelection)
         {
+            if (ReplaceResult is TextInsertionResult.BackupPending or TextInsertionResult.ModifiersHeld) return ReplaceResult;
+            if (!verifySelection()) return TextInsertionResult.SelectionChanged;
             if (expected != CurrentTarget) return TextInsertionResult.FocusChanged;
             Replaced.Add(text);
             return ReplaceResult;
@@ -120,7 +123,7 @@ public class AssistControllerTests
         {
             TemporaryCopies.Add((text, restoreAfter));
             DeferredTemporaryCopyFlags.Add(deferRestoreUntilDismiss);
-            return true;
+            return CanCopy;
         }
 
         public void ScheduleDeferredClipboardRestore(TimeSpan delay)
@@ -145,10 +148,11 @@ public class AssistControllerTests
 
         public void Warmup() => WarmupCalls++;
 
-        public SelectionCaptureResult CaptureSyncL1(int maxChars)
+        public TaskCompletionSource<SelectionCaptureResult>? DeferredL1;
+        public Task<SelectionCaptureResult> CaptureL1Async(int maxChars, CancellationToken cancellationToken)
         {
             SyncL1Calls++;
-            return SyncL1Result;
+            return DeferredL1?.Task ?? Task.FromResult(SyncL1Result);
         }
 
         public bool ShouldFallbackToClipboardInSharedMode(SelectionCaptureResult l1Result) =>
@@ -217,6 +221,7 @@ public class AssistControllerTests
         public AssistSourceTag SourceTag => AssistSourceTag.Reuse;
         public AssistOutcome NextOutcome = AssistOutcome.Ok("rewritten", null, false, AssistMode.Rewrite, false);
         public AssistMode? StreamEmitMode;
+        public string[] StreamPreviews = [];
         public bool SuspendUntilCancelled;
         public int AssistCalls { get; private set; }
         public int GenerateCalls { get; private set; }
@@ -245,6 +250,7 @@ public class AssistControllerTests
             {
                 onModeResolved?.Invoke(resolvedMode);
             }
+            foreach (var text in StreamPreviews) onDelta?.Invoke(text);
             if (SuspendUntilCancelled)
             {
                 try { await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false); }
@@ -312,7 +318,8 @@ public class AssistControllerTests
         public void Dispose() => Controller.Dispose();
     }
 
-    private static Harness CreateHarness(Action<AppConfig>? configure = null, bool injectAssistant = true)
+    private static Harness CreateHarness(Action<AppConfig>? configure = null, bool injectAssistant = true,
+        Action<TimeSpan, Action>? scheduled = null)
     {
         var config = new AppConfig();
         configure?.Invoke(config);
@@ -334,7 +341,7 @@ public class AssistControllerTests
                 llmCorrector: null,
                 now: clock.Now,
                 post: action => action(),
-                schedule: (_, _) => new NoopDisposable(),
+                schedule: (delay, action) => { scheduled?.Invoke(delay, action); return new NoopDisposable(); },
                 releaseTailCapture: TimeSpan.Zero,
                 selectionCapture: selection,
                 llmAssistant: injectAssistant ? assistant : null),
@@ -428,7 +435,7 @@ public class AssistControllerTests
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
         h.Sessions.NextFinalText = "改成中文注释";
         // 含紧邻中英文，验证跳过 OutputFormatter 不被强插空格
-        h.Assistant.NextOutcome = AssistOutcome.Ok("// 你好World", null, false);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("// 你好World", null, false, AssistMode.Rewrite);
 
         h.Hotkey.Press(HotkeySlot.Dictation);
         Assert.IsType<VoiceTyperController.SessionIntent.Selection>(h.Controller.ActiveSessionIntent);
@@ -638,7 +645,10 @@ public class AssistControllerTests
         h.Hotkey.Release(HotkeySlot.Dictation);
         await h.Assistant.StartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
         h.Hotkey.Press(HotkeySlot.Dictation);
+        Assert.Equal(1, h.CancelledCount);
+        h.Hotkey.Release(HotkeySlot.Dictation);
         await WaitUntilAsync(() => h.CancelledCount == 2);
+        Assert.Equal(2, h.CancelledCount);
         Assert.Empty(h.Text.Inserted);
         Assert.Empty(h.Text.Replaced);
     }
@@ -655,7 +665,7 @@ public class AssistControllerTests
         var ctx = new SelectionContext("原文", 2, SelectionSource.UiAutomation, h.Text.CurrentTarget);
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(ctx);
         h.Sessions.NextFinalText = "翻译成英文";
-        h.Assistant.NextOutcome = AssistOutcome.Ok("Translated text", null, false);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("Translated text", null, false, AssistMode.Rewrite);
 
         h.Hotkey.Press(HotkeySlot.Dictation);
         // 录音途中用户切到别的窗口
@@ -894,7 +904,7 @@ public class AssistControllerTests
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(editableCtx);
         h.Selection.SelectionStillPresent = true;
         h.Sessions.NextFinalText = "翻译成英文";
-        h.Assistant.NextOutcome = AssistOutcome.Ok("Line 1\nLine 2", null, false);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("Line 1\nLine 2", null, false, AssistMode.Rewrite);
 
         h.Hotkey.Press(HotkeySlot.Dictation);
         h.Clock.AdvanceMs(500);
@@ -907,7 +917,7 @@ public class AssistControllerTests
         // (c) Editable 选区但在 LLM 等待期间选区已取消/变化 → 写前复核拦截并降级剪贴板，绝不覆盖新光标
         h.Selection.SelectionStillPresent = false;
         h.Sessions.NextFinalText = "润色";
-        h.Assistant.NextOutcome = AssistOutcome.Ok("润色结果", null, false);
+        h.Assistant.NextOutcome = AssistOutcome.Ok("润色结果", null, false, AssistMode.Rewrite);
 
         h.Hotkey.Press(HotkeySlot.Dictation);
         h.Clock.AdvanceMs(500);
@@ -1061,5 +1071,193 @@ public class AssistControllerTests
         Assert.Equal(0, h.Audio.StartCount);
         Assert.Single(h.Rejections);
         Assert.Equal(AssistRejectReason.SelectionTooLong, h.Rejections[0].Reason);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InterruptionInvalidatesPendingSelectionAndAllowsNextPress(bool firstLevel)
+    {
+        using var h = CreateHarness(c => c.Assist.Enabled = true);
+        var delayed = new TaskCompletionSource<SelectionCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (firstLevel) h.Selection.DeferredL1 = delayed;
+        else
+        {
+            h.Selection.SharedModeShouldFallback = true;
+            h.Selection.DeferredAsyncTcs = delayed;
+        }
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        Assert.True(h.Controller.HasActiveDictation);
+        h.Controller.HandleSystemInterruption();
+        Assert.False(h.Hotkey.AcceptsCancelWhenInactive);
+        Assert.False(h.Controller.HasActiveDictation);
+        delayed.TrySetResult(SelectionCaptureResult.None);
+        await Task.Yield();
+        Assert.Equal(0, h.Audio.StartCount);
+        h.Selection.DeferredL1 = null;
+        h.Selection.SharedModeShouldFallback = false;
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        Assert.Equal(1, h.Audio.StartCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DelayedSelectionChecksForegroundAndUsesOriginalPressTime(bool switchWindow)
+    {
+        Action? show = null;
+        using var h = CreateHarness(c => c.Assist.Enabled = true, scheduled: (delay, action) =>
+        {
+            if (delay.TotalMilliseconds == 150) show = action;
+        });
+        var waiting = new List<bool>();
+        int tooShort = 0;
+        h.Controller.SelectionWaiting = waiting.Add;
+        h.Controller.ReleasedBeforeReady = () => tooShort++;
+        var delayed = h.Selection.DeferredL1 = new();
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(180);
+        Assert.NotNull(show);
+        show();
+        if (switchWindow) h.Text.CurrentTarget = new ForegroundTarget(new IntPtr(99), 11);
+        delayed.SetResult(SelectionCaptureResult.Unavailable);
+        await WaitUntilAsync(() => h.Audio.StartCount == 1 || h.CancelledCount == 1);
+        Assert.Equal(new[] { true, false }, waiting);
+        Assert.Equal(switchWindow ? 0 : 1, h.Audio.StartCount);
+        if (switchWindow) return;
+        Assert.Equal(0, h.Controller.HudDelayMs);
+        Assert.True(Assert.IsType<VoiceTyperController.SessionIntent.Dictate>(h.Controller.ActiveSessionIntent).SelectionUnavailable);
+        h.Clock.AdvanceMs(250);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        Assert.Equal(1, tooShort);
+        Assert.Equal(DictationOutcome.NotReady, Assert.Single(h.Metrics).Outcome);
+        Assert.Empty(h.Text.Inserted);
+    }
+
+    [Fact]
+    public async Task ModifierChordAndOtherSlotLeaveAssistantRunning()
+    {
+        using var h = CreateHarness(c => c.Assist.Enabled = true);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(new SelectionContext("旧文", 2, SelectionSource.UiAutomation, h.Text.CurrentTarget));
+        h.Assistant.SuspendUntilCancelled = true;
+        h.Sessions.NextFinalText = "改写一下";
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await h.Assistant.StartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Hotkey.CancelGesture(HotkeySlot.Dictation);
+        h.Hotkey.Press(HotkeySlot.Assist);
+        h.Hotkey.Release(HotkeySlot.Assist);
+        Assert.True(h.Controller.HasActiveDictation);
+        Assert.Equal(0, h.CancelledCount);
+        h.Hotkey.Cancel();
+        Assert.Equal(1, h.CancelledCount);
+    }
+
+    [Theory]
+    [InlineData("总结一下", null)]
+    [InlineData("他想表达啥", null)]
+    [InlineData("帮我回复他。", "rewrite")]
+    [InlineData("解释一下", "reply")]
+    public async Task UnsafeRewriteOrFailedCopyKeepsOriginalAndHistory(string instruction, string? tag)
+    {
+        using var h = CreateHarness(c => c.Assist.Enabled = true);
+        h.Text.CanCopy = false;
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(new SelectionContext("旧文", 2, SelectionSource.UiAutomation, h.Text.CurrentTarget));
+        h.Sessions.NextFinalText = instruction;
+        AssistMode? mode = tag == "rewrite" ? AssistMode.Rewrite : tag == "reply" ? AssistMode.Reply : null;
+        h.Assistant.NextOutcome = AssistOutcome.Ok("正文", mode: mode);
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => h.Metrics.Count == 1);
+        Assert.Empty(h.Text.Replaced);
+        var card = Assert.Single(h.ResultCardPresentations);
+        Assert.False(card.Copied);
+        Assert.False(card.EnterArmed);
+        Assert.Equal(ResultCardKeycapKind.EnterOrEscClose, card.Keycap);
+        Assert.Equal("正文", Assert.Single(h.HistoryEntries).Text);
+        h.Controller.NotifyResultCardDismissed();
+        Assert.Empty(h.Text.ScheduledDeferredRestores);
+    }
+
+    [Fact]
+    public async Task DeferredRewriteChecksSelectionAtCommitAndCoalescesPreview()
+    {
+        Action? retry = null;
+        using var h = CreateHarness(c => c.Assist.Enabled = true, scheduled: (delay, action) =>
+        {
+            if (delay == VoiceTyperController.BackupPollInterval) retry = action;
+        });
+        var previews = new List<string>();
+        h.Controller.PreviewUpdate = text => { if (text.Length > 0) previews.Add(text); };
+        h.Assistant.StreamPreviews = ["新", "新文", "新文本"];
+        h.Text.ReplaceResult = TextInsertionResult.BackupPending;
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(new SelectionContext("旧文", 2, SelectionSource.UiAutomation, h.Text.CurrentTarget));
+        h.Sessions.NextFinalText = "把帮我回复他改得正式些";
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        await WaitUntilAsync(() => retry is not null);
+        Assert.Equal(new[] { "新", "新文本" }, previews);
+        h.Text.ReplaceResult = TextInsertionResult.Inserted;
+        h.Selection.SelectionStillPresent = false;
+        Assert.NotNull(retry);
+        retry();
+        Assert.Empty(h.Text.Replaced);
+        Assert.Equal(DictationOutcome.FocusChanged, Assert.Single(h.Metrics).Outcome);
+    }
+
+    [Fact]
+    public void SynchronousFinalDoesNotOverwriteCompletion()
+    {
+        using var h = CreateHarness();
+        h.Sessions.NextFinalText = "正文";
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Clock.AdvanceMs(500);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        Assert.Single(h.Text.Inserted);
+        Assert.Equal(AppState.Idle, h.States[^1].State);
+    }
+
+    [Fact]
+    public void WatchdogReleaseDisarmsPendingHold()
+    {
+        using var h = CreateHarness(c => c.Assist.Enabled = true);
+        var delayed = h.Selection.DeferredL1 = new();
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        Assert.True(h.Controller.HasActiveDictation);
+        h.Hotkey.OnSlotForcedRelease!(HotkeySlot.Dictation);
+        Assert.False(h.Controller.HasActiveDictation);
+        Assert.False(h.Hotkey.AcceptsCancelWhenInactive);
+        delayed.TrySetResult(SelectionCaptureResult.None);
+        Assert.Equal(0, h.Audio.StartCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PendingToggleCanBeCancelledBySecondTapOrEscape(bool escape)
+    {
+        using var h = CreateHarness(c =>
+        {
+            c.Assist.Enabled = true;
+            c.Hotkey.ModeValue = HotkeyMode.Toggle;
+        });
+        var delayed = h.Selection.DeferredL1 = new();
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Hotkey.Release(HotkeySlot.Dictation);
+        Assert.True(h.Controller.HasActiveDictation);
+        if (escape) h.Hotkey.Cancel();
+        else
+        {
+            h.Hotkey.Press(HotkeySlot.Dictation);
+            h.Hotkey.Release(HotkeySlot.Dictation);
+        }
+        Assert.False(h.Hotkey.AcceptsCancelWhenInactive);
+        Assert.False(h.Controller.HasActiveDictation);
+        delayed.TrySetResult(SelectionCaptureResult.None);
+        Assert.Equal(0, h.Audio.StartCount);
     }
 }

@@ -423,12 +423,10 @@ internal sealed class RecordingHud : Form
 
         CancelCollapse();
         var previous = _lastPreviewSource;
+        if (string.Equals(previous, accumulated, StringComparison.Ordinal)) return;
         SetPreviewSource(accumulated);
-        if (!string.Equals(previous, accumulated, StringComparison.Ordinal))
-        {
-            _changedChars = accumulated.Length - CommonPrefixLength(previous, accumulated);
-            _previewChangedAt = Stopwatch.GetTimestamp();
-        }
+        _changedChars = accumulated.Length - CommonPrefixLength(previous, accumulated);
+        _previewChangedAt = Stopwatch.GetTimestamp();
         Relayout(allowMorph: true);
     }
 

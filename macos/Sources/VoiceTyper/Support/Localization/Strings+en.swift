@@ -46,6 +46,8 @@ extension L10n {
 
         // MARK: - HUD 浮窗
         "录音中": "Recording",
+        "录音中 · 未确认选区，按听写处理": "Recording · No selection confirmed, dictating",
+        "录音中 · 已选 %d 字 · 保留原文": "Recording · %d chars · Keep original",
         "录音中 · %@": "Recording · %@",
         "识别中": "Recognizing",
         "识别中…": "Recognizing…",
@@ -613,7 +615,7 @@ extension L10n {
         "处理失败，原文未修改": "Couldn't complete; original text unchanged",
         "API Key 无效，原文未修改": "Invalid API key; original text unchanged",
         "请求超时，原文未修改": "Request timed out; original text unchanged",
-        "输出过长被截断，原文未修改": "Output truncated; original text unchanged",
+        "输出不完整，原文未修改": "Incomplete output. Original text unchanged.",
         "请求过于频繁，原文未修改": "Too many requests; original text unchanged",
         "选区已变化，结果已复制到剪贴板": "Selection changed; result copied to clipboard",
         "无法读取已保存的独立 API Key（可能因签名变化），请在设置中重新输入并保存":
@@ -668,8 +670,8 @@ extension L10n {
         "正在测试…": "Testing…",
         "未标注": "Unspecified",
         "改写样例（模式：%@）：%@\n回复样例（模式：%@）：%@": "Rewrite sample (mode: %@): %@\nReply sample (mode: %@): %@",
-        "提示：该模型未返回模式标签，改写与回复仍可使用，但回复分流准确度可能下降。":
-            "Note: This model did not return a mode tag. Rewrite & Reply still works, though Reply routing accuracy may be reduced.",
+        "该模型未标注处理模式。未标注的结果会显示在卡片中，原文保持不变。":
+            "This model omitted the mode tag. Untagged results appear on a card and leave the original text unchanged.",
         "测试成功（耗时 %.2f 秒）。\n%@": "Test succeeded (%.2f s).\n%@",
         "测试失败：%@（耗时 %.2f 秒）。": "Test failed: %@ (%.2f s).",
         "正在保存并应用改写与回复设置…": "Saving and applying Rewrite & Reply settings…",
@@ -697,6 +699,14 @@ extension L10n {
 
         // MARK: - 结果卡片
         "（结果卡片）": "(Result card)",
+        "（连接提前结束，内容不完整）": "(Connection ended early. Output incomplete.)",
+        "处理结果 · 已复制": "Result · Copied",
+        "处理结果 · 内容不完整": "Result · Incomplete",
+        "内容不完整 · 未复制": "Incomplete · Not copied",
+        "未复制": "Not copied",
+        "可从最近结果复制": "Copy from Recent Results",
+        "复制失败，可从最近结果找回": "Copy failed. Find it in Recent Results.",
+        "复制失败，请重试": "Copy failed. Please try again.",
         "改写 · 已复制": "Rewrite · Copied",
         "回复 · 已复制": "Reply · Copied",
         "改写 · 内容不完整": "Rewrite · Incomplete",

@@ -328,7 +328,8 @@ final class TextInsertionService {
     /// 用户主动复制历史记录或插入失败/焦点变化时的兜底保留：
     /// 写入普通纯文本（**不打 `ConcealedType`/`TransientType`**，以免被剪贴板工具隐藏或清除），
     /// 同时取消待恢复任务防止被还原。
-    func copyToClipboard(text: String) {
+    @discardableResult
+    func copyToClipboard(text: String) -> Bool {
         preparedBackup = nil
         pendingRestoreTask?.cancel()
         pendingRestoreTask = nil
@@ -336,7 +337,7 @@ final class TextInsertionService {
         pasteboard.clearContents()
         let item = NSPasteboardItem()
         item.setString(text, forType: .string)
-        _ = pasteboard.writeObjects([item])
+        return pasteboard.writeObjects([item])
     }
 
     /// 将结果卡片文本临时暂存到剪贴板并在 `restoreAfter` 秒后自动恢复用户原剪贴板：

@@ -417,9 +417,9 @@ internal sealed class LlmCorrector : IDisposable
     private static (CorrectionOutcome Outcome, TokenUsage? TokenUsage) FinalizeContent(
         string rawContent, string text, string? finishReason, TokenUsage? tokenUsage)
     {
-        if (finishReason == "length")
+        if (finishReason is "length" or OpenAiChatClient.IncompleteStream)
         {
-            AppLog.Warn("llm", "LLM 输出被 max_tokens 截断，放弃修正并返回原文");
+            AppLog.Warn("llm", "LLM 输出不完整，放弃修正并返回原文");
             return (CorrectionOutcome.FellBack(text), tokenUsage);
         }
 
