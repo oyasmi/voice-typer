@@ -42,7 +42,7 @@ final class RecordingHUDController: NSWindowController {
 
     /// 展开态（显示 preview 行）与否。
     private var isExpanded = false
-    /// 当前 HUD 宽度。随预览内容增长到上限，避免文本继续把窗口推到屏幕外。
+    /// 当前 HUD 宽度（按当前屏幕可见宽度上限夹紧，默认对齐半屏上限）。
     private var currentHudWidth: CGFloat = defaultHudWidth
     /// 当前窗口底边左下角锚点（展开/收起时保持底边不动，向上生长）。
     private var anchorOrigin: CGPoint = .zero

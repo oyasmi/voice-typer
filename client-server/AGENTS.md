@@ -29,7 +29,7 @@ make install-udev
 make run
 ```
 
-macOS 分体式客户端使用 `client-server/client_macos_swift/VoiceTyperClient.xcodeproj`；Windows
+macOS 分体式客户端使用 `client-server/client_macos_swift/VoiceTyperClient.xcodeproj`（增删移 Swift 文件后执行 `ruby scripts/generate_xcodeproj.rb`，打包执行 `./build_xcode.sh`）；Windows
 分体式客户端在 `client-server/client_windows_native/` 中运行 `dotnet restore && dotnet run`。
 
 ## 协议与兼容性
@@ -37,7 +37,7 @@ macOS 分体式客户端使用 `client-server/client_macos_swift/VoiceTyperClien
 - 音频格式为 16kHz、float32、单声道 PCM。
 - 原生客户端默认使用 WebSocket `/recognize/stream`；Linux 使用 HTTP `POST /recognize`。
 - `partial.text` 是当前**完整预览文本**，客户端必须替换而不是拼接。
-- `host`、`scheme`、`api_key`、流式开关及鉴权语义必须在服务端与三个客户端间保持一致。
+- `host`、`api_key` 及鉴权语义（配置非空 `api_key` 即发送 `Authorization: Bearer <key>`）在服务端与三个客户端间保持一致；协议能力覆盖存在明确差异：`scheme`（`https`/`wss`）仅 `client_macos_swift` 支持，Windows / Linux 固定明文 `http`/`ws`；流式 WebSocket 仅 `client_macos_swift` 与 `client_windows_native` 支持，Linux 仅支持 HTTP 非流式。
 - 改动路由、帧格式、字段、错误码、鉴权或会话限制时，在同一次改动中更新 `PROTOCOL.md`、服务端
   测试及所有受影响客户端。
 
@@ -45,11 +45,10 @@ macOS 分体式客户端使用 `client-server/client_macos_swift/VoiceTyperClien
 
 ```bash
 cd client-server/server
-.venv-release/bin/python -m pytest -q
+make test    # 或 pip install -e ".[dev]" && pytest
 ```
 
 客户端目前以手工测试为主：启动匹配模式的服务端，启动客户端，验证按住说话、实时预览（原生
 客户端）、松开上屏、短按丢弃、鉴权及断线恢复。
 
-Python 代码使用 4 空格缩进、类型提示、`snake_case` 函数/变量和 `PascalCase` 类；避免静默忽略
-异常，使用现有 `logging` 设施。代码注释和文档使用中文。
+编码风格、异常处理、日志与中文文档规范遵循仓库根 `AGENTS.md`。

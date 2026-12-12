@@ -70,12 +70,12 @@ class VoiceTyperApp:
         self.loop = None
         self._initialized = False
 
-        # Start async initialization
+        # 后台线程执行异步初始化
         threading.Thread(target=self._async_init, daemon=True).start()
         self._setup_signal_handlers()
 
     def _async_init(self):
-        """Asynchronous initialization (background thread)"""
+        """在后台线程中异步初始化配置与组件"""
         try:
             t0 = time.time()
 
@@ -100,21 +100,19 @@ class VoiceTyperApp:
             traceback.print_exc()
 
     def _update_status(self, status: str):
-        """Update status display"""
+        """输出状态日志"""
         logger.info(status)
 
     def _on_status_change(self, status: str):
-        """Status change callback"""
-        # Linux console doesn't need per-status updates
+        """状态变更回调（命令行模式暂不逐条输出）"""
         pass
 
     def _on_stats_change(self):
-        """Statistics change callback"""
-        # Could log stats periodically if desired
+        """输入统计变更回调"""
         pass
 
     def _log(self, msg: str):
-        """Log message"""
+        """记录初始化与运行日志"""
         logger.info(msg)
 
     def _setup_signal_handlers(self):
@@ -132,7 +130,7 @@ class VoiceTyperApp:
             self.loop.quit()
 
     def start(self):
-        """Start after initialization"""
+        """初始化完成后启动热键监听"""
         self.controller.start()
         key = self.config.hotkey.key.upper()
         mods = '+'.join(m.title() for m in self.config.hotkey.modifiers)

@@ -50,7 +50,7 @@ voice-typer-server --no-streaming
 - 按住热键录音，松开自动识别并粘贴
 - Wayland 原生：evdev 监听按键、`wl-copy` 写剪贴板、uinput 模拟粘贴
 - 录音浮窗显示实时时长
-- 统计已输入次数与字数
+- 内部统计已输入次数与字数（目前仅由控制器记录，未在浮窗界面展示）
 - 与 macOS / Windows 客户端共用同一份配置文件格式
 
 **不支持 / 已知限制**
@@ -170,7 +170,7 @@ python3 main.py
 make check-deps
 ```
 
-会逐项检查 python3、pip3、wl-clipboard、GTK4 绑定，以及当前用户是否在 `input` 组。
+会逐项检查 python3、pip3、wl-clipboard、GTK4 绑定，以及当前用户是否在 `input` 组（其中 GTK4 绑定检测使用 `dpkg -l`，仅适用于 Debian / Ubuntu 系发行版）。
 
 ---
 
@@ -180,9 +180,9 @@ make check-deps
 2. **按住 `Ctrl + F2`**（默认热键）开始录音，浮窗出现并显示时长。
 3. **松开**，客户端 POST 整段音频，识别完成后文本粘贴到当前光标位置。
 
-录音不足 **0.3 秒**（4800 个 16kHz 采样点）会被丢弃，状态显示「录音过短」，不发出任何请求。
+录音不足 **0.3 秒**（4800 个 16kHz 采样点）会被丢弃，不发出任何请求。
 
-状态提示：`就绪` → `录音中...` → `识别中...` → `已输入 (N字)`，1.5 秒后回到 `就绪`。识别不出内容时显示 `未识别到文字`。
+浮窗当前仅在录音期间显示固定标题「🎤 录音中...」与实时秒数；控制器内部维护的状态流转（`就绪` → `录音中...` → `识别中...` → `已输入 (N字)` / `未识别到文字` / `录音过短`）及字数统计仅通过回调派发，默认入口未将其展示到浮窗。
 
 ---
 
@@ -282,7 +282,7 @@ Wayland 下没有跨应用的直接文本注入通道，只能走剪贴板 + 模
 
 > 注意第 6 步是**无条件**的：如果你在这 500ms 内复制了别的东西，会被旧内容覆盖掉。macOS / Windows 客户端在恢复前会检查剪贴板是否仍是自己写入的内容，Linux 客户端目前没有这道检查。
 
-uinput 虚拟设备在首次插入时惰性创建，之后复用。
+uinput 虚拟设备在客户端启动初始化阶段（`controller.initialize()` 调用 `text_inserter.initialize()`）即预创建并持续复用，而非首次插入时惰性创建（仅绕过初始化直接调用 `insert_text` 时才会惰性兜底创建）。
 
 ### 音频采集
 
@@ -293,7 +293,7 @@ uinput 虚拟设备在首次插入时惰性创建，之后复用。
 ```
 POST /recognize?llm_recorrect=true|false
 Content-Type: application/octet-stream
-Authorization: Bearer <api_key>   # 仅当配置了 api_key
+Authorization: Bearer <api_key>   # 仅当配置了非空 api_key
 
 <16kHz float32 mono 裸 PCM>
 ```

@@ -77,7 +77,7 @@ Bundle ID `com.voicetyper.client`。
 3. 从「应用程序」打开 VoiceTyperClient。
 4. 首次打开若被系统拦截，到「系统设置 → 隐私与安全性」点「仍要打开」。
 
-第 4 步是因为应用只做了 ad-hoc 签名，没有 Apple 开发者签名和公证。DMG 里附了一份精简的 `INSTALL.txt` 说明同样的流程，另见 [docs/install.md](docs/install.md)。
+第 4 步是因为应用只做了 ad-hoc 签名，没有 Apple 开发者签名和公证。DMG 里附了一份精简的 `INSTALL.txt` 说明同样的流程。
 
 ### 卸载
 
@@ -175,7 +175,7 @@ ui:
 - **`streaming` 必须和服务端模式一致**。服务端跑流式（默认）时这里填 `true`；服务端加了 `--no-streaming` 就得改成 `false`，否则连不上。
 - **`scheme` 的派生是强制的**。代码里禁止硬编码 `http://` / `ws://`，一律经 `ServerConfig.httpScheme` / `wsScheme` 派生，见 [`PROTOCOL.md`](../PROTOCOL.md) §5.2。
 - **客户端不配置 `device`**。跑在 CPU 还是 CUDA 由服务端决定。
-- 配置读取全部走 `decodeIfPresent` + 默认值，缺字段或字段写错不会导致崩溃，只会回落到默认值。
+- 缺失字段通过 `decodeIfPresent` 自动补默认值；若字段类型错误或 YAML 语法损坏则会抛出解析错误并进入错误态，不会静默回落默认值。
 
 ---
 
@@ -186,7 +186,8 @@ Sources/VoiceTyperApp/
 ├── App/
 │   ├── VoiceTyperAppMain.swift      入口
 │   ├── AppDelegate.swift            NSApplicationDelegate
-│   └── AppCoordinator.swift         中央调度：装配、状态回调、权限/服务就绪判定、生命周期
+│   ├── AppCoordinator.swift         中央调度：装配、状态回调、权限/服务就绪判定、生命周期
+│   └── MainMenuBuilder.swift        应用主菜单（支持快捷键与窗口管理）
 ├── Core/
 │   ├── AppConfig.swift              配置模型（Codable + snake_case 映射）
 │   ├── AppState.swift               状态枚举 + 菜单文案 + SF Symbol
@@ -249,7 +250,7 @@ booting ──▶ setupRequired ──(权限齐全)──▶ connecting ──(
 
 `AVAudioEngine` 装 tap 拿输入节点的原始格式，再用 `AVAudioConverter` 转成 16kHz / float32 / mono，按 **9600 samples（600ms）**分帧回调。流式路径下每帧直接送进 WebSocket；非流式路径下累积到松手再一次性 POST。
 
-监听了 `AVAudioEngineConfigurationChange`——换耳机、切音频设备时重建链路，不会静默变哑。
+监听了 `AVAudioEngineConfigurationChange` 通知——换耳机或切音频设备时会记录 warning 日志提示当前录音可能受影响（不会自动重建音频链路）。
 
 ### 文本插入：两级策略
 
@@ -277,7 +278,7 @@ booting ──▶ setupRequired ──(权限齐全)──▶ connecting ──(
 录音时客户端每 600ms 发一帧音频，服务端回 `partial` 帧。**`partial.text` 是全量文本，客户端直接替换而不是拼接**：
 
 ```swift
-self.accumulatedPreview = text   // 直接替换
+self.previewText = text   // 直接替换
 ```
 
 因为服务端的预览是对已累积音频整段重跑，后一次结果会**修正**前一次的文字（`识别功能和并` → `识别功能合并`），增量语义表达不了这种回溯修改。详见 [`PROTOCOL.md`](../PROTOCOL.md) §4.3。
@@ -320,7 +321,7 @@ VoiceTyperClient-<版本>-macOS-universal.zip / .dmg
 
 ### 改版本号
 
-版本号的唯一来源是 Xcode 工程的 `MARKETING_VERSION`（三个 configuration 都要改）。`Info.plist` 的 `CFBundleShortVersionString` 引用它，`AppConstants.version` 再从 bundle 读回来。打包脚本也从构建产物的 Info.plist 里取，所以只要改工程配置一处即可。
+版本号的主要来源是 Xcode 工程的 `MARKETING_VERSION`（`Debug` / `Release` 两个 configuration，以及工程生成脚本 `scripts/generate_xcodeproj.rb` 中的两处同步值）。`Info.plist` 的 `CFBundleShortVersionString` 引用它，`AppConstants.version` 从 bundle 读取（`Support/Constants.swift` 中另有一处未取到 bundle 时的兜底默认字符串，建议同步更新）。打包脚本直接从构建产物的 `Info.plist` 中读取版本号。
 
 ---
 
@@ -373,4 +374,3 @@ log show --predicate 'subsystem == "com.voicetyper.client"' --last 10m
 - [服务端文档](../server/README.md)
 - [客户端 ↔ 服务端协议](../PROTOCOL.md)
 - [Windows 原生客户端](../client_windows_native/README.md)
-- [架构笔记（历史稿）](docs/architecture.md) · [流式设计（历史稿）](docs/streaming-design.md)

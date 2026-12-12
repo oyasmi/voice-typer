@@ -412,12 +412,12 @@ curl -X POST "http://127.0.0.1:6008/recognize?llm_recorrect=false" \
 - Body：16kHz / float32 / mono 原始 PCM。
 - Query：`llm_recorrect=true|false`（默认 `false`）。
 
-也兼容旧版 `multipart/form-data`（字段名 `audio`）：
+也兼容旧版 `multipart/form-data`（字段名 `audio`，文件内容仍须为裸 16kHz / float32 / mono PCM，服务端不会解码 WAV 头）：
 
 ```bash
 curl -X POST http://127.0.0.1:6008/recognize \
      -H "Authorization: Bearer your-api-key" \
-     -F "audio=@test.wav"
+     -F "audio=@test.float32"
 ```
 
 响应：
@@ -590,7 +590,7 @@ voice-typer-server --offline-model paraformer-zh --punc-model none
 
 ### 想看更详细的日志
 
-日志默认 INFO 级走 stdout（Windows 服务模式写文件）。预览文本、复识别文本等在 DEBUG 级，目前需要改 `configure_logging()` 的 level 才能看到。
+日志默认 INFO 级走 stdout（Windows 服务模式写文件）。启用 LLM 纠错时，修正前后的原文与结果默认在 INFO 级输出；离线复识别文本（及部分 WS 写入异常细节）在 DEBUG 级，需调低 `configure_logging()` 的 level 才能看到（预览文本本身不写日志）。
 
 ---
 
@@ -613,6 +613,7 @@ voice-typer-server --offline-model paraformer-zh --punc-model none
 
 | 脚本 | 用途 |
 | --- | --- |
+| `run.bat` | Windows 根目录便捷启动脚本（直接转发参数给 `python -m voice_typer_server`） |
 | `scripts/voice_typer_server.sh` | macOS / Linux 的 setup + run |
 | `scripts/voice_typer_server.bat` | Windows 的 setup + 服务管理 |
 | `scripts/bench_asr.py` | 模型对比基准，支持自带录音算 CER |

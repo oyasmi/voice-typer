@@ -1,6 +1,6 @@
 # VoiceTyper Linux Client Makefile
 
-.PHONY: install run clean help install-udev check-deps
+.PHONY: install run clean help install-udev check-deps log log-f
 
 APP_NAME = VoiceTyper
 VERSION = 1.4.1
@@ -10,7 +10,7 @@ help:
 	@echo "$(APP_NAME) Linux Client Build Commands"
 	@echo "======================================"
 	@echo ""
-	@echo "  make install      - Install Python and system dependencies"
+	@echo "  make install      - Install Python dependencies"
 	@echo "  make install-udev - Install udev rules for input device access"
 	@echo "  make check-deps   - Check if all dependencies are installed"
 	@echo "  make run          - Run in development mode"

@@ -251,7 +251,7 @@ internal sealed class SetupForm : Form
         layout.Controls.Add(new Panel { Height = 8, Width = 1 }, 0, 3);
         var streamingNote = new Label
         {
-            Text = "流式模式通过 WebSocket 实时回传识别结果；非流式模式支持热词，兼容旧服务端。",
+            Text = "流式模式通过 WebSocket 实时回传识别结果；关闭则改用 HTTP 非流式接口（服务端需以 --no-streaming 启动）。",
             ForeColor = Color.Gray,
             AutoSize = false,
             Anchor = AnchorStyles.Left | AnchorStyles.Right,

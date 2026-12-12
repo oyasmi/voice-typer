@@ -189,9 +189,8 @@ internal sealed class VoiceTyperController : IDisposable
             }
         };
 
-        // 先连接 WebSocket（异步），连接成功后再启动音频。
-        // 连接是同步等待的（块在调用线程），但因为我们在 UI 线程，
-        // 用 fire-and-forget Task.Run 避免卡 UI；启动录音放到连接完成的延续里。
+        // 通过 async/await 异步连接 WebSocket，避免阻塞 UI 线程；
+        // 连接成功后再切回 UI 线程启动音频采集。
         _streamingClient = client;
         _accumulatedPreview = "";
 

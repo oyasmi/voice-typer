@@ -1,8 +1,8 @@
 """WebSocket 状态机：PROTOCOL.md 里 start/audio/finalize 的关键路径。
 
 用 tornado.testing.AsyncHTTPTestCase 起一个真实的（但不含模型的）WS 服务，
-FakeRecognizer/FakeSession 顶替真实 ONNX 识别器。覆盖 S-01/S-02/S-03 修复
-后的行为：畸形帧不判死刑、无 session 不炸、会话上限只丢帧不断连。
+FakeRecognizer/FakeSession 顶替真实 ONNX 识别器。覆盖关键协议健壮性场景：
+畸形帧不中断会话、无 session 仅发 warning、非法 JSON / 采样率报错断连、会话上限只丢帧不断连。
 """
 import json
 
@@ -113,6 +113,17 @@ class WSProtocolTest(AsyncHTTPTestCase):
         assert final["text"] == "最终文本"
 
     @gen_test
+    async def test_invalid_json_errors_and_closes(self):
+        conn = await self._connect()
+        await conn.write_message("{not-valid-json")
+
+        error = await self._read_until(conn, "error")
+        assert error["code"] == "bad_request"
+
+        assert await conn.read_message() is None
+        assert conn.close_code == 4400
+
+    @gen_test
     async def test_bad_sample_rate_errors_and_closes(self):
         conn = await self._connect()
         await conn.write_message(json.dumps({"type": "start", "sample_rate": 8000}))
@@ -125,8 +136,8 @@ class WSProtocolTest(AsyncHTTPTestCase):
 
     @gen_test
     async def test_session_capped_stops_accepting_audio(self):
-        # StreamRecognizeHandler.MAX_SESSION_SAMPLES 是类属性（S-01 修复的兜底方式）
-        # 兜底，天然可以在测试里临时调小，不用真的灌 300 秒音频。
+        # StreamRecognizeHandler.MAX_SESSION_SAMPLES 是类属性，
+        # 天然可以在测试里临时调小，不用真的灌 300 秒音频。
         original_cap = StreamRecognizeHandler.MAX_SESSION_SAMPLES
         StreamRecognizeHandler.MAX_SESSION_SAMPLES = 4
         try:

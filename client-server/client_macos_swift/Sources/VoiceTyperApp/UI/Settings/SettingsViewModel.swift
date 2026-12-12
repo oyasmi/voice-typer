@@ -233,7 +233,7 @@ final class SettingsViewModel {
                 try await self.onSaveConfig?(updated)
                 self.loadedConfig = updated
             } catch {
-                // 透明度保存失败不打扰用户，仅记录到内联消息位（通用页无固定消息位，静默）。
+                // 通用页无固定内联消息位，透明度保存失败时静默忽略，不打扰用户。
             }
         }
     }

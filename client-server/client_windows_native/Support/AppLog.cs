@@ -8,8 +8,8 @@ namespace VoiceTyper.Support;
 internal enum LogLevel { Debug, Info, Warn, Error }
 
 /// <summary>
-/// 极简文件日志，单 writer + 后台线程刷盘。
-/// 启动时若日志超过 maxBytes 则做一次按时间戳重命名的滚动（最多保留 3 个备份）。
+/// 极简文件日志，通过同步锁串行写入并自动刷盘。
+/// 启动时若日志超过 maxBytes 则按序号滚动备份（.1 ~ .3，最多保留 3 个备份）。
 /// </summary>
 internal static class AppLog
 {

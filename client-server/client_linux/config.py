@@ -155,7 +155,7 @@ server:
   llm_recorrect: true  # 是否启用 LLM 修正识别错误（需要服务端支持）
 
 # 热键配置
-# 支持的修饰键: ctrl, alt, shift, cmd (macOS), win_l/win_r (Windows左/右Win键)
+# 支持的修饰键: ctrl, alt, shift, super (别名: control, option, meta, cmd)
 hotkey:
   modifiers:
     - "ctrl"

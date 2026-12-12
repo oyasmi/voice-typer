@@ -151,7 +151,7 @@ def main():
     run_spike(audio, model)
 
     # --- spike 2: 短音频 (<600ms) ---
-    print("\n=== Spike 2: 短音频（仅 300ms）===")
+    print("\n=== Spike 2: 短音频（仅 500ms）===")
     short_audio = audio[:SAMPLE_RATE // 2]
     run_spike(short_audio, model)
 

@@ -274,8 +274,8 @@ class StreamRecognizeHandler(tornado.websocket.WebSocketHandler):
         正常结束   close (1000)
     """
 
-    #: 单会话最长录音时长（16kHz 采样点数）。超过后停止接收新音频但保留会话——
-    #: 用户仍能松手拿到前 MAX_SESSION_SAMPLES 秒的识别结果，而不是被强制断开。
+    #: 单会话最长录音时长（16kHz 采样点数，对应 300 秒）。超过后停止接收新音频但保留会话——
+    #: 用户仍能松手拿到前 300 秒（MAX_SESSION_SAMPLES 个采样点）的识别结果，而不是被强制断开。
     MAX_SESSION_SAMPLES = 300 * 16000
 
     # 类属性兜底：open() 在 recognizer 未就绪时会提前 close() 并 return，
@@ -332,8 +332,8 @@ class StreamRecognizeHandler(tornado.websocket.WebSocketHandler):
             return
 
         if len(data) % 4:
-            # float32 PCM 必然是 4 字节的倍数；丢这一帧远好过按 S-03 的老行为
-            # 把整段录音判死刑——连接保留，finalize 仍可用已累积的音频兜底。
+            # float32 PCM 必然是 4 字节的倍数；仅丢弃这一帧而非直接中断整段录音——
+            # 连接保留，finalize 仍可用已累积的音频兜底。
             await self._send_warning(
                 "bad_frame", f"音频帧长度 {len(data)} 不是 4 的倍数，已丢弃")
             return
@@ -395,6 +395,7 @@ class StreamRecognizeHandler(tornado.websocket.WebSocketHandler):
             msg = json.loads(raw)
         except json.JSONDecodeError:
             await self._send_error("bad_request", "invalid JSON")
+            self.close(code=4400)
             return
 
         msg_type = msg.get("type")
@@ -624,12 +625,12 @@ def create_server(args) -> ServerContext:
         offline_recognizer = build_offline_recognizer(plan.offline_model, plan.punc_model, args)
         offline_recognizer.initialize()
 
-        # SenseVoice 的 RTF 约 0.01，重跑整段音频做预览比再加载一个流式模型更划算：
+        # SenseVoice 的 RTF 约 0.01，配合 15 秒滑动窗口重跑做预览比再加载一个流式模型更划算：
         # 少一个模型（约 227MB）、少一套流式 cache 逻辑，而且预览与最终文本出自
         # 同一个模型，措辞不会在松手瞬间跳变。
         if plan.single_model:
             recognizer = offline_recognizer
-            logger.info("流式预览: 复用 SenseVoice 整段重跑，不加载独立流式模型")
+            logger.info("流式预览: 复用 SenseVoice 15s 滑窗重跑，不加载独立流式模型")
         else:
             logger.info(f"流式预览模型: {plan.preview_model}")
             chunk_size = [int(x) for x in args.chunk_size.split(",")]

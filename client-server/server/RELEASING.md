@@ -15,7 +15,7 @@ export TWINE_PASSWORD=pypi-xxxx
 
 ## 初始化发布环境
 
-在 `server/` 目录执行：
+在 `client-server/server/` 目录执行：
 
 ```bash
 make bootstrap-release
@@ -24,7 +24,7 @@ make bootstrap-release
 默认会创建：
 
 ```text
-server/.venv-release
+client-server/server/.venv-release
 ```
 
 并安装发布工具：
@@ -34,7 +34,7 @@ server/.venv-release
 
 ## 本地检查
 
-在 `server/` 目录执行：
+在 `client-server/server/` 目录执行：
 
 ```bash
 make check

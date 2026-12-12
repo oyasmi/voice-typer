@@ -128,7 +128,7 @@ class VoiceTyperController:
                 logger.error(f"状态更新回调错误: {e}")
 
     def get_stats_display(self) -> str:
-        """Get formatted statistics for display"""
+        """返回格式化后的输入统计文案"""
         chars = self._char_count
         if chars >= 10000:
             chars_str = f"{chars/10000:.1f}万字"
@@ -148,12 +148,6 @@ class VoiceTyperController:
             self._indicator.show()
             self._recorder.start()
             self._update_status("录音中...")
-        except Exception as e:
-            # 出错时重置状态
-            with self._lock:
-                self._recording = False
-            logger.error(f"开始录音失败: {e}")
-            self._update_status(f"录音失败: {e}")
         except Exception as e:
             # 出错时重置状态
             with self._lock:
@@ -181,7 +175,7 @@ class VoiceTyperController:
                         insert_text(text)
                         logger.info(f"识别: {text}")
 
-                        # Track statistics with lock protection
+                        # 加锁更新输入统计
                         with self._stats_lock:
                             self._input_count += 1
                             self._char_count += len(text)

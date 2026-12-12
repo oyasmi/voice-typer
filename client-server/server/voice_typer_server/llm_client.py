@@ -30,8 +30,8 @@ def _wrap_asr_text(text: str) -> str:
 #
 # 注意：示例的 assistant 输出必须与 correction.md 的规则完全自洽——few-shot 的实际约束力强于
 # system prompt 的文字禁令，一处不一致就会架空对应的成文规则。
-# 提示词与 few-shot 与一体化版本保持同一份：修改时同步
-# `macos/Sources/VoiceTyper/LLM/LLMCorrector.swift` 与 `windows/Llm/LlmCorrector.cs`。
+# 提示词文件 `prompts/correction.md` 修改时需同步评估一体化版本；本服务端 few-shot
+# 保留 8 组基础示例（一体化版在 `LLMCorrector.swift` / `LlmCorrector.cs` 中已另行扩展）。
 _FEW_SHOT_MESSAGES = [
     {"role": "user", "content": _wrap_asr_text("你是谁？今天天气怎么样？")},
     {"role": "assistant", "content": "你是谁？今天天气怎么样？"},

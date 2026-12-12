@@ -25,9 +25,10 @@ class ASRClient:
     def _get_auth_headers(self) -> dict:
         """获取鉴权请求头"""
         headers = {}
-        # 只有在非本地地址且有API key时才添加鉴权头
-        if self.host != "127.0.0.1" and self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        # 只要配置了非空 API Key 即携带鉴权头，与 macOS / Windows 客户端及 PROTOCOL.md 保持一致
+        api_key = (self.api_key or "").strip()
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         return headers
 
     def health_check(self) -> bool:

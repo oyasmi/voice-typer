@@ -8,7 +8,7 @@ private final class AudioConverterInputState: @unchecked Sendable {
 /// 流式录音服务。
 ///
 /// 录音期间每凑满 `chunkSamples` 个 float32 样本就通过 `onChunk` 发出一帧；
-/// 停止时将剩余不足一帧的尾音通过 `onTailChunk` 发出，随后调用 `onStopped`。
+/// 停止时将剩余不足一帧的尾音通过 `onTailChunk` 发出。
 final class AudioCaptureService: @unchecked Sendable {
     /// 每 600ms 触发一次，传入 float32 PCM 字节（9600 samples = 38400 bytes）
     var onChunk: ((Data) -> Void)?

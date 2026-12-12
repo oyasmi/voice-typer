@@ -11,7 +11,7 @@ namespace VoiceTyper.UI;
 /// <summary>
 /// 无边框、置顶、不抢焦点的录音指示器。
 /// 上方一行：呼吸红点 + 状态文字（"录音中..." / "识别中..."）+ 计时。
-/// 下方一行：右对齐流式预览，超长右起截断（保留尾部）。
+/// 下方一行：右对齐流式预览，超长从开头截断并前置省略号（保留尾部）。
 /// </summary>
 internal sealed class RecordingHud : Form
 {

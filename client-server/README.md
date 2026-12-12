@@ -12,8 +12,6 @@
 > **macOS / Windows 用户看这里**：根目录提供**一体化 App**（[`macos/`](../macos/README.md) /
 > [`windows/`](../windows/README.md)），把识别引擎直接内置进客户端，安装即用，**不需要**
 > 再单独装下面说的服务端。首次启动会引导下载一次模型（约 240MB），之后完全离线。
-> ⚠️ `windows/` 版本刚完成实现，尚未在真实 Windows 机器上编译/跑分验证，见其
-> [`DESIGN.md`](../windows/DESIGN.md#11-风险与对策) §11（P0 风险清单）。
 > 注意：服务端与各客户端**各自独立版本号**，与一体化 App 的版本没有大小或新旧对应关系；
 > Release 页面会同时出现多套产物，请按文件名和说明区分。
 > 下面「先装服务端、再装客户端」的路径面向 Linux，或者想让多台设备共用一台服务端
@@ -180,7 +178,7 @@ curl http://127.0.0.1:6008/health
 - **系统要求**：Windows 10 / 11（x64）
 - **下载**：从 [Release](https://github.com/oyasmi/voice-typer/releases) 下载
   - `VoiceTyper-<版本>-win-x64.exe` — **完整版**，下载即用，推荐
-  - `VoiceTyper-<版本>-win-x64-portable.exe` — 便携版，体积小但需要先装 [.NET Desktop Runtime 8.0](https://dotnet.microsoft.com/download/dotnet/8.0)
+  - `VoiceTyper-<版本>-win-x64-portable.exe` — 便携版，体积小但需要先装 [.NET Desktop Runtime 8.0](https://dotnet.microsoft.com/download/dotnet/8.0)（注：.NET 8 已于 2026-11-10 结束官方支持 / EOL，新部署优先推荐使用一体化 Windows App）
 - **注意区分**：一体化 Windows App 的安装包名为 `VoiceTyper-<版本>-win-x64-setup.exe`（内置
   识别引擎，无需服务端，见 [`windows/`](../windows/README.md)）。名字相近但不是同一个东西，
   上面两个是分体式客户端，需要按上文先部署好服务端
@@ -222,7 +220,7 @@ curl http://127.0.0.1:6008/health
 
 - **别松太快**：不到 0.3 秒的录音会被当成误触丢掉
 - **录音中按 `Esc` 可以取消**（仅 macOS）
-- **可以连着说**：Windows 客户端允许上一段还在识别时就开始下一段
+- **可以连着说**：macOS 与 Windows 客户端均支持并发会话，允许上一段还在识别时就开始下一段
 - **服务端要一直开着**：关掉服务端，客户端就用不了了。想省心可以设成开机自启，见[服务端文档](server/README.md)
 
 ---
@@ -278,7 +276,7 @@ voice-typer-server --llm-base-url https://api.openai.com/v1 \
 | --- | --- |
 | [VoiceTyper 主项目](../README.md) | 当前一体化产品说明与仓库导航 |
 | [一体化 macOS App](../macos/README.md) | 单进程架构、内置识别引擎、模型下载、构建（推荐大多数 macOS 用户阅读这份） |
-| [一体化 Windows App](../windows/README.md) | 同上思路的 Windows 实现，识别管线从 macOS 版 Swift 代码直译而来（⚠️ 尚未真机验证） |
+| [一体化 Windows App](../windows/README.md) | 同上思路的 Windows 实现，识别引擎内置进本地桌面应用（推荐大多数 Windows 用户阅读这份） |
 | [服务端](server/README.md) | 参数详解、模型选型、部署（Docker / Windows 服务）、性能调优、接口 |
 | [macOS 分体式客户端](client_macos_swift/README.md) | 权限机制、Fn 键实现、文本插入策略、构建 |
 | [Windows 分体式客户端](client_windows_native/README.md) | 热键钩子、音频采集、并发会话、构建 |

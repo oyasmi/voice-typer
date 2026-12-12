@@ -23,7 +23,7 @@
 | `--api-keys` 已配置 | `127.0.0.1` | 放行（loopback 自然受信） |
 | `--api-keys` 已配置 | 其他（含 `0.0.0.0`） | 要求 `Authorization: Bearer <key>`，否则 401 |
 
-> 历史版本中 HTTP / WS 鉴权语义不一致（HTTP 凭 `remote_ip` 放行 localhost、WS 还要求 listen 地址也是 127.0.0.1），现已统一为上表。客户端无需关心差异。
+> 历史版本中 HTTP / WS 鉴权语义不一致（HTTP 凭 `remote_ip` 放行 localhost、WS 还要求 listen 地址也是 127.0.0.1），现已统一为上表。客户端约定：只要配置了非空 `api_key`，三个客户端均在请求中发送 `Authorization: Bearer <key>` 头（当服务端监听 `127.0.0.1` 时服务端忽略该头并放行）。
 
 ---
 
@@ -101,14 +101,14 @@
 
 > 客户端实现示例（Swift）：
 > ```swift
-> self.accumulatedPreview = text   // 直接替换
+> self.previewText = text   // 直接替换
 > ```
 
-之所以不能再用增量：默认的 SenseVoice 预览是**对已累积音频整段重跑**，后一次结果会
+之所以不能再用增量：默认的 SenseVoice 预览是**对已累积音频整段重跑**（长录音下按 15 秒滑动窗口重跑），后一次结果会
 **修正**前一次的文字（"识别功能和并" → "识别功能合并"），增量语义无法表达这种回溯修改。
 
 服务端责任（`server/voice_typer_server/recognizer.py`，`SenseVoiceSession.preview` /
-`Session.preview`）：
+`ParaformerStreamingSession.preview`）：
 
 - 无论底层是整段重跑还是逐块流式模型，向客户端发出的都是全量文本。
 - 文本没有变化时不发 `partial`，客户端不必去重。
@@ -119,7 +119,7 @@
 | 维度 | warning | error |
 | --- | --- | --- |
 | 连接 | 保留 | 服务端关闭 |
-| 客户端处理 | HUD 闪烁提示，继续录音 | 终止会话，HUD 显示错误，回到 idle |
+| 客户端处理 | HUD 闪烁提示，继续录音（Windows 分体式客户端暂忽略 `warning` 帧，不影响连接与 `finalize`） | 终止会话，HUD 显示错误，回到 idle |
 | 已知 code | `feed_failed`、`no_session`、`bad_frame`、`session_capped` | `bad_request`、`bad_state`、`internal` |
 
 补充说明（服务端 1.5.1）：
@@ -153,7 +153,9 @@
 - `http` ⇒ HTTP 用 `http://`，WS 用 `ws://`
 - `https` ⇒ HTTP 用 `https://`，WS 用 `wss://`
 
-客户端构造 URL 时**必须**经过 `ServerConfig.httpScheme` / `ServerConfig.wsScheme` 派生，禁止硬编码 `http://` 或 `ws://`。
+> **客户端实现现状**：`scheme` 目前仅 `client_macos_swift` 支持；`client_windows_native` 与 `client_linux` 尚未实现该配置项，固定使用明文 `http://` / `ws://`。
+
+支持 `scheme` 的客户端构造 URL 时**必须**经过 `ServerConfig.httpScheme` / `ServerConfig.wsScheme` 派生，禁止硬编码 `http://` 或 `ws://`。
 
 ### 5.3 服务端侧的会话时长上限（300s）
 

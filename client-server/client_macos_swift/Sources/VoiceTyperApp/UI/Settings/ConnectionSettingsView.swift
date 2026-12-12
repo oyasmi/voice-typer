@@ -21,7 +21,7 @@ struct ConnectionSettingsView: View {
                 Toggle("流式识别（推荐，低延迟）", isOn: $vm.streaming)
                 Toggle("启用 LLM 纠错", isOn: $vm.llmRecorrect)
             } footer: {
-                Text("流式模式通过 WebSocket 实时回传识别结果，延迟更低；非流式模式支持热词，兼容旧服务端。")
+                Text("流式模式通过 WebSocket 实时回传识别结果，延迟更低；关闭则改用 HTTP 非流式接口（服务端需以 --no-streaming 启动）。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

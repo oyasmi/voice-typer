@@ -3,14 +3,13 @@
 ## 未发布
 
 - LLM 校对提示词与 few-shot 跟进一体化版本 3.5.1 的重写：`prompts/correction.md` 与
-  `macos/Resources/correction.md`（`windows/Resources/correction.md`）恢复为同一份；
-  few-shot 由 6 组扩到 8 组，与 `LLMCorrector.swift` / `LlmCorrector.cs` 逐字一致。
-  此前一体化版本已于 2026-10 起独立演进，本次同步后三处内容重新对齐。
+  `macos/Resources/correction.md`（`windows/Resources/correction.md`）同步重写，
+  本服务端 few-shot 由 6 组扩到 8 组（一体化版本后续已另行演进并扩展至 9 组，本服务端保留 8 组）。
 - 代码组织与部署侧的一批清理：容器镜像改为构建期烘入 SenseVoice 模型（首启不
   再现下 241MB），移除未使用的 `ffmpeg` / `libsndfile1` / `jieba` 依赖，新增
   `.dockerignore`（此前 `COPY . .` 会把本地 `.venv-release/`、`dist/`、
   `nohup.out` 一并打进镜像层）与容器 `HEALTHCHECK`。
-- 新增免模型的测试骨架（`server/tests/`）：鉴权矩阵、后处理正则、运行时参数
+- 新增免模型的测试骨架（`client-server/server/tests/`）：鉴权矩阵、后处理正则、运行时参数
   决策（`resolve_runtime_plan`）、WebSocket 协议状态机。
 - `create_server` 里「哪个参数在哪种模式下生效」的判断抽成纯函数
   `resolve_runtime_plan`；顺带补全此前 `--offline-model`（非流式下）和
@@ -121,7 +120,7 @@ SenseVoice 预览此前对**全部**已累积音频整段重跑，单会话预�
 - 服务端不再接受 `X-Hotwords` 头、`hotwords` 查询参数与 WebSocket `start` 帧的 `hotwords` 字段。老客户端继续发送不会报错，只是被忽略。
 - 配置中的 `hotword_files` 与 `hotwords.txt` 不再读取，新写回的配置也不再包含该字段；遗留字段会被静默忽略。
 - 三个客户端同步移除相关配置、文件管理与设置界面（macOS/Windows 的「用户热词」设置页已删除）。
-- 恢复该能力需要把识别模型换成支持 contextual biasing 的变体（如 SeaCo-Paraformer）。历史说明保留在根 `README.md`。
+- 恢复该能力需要把识别模型换成支持 contextual biasing 的变体（如 SeaCo-Paraformer）。历史说明保留在 [`client-server/README.md`](../README.md)。
 
 ### 修复
 
@@ -143,7 +142,7 @@ SenseVoice 预览此前对**全部**已累积音频整段重跑，单会话预�
 
 ### 协议与鉴权统一
 
-- 新增仓库根目录 [`PROTOCOL.md`](../PROTOCOL.md)，作为客户端↔服务端协议的唯一来源。
+- 新增 [`client-server/PROTOCOL.md`](../PROTOCOL.md)（当时位于仓库根目录），作为客户端↔服务端协议的唯一来源。
 - **鉴权**：HTTP 与 WebSocket 走同一份 `authorize_request()`。新规则——未配置 `--api-keys` 放行；配置后 listen=`127.0.0.1` 放行；其他监听地址必须 `Authorization: Bearer <key>`。修复了 HTTP 在 `--host 0.0.0.0 --api-keys ...` 下仍允许本机无密钥访问的语义差。
 - **partial 协议**：明确 `partial.text` 为**增量片段**。`Session.feed` 加防御性差分，即使底层模型返回累计串也会裁成 delta 再下发。
 - **feed 异常上报**：流式 feed 单帧异常改为发 `{"type":"warning","code":"feed_failed"}` 帧，**连接保留**，finalize 仍可走离线模型兜底。新增 `no_session` warning。

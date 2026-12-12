@@ -113,7 +113,7 @@ internal sealed class TrayController : IDisposable
 
     private void ApplyStateIcon(AppState state)
     {
-        // 在基础 mic 形状上叠加状态色点。每次重绘 16x16 位图后转成 Icon。
+        // 在基础 mic 形状上叠加状态色点。每次重绘 32x32 位图后转成 Icon。
         try
         {
             var icon = RenderStateIcon(state);

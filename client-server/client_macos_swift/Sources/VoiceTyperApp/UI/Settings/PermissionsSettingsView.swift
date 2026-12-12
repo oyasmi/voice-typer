@@ -12,7 +12,7 @@ struct PermissionsSettingsView: View {
             } header: {
                 Text("权限")
             } footer: {
-                Text("VoiceTyper 需要以下权限：麦克风用于录音，辅助功能用于插入文本，输入监控用于全局热键（尤其是 Fn 键）。")
+                Text("\(AppConstants.appName) 需要以下权限：麦克风用于录音，辅助功能用于插入文本，输入监控用于全局热键（尤其是 Fn 键）。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

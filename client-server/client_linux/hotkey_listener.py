@@ -103,7 +103,7 @@ class HotkeyListener:
         if len(k) == 1 and k.isalpha():
             return getattr(ecodes, f'KEY_{k.upper()}')
 
-        # 检查数字键 (KEY_1 - KEY_9)
+        # 检查数字键 (KEY_0 - KEY_9)
         if len(k) == 1 and k.isdigit():
             return getattr(ecodes, f'KEY_{k}')
 
@@ -196,7 +196,7 @@ class HotkeyListener:
             logger.error("然后注销并重新登录")
             return
 
-        # 将设备文件描述符设置为非阻塞模式
+        # 收集全部键盘设备的文件描述符供 select 监听
         device_fds = [device.fd for device in self._devices]
 
         logger.info(f"热键监听已启动，检测到 {len(self._devices)} 个键盘设备")
