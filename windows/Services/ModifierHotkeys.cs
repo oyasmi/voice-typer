@@ -16,11 +16,9 @@ namespace VoiceTyper.Services;
 /// <item>左 Ctrl：几乎所有快捷键的前缀，误触面过大。</item>
 /// </list>
 /// 右 Alt 的菜单栏副作用由 <see cref="HotkeyService"/> 在干净手势开始时注入一对哑键
-/// （VK 0xFF）掩掉：系统据"Alt 按下期间出现过别的键"判定这不是孤立单击，松开时不再进入
-/// 菜单模式。按键事件本身全部放行，AltGr（欧洲键盘的右 Alt 组合字符）与右 Alt+Tab 不受
-/// 影响。该掩码技巧 2026-10-08 在 Win10 19045 + 记事本上以 GUI_INMENUMODE 实测验证
-/// （孤立右 Alt menu=True，右 Alt+哑键 menu=False）。
-/// 2026-10-19 用户物理按键实测仍出现菜单失焦，因此不再推荐右 Alt；上述实验不代表真机行为已通过验收。
+/// （VK 0xFF）尝试掩蔽（系统据"Alt 按下期间出现过别的键"判定非孤立单击），按键事件本身
+/// 全部放行以不影响 AltGr 与右 Alt+Tab；但物理按键下部分场景仍可能触发菜单失焦，
+/// 因此不再推荐右 Alt，仅保留以兼容旧配置。
 /// </summary>
 internal static class ModifierHotkeys
 {

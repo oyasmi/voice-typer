@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// R8-F2：中英文之间统一加空格。用例来自与 Windows 共享的 `text_format_cases.json`。
+/// 中英文之间统一加空格。用例来自与 Windows 共享的 `text_format_cases.json`。
 final class OutputFormatterTests: XCTestCase {
     private struct Case: Decodable {
         let input: String
@@ -43,7 +43,7 @@ final class OutputFormatterTests: XCTestCase {
         }
     }
 
-    /// VOC-7 处理链：词汇替换在中英文空格之前，否则 `用克劳德写` 换成 `用Claude写` 后就没人补空格了。
+    /// 格式化处理链：词汇替换在中英文空格之前，否则 `用克劳德写` 换成 `用Claude写` 后就没人补空格了。
     func testVocabularyReplacementRunsBeforeSpacing() {
         let vocabulary = VocabularyReplacer(VocabularyConfig(entries: [VocabularyEntry(term: "Claude", aliases: ["克劳德"])]))
         XCTAssertEqual(OutputFormatter.formatForOutput("用克劳德写", vocabulary: vocabulary), "用 Claude 写")

@@ -10,7 +10,7 @@ final class ConfigStoreTests: XCTestCase {
         tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         // 指向一个必然不存在的路径，避免在装过旧客户端的开发机上读到真实的
-        // ~/.config/voice_typer/config.yaml 导致断言随机失败（F-01b）。
+        // ~/.config/voice_typer/config.yaml 导致断言随机失败。
         let nonexistentLegacyURL = tempDir.appendingPathComponent("legacy-not-present.yaml")
         store = ConfigStore(baseDirectoryOverride: tempDir, legacyConfigURLOverride: nonexistentLegacyURL)
     }
@@ -260,7 +260,7 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertEqual(config.asr.preloadOnLaunch, true)
     }
 
-    /// 读不出来的配置文件：另存一份备份、回落默认配置，而不是让应用停在错误态（与 Windows W5-04 一致）。
+    /// 读不出来的配置文件：另存一份备份、回落默认配置，而不是让应用停在错误态。
     /// 原文件保持不动，直到下一次保存。
     func testUnparsableConfigFallsBackToDefaultsAndKeepsBackup() throws {
         try store.ensureDefaultFiles()
@@ -281,7 +281,7 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertFalse(store.lastLoadFellBackToDefaults)
     }
 
-    /// VOC-1：词汇表写回 YAML 后能原样读出，含需要转义的字符。
+    /// 词汇表写回 YAML 后能原样读出，含需要转义的字符。
     func testVocabularyRoundTrips() throws {
         var config = AppConfig()
         config.vocabulary = VocabularyConfig(bias: .strong, entries: [
@@ -299,7 +299,7 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertEqual(try store.loadOrCreate().vocabulary, VocabularyConfig(bias: .off, entries: []))
     }
 
-    /// M-19：字段含换行/制表符等控制字符时仍可安全写盘并原样读回，不损坏 config.yaml。
+    /// 字段含换行/制表符等控制字符时仍可安全写盘并原样读回，不损坏 config.yaml。
     func testControlCharactersInStringsRoundTripSafely() throws {
         var config = AppConfig()
         config.llm.model = "gpt-4o\nmini\t#v1"

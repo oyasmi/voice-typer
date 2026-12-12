@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 
-/// `AppCoordinator` 的配置加载、差异热更新与 Keychain API Key 同步扩展（P2-1）：
-/// 将原本集中在 `AppCoordinator` 的配置落盘与重建逻辑拆离，并改为按 `ConfigChangeScope` 原地热更新，
+/// `AppCoordinator` 的配置加载、差异热更新与 Keychain API Key 同步扩展：
+/// 将配置落盘与更新逻辑按 `ConfigChangeScope` 原地热更新，
 /// 消除修改非热键设置时无谓重启 `CGEventTap` 的竞态与开销。
 extension AppCoordinator {
     enum ConfigSaveError: LocalizedError {
@@ -37,7 +37,7 @@ extension AppCoordinator {
         L10n.apply(config.ui.interfaceLanguage)
         // 热键可能刚被改成组合键，那样就不再有 Fn 冲突可言。
         refreshFnConflictWarning()
-        // HUD 是长生命周期组件：配置变更就地生效，不重建（B8）。
+        // HUD 是长生命周期组件：配置变更就地生效，不重建。
         if let recordingHUDController {
             recordingHUDController.updateConfig(config.ui)
         } else {
@@ -50,7 +50,7 @@ extension AppCoordinator {
         setupWindowController?.loadEditableContent(config: config)
     }
 
-    /// 按需读取日常校对密钥槽（`.llmCorrection`）：日常校对开启，或改写复用校对服务商时都需要读取（AS-D5）。
+    /// 按需读取日常校对密钥槽（`.llmCorrection`）：日常校对开启，或改写与回复复用校对服务商时都需要读取。
     func loadEffectiveCorrectionAPIKey(for config: AppConfig) -> String {
         let needsCorrectionKey = config.llm.enabled
             || (config.assist.enabled && config.assist.llmSource != .custom)

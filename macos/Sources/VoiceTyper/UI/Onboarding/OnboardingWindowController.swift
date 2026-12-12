@@ -98,7 +98,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         stopStatusPoll()
         // 仅当用户走完/显式跳过引导，或三项必需权限已经全部就绪时才标记首启引导已完成；
-        // 若在第 1/2 步权限尚未齐全就提前点红叉退出，保留下次启动继续引导的机会（P1-C3）。
+        // 若在第 1/2 步权限尚未齐全就提前点红叉退出，保留下次启动继续引导的机会。
         if viewModel.didExplicitlyCompleteOrSkip || viewModel.permissions.allRequiredGranted {
             OnboardingRecord.markCompleted()
         }

@@ -4,7 +4,7 @@ using Xunit;
 
 namespace VoiceTyper.Tests;
 
-/// <summary>9 柱中心对称滚动波浪纯算法单测（WHUD-2，无 WinForms / GDI+ 依赖）。</summary>
+/// <summary>9 柱中心对称滚动波浪纯算法单测（无 WinForms / GDI+ 依赖）。</summary>
 public class HudWaveformModelTests
 {
     [Fact]

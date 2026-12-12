@@ -1,8 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// `VoiceTyperController` 承载 R2-01（会话所有权）/R2-03（设备切换状态卡死）/R2-04
-/// （暂停监听销毁会话）三个发布阻断/高优先级问题的全部状态机逻辑，此前零覆盖。
+/// `VoiceTyperController` 状态机测试：覆盖会话所有权、设备切换、暂停监听与全链路生命周期，
 /// 用协议假实现驱动"热键 → 录音 → finalize → 插入"整条链，不碰麦克风、AX 与剪贴板。
 @MainActor
 final class VoiceTyperControllerTests: XCTestCase {
@@ -327,7 +326,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 350_000_000)
     }
 
-    // MARK: - R2-01：会话所有权 / 重叠听写
+    // MARK: - 会话所有权与重叠听写
 
     func testOverlappingPressDuringRecognizingIsRejectedNotOverwritten() async {
         let harness = await makeHarness()
@@ -352,7 +351,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertEqual(harness.metrics.map(\.outcome), [.inserted], "被拒绝的重叠按键不产生第二条度量")
     }
 
-    // MARK: - R2-03：录音中设备变化不应卡在 .inserting
+    // MARK: - 录音中设备变化不应卡在 .inserting
 
     func testDeviceChangeAfterReleaseStillResolvesToIdle() async {
         let harness = await makeHarness()
@@ -524,7 +523,7 @@ final class VoiceTyperControllerTests: XCTestCase {
     }
 
     /// toggle 模式下的第二次按下只在"正在录音"时才是结束信号；识别阶段再按仍应被拒绝，
-    /// 不能覆盖尚未收尾的上一段听写（R2-01 的不变量在新模式下同样成立）。
+    /// 不能覆盖尚未收尾的上一段听写（会话所有权不变量在新模式下同样成立）。
     func testToggleModePressDuringRecognizingIsRejected() async {
         let harness = await makeHarness(config: toggleConfig)
         harness.engine.script(text: "第一段", delayNanoseconds: 300_000_000)
@@ -686,7 +685,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertTrue(harness.textInsertion.insertedTexts.isEmpty, "stop() 之后迟到的识别结果不应该被插入")
     }
 
-    // MARK: - A7：会话耗时度量
+    // MARK: - 会话耗时度量
 
     func testNormalDictationReportsExactlyOneMetricsRecord() async {
         let fake = FakeClock()
@@ -730,7 +729,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertTrue(harness.metrics.isEmpty, "stop() 不是一次完整听写，不应上报")
     }
 
-    // MARK: - A2：输入设备策略
+    // MARK: - 输入设备策略
 
     func testControllerPassesConfiguredInputPolicyToCapture() async {
         var config = AppConfig()
@@ -742,7 +741,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertEqual(harness.audio.startedPolicies, [.systemDefault])
     }
 
-    // MARK: - A3：单独修饰键手势
+    // MARK: - 单独修饰键手势
 
     private func modifierConfig(mode: HotkeyMode) -> AppConfig {
         var config = AppConfig()
@@ -832,7 +831,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertEqual(harness.blockedReasons, ["模型还在下载"])
     }
 
-    // MARK: - R8-F2：上屏文本与预览统一格式化
+    // MARK: - 上屏文本与预览统一格式化
 
     func testInsertedAndRecognizedTextAreFormatted() async {
         let harness = await makeHarness()
@@ -866,7 +865,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         await settle()
     }
 
-    // MARK: - R8-A1：看门狗时长与失败兜底
+    // MARK: - 看门狗时长与失败兜底
 
     func testFinalizeWatchdogTimeoutScalesWithAudioLength() {
         XCTAssertEqual(VoiceTyperController.finalizeWatchdogTimeout(audioSeconds: 2), 30)
@@ -930,7 +929,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertFalse(message.contains("最近结果"))
     }
 
-    // MARK: - R8-A2：各结局是否进入「最近结果」
+    // MARK: - 各结局是否进入「最近结果」
 
     func testFocusChangedAndInsertFailedAreRecordedWithTheirKinds() async {
         let harness = await makeHarness()
@@ -983,7 +982,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertTrue(harness.results.isEmpty)
     }
 
-    // MARK: - R8-C1：校对回落说明
+    // MARK: - 校对回落说明
 
     func testInsertionNoteMapsEachFallbackReason() {
         func note(_ reason: LLMCorrector.FallbackReason?) -> VoiceTyperController.InsertionNote? {
@@ -1014,7 +1013,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertNil(VoiceTyperController.insertionNote(for: ASRSessionTimings()))
     }
 
-    // MARK: - R8-C2：校对中再按热键跳过
+    // MARK: - 校对中再按热键跳过
 
     private func makeGatedCorrector(gate: DispatchSemaphore) -> LLMCorrector {
         StubURLProtocol.handler = { _ in
@@ -1083,7 +1082,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         gate.signal()
     }
 
-    // MARK: - R8-B2：密码框
+    // MARK: - 密码框拒止
 
     func testSecureFieldRefusesRecordingAndReportsSecureFieldOutcome() async {
         let harness = await makeHarness()
@@ -1123,9 +1122,9 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertEqual(message, "目标是密码输入框，结果已复制到剪贴板")
     }
 
-    // MARK: - R8-D2a：松键时仍在说话（只采数据）
+    // MARK: - 松键时仍在说话度量
 
-    // MARK: - R8-A5 / R8-A3a：剪贴板提前备份与回读度量
+    // MARK: - 剪贴板提前备份与回读度量
 
     func testClipboardBackupIsPreparedWhileRecognizingAndDiscardedAtEnd() async {
         let harness = await makeHarness()
@@ -1157,7 +1156,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 500_000_000)
     }
 
-    // MARK: - R8-B3：卡键看门狗与锁屏 / 睡眠
+    // MARK: - 卡键看门狗与锁屏 / 睡眠
 
     private final class FlagsBox: @unchecked Sendable {
         private let lock = NSLock()
@@ -1238,7 +1237,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertEqual(harness.metrics.map(\.outcome), [.inserted])
     }
 
-    // MARK: - R8-D2b：松键后补录
+    // MARK: - 松键后补录
 
     func testReleaseTailCaptureAnnouncesRecognizingAtOnceAndStopsCaptureLater() async {
         let harness = await makeHarness(releaseTailCapture: 0.25)
@@ -1330,7 +1329,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertEqual(harness.metrics.map(\.outcome), [.discarded])
     }
 
-    // MARK: - R9：事件出口、会话身份与关键路径
+    // MARK: - 事件出口、会话身份与关键路径
 
     /// 每段听写恰好一个结局：空结果只发 `.empty`，不再额外发一个会让浮窗立刻收起的「回到就绪」。
     func testEmptyRecognitionFinishesExactlyOnceWithEmpty() async {
@@ -1422,7 +1421,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertEqual(message, "目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板")
     }
 
-    /// P0-1：松键进入 150ms 尾音补录期间收到迟到的 gestureCancelled 或系统中断，绝不能打断正在收尾的识别。
+    /// 松键进入 150ms 尾音补录期间收到迟到的 gestureCancelled 或系统中断，绝不能打断正在收尾的识别。
     func testTailCaptureIgnoresLateGestureCancelAndInterruptRecording() async {
         var config = AppConfig()
         config.hotkey = HotkeyConfig(modifiers: [], key: ModifierHotkey.rightCommand.rawValue, mode: .hold)
@@ -1440,7 +1439,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertEqual(harness.completions, [.inserted(text: "尾音补录不丢", note: nil)])
     }
 
-    /// P1-B3：stop() 停机静默收尾时直接返回，不应向已关闭或正在重建的 UI 发送多余 `.preview("")`。
+    /// stop() 停机静默收尾时直接返回，不应向已关闭或正在重建的 UI 发送多余 `.preview("")`。
     func testStopDuringRecordingEmitsNoPreviewOrCompletion() async {
         let harness = await makeHarness()
         harness.hotkey.onPress?()
@@ -1454,7 +1453,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertTrue(harness.completions.isEmpty)
     }
 
-    /// P2-1：原地热更新麦克风策略与词汇表不重启热键监听（`startCallCount`/`stopCallCount` 不变），
+    /// 原地热更新麦克风策略与词汇表不重启热键监听（`startCallCount`/`stopCallCount` 不变），
     /// 新配置对下一段听写立即生效；仅热键配置本身改变时才重启 `HotkeyService`。
     func testHotUpdateAppliesAudioAndVocabularyWithoutRestartingHotkeyTap() async throws {
         let harness = await makeHarness()

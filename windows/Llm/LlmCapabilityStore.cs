@@ -34,8 +34,8 @@ internal static class LlmCapabilityFingerprint
 /// 文件版实现，落在 <c>%LOCALAPPDATA%\VoiceTyper\llm_capabilities.txt</c>：每行一个指纹。
 /// 这是应用状态，不是用户配置，所以不进 <c>config.yaml</c>（也不随域漫游）；控制器每次保存配置都会
 /// 重建 <see cref="LlmCorrector"/>，因此缓存不能只放在实例里。
-/// 首次访问后在内存里持有整个列表（保留文件顺序，供 <see cref="MaxEntries"/> 淘汰最旧的），
-/// 之后读不再碰文件——查询发生在每次纠错请求发出前的 UI 线程同步段（REVIEW_UX P-02）。
+/// 首次访问后将整个列表缓存在内存中（保留文件顺序，供 <see cref="MaxEntries"/> 淘汰最旧的），
+/// 避免每次请求重复读盘。
 /// </summary>
 internal sealed class FileLlmCapabilityStore : ILlmCapabilityStore
 {

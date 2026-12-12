@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// 校对会话在内存中暂存的轻量诊断草稿（TRACE-4）；仅在 `traceEnabled == true` 时构造。
+/// 校对会话在内存中暂存的轻量诊断草稿；仅在 `traceEnabled == true` 时构造。
 struct CorrectionTraceDraft: Equatable, Sendable {
     let asrRawText: String
     let asrReplacedText: String
@@ -15,7 +15,7 @@ struct CorrectionTraceDraft: Equatable, Sendable {
     var thinkingParameter: LLMCorrector.ThinkingParameterUsage?
 }
 
-/// 校对效果诊断记录 Schema v1（TRACE-3），以单行紧凑 JSON 写入独立本机 `.jsonl` 文件。
+/// 校对效果诊断记录 Schema v1，以单行紧凑 JSON 写入独立本机 `.jsonl` 文件。
 /// **白名单红线**：严禁包含 API Key、base_url、完整词汇表、音频样本、前台窗口标题或剪贴板内容。
 struct CorrectionTraceRecord: Encodable, Equatable, Sendable {
     struct ASRSection: Encodable, Equatable, Sendable {
@@ -138,7 +138,7 @@ struct CorrectionTraceRecord: Encodable, Equatable, Sendable {
     }
 }
 
-/// 独立本机校对诊断记录写入器（TRACE-2）。
+/// 独立本机校对诊断记录写入器。
 ///
 /// - 默认写入 `/tmp/voice_typer/correction_trace.jsonl`（目录 `0700`、文件 `0600`），
 ///   打开前校验非符号链接与属主 `getuid()`；
@@ -175,7 +175,7 @@ actor CorrectionTraceLogger {
         self.currentFileURL = Self.resolvePath(configuredPath, defaultURL: defaultFileURL, fileManager: fileManager)
     }
 
-    /// 路径解析纯函数（TRACE-1 §3.1）：
+    /// 路径解析纯函数：
     /// - 空串或含控制字符或相对路径 → 回落 `defaultURL`；
     /// - 支持 `~` 展开；
     /// - 以 `/` 结尾或已存在且为目录 → 自动拼接 `correction_trace.jsonl`。
@@ -209,7 +209,7 @@ actor CorrectionTraceLogger {
     /// 当前生效的日志文件路径。
     var targetURL: URL { currentFileURL }
 
-    /// 更新配置的目标路径（不自动删旧路径的历史文件，TRACE-4）。
+    /// 更新配置的目标路径（不自动删旧路径的历史文件）。
     func updatePath(_ configuredPath: String) {
         let resolved = Self.resolvePath(configuredPath, defaultURL: defaultFileURL, fileManager: fileManager)
         if resolved != currentFileURL {
@@ -240,7 +240,7 @@ actor CorrectionTraceLogger {
         }
     }
 
-    /// 删除当前生效路径的主文件及全部 `.1` / `.2` 滚动备份（TRACE-2）。
+    /// 删除当前生效路径的主文件及全部 `.1` / `.2` 滚动备份。
     func clear() {
         retryAfter = nil
         clearFiles(at: currentFileURL)

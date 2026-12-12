@@ -1,10 +1,10 @@
 import Foundation
 
-/// OpenAI 兼容的 LLM 校对客户端。`client-server/server/voice_typer_server/llm_client.py` 的直译，
-/// 逻辑保持不变：few-shot 消息固定（可命中前缀缓存）、`<asr_text>` 标签隔离输入、
+/// OpenAI 兼容的 LLM 校对客户端：
+/// few-shot 消息固定（可命中前缀缓存）、`<asr_text>` 标签隔离输入、
 /// 动态放大 max_tokens 防止长听写被截断、`finish_reason=="length"` 时放弃修正。
 ///
-/// 底层 HTTP / SSE / `thinking` 探测与能力缓存统一委托给共享的 `OpenAIChatClient`（AS-D6）。
+/// 底层 HTTP / SSE / `thinking` 探测与能力缓存统一委托给共享的 `OpenAIChatClient`。
 /// 任何失败（网络/超时/鉴权/解析）都返回原文，绝不让校对失败丢掉已经识别出的文本。
 actor LLMCorrector {
     struct Config {
@@ -15,7 +15,7 @@ actor LLMCorrector {
         var temperature: Double
         var maxTokens: Int
         var timeout: Double
-        /// 是否使用 SSE 流式响应实时推送校对预览（P2-3）；默认关闭。
+        /// 是否使用 SSE 流式响应实时推送校对预览；默认关闭。
         var stream: Bool = false
     }
 
@@ -26,7 +26,7 @@ actor LLMCorrector {
     /// 把待校对文本包裹在标签内，与指令结构性隔离，降低被当成对话/指令的概率。
     private static func wrap(_ text: String) -> String { "<asr_text>\n\(text)\n</asr_text>" }
 
-    /// 最后一条 user 消息：顺序为 `<scene>`（可选）→ `<glossary>`（可选）→ `<asr_hints>`（可选）→ `<asr_text>`（必选）（VOC-8 / HINT-6 / P2-3）。
+    /// 最后一条 user 消息：顺序为 `<scene>`（可选）→ `<glossary>`（可选）→ `<asr_hints>`（可选）→ `<asr_text>`（必选）。
     /// system prompt 与 few-shot 固定，保住前缀缓存；通用场景且空词表、空 hints 时与现状逐字节相同。
     static func userMessage(
         _ text: String,
@@ -90,7 +90,7 @@ actor LLMCorrector {
         ["role": "assistant", "content": "需要准备的材料如下：\n1. 身份证复印件\n2. 学历证明\n3. 近期照片"],
         ["role": "user", "content": wrap("周报。")],
         ["role": "assistant", "content": "周报"],
-        // 第 9 组正反合一示例（HINT-6.3）：同时示范采纳合理声学备选、拒绝通顺词/人名噪声备选且不吞相邻字。
+        // 第 9 组正反合一示例：同时示范采纳合理声学备选、拒绝通顺词/人名噪声备选且不吞相邻字。
         [
             "role": "user",
             "content": "<asr_hints>\n「密等」备选：幂等 / 密度\n「持器」备选：湿器 / 池器\n「张明」备选：章明 / 张铭\n</asr_hints>\n"
@@ -156,7 +156,7 @@ actor LLMCorrector {
         let thinkingParameter: ThinkingParameterUsage
     }
 
-    /// 校对回落原文的原因（R8-C1）。只含枚举，可安全进入度量日志。
+    /// 校对回落原文的原因。只含枚举，可安全进入度量日志。
     enum FallbackReason: String {
         case timeout
         case network
@@ -167,7 +167,7 @@ actor LLMCorrector {
         case emptyResult = "empty"
     }
 
-    /// OpenAI 兼容响应的 `usage` 统计（TRACE-4），仅用于可选的本机诊断日志。
+    /// OpenAI 兼容响应的 `usage` 统计，仅用于可选的本机诊断日志。
     struct TokenUsage: Equatable, Sendable {
         let promptTokens: Int?
         let completionTokens: Int?
@@ -179,7 +179,7 @@ actor LLMCorrector {
         let thinkingParameter: ThinkingParameterUsage
         /// 仅 `.fellBack` 时有值。
         var fallbackReason: FallbackReason?
-        /// 响应携带 `usage` 时填充；缺失或失败时为 nil（TRACE-4）。
+        /// 响应携带 `usage` 时填充；缺失或失败时为 nil。
         var tokenUsage: TokenUsage? = nil
     }
 
@@ -204,9 +204,9 @@ actor LLMCorrector {
         await correctWithReport(text).outcome
     }
 
-    /// - Parameter glossary: 用户词汇表的 term（VOC-8），只放 term、不放 aliases（aliases 已被替换层处理）。
-    /// - Parameter hints: 经词汇表一致性过滤后的局部声学低置信度备选（HINT-5 / HINT-6）。
-    /// - Parameter scene: 零隐私粗粒度前台应用语境（P2-3），默认 `.general` 不追加 `<scene>` 标签。
+    /// - Parameter glossary: 用户词汇表的 term，只放 term、不放 aliases（aliases 已被替换层处理）。
+    /// - Parameter hints: 经词汇表一致性过滤后的局部声学低置信度备选。
+    /// - Parameter scene: 零隐私粗粒度前台应用语境，默认 `.general` 不追加 `<scene>` 标签。
     /// - Parameter onDelta: 启用流式（`config.stream == true`）时推送已过滤 `<think>`/协议标签后的实时累积预览文本，
     ///   仅供 HUD 预览使用，不得提前上屏。
     func correctWithReport(
@@ -261,7 +261,7 @@ actor LLMCorrector {
         }
     }
 
-    /// 供设置页「测试校对」按钮使用：失败时抛出具体错误，总是忽略缓存探测 `thinking` 字段（R3-13）。
+    /// 供设置页「测试校对」按钮使用：失败时抛出具体错误，总是忽略缓存探测 `thinking` 字段。
     func test(_ text: String) async throws -> TestResult {
         let response = try await sendRequest(
             text: text,
@@ -403,7 +403,7 @@ actor LLMCorrector {
         "<asr_hints>", "</asr_hints>",
     ]
 
-    /// 流式输出期间的实时安全预览过滤器（P2-3）。
+    /// 流式输出期间的实时安全预览过滤器。
     static func sanitizedStreamingPreview(for raw: String) -> String? {
         var text = raw
         let thinkRange = NSRange(text.startIndex..<text.endIndex, in: text)

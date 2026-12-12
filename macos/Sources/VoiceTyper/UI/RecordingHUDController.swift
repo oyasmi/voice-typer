@@ -8,14 +8,14 @@ final class RecordingHUDController: NSWindowController {
 
     private let shadowView = HUDShadowView()
     private let cardContainer = NSView()
-    /// 底面玻璃材质宿主（macOS 14–15 为 `VibrantGlassHUDSurface`，macOS 26+ 为 `LiquidGlassHUDSurface`，P2-1）。
+    /// 底面玻璃材质宿主（macOS 14–15 为 `VibrantGlassHUDSurface`，macOS 26+ 为 `LiquidGlassHUDSurface`）。
     private let surface: any HUDSurfaceHosting = HUDSurfaceFactory.makeDefault(
         initialCornerRadius: RecordingHUDController.compactCornerRadius
     )
     private let ambientGlowView = HUDAmbientGlowView()
     private let opticalBorderView = HUDOpticalBorderView()
     /// 前景内容裁剪层（与卡片同步圆角并开启 `masksToBounds`）：防止展开/收起过渡期间
-    /// 预览文字或脉冲光标越出卡片轮廓（P0-4）。独立于材质底面，绝不影响磨砂/玻璃渲染。
+    /// 预览文字或脉冲光标越出卡片轮廓。独立于材质底面，绝不影响磨砂/玻璃渲染。
     private let foregroundClipView = NSView()
 
     private let waveformView = WaveformView()
@@ -29,7 +29,7 @@ final class RecordingHUDController: NSWindowController {
     private let previewFadeMask = CAGradientLayer()
 
     /// 只对前景（topRow / previewClipView）做「呼气」缩放；磨砂层是它们的兄弟视图，
-    /// 对 `NSVisualEffectView` 做 transform 会破坏磨砂渲染，所以绝不动它（HUD-D5）。
+    /// 对 `NSVisualEffectView` 做 transform 会破坏磨砂渲染，所以绝不动它。
     private let topRow = NSStackView()
 
     /// HUD 当前阶段。
@@ -74,9 +74,9 @@ final class RecordingHUDController: NSWindowController {
     private var transientHideItem: DispatchWorkItem?
     /// `flashWarning` 的 statusLabel 恢复任务，phase 变化时作废。
     private var warningRestoreWorkItem: DispatchWorkItem?
-    /// 蓝牙自动切换设备名 1.8s 后回落「录音中」的任务，phase 变化时作废（HUD-3）。
+    /// 蓝牙自动切换设备名 1.8s 后回落「录音中」的任务，phase 变化时作废。
     private var deviceHintRestoreWorkItem: DispatchWorkItem?
-    /// 预览尾字平滑淡入步进计时器与状态（HUD-7）。
+    /// 预览尾字平滑淡入步进计时器与状态。
     private var previewHighlightTimer: Timer?
     private var previewHighlightState: (fitted: String, prefixLength: Int, step: Int, totalSteps: Int)?
     /// 正处于「校对中」：警告闪现结束后据此恢复流光与键帽。
@@ -85,7 +85,7 @@ final class RecordingHUDController: NSWindowController {
 
     /// 浮窗落点。`.hidden` 时只保留错误类提示，见 `HUDPosition.hidden` 的说明。
     private var hudPosition: HUDPosition = .bottomCenter
-    /// 本次听写（或一次性提示）期间的屏幕、插入点与安全区定位器（P2-1）。
+    /// 本次听写（或一次性提示）期间的屏幕、插入点与安全区定位器。
     private let anchorResolver = HUDAnchorResolver()
 
     /// 屏幕参数与无障碍显示选项观察者（RAII 析构自动反注册，兼容 Swift 6 nonisolated deinit）。
@@ -102,17 +102,17 @@ final class RecordingHUDController: NSWindowController {
     }
     private var observerBags: [ObserverBag] = []
 
-    /// 上一次送达的预览原文，用于求公共前缀（R8-D3）。
+    /// 上一次送达的预览原文，用于求公共前缀。
     private var previousPreviewText = ""
     /// 最近一次排版后的预览展示文本，供光标重定位与淡入收尾使用。
     private var currentFittedPreviewText = ""
-    /// 本次录音实际使用的输入设备名（常规不常驻展示，仅蓝牙自动切换或警告时展示，HUD-3）。
+    /// 本次录音实际使用的输入设备名（常规不常驻展示，仅蓝牙自动切换或警告时展示）。
     private var activeInputDeviceName: String?
     /// 录音期状态行的基准文案。警告闪现结束后要恢复成它。
     private var recordingStatusText = L("录音中")
     /// 识别 / 校对阶段状态行的基准文案。
     private var recognizingStatusText = L("识别中")
-    /// 当前会话的 HUD 色板主题（常规听写 vs 紫光改写，AS-7 §9.2）。
+    /// 当前会话的 HUD 色板主题（常规听写 vs 紫光改写与回复）。
     private(set) var currentTheme: HUDTheme = .dictation
 
     // MARK: - 初始化
@@ -137,13 +137,13 @@ final class RecordingHUDController: NSWindowController {
         panel.becomesKeyOnlyIfNeeded = true
         panel.hidesOnDeactivate = false
         panel.isOpaque = false
-        // 使用自绘双层同步阴影（HUDShadowView）替代系统阴影，消除缩放形变时的阴影残影（HUD-4/5）。
+        // 使用自绘双层同步阴影（HUDShadowView）替代系统阴影，消除缩放形变时的阴影残影。
         panel.hasShadow = false
-        // 提升至 `.statusBar` 层级，避免被 Spotlight / Raycast / 输入法候选栏遮挡（P1-C2）。
+        // 提升至 `.statusBar` 层级，避免被 Spotlight / Raycast / 输入法候选栏遮挡。
         panel.level = .statusBar
         panel.backgroundColor = .clear
         panel.isMovableByWindowBackground = false
-        // 保持纯展示、完全鼠标穿透（HUD-D3）。
+        // 保持纯展示、完全鼠标穿透。
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.appearance = NSAppearance(named: .vibrantDark)
@@ -160,13 +160,13 @@ final class RecordingHUDController: NSWindowController {
     }
 
     /// `.hidden` 下要跳过的"过程类"展示（录音、预览、识别、成功、取消）。
-    /// 错误与"没有识别到内容"不受影响——那些信息在别处拿不到，一并静音就成了静默失败（D10）。
+    /// 错误与"没有识别到内容"不受影响——那些信息在别处拿不到，一并静音就成了静默失败。
     private var suppressesProgressHUD: Bool { hudPosition == .hidden }
 
     /// - Parameters:
     ///   - inputDeviceName: 本次录音实际使用的输入设备名。
-    ///   - switchedByAuto: 是否由「自动」策略从蓝牙切换至内置麦克风（仅此时在开头短暂提示设备名，HUD-3）。
-    ///   - hint: 顶部行右侧的键帽操作提示（R8-C4 / HUD-3）。
+    ///   - switchedByAuto: 是否由「自动」策略从蓝牙切换至内置麦克风（仅此时在开头短暂提示设备名）。
+    ///   - hint: 顶部行右侧的键帽操作提示。
     func showHUD(
         inputDeviceName: String?,
         switchedByAuto: Bool = false,
@@ -234,7 +234,7 @@ final class RecordingHUDController: NSWindowController {
     }
 
     /// 显示流式 partial 文本。本地识别引擎给出的是**全量**预览，整体替换而非追加。
-    /// 先算目标宽度 → 排版定行数 → 单事务提交宽/高/圆角/透明度，彻底消灭双动画竞争（HUD-5）。
+    /// 先算目标宽度 → 排版定行数 → 单事务提交宽/高/圆角/透明度，彻底消灭双动画竞争。
     func showPreview(_ text: String) {
         guard !suppressesProgressHUD, phase == .recording || phase == .recognizing else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -268,7 +268,7 @@ final class RecordingHUDController: NSWindowController {
 
             commitLayout(animated: true)
             // 若因延迟收矮当前 `previewLineCount` 大于 `fitted.lineCount`，在非翻转坐标系中按高度差平移光标 y，
-            // 无需再跑一次 TextKit 排版（P1-C1）。
+            // 无需再跑一次 TextKit 排版。
             let adjustedCaret: CGRect? = fitted.caretFrame.map { frame in
                 let deltaY = Self.previewHeight(lineCount: previewLineCount) - Self.previewHeight(lineCount: fitted.lineCount)
                 return deltaY == 0 ? frame : frame.offsetBy(dx: 0, dy: deltaY)
@@ -314,7 +314,7 @@ final class RecordingHUDController: NSWindowController {
         }
     }
 
-    /// 本地识别指令已出结果，正在等 `LLMAssistant` 处理或生成（AS-7 / AS-D10 / AS-D26）。
+    /// 本地识别指令已出结果，正在等 `LLMAssistant` 处理或生成。
     /// 键帽严格仅显示 `[Esc] 取消`，绝不显示「跳过」。
     func setAssisting(mode: AssistTask) {
         guard !suppressesProgressHUD else { return }
@@ -332,7 +332,7 @@ final class RecordingHUDController: NSWindowController {
         startShimmer()
     }
 
-    /// 流式解析到首行 `<mode>` 标签后，将等待文案从「处理中…」实时更新为「改写中…」/「回复中…」（AS-D26）。
+    /// 流式解析到首行 `<mode>` 标签后，将等待文案从「处理中…」实时更新为「改写中…」/「回复中…」。
     func updateAssistMode(_ mode: AssistMode) {
         guard !suppressesProgressHUD else { return }
         guard phase == .recognizing, currentTheme == .assist else { return }
@@ -343,7 +343,7 @@ final class RecordingHUDController: NSWindowController {
         }
     }
 
-    /// 改写与回复前置拒止（无选区 / 超限 / 未配置 / 敏感剪贴板）的短时浮窗提示（1.8s，不受「不显示」隐藏，AS-7）。
+    /// 改写与回复前置拒止（无选区 / 超限 / 未配置 / 敏感剪贴板）的短时浮窗提示（1.8s，不受「不显示」隐藏）。
     func showAssistRejection(_ message: String) {
         showTransient(
             status: L("已跳过"),
@@ -356,7 +356,7 @@ final class RecordingHUDController: NSWindowController {
         postVoiceOverAnnouncement(message)
     }
 
-    /// 本地识别已出结果，正在等 LLM 校对（R6-03 / R8-C2 / HUD-2 / HUD-3）。
+    /// 本地识别已出结果，正在等 LLM 校对。
     func setCorrecting(hotkeyDisplay: String? = nil) {
         guard !suppressesProgressHUD else { return }
         guard phase == .recognizing else { return }
@@ -366,14 +366,14 @@ final class RecordingHUDController: NSWindowController {
         let skipBadge = RecordingHint.skipCorrectionBadge(hotkeyDisplay: hotkeyDisplay)
         setShortcutBadge(skipBadge)
         widenForHeaderIfNeeded()
-        // 波形、微光、文字流光统一切换至星云蓝紫语义（修复旧版蓝点配橙波的割裂感，HUD-2）。
+        // 波形、微光、文字流光统一切换至星云蓝紫语义，保持校对阶段视觉一致。
         waveformView.startCorrecting()
         ambientGlowView.setTint(HUDMotion.correctingColor, animated: true)
         isCorrecting = true
         startShimmer()
     }
 
-    /// 引擎还在加载而用户在等（R8-A1）：只改状态行文案，警告闪现结束后恢复为它。
+    /// 引擎还在加载而用户在等：只改状态行文案，警告闪现结束后恢复为它。
     func setEngineWait(_ stage: EngineWaitStage) {
         guard !suppressesProgressHUD else { return }
         switch stage {
@@ -446,7 +446,7 @@ final class RecordingHUDController: NSWindowController {
         postVoiceOverAnnouncement("\(L("错误"))：\(resolved)")
     }
 
-    /// 模型就绪等「用户需要知道、但不属于听写过程」的提示（R8-C5）。不受「不显示」影响。
+    /// 模型就绪等「用户需要知道、但不属于听写过程」的提示。不受「不显示」影响。
     func showNotice(_ status: String, autoHideAfter: TimeInterval = 3.0) {
         guard phase != .recording, phase != .recognizing else { return }
         showTransient(
@@ -459,7 +459,7 @@ final class RecordingHUDController: NSWindowController {
         )
     }
 
-    /// 焦点在密码输入框，已拒绝开始听写（R8-B2）。解释类信息，即使浮窗设为「不显示」也提示。
+    /// 焦点在密码输入框，已拒绝开始听写。解释类信息，即使浮窗设为「不显示」也提示。
     func showSecureFieldRefusal() {
         let detail = L("当前是密码输入框，VoiceTyper 不会在这里听写")
         showTransient(
@@ -473,7 +473,7 @@ final class RecordingHUDController: NSWindowController {
         postVoiceOverAnnouncement(detail)
     }
 
-    /// 用户从「最近结果」菜单复制后的确认（R8-A2）。用户主动操作，不受「不显示」影响。
+    /// 用户从「最近结果」菜单复制后的确认。用户主动操作，不受「不显示」影响。
     func showCopiedToClipboard() {
         guard phase != .recording, phase != .recognizing else { return }
         showTransient(
@@ -487,7 +487,7 @@ final class RecordingHUDController: NSWindowController {
         postVoiceOverAnnouncement(L("已复制到剪贴板"))
     }
 
-    /// 识别跑通但结果为空的一次性提示（B4）。
+    /// 识别跑通但结果为空的一次性提示。
     func showNoSpeech() {
         let detail = L("没听到说话内容，请确认麦克风未静音、输入设备选择正确。")
         showTransient(
@@ -515,7 +515,7 @@ final class RecordingHUDController: NSWindowController {
     }
 
     /// 录音中或识别中的非致命提示（如静音探针、设备变化、上一段尚未完成）。
-    /// 录音期附加当前输入设备名线索（HUD-3），方便第一时间排查静音麦克风。
+    /// 录音期附加当前输入设备名线索，方便第一时间排查静音麦克风。
     func flashWarning(_ message: String) {
         guard phase == .recording || phase == .recognizing else { return }
         cancelWarningRestore()
@@ -595,7 +595,7 @@ final class RecordingHUDController: NSWindowController {
         CATransaction.commit()
     }
 
-    /// 应用已保存的 UI 配置（就地生效，不重建实例，B8）。
+    /// 应用已保存的 UI 配置（就地生效，不重建实例）。
     func updateConfig(_ config: UIConfig) {
         ensureUIBuilt()
         hudOpacity = config.opacity
@@ -697,7 +697,7 @@ final class RecordingHUDController: NSWindowController {
         lineShrinkWorkItem = nil
     }
 
-    // MARK: - 预览顶部渐隐、尾字平滑淡入与脉冲光标（HUD-7）
+    // MARK: - 预览顶部渐隐、尾字平滑淡入与脉冲光标
 
     private func updatePreviewFadeMask(scrolled: Bool) {
         guard scrolled else {
@@ -722,7 +722,7 @@ final class RecordingHUDController: NSWindowController {
         CATransaction.commit()
     }
 
-    /// 预览与上一次公共前缀之后的部分以柔和透明度起手，在 0.26s 内平滑淡入到主色（HUD-7）。
+    /// 预览与上一次公共前缀之后的部分以柔和透明度起手，在 0.26s 内平滑淡入到主色。
     private func applyPreviewHighlight(fitted: String, display: String, text: String) {
         cancelPreviewHighlight()
         guard !HUDMotion.reduceMotion, !previousPreviewText.isEmpty, text != previousPreviewText else { return }
@@ -760,7 +760,7 @@ final class RecordingHUDController: NSWindowController {
             return
         }
         previewHighlightState = state
-        // ease-out 平滑曲线：相对 `labelColor` 的透明度比例 0.50 → 1.0，终点与 `NSColor.labelColor` 无缝衔接（P1-C1）。
+        // ease-out 平滑曲线：相对 `labelColor` 的透明度比例 0.50 → 1.0，终点与 `NSColor.labelColor` 无缝衔接。
         let progress = CGFloat(state.step) / CGFloat(state.totalSteps)
         let eased = 1.0 - pow(1.0 - progress, 2)
         renderPreviewHighlight(
@@ -899,7 +899,7 @@ final class RecordingHUDController: NSWindowController {
             applyPreviewLineCount(fitted.lineCount, shouldCommitLayout: false)
             isExpanded = true
         } else {
-            // 紧凑确认胶囊（「已输入」「已改写」「已取消」等）：优雅收敛为小胶囊（HUD-1）。
+            // 紧凑确认胶囊（「已输入」「已改写」「已取消」等）：优雅收敛为小胶囊。
             widthFloor = 0
             currentHudWidth = clampedCardWidth(for: Self.transientCompactWidth(status: status, badge: shortcutBadge))
             currentFittedPreviewText = ""
@@ -927,9 +927,9 @@ final class RecordingHUDController: NSWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + autoHideAfter, execute: item)
     }
 
-    // MARK: - 窗口定位、单事务布局与入场/退场动画（HUD-5 / HUD-6 / HUD-8）
+    // MARK: - 窗口定位、单事务布局与入场/退场动画
 
-    /// 浮窗出现时确定一次落屏、插入点、鼠标快照及插入点展开方向（委托给 `HUDAnchorResolver`，P2-1）。
+    /// 浮窗出现时确定一次落屏、插入点、鼠标快照及插入点展开方向（委托给 `HUDAnchorResolver`）。
     private func refreshAnchors() {
         anchorResolver.refresh(for: hudPosition)
     }
@@ -980,7 +980,7 @@ final class RecordingHUDController: NSWindowController {
         commitLayout(animated: true)
     }
 
-    /// 单事务提交卡片尺寸、位置、圆角与预览透明度（HUD-5），消除多动画竞争。
+    /// 单事务提交卡片尺寸、位置、圆角与预览透明度，消除多动画竞争。
     private func commitLayout(animated: Bool) {
         guard let window, window.isVisible else {
             previewLabel.alphaValue = isExpanded ? 1 : 0
@@ -1008,7 +1008,7 @@ final class RecordingHUDController: NSWindowController {
             return
         }
 
-        // 「减少动态效果」开启时绝不对窗口 frame 做位移/缩放滑移，仅做短淡入淡出（P1-D1）。
+        // 「减少动态效果」开启时绝不对窗口 frame 做位移/缩放滑移，仅做短淡入淡出。
         if HUDMotion.reduceMotion {
             window.setFrame(targetWindowFrame, display: true)
             NSAnimationContext.runAnimationGroup { ctx in
@@ -1037,7 +1037,7 @@ final class RecordingHUDController: NSWindowController {
         shadowView.cardCornerRadius = radius
     }
 
-    /// 带入场动画呈现窗口（alpha 0→1 + 上移 8pt，流畅减速曲线，HUD-8）。
+    /// 带入场动画呈现窗口（alpha 0→1 + 上移 8pt，流畅减速曲线）。
     private func present(height: CGFloat, cornerRadius: CGFloat) {
         guard let window else { return }
         if !anchorResolver.isResolved { refreshAnchors() }
@@ -1176,7 +1176,7 @@ final class RecordingHUDController: NSWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.autoSwitchDeviceHintDuration, execute: item)
     }
 
-    /// 统一清理阶段切换或退出时所有在飞定时器，防止旧阶段任务跨阶段触发竞态（P0-4）。
+    /// 统一清理阶段切换或退出时所有在飞定时器，防止旧阶段任务跨阶段触发竞态。
     private func cancelAllPendingPhaseTimers(includeRecordingTimer: Bool) {
         if includeRecordingTimer {
             timer?.invalidate()
@@ -1195,7 +1195,7 @@ final class RecordingHUDController: NSWindowController {
         deviceHintRestoreWorkItem = nil
     }
 
-    // MARK: - 前导核心指示器（声波 / 结果图标二选一，HUD-2）
+    // MARK: - 前导核心指示器（声波 / 结果图标二选一）
 
     private enum IndicatorKind {
         case waveform
@@ -1242,7 +1242,7 @@ final class RecordingHUDController: NSWindowController {
         cardContainer.layer?.backgroundColor = NSColor.clear.cgColor
         cardContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        // 玻璃材质主体（HUD-4 / P2-1）：绝不对其做 layer.transform。
+        // 玻璃材质主体：绝不对其做 layer.transform。
         let surfaceView = surface.hostView
         surface.cornerRadius = currentCornerRadius
 
@@ -1318,7 +1318,7 @@ final class RecordingHUDController: NSWindowController {
         )
         previewClipView.translatesAutoresizingMaskIntoConstraints = false
 
-        // 顶部渐隐遮罩（非翻转坐标系：y=1 为顶部，y=0 为底部，HUD-7）。
+        // 顶部渐隐遮罩（非翻转坐标系：y=1 为顶部，y=0 为底部）。
         previewFadeMask.startPoint = CGPoint(x: 0.5, y: 1.0)
         previewFadeMask.endPoint = CGPoint(x: 0.5, y: 0.0)
         previewFadeMask.colors = [
@@ -1333,7 +1333,7 @@ final class RecordingHUDController: NSWindowController {
         previewLabel.translatesAutoresizingMaskIntoConstraints = false
         previewClipView.addSubview(previewLabel)
 
-        // 录音态脉冲输入光标（纯覆盖层，不改变字符串折行，HUD-7）。
+        // 录音态脉冲输入光标（纯覆盖层，不改变字符串折行）。
         previewCaretLayer.backgroundColor = HUDMotion.recordingPeakColor.cgColor
         previewCaretLayer.cornerRadius = Self.previewCaretSize.width / 2
         previewCaretLayer.isHidden = true
@@ -1516,9 +1516,9 @@ final class RecordingHUDController: NSWindowController {
     }
 }
 
-// MARK: - 只读选区阅读结果浮卡（P0-1 / AS-D15，阅读排版增强）
+// MARK: - 结果卡片（阅读排版展示）
 
-/// 只读选区语音解读结果的阅读展示浮卡（P0-1 / AS-D15）：
+/// 改写与回复结果卡片：
 /// - 视觉上与低调紧凑的过程态预览胶囊解耦：采用 15pt 高对比柔白正文、1.45× 舒展行距与段距、圆角深色阅读底衬，
 ///   以及三档自适应宽（最高 640pt）+ 屏幕比例动态高度上限（最高 560pt），让绝大多数解读一屏完整呈现无需滚动；
 /// - 沿用 `HUDPanel` + `HUDSurfaceFactory` 磨砂/液态玻璃材质与紫光氛围微光，绝不对 `NSVisualEffectView` 做 transform；
@@ -1755,7 +1755,7 @@ final class ResultCardController: NSWindowController {
     }
 
     func setEnterArmed(_ armed: Bool) {
-        // 仅 enterOrEscClose 变体受外部打字降级，绝不覆写 pasteAndEscClose / replaceAndEscClose（AS-7）。
+        // 仅 enterOrEscClose 变体受外部打字降级，绝不覆写 pasteAndEscClose / replaceAndEscClose。
         guard isCardVisible, keycapKind == .enterOrEscClose else { return }
         dismissHintBadge.setBadge(HUDShortcutBadge(
             key: armed ? "Enter / Esc" : "Esc",

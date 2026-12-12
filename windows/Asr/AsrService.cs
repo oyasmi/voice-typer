@@ -16,7 +16,7 @@ internal enum AsrState
     Ready,
     /// <summary>
     /// 空闲超时后的有意卸载：与 <see cref="Unloaded"/>（尚未加载/加载失败前）区分，避免状态
-    /// 变化被无条件转发时又反向触发自动预加载（F-04）。语义上仍视为"就绪"——热键监听正常，
+    /// 变化被无条件转发时又反向触发自动预加载。语义上仍视为"就绪"——热键监听正常，
     /// 下次 <see cref="AsrService.MakeSession"/> 时按需加载。
     /// </summary>
     SuspendedForIdle,
@@ -56,9 +56,9 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
     private readonly Func<ModelBundle, AsrLanguage, int, IAsrEngine> _build;
     private readonly Func<TimeSpan, Action, IDisposable> _schedule;
     /// <summary>
-    /// 引擎引用本身用 <see cref="_engineLock"/> 保护，而不是靠"只在 AsrPump 上访问"的约定——
-    /// <see cref="CurrentEngine"/> 会被 <see cref="LocalAsrSession"/> 从 UI 线程直接调用
-    /// （不经过 AsrPump），此前那条约定实际已被违反，属于无同步的跨线程读写（N-01）。
+    /// 引擎引用由 <see cref="_engineLock"/> 保护：<see cref="CurrentEngine"/> 会被
+    /// <see cref="LocalAsrSession"/> 从 UI 线程直接读取，而写入发生在 <see cref="AsrPump"/>，
+    /// 加锁保证跨线程安全访问。
     /// </summary>
     private readonly object _engineLock = new();
     private IAsrEngine? _engine;
@@ -81,7 +81,7 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
     /// <summary>当前在飞的加载任务（占位在工作开始前发布）。<see cref="PreloadAsync"/>
     /// （EnsureLoaded 语义）在有它时直接共享、绝不追加新加载；只有 <see cref="ReloadAsync"/>
     /// （配置版本变化 / 用户点重载）才会在它非空时记一次 <see cref="_pendingReload"/>。
-    /// 这样"重载 → 卸载 → 状态置 Unloaded → 协调器自动 EnsureLoaded"这条链不再自激成无限重载环（R2-3）。
+    /// 这样"重载 → 卸载 → 状态置 Unloaded → 协调器自动 EnsureLoaded"这条链不再自激成无限重载环。
     /// 任务同步完成（如模型缺失）时，清理按身份匹配，不会把已完成的任务留在字段里。</summary>
     private TaskCompletionSource? _inFlightLoad;
     /// <summary>加载进行中又收到一次真正的重载请求：完成后再合并跑一遍，确保最新配置最终生效。</summary>
@@ -133,7 +133,7 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
             : PreviewWindowMaxSeconds;
 
     /// <summary>
-    /// 词汇表变化时调用：与语言一样热更新到已加载的引擎，不重新加载模型（VOC-2）。引擎未加载时只记下，
+    /// 词汇表变化时调用：与语言一样热更新到已加载的引擎，不重新加载模型。引擎未加载时只记下，
     /// <see cref="LoadAsync"/> 完成时补一次。编译在 AsrPump 上执行，报告回到 UI 线程。
     /// </summary>
     public void UpdateVocabulary(VocabularyConfig newVocabulary)
@@ -181,8 +181,8 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
     /// <summary>
     /// EnsureLoaded 语义：确保引擎最终会被加载，但不强制"卸载重来"。已就绪/加载中直接返回；
     /// 有加载在飞则共享它；否则发起一次不带卸载的加载。<b>绝不设置 <see cref="_pendingReload"/></b>——
-    /// 这是打断无限重载环的关键（R2-3）。空闲卸载后（<see cref="AsrState.SuspendedForIdle"/>）
-    /// 引擎为 null，这里会真正发起加载（R2-2）。
+    /// 这是打断无限重载环的关键。空闲卸载后（<see cref="AsrState.SuspendedForIdle"/>）
+    /// 引擎为 null，这里会真正发起加载。
     /// </summary>
     public Task PreloadAsync()
     {
@@ -293,12 +293,12 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
     /// 创建一次录音会话。若引擎当前未加载（首次使用、或刚从空闲卸载中恢复），会异步触发
     /// 重新加载并与录音并行——用户通常正在说第一句话，加载耗时对感知延迟几乎不可见。
     /// </summary>
-    /// <param name="vocabulary">替换层快照（VOC-7）；听写中不会改配置，快照即可。</param>
+    /// <param name="vocabulary">替换层快照；听写中不会改配置，快照即可。</param>
     public LocalAsrSession MakeSession(LlmCorrector? llmCorrector, VocabularyReplacer? vocabulary = null,
         bool traceEnabled = false, AppSceneCategory scene = AppSceneCategory.General)
     {
         // SuspendedForIdle 下引擎已被 Dispose 且引用置 null，必须真正发起加载，
-        // 否则空闲十分钟后每一次听写都拿不到引擎（R2-2）。
+        // 否则空闲卸载后每一次听写都拿不到引擎。
         if (State is not (AsrState.Ready or AsrState.Loading))
         {
             _ = PreloadAsync();
@@ -381,7 +381,7 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
             // 收到的语言变化会走 _pump.Post(() => CurrentEngine()?.SetLanguage(...))，这次入队与
             // 下面这次 SetEngine(built) 的相对顺序不保证——若前者先执行，它当时要么作用在旧引擎、
             // 要么作用在 null 上，随后被这里的 SetEngine 覆盖掉，语言设置静默丢失，要等下一次
-            // reload 才会生效（R4-13）。用装载完成这一刻的最新 _config.LanguageValue 重放一次，
+            // reload 才会生效。用装载完成这一刻的最新 _config.LanguageValue 重放一次，
             // 保证无论期间发生过什么，最终生效的语言一定是最新配置。
             var latestLanguage = _config.LanguageValue;
             // 词汇同理：加载期间的 UpdateVocabulary 可能作用在 null 引擎上，这里用最新值重放一次。
@@ -408,7 +408,7 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
 
     /// <param name="dueToIdle">true 表示由空闲计时器触发的有意卸载，卸载完成后进入
     /// <see cref="AsrState.SuspendedForIdle"/> 而非 <see cref="AsrState.Unloaded"/>，避免被
-    /// 无差别转发的状态变化误判为"尚未加载"从而立即触发自动预加载（F-04）。
+    /// 无差别转发的状态变化误判为"尚未加载"从而立即触发自动预加载。
     /// <see cref="ReloadAsync"/> 内部调用时传 false。</param>
     private async Task UnloadNowAsync(bool dueToIdle)
     {
@@ -427,7 +427,7 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
         }).ConfigureAwait(true);
         if (!hadEngine) return;
 
-        // 归还工作集给系统；Windows 特有（macOS 无对应概念，见 windows/DESIGN.md §4.5）。
+        // 归还工作集给系统（Windows 特有，macOS 无对应概念）。
         try
         {
             NativeMethods.SetProcessWorkingSetSize(NativeMethods.GetCurrentProcess(), (IntPtr)(-1), (IntPtr)(-1));
@@ -454,7 +454,7 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
     /// 用户显式指定了非 0 值时不需要校准（见 <see cref="EffectivePreviewWindowSamples"/>）；
     /// 模型文件与线程数没变时复用上次结果，空闲卸载后的冷恢复不再多跑一次。
     /// 推理在 <see cref="AsrPump"/> 上，结果在 UI 线程续体里写回字段。
-    /// <b>让位规则</b>（REVIEW_UX P-01）：校准任务在 pump 任务真正开跑的那一刻检查有没有活跃会话——
+    /// <b>让位规则</b>：校准任务在 pump 任务真正开跑的那一刻检查有没有活跃会话——
     /// 有就把本次校准记入 <see cref="_pendingCalibration"/> 并立即返回，等 <see cref="SessionEnded"/>
     /// 后再补跑。串行队列没有优先级，两遍合成基准推理（1–3s）排在前面的话，恰好撞上
     /// 「引擎刚加载完就按热键」的用户的第一次预览与终稿。

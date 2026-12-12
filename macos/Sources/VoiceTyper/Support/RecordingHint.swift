@@ -1,12 +1,12 @@
 import Foundation
 
-/// HUD 顶部行右侧的键帽操作提示（HUD-3），例如 `[Esc] 取消`、`[Fn🌐] 结束`、`[Fn🌐] 跳过`。
+/// HUD 顶部行右侧的键帽操作提示，例如 `[Esc] 取消`、`[Fn🌐] 结束`、`[Fn🌐] 跳过`。
 struct HUDShortcutBadge: Equatable {
     let key: String
     let action: String
 }
 
-/// 录音状态行右侧的操作提示（R8-C4 / HUD-3）。
+/// 录音状态行右侧的操作提示。
 enum RecordingHint {
     /// hold 模式前几次录音提示 `[Esc] 取消`，之后用户已经知道了，不再占位。
     static let escHintMaximumShows = 5
@@ -24,7 +24,7 @@ enum RecordingHint {
         }
     }
 
-    /// 校对中「跳过」键帽提示（R8-C2 / HUD-3）。
+    /// 校对中「跳过」键帽提示。
     static func skipCorrectionBadge(hotkeyDisplay: String?) -> HUDShortcutBadge? {
         guard let key = hotkeyDisplay?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
             return nil
@@ -33,7 +33,7 @@ enum RecordingHint {
     }
 }
 
-/// 更新后重新授权引导（R8-H1）：本机（ad-hoc）签名的版本更新后，系统把它当成新应用，权限失效。
+/// 更新后重新授权引导：本机（ad-hoc）签名的版本更新后，系统把它当成新应用，权限失效。
 enum ReauthorizationNotice {
     static let lastVersionKey = "reauth.lastLaunchedVersion"
     static let wereAllGrantedKey = "reauth.permissionsWereAllGranted"

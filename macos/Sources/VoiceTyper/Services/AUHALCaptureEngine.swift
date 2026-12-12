@@ -125,7 +125,7 @@ private final class AUHALConverterInputState: @unchecked Sendable {
     var hasProvidedInput = false
 }
 
-/// 原生 CoreAudio `AUHAL`（`kAudioUnitSubType_HALOutput`）输入专用低延迟采集引擎（P2-2）。
+/// 原生 CoreAudio `AUHAL`（`kAudioUnitSubType_HALOutput`）输入专用低延迟采集引擎。
 ///
 /// 核心优势：
 /// 1. 显式开启 Bus 1 输入并关闭 Bus 0 输出，彻底摆脱 `AVAudioEngine` 默认聚合设备，

@@ -2,7 +2,7 @@ import XCTest
 @testable import VoiceTyper
 
 /// API Base URL 是用户手输的，且 API Key 会随请求发往这个地址：
-/// 归一化要稳，明文 HTTP 只允许回环 / 私网（R2-07），其余一律拒绝。
+/// 归一化要稳，明文 HTTP 只允许回环 / 私网，其余一律拒绝。
 final class LLMEndpointTests: XCTestCase {
     private func resolved(_ input: String) -> String? {
         LLMEndpoint.chatCompletionsURL(from: input)?.absoluteString

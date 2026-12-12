@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// 覆盖 `REWRITE_MODE_PLAN.md §3.3` 全部 12 条控制器核心路径与 INV-2 故障安全不变量。
+/// 覆盖改写与回复控制器核心路径与故障安全不变量（失败时不修改原选区、不将口令写入正文或剪贴板）。
 @MainActor
 final class AssistControllerTests: XCTestCase {
     // MARK: - 测试替身
@@ -414,9 +414,9 @@ final class AssistControllerTests: XCTestCase {
         }
     }
 
-    // MARK: - Plan §3.3 12 条必测路径
+    // MARK: - 改写与回复核心路径
 
-    /// #1: rewrite.enabled == false 按主热键 → 0 次调用 SelectionCapturing，正常进入 .dictate
+    /// #1: assist.enabled == false 按主热键 → 0 次调用 SelectionCapturing，正常进入 .dictate
     func test01_DisabledRewriteNeverCallsSelectionCaptureAndDictatesNormally() async throws {
         let h = try await makeHarness { cfg in
             cfg.assist.enabled = false
@@ -462,7 +462,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertEqual(counts.assist, 0)
     }
 
-    /// #3: shared_hotkey + L1 有效选区 → 进入 .rewrite，走 replaceSelection（不经 OutputFormatter），记历史
+    /// #3: shared_hotkey + L1 有效选区 → 进入改写与回复（.selection），走 replaceSelection（不经 OutputFormatter），记历史
     func test03_SharedHotkeyWithValidSelectionRewritesAndReplacesAtomically() async throws {
         let h = try await makeHarness { cfg in
             cfg.assist.enabled = true
@@ -490,7 +490,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertEqual(h.recorder.completions.last, .inserted(text: "// 你好World", note: nil))
     }
 
-    /// #4: INV-5 shared_hotkey + L1 超限选区 → 不开麦、不退回 .dictate、不插入，outcome == selection_too_long
+    /// #4: shared_hotkey + L1 超限选区 → 不开麦、不退回 .dictate、不插入，outcome == selection_too_long
     func test04_SharedHotkeyTooLongSelectionRejectsWithoutOpeningMicOrDictating() async throws {
         let h = try await makeHarness { cfg in
             cfg.assist.enabled = true
@@ -509,7 +509,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
     }
 
-    /// #5: shared_hotkey + L1 有效选区 + LLM 未配置 → 不开麦、不退回 .dictate，outcome == rewrite_not_configured
+    /// #5: shared_hotkey + L1 有效选区 + LLM 未配置 → 不开麦、不退回 .dictate，outcome == assist_not_configured
     func test05_SharedHotkeyUnconfiguredLLMRejectsWithoutDictating() async throws {
         let h = try await makeHarness(configure: { cfg in
             cfg.assist.enabled = true
@@ -529,7 +529,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertEqual(h.recorder.metrics.last?.outcome, .assistNotConfigured)
     }
 
-    /// #6: AS-D4 dedicated_hotkey + 无选区 + allow_without_selection == false → 不开麦，outcome == no_selection
+    /// #6: dedicated_hotkey + 无选区 + generate_without_selection == false → 不开麦，outcome == no_selection
     func test06_DedicatedHotkeyNoSelectionWithoutAllowRejects() async throws {
         let h = try await makeHarness { cfg in
             cfg.assist.enabled = true
@@ -549,7 +549,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertEqual(h.recorder.metrics.last?.outcome, .noSelection)
     }
 
-    /// #7: dedicated_hotkey + 无选区 + allow_without_selection == true → 进入 .generate 并写回
+    /// #7: dedicated_hotkey + 无选区 + generate_without_selection == true → 进入 .generate 并写回
     func test07_DedicatedHotkeyNoSelectionWithAllowGeneratesAndInserts() async throws {
         let h = try await makeHarness { cfg in
             cfg.assist.enabled = true
@@ -575,7 +575,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertEqual(h.recorder.completions.last, .inserted(text: "find . -size +100M", note: nil))
     }
 
-    /// #8: INV-2 改写中 ASR 口令为空 / 录音 <300ms / 手势取消 → 0 次调用 LLMAssistant、0 次调用插入
+    /// #8: 改写与回复中 ASR 口令为空 / 录音 <300ms / 手势取消 → 0 次调用 LLMAssistant、0 次调用插入
     func test08_EmptyInstructionOrShortAudioOrGestureCancelNeverTouchesSelection() async throws {
         let h = try await makeHarness { cfg in
             cfg.assist.enabled = true
@@ -618,7 +618,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
     }
 
-    /// #9: INV-2 LLMAssistant 返回各类失败原因 → 0 次调用插入/替换（绝不写入口令原文！），outcome == rewrite_failed
+    /// #9: LLMAssistant 返回各类失败原因 → 0 次调用插入/替换（绝不写入口令原文！），outcome == assist_failed
     func test09_RewriteFailuresNeverWriteInstructionOrTouchSelection() async throws {
         let reasons: [AssistFailureReason] = [
             .timeout, .httpError, .auth, .truncated, .tagLeak, .emptyResponse, .degenerateLoop,
@@ -648,7 +648,7 @@ final class AssistControllerTests: XCTestCase {
         }
     }
 
-    /// #10: INV-2 & AS-D10 改写等待 LLM 期间按 Esc 或再按热键 → 取消在飞请求，0 次插入/替换
+    /// #10: 改写与回复等待 LLM 期间按 Esc 或再按热键 → 取消在飞请求，0 次插入/替换
     func test10_CancelOrPressHotkeyDuringRewriteCancelsWithoutInsertingInstruction() async throws {
         let h = try await makeHarness { cfg in
             cfg.assist.enabled = true
@@ -670,7 +670,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertTrue(h.insertion.insertedTexts.isEmpty)
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
 
-        // (b) 等待期再按热键（AS-D10：一律取消，绝不跳过上屏口令）
+        // (b) 等待期再按热键（一律取消，绝不跳过上屏口令）
         h.hotkey.press(.dictation)
         feedSpeech(h)
         h.hotkey.release(.dictation)
@@ -682,7 +682,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertTrue(h.insertion.replacedTexts.isEmpty)
     }
 
-    /// #11: INV-4 改写完成时选区存活复核返回 false 或焦点窗口切换 → 不调用 replaceSelection，改为复制 + 历史 + 提示
+    /// #11: 改写完成时选区存活复核返回 false 或焦点窗口切换 → 不调用 replaceSelection，改为复制 + 历史 + 提示
     func test11_SelectionLostOrFocusChangedDegradesToClipboardWithoutReplacing() async throws {
         let h = try await makeHarness { cfg in
             cfg.assist.enabled = true
@@ -741,7 +741,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertFalse(h.controller.hasActiveSession)
     }
 
-    /// #13: P0-1 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴、自动 30s 暂存剪贴板、发出 .resultCard 与内存历史
+    /// #13: 只读选区同热键触发 → 透传 editability == .readOnly、绝不粘贴、自动 30s 暂存剪贴板、发出 .resultCard 与内存历史
     func test13_ReadOnlySelectionEmitsResultCardWithoutPastingOrTouchingClipboard() async throws {
         let h = try await makeHarness { cfg in
             cfg.assist.enabled = true
@@ -780,7 +780,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertEqual(h.recorder.metrics.last?.selectionConfidence, .readOnly)
         XCTAssertTrue(h.recorder.metrics.last?.summaryLine().contains("sel_conf=ro") == true)
 
-        // 只读选区失败时（INV-2）：绝不弹结果卡片、不写剪贴板
+        // 只读选区失败时：绝不弹结果卡片、不写剪贴板
         await h.assistant.setOutcome(.failed(reason: .timeout))
         h.hotkey.press(.dictation)
         feedSpeech(h)
@@ -796,7 +796,7 @@ final class AssistControllerTests: XCTestCase {
     }
 
     /// #14: shared_hotkey 条件 L2 兜底（微信 4.x / 网页菜单栏 Copy 门控）：
-    /// - 命中只读选区 → 顺利进入只读解读浮卡；
+    /// - 命中只读选区 → 顺利进入结果卡片；
     /// - 未抓到选区 → 平稳回落常规听写；
     /// - 捕获期间松开主热键 → 通过 generation + pendingCaptureSlot 作废迟到回调，绝不启动孤儿录音。
     func test14_SharedHotkeyConditionalL2FallbackSupportsReadOnlyDictateAndReleaseCancel() async throws {
@@ -808,7 +808,7 @@ final class AssistControllerTests: XCTestCase {
         h.selection.syncL1Result = .unavailable
         h.selection.shouldFallbackInSharedMode = true
 
-        // (a) 条件 L2 捕获到微信/网页只读选区 → 自动进入只读解读模式
+        // (a) 条件 L2 捕获到微信/网页只读选区 → 自动进入结果卡片回复路径
         let roCtx = SelectionContext(text: "周六下午去爬山吗？", source: .clipboard, frontmostPID: 77, isReadOnly: true)
         h.selection.asyncResult = .captured(roCtx)
         h.engine.setText("委婉拒绝他")
@@ -853,7 +853,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertFalse(h.controller.hasActiveSession)
     }
 
-    /// #15: 即使配置了自定义词汇表，改写 / 只读解读 / 生成模式均不再向 LLM 外发 `<glossary>`，
+    /// #15: 即使配置了自定义词汇表，改写与回复 / 生成模式均不再向 LLM 外发 `<glossary>`，
     /// 口令中涉及的别名仍已在本地 ASR 后的 `VocabularyReplacer` 阶段完成替换。
     func test15_RewriteReadOnlyAndGenerateDoNotForwardPersonalGlossaryToLLM() async throws {
         let h = try await makeHarness { cfg in
@@ -869,7 +869,7 @@ final class AssistControllerTests: XCTestCase {
             )
         }
 
-        // (a) 只读解读模式
+        // (a) 只读选区回复路径
         let roCtx = SelectionContext(text: "这是一段网页说明", source: .accessibility, frontmostPID: 42, isReadOnly: true)
         h.selection.syncL1Result = .captured(roCtx)
         h.engine.setText("发给河南音看，帮我总结一下")
@@ -913,7 +913,7 @@ final class AssistControllerTests: XCTestCase {
     }
 
     /// #16: 三档置信度 `.uncertain` 走安全浮卡（不带 readonly 标记、延迟至关闭后启动 30s 恢复）；
-    /// 可编辑直替则通过 `restoreSelectionEnvelope` 还原原选区尾部换行（AS-D18 / AS-D19）。
+    /// 可编辑直替则通过 `restoreSelectionEnvelope` 还原原选区尾部换行。
     func test16_UncertainConfidenceUsesResultCardWithDeferredRestoreAndEditableRestoresEnvelope() async throws {
         let h = try await makeHarness { cfg in
             cfg.assist.enabled = true
@@ -1031,7 +1031,7 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertTrue(line.contains("as_disp_by=fallback"))
     }
 
-    /// #19: 可编辑选区 + 截断 → 拒绝覆写原文（INV-2），降级结果卡片并暂存剪贴板；流式模式回调转发到 .assistModeResolved。
+    /// #19: 可编辑选区 + 截断 → 拒绝覆写原文，降级结果卡片并暂存剪贴板；流式模式回调转发到 .assistModeResolved。
     func test19_TruncatedEditableRewriteDegradesToCardAndForwardsStreamingMode() async throws {
         let h = try await makeHarness { cfg in
             cfg.assist.enabled = true

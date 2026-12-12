@@ -2,7 +2,7 @@ import XCTest
 import Yams
 @testable import VoiceTyper
 
-/// §10.5 离线评估工具（调参用，默认跳过）。
+/// 热词离线评估工具（调参用，默认跳过）。
 ///
 /// 环境变量 `VT_HOTWORD_EVAL_DIR` 指向一个目录（不入库），内含若干 `*.wav`（16kHz 单声道）与同名 `*.txt`
 /// （期望文本），以及一份 `vocabulary.yaml`：顶层写 `entries:`，内容与 config.yaml 里 `vocabulary` 段相同（`bias` 忽略）。
@@ -14,7 +14,7 @@ import Yams
 /// ```
 ///
 /// 「关」档只关识别偏置，替换层照常生效，所以它与其余三档的差就是识别偏置本身的贡献。
-/// 校准目标：标准档误触发为 0、召回尽量高（`DESIGN.md` §11.7）。
+/// 校准目标：标准档误触发为 0、召回尽量高。
 final class HotwordEvaluationTests: XCTestCase {
     private struct Sample {
         let name: String

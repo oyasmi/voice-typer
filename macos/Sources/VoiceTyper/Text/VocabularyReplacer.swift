@@ -1,14 +1,14 @@
 import Foundation
 
-/// 自定义词汇的确定性替换（VOC-7）：把识别结果里的 alias 换成 term，并把 term 的大小写、空格、连字符变体
+/// 自定义词汇的确定性替换：把识别结果里的 alias 换成 term，并把 term 的大小写、空格、连字符变体
 /// 统一成 term 的写法（`voice typer` → `VoiceTyper`）。由 `VocabularyConfig` 编译出的不可变值，`apply` 是纯函数。
 ///
-/// 匹配规则（§6.1）：
+/// 匹配规则：
 /// - 汉字 / 假名 / 谚文等非 ASCII 字符逐字匹配；与 ASCII 段交界处允许 0–1 个空白。
 /// - ASCII 字母不区分大小写；写法首尾若是 ASCII 字母数字，要求原文对应位置外侧不是 `[A-Za-z0-9]`（词边界）。
 /// - ASCII 段内「小写→大写」「字母↔数字」处、写法里 ASCII 段之间的空格或连字符处，允许 0–1 个空白或连字符。
 ///
-/// 选取与幂等（§6.2）：一轮内在原文上找出全部匹配，按起点升序、同起点取最长、不重叠贪心选取，一次性拼出结果，
+/// 选取与幂等：一轮内在原文上找出全部匹配，按起点升序、同起点取最长、不重叠贪心选取，一次性拼出结果，
 /// 替换产物不参与本轮匹配。同起点同长度时 term 自身的模式优先于 alias，所以已是正确写法的文本永远保持原样
 /// （`Claude Code` 不会被 alias `Claude` 改成 `Claude Code Code`）。替换会让新的相邻关系出现
 /// （`克劳德code` → `Claude code`，下一轮才能被 `Claude Code` 统一），因此 `apply` 重复整轮直到结果不再变化
@@ -17,7 +17,7 @@ struct VocabularyReplacer: Sendable {
     static let empty = VocabularyReplacer(VocabularyConfig())
     static let maxRounds = 4
 
-    /// 全部 term，按词汇表顺序；供 LLM 词表（VOC-8）使用。
+    /// 全部 term，按词汇表顺序；供 LLM 词表使用。
     let terms: [String]
     private let patterns: [Pattern]
     /// 模式首字符（ASCII 已转小写）→ 以它开头的模式下标，按优先级排列。
@@ -57,7 +57,7 @@ struct VocabularyReplacer: Sendable {
         return String(String.UnicodeScalarView(current))
     }
 
-    /// 词汇替换后的一致性过滤（HINT-5.3 / HINT-D7）：
+    /// 词汇替换后的一致性过滤：
     /// 1. `surface` 不再出现在替换后的文本中（已被确定性替换）→ 丢弃并计入 `droppedByVocab`；
     /// 2. `surface` 精确等于词汇表中任一 `term`（不区分大小写）→ 丢弃并计入 `droppedByVocab`；
     /// 3. 备选逐项过一遍 `apply` 规整 alias，去重并剔除与 `surface` 相同项；
@@ -213,7 +213,7 @@ struct VocabularyReplacer: Sendable {
 
         /// 在 `start` 处尝试匹配，返回匹配终点（不含）；多种走法时取最长。
         ///
-        /// 使用确定性 NFA 位置集合按 unit 逐步推进（S-2）：每步只可能保持原位或前进 1 格，
+        /// 使用确定性 NFA 位置集合按 unit 逐步推进：每步只可能保持原位或前进 1 格，
         /// 候选终点始终严格递增且自然去重，避免可选分隔符与字面连字符交错时产生指数级递归回溯，
         /// 最坏复杂度 O(|units| × |match|)。
         func match(in text: [Unicode.Scalar], at start: Int) -> Int? {

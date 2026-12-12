@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// VOC-3：热词写法 → 原始串变体 → token 序列。合成小词表覆盖规则；有真实 tokens.json 时追加两条实测断言。
+/// 热词写法 → 原始串变体 → token 序列。合成小词表覆盖规则；有真实 tokens.json 时追加两条实测断言。
 final class HotwordCompilerTests: XCTestCase {
     private static let letters = (Array("abcdefghijklmnopqrstuvwxyz") + Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")).map(String.init)
     private static let digits = (0...9).map(String.init)
@@ -82,7 +82,7 @@ final class HotwordCompilerTests: XCTestCase {
 
     // MARK: - 过滤
 
-    /// VOC-D6：原写法只有一个 token（单个汉字、单个词片）不参与偏置。
+    /// 原写法只有一个 token（单个汉字、单个词片）不参与偏置。
     func testSingleTokenSurfaceIsTooShort() {
         let tokens = makeTokens(extra: ["▁Voice"])
         let trie = TokenTrie(tokens: tokens)

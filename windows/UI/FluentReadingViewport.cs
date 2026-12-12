@@ -9,7 +9,7 @@ using static VoiceTyper.Support.NativeMethods;
 namespace VoiceTyper.UI;
 
 /// <summary>
-/// Windows Fluent 2 风格的深色阅读视口控件（专供只读解读结果浮卡使用）：
+/// Windows Fluent 2 风格的深色阅读视口控件（供改写与回复结果卡片使用）：
 /// - 外层为圆角深炭阅读底衬（<c>#16171C</c> + 1px 柔光内边），消除文字贴边与背景透色；
 /// - 内层 <see cref="ReadingRichTextBox"/> 保留完整原生划选、拖选自动滚动、触控板像素滚动、Ctrl+C 与 UIA 无障碍能力，
 ///   同时通过 <c>PARAFORMAT2</c> 应用 <c>1.45×</c> 舒适行高与 <c>6pt</c> 段距；

@@ -5,7 +5,7 @@ using System.Diagnostics;
 namespace VoiceTyper.Llm;
 
 /// <summary>
-/// 零隐私粗粒度应用语境分类（P2-3，对齐 macOS <c>AppSceneCategory</c>）：
+/// 零隐私粗粒度应用语境分类（对齐 macOS <c>AppSceneCategory</c>）：
 /// 仅依据前台进程的可执行文件名映射为 4 类粗粒度标签，绝不读取窗口标题、
 /// 浏览器 URL、光标周围文本或剪贴板内容，也不发送真实进程名给云端服务。
 /// </summary>

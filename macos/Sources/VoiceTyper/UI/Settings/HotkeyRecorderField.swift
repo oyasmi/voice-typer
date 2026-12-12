@@ -9,7 +9,7 @@ final class HotkeyRecorderView: NSView {
     var onBeginRecording: (() -> Bool)?
     var onCapture: ((HotkeyConfig) -> Void)?
     var onCancelRecording: (() -> Void)?
-    /// 录制期间出现较长校验说明时回调给外侧提示区，避免挤在 240pt 录制框内被截断（P1-C3）。
+    /// 录制期间出现较长校验说明时回调给外侧提示区，避免挤在 240pt 录制框内被截断。
     var onValidationMessage: ((String) -> Void)?
 
     var config = HotkeyConfig() {
@@ -43,7 +43,7 @@ final class HotkeyRecorderView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
-    // MARK: - 无障碍与键盘导航（P1-D1）
+    // MARK: - 无障碍与键盘导航
 
     override func isAccessibilityElement() -> Bool { true }
 
@@ -77,7 +77,7 @@ final class HotkeyRecorderView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        // 未处于录制态时，全键盘导航焦点落在本控件上按 Space / Return 启动录制（P1-D1）。
+        // 未处于录制态时，全键盘导航焦点落在本控件上按 Space / Return 启动录制。
         if !isRecording, event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76 {
             startRecording()
             return
@@ -219,7 +219,7 @@ final class HotkeyRecorderView: NSView {
             let mods = modifiers(from: event.modifierFlags)
             // 非 fn 主键必须至少带一个修饰键：热键 tap 不可截留裸字母，裸键
             // 一旦生效，此后每次在任何应用里打这个字母都会同时触发录音，且用户很可能
-            // 因此无法再用键盘正常操作、包括打开设置页改回来（R3-05）。
+            // 因此无法再用键盘正常操作、包括打开设置页改回来。
             guard !mods.isEmpty else {
                 label.stringValue = L("按下快捷键…")
                 onValidationMessage?(L("请至少同时按住一个修饰键（⌘/⌃/⌥/⇧）。"))

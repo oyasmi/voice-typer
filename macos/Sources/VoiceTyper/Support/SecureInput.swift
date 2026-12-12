@@ -3,7 +3,7 @@ import Carbon
 import Foundation
 import IOKit
 
-/// 系统「安全输入」（Secure Event Input）状态（R8-B2）。
+/// 系统「安全输入」（Secure Event Input）状态。
 ///
 /// 密码框、终端的「安全键盘输入」、1Password 等开启它时，事件 tap 收不到 `keyDown/keyUp`，
 /// 组合键热键会静默失效；修饰键的 `flagsChanged` 通常仍能收到（待真机确认）。

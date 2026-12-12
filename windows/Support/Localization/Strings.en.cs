@@ -433,7 +433,7 @@ internal static partial class L10n
         ["复制到剪贴板失败，请重试。"] = "Copying to the clipboard failed. Please try again.",
         ["正在听写，请等这一段结束后再复制"] = "Dictation in progress. Wait for it to finish before copying.",
 
-        // ── 2026-10 跟嘴 · 跟手 · 稳健批次 ─────────────────────
+        // ── 剪贴板兜底 / 浮窗预览 / 诊断信息 ───────────────────
         ["读取剪贴板超时，未自动粘贴。可在托盘菜单中复制上一次识别结果。"] =
             "Reading the clipboard timed out, so nothing was pasted. Use \"Copy last transcription\" in the tray menu to get the result.",
         ["上一段识别结果未能自动粘贴，已复制到剪贴板"] =
@@ -455,7 +455,7 @@ internal static partial class L10n
         ["诊断信息已复制到剪贴板。"] = "Diagnostics copied to the clipboard.",
         ["复制失败，请重试。"] = "Copy failed. Please try again.",
 
-        // ── 2026-10 第三批：锁屏恢复 / 下载进度 / 麦克风测试 ─────────
+        // ── 下载进度 / 麦克风测试 ────────────────────────────────
         ["超过 1 小时"] = "more than 1 hour",
         ["{0} 秒"] = "{0} s",
         ["{0} 分 {1} 秒"] = "{0} min {1} s",
@@ -480,14 +480,14 @@ internal static partial class L10n
             "This service does not accept the parameter that turns off deep thinking; requests now omit it automatically.",
         ["已带上关闭深度思考的参数（服务接受）。"] = "The parameter that turns off deep thinking was sent (accepted by the service).",
 
-        // ── 2026-10 第五轮评审修复 ────────────────────────────
+        // ── 暂停听写 / 配置异常恢复 / 麦克风超时 ────────────────
         ["将在这段听写结束后暂停"] = "Dictation will pause once this one finishes",
         ["配置文件无法解析"] = "Couldn't read the settings file",
         ["已暂时改用默认设置，原文件已另存为 {0}。"] =
             "Default settings are in use for now. The original file was saved as {0}.",
         ["打开麦克风超时（{0:F0}s 无响应）"] = "Opening the microphone timed out (no response for {0:F0} s)",
 
-        // ── 自定义词汇（VOC-9），英文与 macOS 同一措辞 ─────────
+        // ── 自定义词汇（英文与 macOS 同一措辞） ──────────────────
         ["词汇"] = "Vocabulary",
         ["关"] = "Off",
         ["轻"] = "Light",
@@ -538,7 +538,7 @@ internal static partial class L10n
         ["取消"] = "Cancel",
         ["，"] = ", ",
 
-        // ── 校对效果诊断记录（TRACE-1） ────────────────────────
+        // ── 校对效果诊断记录 ────────────────────────────────────
         ["记录校对日志（用于效果评估）"] = "Record proofreading log (for evaluation)",
         ["日志路径"] = "Log path",
         ["留空默认 %TEMP%\\VoiceTyper\\correction_trace.jsonl"] = "Leave empty for %TEMP%\\VoiceTyper\\correction_trace.jsonl",
@@ -551,12 +551,12 @@ internal static partial class L10n
         ["已清空本机校对日志。"] = "Local proofreading log cleared.",
         ["智能纠错（记录中）"] = "AI proofreading (logging)",
 
-        // ── P2 流式校对开关 ──────────────────────────────────
+        // ── 流式校对开关 ────────────────────────────────────────
         ["流式显示校对进度"] = "Stream proofreading progress",
         ["开启后通过流式接口在浮窗实时预览校对进度，待整段校验通过后再一次性上屏；默认关闭以兼容所有接口网关。"] =
             "Streams incremental proofreading progress in the HUD via SSE and inserts only after full validation. Off by default for broad gateway compatibility.",
 
-        // ── 改写与回复模式（AS） ────────────────────────────────
+        // ── 改写与回复 ──────────────────────────────────────────
         ["模型输出未通过安全校验（{0}）"] = "Model output failed safety validation ({0})",
         ["改写与回复"] = "Rewrite & Reply",
         ["改写与回复（在设置中配置）"] = "Rewrite & Reply (configure in Settings)",
@@ -666,7 +666,7 @@ internal static partial class L10n
             "Enter the API key in AI Proofreading, or switch to Independent configuration.",
         ["模型配置不完整。"] = "Model configuration is incomplete.",
 
-        // ── 结果卡片（AS-D15 / AS-D23） ─────────────────────────
+        // ── 结果卡片 ────────────────────────────────────────────
         ["改写 · 已复制"] = "Rewrite · Copied",
         ["回复 · 已复制"] = "Reply · Copied",
         ["改写 · 内容不完整"] = "Rewrite · Incomplete",

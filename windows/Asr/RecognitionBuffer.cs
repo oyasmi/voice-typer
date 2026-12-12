@@ -156,7 +156,7 @@ internal sealed class RecognitionBuffer
         return _engine.Recognize(buffer.AsSpan(0, count));
     }
 
-    /// <summary>终稿且启用 LLM 校对时调用：返回 1-best 文本与局部声学备选（HINT-5）。</summary>
+    /// <summary>终稿且启用 LLM 校对时调用：返回 1-best 文本与局部声学备选。</summary>
     public RecognitionResult FinalizeWithHints()
     {
         var (buffer, count) = Snapshot();
@@ -178,7 +178,7 @@ internal sealed class RecognitionBuffer
     }
 
     /// <summary>
-    /// 拼接跨滚切或句间停顿固化的两段预览文本（P1-A2，对齐 macOS）：
+    /// 拼接跨滚切或句间停顿固化的两段预览文本（对齐 macOS）：
     /// <see cref="TextPostprocessor"/> 会裁剪首尾空白，若前段末尾与后段开头均为 ASCII 词元
     /// （或英文句末标点后接 ASCII 词元），自动补一个半角空格避免英文单词粘连成 <c>helloworld</c>；
     /// 中文段落保持紧邻拼接。

@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// VOC-7：确定性替换。规则用例来自与 Windows 共享的 `vocabulary_cases.json`。
+/// 确定性词汇替换。规则用例来自与 Windows 共享的 `vocabulary_cases.json`。
 final class VocabularyReplacerTests: XCTestCase {
     private struct Case: Decodable {
         let input: String
@@ -99,7 +99,7 @@ final class VocabularyReplacerTests: XCTestCase {
         XCTAssertEqual(replacer.terms, ["Claude", "张三丰"])
     }
 
-    /// S-2 回归：空格与连字符交错的写法（长度 ≤ 50 字符，合法通过 `validated()`）编译后会形成交替的
+    /// 空格与连字符交错的写法（长度 ≤ 50 字符，合法通过 `validated()`）编译后会形成交替的
     /// `.optionalSeparator(allowsHyphen: true)` 与 `.literal("-")`；面对连续连字符但末尾失配的输入时，
     /// 旧递归回溯会退化为 O(2^k)（此处 20 × 2^23 ≈ 1.67 亿次分支），线性 NFA 则在数毫秒内完成。
     func testPathologicalAlternatingHyphenPatternRunsInLinearTime() {

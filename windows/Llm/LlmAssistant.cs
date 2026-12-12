@@ -13,14 +13,14 @@ using VoiceTyper.Support;
 
 namespace VoiceTyper.Llm;
 
-/// <summary>改写与回复 / 生成请求任务类型（AS-3 / AS-4）。</summary>
+/// <summary>改写与回复 / 生成请求任务类型。</summary>
 internal enum AssistTask
 {
     Selection,
     Generate,
 }
 
-/// <summary>改写与回复失败原因分类（AS-3 §5.3）。严格零文本枚举，可直接进入 <see cref="DictationMetrics"/>。</summary>
+/// <summary>改写与回复失败原因分类。严格零文本枚举，可直接进入 <see cref="DictationMetrics"/>。</summary>
 internal enum AssistFailureReason
 {
     None,
@@ -56,7 +56,7 @@ internal static class AssistFailureReasonExtensions
     };
 }
 
-/// <summary><see cref="LlmAssistant"/> 强类型结果（INV-2：失败时不携带指令原文，严禁覆写原选区）。</summary>
+/// <summary><see cref="LlmAssistant"/> 强类型结果（失败时不携带指令原文，严禁覆写原选区）。</summary>
 internal sealed record AssistOutcome(
     bool Succeeded,
     string? Text = null,
@@ -89,7 +89,7 @@ internal readonly record struct StreamInspectResult(
     string? Preview);
 
 /// <summary>
-/// 首行 <c>&lt;mode&gt;rewrite|reply&lt;/mode&gt;</c> 解析器（AS-D21 / §5.4，与 macOS 逐字一致）。
+/// 首行 <c>&lt;mode&gt;rewrite|reply&lt;/mode&gt;</c> 解析器（与 macOS 逐字一致）。
 /// 仅跳过前导空行，未命中时完整保留正文首行水平缩进。
 /// </summary>
 internal static class AssistModeParser
@@ -177,7 +177,7 @@ internal static class AssistModeParser
 }
 
 /// <summary>
-/// 流式前缀触发解析器（AS-D21 / §5.5，与 macOS 逐字一致）：
+/// 流式前缀触发解析器（与 macOS 逐字一致）：
 /// - 剥离已闭合 <c>&lt;think&gt;…&lt;/think&gt;</c>；未闭合 <c>&lt;think</c> 不计数、不决策；
 /// - 首字符非 <c>&lt;</c> 立即判 <c>missing</c> 零延迟放行；
 /// - 仅首字符为 <c>&lt;</c> 且仍可能是 <c>&lt;mode</c> 前缀、不含换行且 UTF-16 长度 &lt; 48 时缓冲。
@@ -250,7 +250,7 @@ internal static class AssistStreamParser
 }
 
 /// <summary>
-/// 选中文本改写与回复及无选区生成客户端（AS-3 / AS-4 / INV-2），与 macOS <c>LLMAssistant.swift</c> 对等实现。
+/// 选中文本改写与回复及无选区生成客户端，与 macOS <c>LLMAssistant.swift</c> 对等实现。
 /// </summary>
 internal sealed class LlmAssistant : IAssistExecuting
 {
@@ -404,8 +404,8 @@ internal sealed class LlmAssistant : IAssistExecuting
                 onPreview: effectiveOnPreview,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            // 选区任务遇 finish_reason == "length" 时先过安全校验并由 ResultDisposition.Decide 降级卡片（AS-D23 / §6.2）；
-            // 无选区生成遇截断直接失败（INV-2）。
+            // 选区任务遇 finish_reason == "length" 时先过安全校验并由 ResultDisposition.Decide 降级结果卡片；
+            // 无选区生成遇截断直接失败，绝不写入半截结果。
             var allowPartialOnLength = task == AssistTask.Selection;
             var (ok, cleaned, parsedMode, isTruncated, failReason) = ValidateOutput(
                 response.Content,
@@ -473,7 +473,7 @@ internal sealed class LlmAssistant : IAssistExecuting
         return AssistFailureReason.Network;
     }
 
-    // ─── 动态预算（§5.2） ──────────────────────────────────────────
+    // ─── 动态预算 ───────────────────────────────────────────────────
 
     internal static int EffectiveMaxTokens(int configured, int selectionCharCount, AssistTask task)
     {
@@ -510,7 +510,7 @@ internal sealed class LlmAssistant : IAssistExecuting
     internal static string OutputLimitPromptText(int maxOutputTokens) =>
         $"约 {RecommendedMaxOutputChars(maxOutputTokens)} 字以内（上限 {maxOutputTokens} tokens）";
 
-    // ─── XML 组装与防逃逸（§5.2） ──────────────────────────────────
+    // ─── XML 组装与防逃逸 ───────────────────────────────────────────
 
     private static readonly Regex EscapeCloseSelectedText = new(@"</selected_text>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex EscapeOpenSelectedText = new(@"<selected_text>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -617,7 +617,7 @@ internal sealed class LlmAssistant : IAssistExecuting
         return messages;
     }
 
-    // ─── 输出安全校验与流式预览脱敏（§5.4 / §5.5） ──────────────────
+    // ─── 输出安全校验与流式预览脱敏 ─────────────────────────────────
 
     private static readonly Regex LeadingThinkOpenPattern = new(@"^[ \t]*<think(?:\s[^>]*)?>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex ThinkOpenTagPattern = new(@"<think(?:\s[^>]*)?>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -838,7 +838,7 @@ internal sealed class LlmAssistant : IAssistExecuting
         text is { Length: > 0 } && (text[0] == ' ' || text[0] == '\t');
 
     /// <summary>
-    /// 仅对可编辑直接替换路径生效的选区首尾空白/换行「信封还原」与 CRLF 归一（AS-D19）。
+    /// 仅对可编辑直接替换路径生效的选区首尾空白/换行「信封还原」与 CRLF 归一。
     /// </summary>
     internal static string RestoreSelectionEnvelope(string rewritten, string original)
     {
@@ -1006,7 +1006,7 @@ internal sealed class LlmAssistant : IAssistExecuting
         return false;
     }
 
-    // ─── 固定 16 组 Few-Shot（§7，与 macOS LLMAssistant.swift 逐字一致） ───
+    // ─── 固定 16 组 Few-Shot（与 macOS LLMAssistant.swift 逐字一致） ───
 
     internal static readonly (string Role, string Content)[] AssistFewShotMessages =
     {
@@ -1031,16 +1031,16 @@ internal sealed class LlmAssistant : IAssistExecuting
         // 7. <scene>code</scene> + 加注释与保护性判断 + 无围栏
         ("user", "<scene>code</scene>\n<selected_text>\nfunc clamp(_ value: Int, min lo: Int, max hi: Int) -> Int {\n    return Swift.min(Swift.max(value, lo), hi)\n}\n</selected_text>\n<instruction>\n给这个函数加上简洁的中文注视，并在上下界颠倒时自动交换\n</instruction>"),
         ("assistant", "<mode>rewrite</mode>\n/// 将整数夹逼到指定闭区间内；若上下界颠倒则自动交换。\nfunc clamp(_ value: Int, min lo: Int, max hi: Int) -> Int {\n    let lower = Swift.min(lo, hi)\n    let upper = Swift.max(lo, hi)\n    return Swift.min(Swift.max(value, lower), upper)\n}"),
-        // 8. 口述新内容（AS-D16）：行内片段替换 + 去填充词/自纠 + 对齐无句号边界
+        // 8. 口述新内容：行内片段替换 + 去填充词/自纠 + 对齐无句号边界
         ("user", "<selected_text>\n下周二下午三点在 B 会议室\n</selected_text>\n<instruction>\n呃后天上午十点，不对，下午两点线上腾讯会议。\n</instruction>"),
         ("assistant", "<mode>rewrite</mode>\n后天下午两点线上腾讯会议"),
         // 9. 只读选区 · 报错解释（reply，纯文本友好）
         ("user", "<editability>readonly</editability>\n<selected_text>\nHTTP 429 Too Many Requests: Rate limit exceeded for model gpt-4.1. Retry-After: 30\n</selected_text>\n<instruction>\n这是什么意思，怎么处理\n</instruction>"),
         ("assistant", "<mode>reply</mode>\n请求触发了接口频率限制（HTTP 429），当前模型为 gpt-4.1。服务端建议等待 30 秒后再重试，或降低并发请求频率。"),
-        // 10. 只读选区 · 中文聊天来信起草委婉回复（AS-D17）
+        // 10. 只读选区 · 中文聊天来信起草委婉回复
         ("user", "<scene>chat</scene>\n<editability>readonly</editability>\n<selected_text>\n周六下午我们组里约了一起去爬山聚餐，你有空一起吗？\n</selected_text>\n<instruction>\n委婉回复他我不能参加\n</instruction>"),
         ("assistant", "<mode>reply</mode>\n谢谢邀请！这周六下午我这边有点事抽不开身，这次就先不参加了，祝大家玩得开心，下次再聚！"),
-        // 11. 只读选区 · 英文邮件来信 + 中文指令按对方语种回复（AS-D17）
+        // 11. 只读选区 · 英文邮件来信 + 中文指令按对方语种回复
         ("user", "<scene>document</scene>\n<editability>readonly</editability>\n<selected_text>\nHi, could you share the updated Q4 launch timeline by tomorrow afternoon? We'd like to align with the design team before Friday.\n</selected_text>\n<instruction>\n礼貌回复他明天中午前发过去，顺便说一下设计稿评审已经完成了\n</instruction>"),
         ("assistant", "<mode>reply</mode>\nHi,\n\nSure, I'll share the updated Q4 launch timeline before noon tomorrow. Also, just to let you know, the design review has already been completed.\n\nThanks!"),
         // 12. 只读选区 · 英文段落翻译成中文（模式仍是 rewrite，打破 readonly => reply 伪相关）
@@ -1052,7 +1052,7 @@ internal sealed class LlmAssistant : IAssistExecuting
         // 14. 可编辑段落 + 检查语病（reply，只指出问题不重写）
         ("user", "<selected_text>\n通过这次性能优化，使应用的启动耗时降低了将近一倍以上。\n</selected_text>\n<instruction>\n这句话有语病吗\n</instruction>"),
         ("assistant", "<mode>reply</mode>\n有两处语病：1）「通过……使……」连用导致缺少主语，去掉其中一个即可；2）「降低」不能与「一倍以上」搭配，且「将近」和「以上」矛盾，可改为具体的百分比（如「降低了约 50%」）。"),
-        // 15. 可编辑段落 + 续写补句（AS-D22：rewrite，逐字保留原文 + 补句）
+        // 15. 可编辑段落 + 续写补句（rewrite，逐字保留原文 + 补句）
         ("user", "<selected_text>\n周三的版本发布已全部完成，目前线上监控指标平稳。\n</selected_text>\n<instruction>\n后面补一句感谢对方支持\n</instruction>"),
         ("assistant", "<mode>rewrite</mode>\n周三的版本发布已全部完成，目前线上监控指标平稳。感谢各位这段时间的配合与支持！"),
         // 16. Prompt 注入防御（末位：涵盖对 <mode> 篡改的免疫）

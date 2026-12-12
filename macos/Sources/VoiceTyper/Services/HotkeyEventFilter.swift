@@ -2,13 +2,13 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
-/// 「事件 → 动作」的纯值类型状态机（R8-B1）：不依赖 `CGEvent`，可脱离系统单测。
+/// 「事件 → 动作」的纯值类型状态机：不依赖 `CGEvent`，可脱离系统单测。
 ///
 /// `HotkeyService` 只负责把 `CGEvent` 转成 `Input`、把 `Action` 派发到主线程、按 `consume`
 /// 决定回调返回 `nil`（吞掉）还是原事件。与 `ModifierTapRecognizer` 同风格，
 /// **只在事件 tap 的 worker 线程上使用**。
 ///
-/// 吞键规则（只吞被 VoiceTyper 消费的按键，R8-D-4）：
+/// 吞键规则（只吞被 VoiceTyper 消费的按键）：
 /// - 组合键主键的 `keyDown`（含自动重复）与对应 `keyUp`；
 /// - 本次触发了 `.cancel` 的 Esc 的 `keyDown` 与对应 `keyUp`；
 /// - `flagsChanged`（Fn、单独修饰键、任何修饰键）、鼠标事件、其他按键**永不吞**——

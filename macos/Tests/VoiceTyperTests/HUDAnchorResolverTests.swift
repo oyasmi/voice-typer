@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import VoiceTyper
 
-/// 验证 P2-1 抽离出的 `HUDAnchorResolver` 屏幕几何与刘海安全区夹逼，以及 `HUDSurfaceHosting` 材质宿主与可缩放设置窗口。
+/// 验证 `HUDAnchorResolver` 屏幕几何与刘海安全区夹逼，以及 `HUDSurfaceHosting` 材质宿主与可缩放设置窗口。
 @MainActor
 final class HUDAnchorResolverTests: XCTestCase {
     private let screenVisible = NSRect(x: 0, y: 40, width: 1512, height: 942)

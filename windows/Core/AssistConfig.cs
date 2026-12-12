@@ -8,14 +8,14 @@ using YamlDotNet.Serialization;
 
 namespace VoiceTyper.Core;
 
-/// <summary>全局热键槽位（AS-6 / AS-D11）：同一时刻至多只有一个槽位处于活跃会话。</summary>
+/// <summary>全局热键槽位：同一时刻至多只有一个槽位处于活跃会话。</summary>
 internal enum HotkeySlot
 {
     Dictation,
     Assist,
 }
 
-/// <summary>改写模式的触发方式（AS-D2）。</summary>
+/// <summary>改写与回复的触发方式。</summary>
 internal enum AssistTrigger
 {
     SharedHotkey,
@@ -43,7 +43,7 @@ internal static class AssistTriggerExtensions
     }
 }
 
-/// <summary>改写模式的 LLM 来源档位（AS-D5）。</summary>
+/// <summary>改写与回复的 LLM 来源档位。</summary>
 internal enum AssistLlmSource
 {
     ReuseCorrection,
@@ -74,7 +74,7 @@ internal static class AssistLlmSourceExtensions
     }
 }
 
-/// <summary>改写与回复专属 LLM 参数配置（AS-2）。API Key 独立存于 DPAPI 槽 <c>assist_llm_api_key.dat</c>。</summary>
+/// <summary>改写与回复专属 LLM 参数配置。API Key 独立存于 DPAPI 槽 <c>assist_llm_api_key.dat</c>。</summary>
 internal sealed class AssistLlmConfig
 {
     [YamlMember(Alias = "base_url")]
@@ -92,11 +92,11 @@ internal sealed class AssistLlmConfig
     [YamlMember(Alias = "timeout")]
     public double Timeout { get; set; } = 20.0;
 
-    /// <summary>独立 SSE 流式预览开关，不与 <c>llm.stream</c> 耦合；新装默认开启（AS-D29）。</summary>
+    /// <summary>独立 SSE 流式预览开关，不与 <c>llm.stream</c> 耦合；新装默认开启。</summary>
     [YamlMember(Alias = "stream")]
     public bool Stream { get; set; } = true;
 
-    /// <summary>是否允许推理模型开启思考（AS-D7）：false 发送 thinking:disabled，true 省略该字段。</summary>
+    /// <summary>是否允许推理模型开启思考：false 发送 thinking:disabled，true 省略该字段。</summary>
     [YamlMember(Alias = "allow_thinking")]
     public bool AllowThinking { get; set; } = false;
 
@@ -124,12 +124,12 @@ internal sealed class AssistLlmConfig
     }
 }
 
-/// <summary>「选中文本 + 语音指令改写」模式配置段（AS-2 / AS-D1）。</summary>
+/// <summary>「改写与回复」配置段。</summary>
 internal sealed class AssistConfig
 {
     public const int DefaultMaxSelectionChars = 8000;
 
-    /// <summary>Windows 默认专属改写热键：<c>Ctrl + Alt + Space</c>（AS-D11）。</summary>
+    /// <summary>Windows 默认改写与回复独立热键：<c>Ctrl + Alt + Space</c>。</summary>
     public static HotkeyConfig CreateDefaultHotkey(HotkeyMode mode = HotkeyMode.Hold) => new()
     {
         Modifiers = new List<string> { "ctrl", "alt" },
@@ -203,7 +203,7 @@ internal sealed class AssistConfig
     }
 }
 
-/// <summary>旧 3.6.8 <c>rewrite:</c> 段反序列化结构，仅供向前迁移到 <see cref="AssistConfig"/>（AS-D28）。</summary>
+/// <summary>旧版 <c>rewrite:</c> 段反序列化结构，仅供向前迁移到 <see cref="AssistConfig"/>。</summary>
 internal sealed class LegacyRewriteLlmConfig
 {
     [YamlMember(Alias = "base_url")]
@@ -221,7 +221,7 @@ internal sealed class LegacyRewriteLlmConfig
     [YamlMember(Alias = "timeout")]
     public double Timeout { get; set; } = 20.0;
 
-    /// <summary>旧配置缺省 <c>stream</c> 时保留旧默认值 <c>false</c>（AS-D29）。</summary>
+    /// <summary>旧配置缺省 <c>stream</c> 时保留原默认值 <c>false</c>。</summary>
     [YamlMember(Alias = "stream")]
     public bool Stream { get; set; } = false;
 
@@ -280,7 +280,7 @@ internal sealed class LegacyRewriteConfig
     }
 }
 
-/// <summary>经三档解析后的最终改写 LLM 配置（AS-2 / AS-D5）。</summary>
+/// <summary>经三档解析后的最终改写与回复 LLM 配置。</summary>
 internal sealed record ResolvedLlmConfig(
     Uri ChatCompletionsUrl,
     string BaseUrl,
@@ -319,7 +319,7 @@ internal readonly record struct AssistResolveResult(
     };
 }
 
-/// <summary>三档改写 LLM 配置解析器（纯函数，双端共享夹具校验，绝不检查 <c>correction.Enabled</c>）。</summary>
+/// <summary>三档改写与回复 LLM 配置解析器（纯函数，双端共享夹具校验，绝不检查 <c>correction.Enabled</c>）。</summary>
 internal static class AssistLlmResolver
 {
     public static AssistResolveResult Resolve(
@@ -464,7 +464,7 @@ internal readonly record struct AssistRouteDecision(AssistRouteKind Kind, Assist
     public static AssistRouteDecision Reject(AssistRejectReason reason) => new(AssistRouteKind.Reject, reason);
 }
 
-/// <summary>触发状态路由纯函数（严格对应 REWRITE_MODE_SPEC.md §3.2 16 行真值表）。</summary>
+/// <summary>改写与回复触发路由纯函数（双端共享夹具真值表）。</summary>
 internal static class AssistTriggerRouter
 {
     public static AssistRouteDecision Route(
@@ -528,7 +528,7 @@ internal static class AssistTriggerRouter
     }
 }
 
-/// <summary>用户意图驱动的使用模式（AS-D20 / AS-D21），对应模型首行 <c>&lt;mode&gt;</c> 标签。</summary>
+/// <summary>用户意图驱动的使用模式，对应模型首行 <c>&lt;mode&gt;</c> 标签。</summary>
 internal enum AssistMode
 {
     Rewrite,
@@ -551,7 +551,7 @@ internal static class AssistModeExtensions
     };
 }
 
-/// <summary>结果卡片标题语义变体（AS-D23 / §8.3）。</summary>
+/// <summary>结果卡片标题语义变体。</summary>
 internal enum ResultCardTitleKind
 {
     RewriteCopied,
@@ -560,7 +560,7 @@ internal enum ResultCardTitleKind
     ReplyIncomplete,
 }
 
-/// <summary>结果卡片底栏键帽变体（AS-D23 / §6.1）。</summary>
+/// <summary>结果卡片底栏键帽变体。</summary>
 internal enum ResultCardKeycapKind
 {
     /// <summary><c>[Enter / Esc] 关闭</c>（<c>enterArmed = true</c>）。</summary>
@@ -581,7 +581,7 @@ internal sealed record DispositionPlan(
     AssistMode EffectiveModeForHistory);
 
 /// <summary>
-/// 本地保守模式兜底（AS-D24 / §5.6）：仅在模型缺失 <c>&lt;mode&gt;</c> 标签时调用，
+/// 本地保守模式兜底：仅在模型缺失 <c>&lt;mode&gt;</c> 标签时调用，
 /// 只返回 <see cref="AssistMode.Reply"/> 或 <c>null</c>（宁可漏判，不可误判）。
 /// </summary>
 internal static class AssistModeFallback
@@ -668,7 +668,7 @@ internal static class AssistModeFallback
 }
 
 /// <summary>
-/// 结果去向判定纯函数（AS-D23 / INV-6 / §6.1–§6.2）：
+/// 结果去向判定纯函数：
 /// 可编辑性是硬上限；模式只能从原地替换降级为结果卡片，永不反向升级。
 /// </summary>
 internal static class ResultDisposition

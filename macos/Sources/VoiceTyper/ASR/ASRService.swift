@@ -1,6 +1,6 @@
 import Foundation
 
-/// 空闲卸载的计时器抽象，供测试注入可控实现，避免依赖真实 wall-clock 等待（F-16）。
+/// 空闲卸载的计时器抽象，供测试注入可控实现，避免依赖真实 wall-clock 等待。
 protocol IdleUnloadScheduling: AnyObject {
     /// 安排一次性回调；再次调用会取消前一次尚未触发的安排。
     func schedule(afterSeconds interval: TimeInterval, _ handler: @escaping @Sendable () -> Void)
@@ -32,7 +32,7 @@ final class ASRService {
         case loading
         case ready
         /// 空闲超时后的有意卸载：与 `.unloaded`（尚未加载/加载失败前）区分，
-        /// 避免状态变化被无条件转发时又反向触发自动预加载（F-04）。
+        /// 避免状态变化被无条件转发时又反向触发自动预加载。
         /// 语义上仍视为"就绪"——热键监听正常，下次 `makeSession()` 时按需加载。
         case suspendedForIdle
         /// 本机既无内置也无侧载模型副本，需要首启下载引导。
@@ -46,14 +46,13 @@ final class ASRService {
     var onStateChange: ((State) -> Void)?
 
     private let asrQueue = DispatchQueue(label: "com.voicetyper.app.asr", qos: .userInitiated)
-    /// 引擎引用本身的读写用 `engineLock` 保护，而不是靠"只在 asrQueue 上访问"的约定——
-    /// `currentEngine()` 会被 `LocalASRSession` 从 MainActor 直接调用（不经过 asrQueue），
-    /// 此前那条约定实际已被违反，属于无同步的跨线程读写（N-01）。`nonisolated(unsafe)`
-    /// 退出 actor 隔离检查，真正的同步靠下面 `currentEngine()`/`setEngine()` 里的锁，
-    /// 不再是"约定"。引擎推理仍然只在 asrQueue 上串行执行，这一点不变。
+    /// 引擎引用本身的读写由 `engineLock` 保护，供 `LocalASRSession` 从 MainActor 直接调用
+    /// `currentEngine()` 跨线程安全读取，写入则发生在 `asrQueue`。`nonisolated(unsafe)`
+    /// 用于退出 actor 隔离检查，实际同步由 `currentEngine()`/`setEngine()` 中的锁保证；
+    /// 引擎推理仍只在 `asrQueue` 上串行执行。
     private let engineLock = NSLock()
     private nonisolated(unsafe) var _engine: (any SenseVoiceRecognizing)?
-    /// 当前活跃的听写会话计数（S-1，对齐 Windows WT-02）：
+    /// 当前活跃的听写会话计数：
     /// 由 `makeSession()` / `sessionEnded()` 成对维护，防止按需 `load()` 完成或
     /// `updateConfig()` 在录音进行中重新挂起空闲卸载计时器。
     private nonisolated(unsafe) var _activeSessionCount = 0
@@ -75,7 +74,7 @@ final class ASRService {
     /// `unloadNow` 把 state 置 `.unloaded` 触发的 `onStateChange` 会被 `AppCoordinator`
     /// 无差别转发进 `reevaluateReadiness()`，其 `.unloaded` 分支又发起一次独立的
     /// `preload()`——两次 `load()` 会各自构建一份 ~500MB 的 ORT session，在谁都还没被
-    /// `setEngine()` 替换掉之前短暂同时存活，峰值内存可翻倍（R3-02）。
+    /// `setEngine()` 替换掉之前短暂同时存活，峰值内存可翻倍。
     private var isLoadInFlight = false
     /// 加载进行中又收到一次加载请求（例如 reload 时 preload 恰好也被触发）：
     /// 不重入执行，只记一次"完成后再跑一遍"，确保最新配置最终生效，而不是静默丢弃。
@@ -127,7 +126,7 @@ final class ASRService {
         }
     }
 
-    /// 词汇表变化时调用：与语言一样热更新到已加载的引擎，不重新加载模型（VOC-2）。
+    /// 词汇表变化时调用：与语言一样热更新到已加载的引擎，不重新加载模型。
     /// 引擎未加载时只记下，`load()` 完成时补一次。编译在 asrQueue 上执行，报告回到主线程。
     func updateVocabulary(_ newVocabulary: VocabularyConfig) {
         guard newVocabulary != vocabulary else { return }
@@ -170,7 +169,7 @@ final class ASRService {
     }
 
     /// `preload()`/`reload()` 的统一入口：若已有加载在跑，只记一个"完成后再跑一次"的
-    /// 标记，绝不发起第二次 `load()`（R3-02）。
+    /// 标记，绝不发起第二次 `load()`。
     private func requestLoad(unloadFirst: Bool) async {
         guard !isLoadInFlight else {
             reloadRequestedWhileLoading = true
@@ -265,7 +264,7 @@ final class ASRService {
             // 加载期间收到的语言变化会走 `asrQueue.async { currentEngine()?.setLanguage(...) }`，
             // 这次入队与下面这次 `setEngine(built)` 的相对顺序不保证——若前者先执行，
             // 它当时要么作用在旧引擎、要么作用在 nil 上，随后被这里的 setEngine 覆盖掉，
-            // 语言设置静默丢失，要等下一次 reload 才会生效（R4-13）。用装载完成这一刻的
+            // 语言设置静默丢失，要等下一次 reload 才会生效。用装载完成这一刻的
             // 最新 config.language 重放一次，保证无论期间发生过什么，最终生效的语言
             // 一定是最新配置。
             let latestLanguage = config.language
@@ -295,7 +294,7 @@ final class ASRService {
 
     /// - Parameter dueToIdle: true 表示由空闲计时器触发的有意卸载，卸载完成后
     ///   进入 `.suspendedForIdle` 而非 `.unloaded`，避免被无差别转发的状态变化
-    ///   误判为"尚未加载"从而立即触发自动预加载（F-04）。`reload()` 内部调用时传 false。
+    ///   误判为"尚未加载"从而立即触发自动预加载。`reload()` 内部调用时传 false。
     private func unloadNow(dueToIdle: Bool) async {
         idleScheduler.cancel()
         if dueToIdle && (hasActiveSessions() || isLoadInFlight) {
@@ -305,7 +304,7 @@ final class ASRService {
         // hop 到 asrQueue 只是为了让"卸载"与"推理"在时序上不交叉；引擎引用本身
         // 已经用 engineLock 保护，跨线程读写是安全的。
         // 空闲卸载在真正置空引擎前再核对一次活跃会话租约，防止主线程刚检查完、
-        // asrQueue 尚未执行这段窗口内恰好开始了新会话（S-1）。
+        // asrQueue 尚未执行这段窗口内恰好开始了新会话。
         let outcome: (hadEngine: Bool, abortedBySession: Bool) = await withCheckedContinuation { continuation in
             asrQueue.async { [weak self] in
                 guard let self else {
@@ -376,7 +375,7 @@ final class ASRService {
             traceEnabled: traceEnabled,
             canRunCorrection: canRunCorrection,
             engineUnavailable: { [weak self] in
-                // 加载失败或模型缺失时引擎不可能自己变好，终稿不必空等（R8-A1）。
+                // 加载失败或模型缺失时引擎不可能自己变好，终稿不必空等。
                 switch self?.state {
                 case .failed, .modelMissing: return true
                 default: return false

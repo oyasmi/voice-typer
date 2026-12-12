@@ -2,7 +2,7 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
-/// 带槽位归属的热键动作（AS-6 / AS-D11）。
+/// 带槽位归属的热键动作。
 struct SlottedHotkeyAction: Equatable, Sendable {
     let slot: HotkeySlot
     let action: HotkeyEventFilter.Action
@@ -11,7 +11,7 @@ struct SlottedHotkeyAction: Equatable, Sendable {
 /// 单 `CGEventTap` 双槽位热键协调器（纯值类型状态机，不依赖 `CGEvent`，可脱离系统单测）。
 ///
 /// 职责：
-/// - 同时管理主听写槽位（`.dictation`）与可选专属改写槽位（`.rewrite`）；
+/// - 同时管理主听写槽位（`.dictation`）与可选专属热键槽位（`.assist`）；
 /// - 保证跨槽位互斥：任一槽位处于物理按住态时，忽略另一槽位的按下事件；
 /// - Esc 取消统一路由：活跃态或 `acceptsCancelWhenInactive == true` 时消费 Esc 并发出单次 `.cancel`。
 struct MultiHotkeyEventFilter {
@@ -48,7 +48,7 @@ struct MultiHotkeyEventFilter {
         }
 
         // 若某槽位当前处于物理按住态：优先只路由给活跃槽位，同时对另一槽位仅放行配对 keyUp（防止漏清已吞键码），
-        // 绝不发射另一槽位的 .press（AS-6 跨槽位互斥）。
+        // 绝不发射另一槽位的 .press（跨槽位互斥）。
         if let active = activeSlot {
             switch active {
             case .dictation:
@@ -119,7 +119,7 @@ struct MultiHotkeyEventFilter {
     }
 }
 
-/// 只读选区轻量结果浮卡的安全全局键控过滤器（P0-1 / AS-D15）：
+/// 结果卡片的安全全局键控过滤器：
 /// - 卡片刚展示时武装 `Enter`（`Return` / 小键盘 `Enter`）与 `Esc`：无修饰键按 `Enter` 或 `Esc` 均只关闭卡片（不影响 30s 剪贴板暂存）；
 /// - 一旦用户按下任意其他非修饰键（开始在外部应用打字），立即自动解除 `Enter` 拦截并放行原键，绝不劫持外部回车；
 /// - 严格遵守配对不变量：消费了 `keyDown` 就必须配对消费对应 `keyUp`。
@@ -188,7 +188,7 @@ struct ResultCardKeyFilter {
                 return Decision(action: .dismiss(.enter), consume: true)
             }
 
-            // AS-D18：用户按纯 ⌘V 粘贴时放行按键（不消费），同时自动关闭结果卡片。
+            // 用户按纯 ⌘V 粘贴时放行按键（不消费），同时自动关闭结果卡片。
             if maskedModifiers == CGEventFlags.maskCommand.rawValue,
                keyCode == Int64(kVK_ANSI_V) {
                 isVisible = false

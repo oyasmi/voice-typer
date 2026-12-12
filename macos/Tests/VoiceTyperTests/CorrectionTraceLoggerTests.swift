@@ -2,7 +2,7 @@ import XCTest
 import Yams
 @testable import VoiceTyper
 
-/// TRACE-6：校对效果诊断记录配置、路径解析、JSONL 写入、滚动、权限与符号链接防御测试。
+/// 校对效果诊断记录配置、路径解析、JSONL 写入、滚动、权限与符号链接防御测试。
 final class CorrectionTraceLoggerTests: XCTestCase {
     private var tempDir: URL!
 

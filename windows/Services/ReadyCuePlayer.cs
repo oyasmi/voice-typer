@@ -7,7 +7,7 @@ using static VoiceTyper.Support.NativeMethods;
 namespace VoiceTyper.Services;
 
 /// <summary>
-/// 极轻的麦克风就绪提示音播放器（措施 2E）：
+/// 极轻的麦克风就绪提示音播放器：
 /// 首次播放时在内存生成一段 ~45ms、柔和包络的双音正弦提示 WAV（16kHz 16-bit 单声道，约 1.5 KB），
 /// 经 <c>winmm.dll!PlaySoundW(SND_MEMORY | SND_ASYNC | SND_NODEFAULT)</c> 异步播放，
 /// 零临时文件、零外部依赖、绝不阻塞 UI 线程。

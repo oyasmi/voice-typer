@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// 菜单栏「快捷切换」需要的当前配置快照（R8-G1）。
+/// 菜单栏「快捷切换」需要的当前配置快照。
 struct QuickSettingsState: Equatable {
     var language: ASRLanguage
     /// `audio.input_device` 的原始值：`auto` / `system` / 设备 UID。
@@ -9,9 +9,9 @@ struct QuickSettingsState: Equatable {
     var llmEnabled: Bool
     /// 已填写 Base URL；没填时无法开启智能校对。
     var llmConfigured: Bool
-    /// 是否正在本机记录校对诊断日志（TRACE-D8）。
+    /// 是否正在本机记录校对诊断日志。
     var llmTraceLog: Bool = false
-    /// 选中文本改写总开关与配置就绪态（AS-7 §9.3）。
+    /// 改写与回复总开关与配置就绪态。
     var assistEnabled: Bool = false
     var assistConfigured: Bool = false
     /// 听写进行中或存在未保存草稿：快捷开关禁用。
@@ -25,11 +25,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     var onCheckForUpdates: (() -> Void)?
     var onTogglePause: (() -> Void)?
     var onQuit: (() -> Void)?
-    /// 菜单打开前取一次最近结果（R8-A2）；每次现取，不缓存文本。
+    /// 菜单打开前取一次最近结果；每次现取，不缓存文本。
     var historyEntriesProvider: (() -> [DictationHistory.Entry])?
     var onCopyHistoryEntry: ((UUID) -> Void)?
     var onClearHistory: (() -> Void)?
-    /// 菜单打开时现算一次安全输入说明（R8-B2），不轮询。
+    /// 菜单打开时现算一次安全输入说明，不轮询。
     var secureInputWarningProvider: (() -> String?)?
     var quickSettingsProvider: (() -> QuickSettingsState)?
     var onSelectLanguage: ((ASRLanguage) -> Void)?
@@ -68,8 +68,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     ///
     /// 比较的是"外观"而不是 `AppState`：`.downloadingModel(Double)` 带着进度做载荷，
     /// 每 200ms 就是一个"不相等"的新状态，用 AppState 全等判断会让每次进度更新都走一遍
-    /// `removeAllSymbolEffects` + `addSymbolEffect`，把本该连续的脉冲动效每 200ms 打断
-    /// 重建一次——恰好是这段代码原本想避免的事（B1）。
+    /// `removeAllSymbolEffects` + `addSymbolEffect`，把本该连续的脉冲动效每 200ms 打断重建一次。
     private var appliedAppearance: StatusAppearance?
 
     /// 无障碍选项变更观察者（RAII 析构自动反注册，兼容 Swift 6 nonisolated deinit）。
@@ -152,7 +151,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         updatePauseItemImage(isPaused: false)
 
         // 刻意不提供「打开配置目录」：config.yaml 是内部存储而非配置入口。所有配置项都在
-        // 设置窗口里有界面，手改 YAML 只会绕过 UI 校验、还要重启才生效（B9，见 ConfigStore）。
+        // 设置窗口里有界面，手改 YAML 只会绕过 UI 校验、还要重启才生效（见 ConfigStore）。
         menu.items = [
             headerItem,
             .separator(),
@@ -215,9 +214,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             apply(appearance)
             appliedAppearance = appearance
         }
-        // 悬停即可看到当前状态，不必先点开菜单（B6）。
+        // 悬停即可看到当前状态，不必先点开菜单。
         // 无障碍描述也在这里更新而不是跟着图标走：`.downloadingModel(进度)` 的描述每次都在变，
-        // 若并进 StatusAppearance 会让外观比较重新变得每次都不相等，B1 就白修了。
+        // 若并进 StatusAppearance 会导致外观比较每次不相等而反复打断符号动效。
         let description = "\(AppConstants.appName) · \(state.menuTitle)"
         statusItem.button?.toolTip = description
         statusItem.button?.setAccessibilityLabel(description)
@@ -303,7 +302,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     // MARK: - 开机自启
 
     private func refreshLaunchAtLoginItem() {
-        // 遵守 macOS HIG：可勾选菜单项只用 `state` 左侧系统对勾，不叠加右侧圆形对勾图标（P1-C3）。
+        // 遵守 macOS HIG：可勾选菜单项只用 `state` 左侧系统对勾，不叠加右侧圆形对勾图标。
         launchAtLoginMenuItem.image = nil
         switch LaunchAtLogin.status {
         case .enabled:
@@ -359,7 +358,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     // MARK: - Actions
 
-    // MARK: - 快捷切换（R8-G1）
+    // MARK: - 快捷切换
 
     private func rebuildQuickSettings() {
         guard let state = quickSettingsProvider?() else { return }

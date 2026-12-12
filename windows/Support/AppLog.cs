@@ -28,7 +28,7 @@ internal static class AppLog
 
     public static void Initialize() => Initialize(AppConstants.LogFilePath, DefaultMaxBytes);
 
-    /// <summary>测试入口：指定日志文件路径与滚动阈值。重复调用会先关闭现有 writer 再重新初始化。</summary>
+    /// <summary>测试入口：指定日志文件路径与滚动阈值。若已初始化则忽略重复调用；需重新指定路径前先调用 <see cref="ResetForTests"/>。</summary>
     internal static void Initialize(string path, long maxBytes)
     {
         lock (_lock)

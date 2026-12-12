@@ -12,7 +12,7 @@ using VoiceTyper.Support;
 
 namespace VoiceTyper.Llm;
 
-/// <summary>OpenAI 兼容聊天补全单次请求参数（AS-3 / AS-D6）。</summary>
+/// <summary>OpenAI 兼容聊天补全单次请求参数。</summary>
 internal sealed class OpenAiChatRequest
 {
     public required Uri ChatCompletionsUrl { get; init; }
@@ -23,7 +23,7 @@ internal sealed class OpenAiChatRequest
     public required int MaxTokens { get; init; }
     public required double TimeoutSeconds { get; init; }
     public bool Stream { get; init; }
-    /// <summary>false = 发送 thinking:disabled（支持 400/422 降级缓存）；true = 省略 thinking 字段（AS-D7）。</summary>
+    /// <summary>false = 发送 thinking:disabled（支持 400/422 降级缓存）；true = 省略 thinking 字段。</summary>
     public bool AllowThinking { get; init; }
     /// <summary>true 时忽略能力缓存重新探测 thinking 字段支持性。</summary>
     public bool ProbeFresh { get; init; }
@@ -38,7 +38,7 @@ internal sealed record OpenAiChatResponse(
     LlmCorrector.ThinkingParameterUsage ThinkingParameter);
 
 /// <summary>
-/// 共享的 OpenAI 兼容传输内核（AS-3 / AS-D6），供 <see cref="LlmCorrector"/> 与 <see cref="LlmAssistant"/> 共同委托：
+/// 共享的 OpenAI 兼容传输内核，供 <see cref="LlmCorrector"/> 与 <see cref="LlmAssistant"/> 共同委托：
 /// 统一请求构建与 Bearer 鉴权、<c>thinking</c> 发送/省略与 400/422 能力缓存重试、
 /// SSE 流式读取（忽略 <c>delta.reasoning_content</c>）与 <c>application/json</c> 透明降级、<c>TokenUsage</c> 解析与脱敏错误分类。
 /// </summary>
@@ -387,7 +387,7 @@ internal sealed class OpenAiChatClient : IDisposable
                                 {
                                     finishReason = reason;
                                 }
-                                // 仅读取 delta.content，忽略 delta.reasoning_content / delta.thinking（AS-D7）。
+                                // 仅读取 delta.content，忽略 delta.reasoning_content / delta.thinking。
                                 if (first.TryGetProperty("delta", out var deltaEl)
                                     && deltaEl.ValueKind == JsonValueKind.Object
                                     && deltaEl.TryGetProperty("content", out var contentEl)

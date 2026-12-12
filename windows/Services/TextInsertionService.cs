@@ -13,10 +13,10 @@ namespace VoiceTyper.Services;
 internal enum TextInsertionResult
 {
     Inserted,
-    /// <summary>录音开始到插入之间前台窗口已切换，只把结果复制到剪贴板（F-10）。</summary>
+    /// <summary>录音开始到插入之间前台窗口已切换，只把结果复制到剪贴板。</summary>
     FocusChanged,
     /// <summary>插入前检测到 Alt/Shift/Win 仍被按住——会改变 Ctrl+V 的语义，
-    /// 放弃自动粘贴改为复制到剪贴板（R3-2）。</summary>
+    /// 放弃自动粘贴改为复制到剪贴板。</summary>
     ModifiersHeld,
     Failed,
     /// <summary>
@@ -27,8 +27,7 @@ internal enum TextInsertionResult
     BackupPending,
 }
 
-/// <summary>前台窗口相对本进程的提权关系（R3-2）。无法判定时为 <see cref="Unknown"/>，
-/// 不再像旧实现那样一律当作"未提权"。</summary>
+/// <summary>前台窗口相对本进程的提权关系。无法判定时为 <see cref="Unknown"/>，避免误判为未提权。</summary>
 internal enum ForegroundElevation { NotElevated, Elevated, Unknown }
 
 /// <summary>
@@ -37,9 +36,9 @@ internal enum ForegroundElevation { NotElevated, Elevated, Unknown }
 /// </summary>
 internal sealed class TextInsertionService : ITextInserting
 {
-    /// <summary>恢复原剪贴板内容前的等待时长；500ms 对部分慢应用偏短（对齐 macOS d572f86）。</summary>
+    /// <summary>恢复原剪贴板内容前的等待时长；500ms 对部分慢应用偏短（对齐 macOS）。</summary>
     private static readonly TimeSpan RestoreDelay = TimeSpan.FromSeconds(1);
-    /// <summary>只读选区结果在剪贴板中的默认暂存时长（AS-D15）：方便用户切窗粘贴，到期自动无损恢复原剪贴板。</summary>
+    /// <summary>结果卡片内容在剪贴板中的默认暂存时长（关窗后开始倒计时）：方便用户切窗粘贴，到期自动无损恢复原剪贴板。</summary>
     internal static readonly TimeSpan ReadOnlyClipboardRestoreDelay = TimeSpan.FromSeconds(30);
 
     private CancellationTokenSource? _pendingRestoreCts;
@@ -54,7 +53,7 @@ internal sealed class TextInsertionService : ITextInserting
     private sealed record PendingRestore(ClipboardSnapshot Snapshot, string WrittenText, uint WrittenSequence);
     private PendingRestore? _pendingRestore;
     /// <summary>
-    /// 最近一次由本进程写入带排除标记的剪贴板序列号（含临时粘贴、30s 只读暂存、兜底复制与 L2 恢复）。
+    /// 最近一次由本进程写入带排除标记的剪贴板序列号（含临时粘贴、30s 结果卡片暂存、兜底复制与 L2 恢复）。
     /// 供 <see cref="SelectionCaptureService"/> 区分「本进程自己打上的排除标记」与「第三方密码管理器敏感剪贴板」，
     /// 避免 L2 恢复剪贴板后把后续 L2 全部误拦截（自锁）。仅在 UI/STA 线程读写。
     /// </summary>
@@ -117,13 +116,13 @@ internal sealed class TextInsertionService : ITextInserting
     /// <summary>
     /// 一份剪贴板内容的真实快照：备份时立即遍历原剪贴板的每个格式并取走数据，
     /// 而不是持有对原剪贴板所有者的 COM 引用——原所有者进程若在恢复前退出，
-    /// 持有引用的恢复会静默失败，用户原剪贴板内容永久丢失（W-08b）。
+    /// 持有引用的恢复会静默失败，用户原剪贴板内容永久丢失。
     /// </summary>
     internal sealed class ClipboardSnapshot
     {
         public List<(string Format, object Data)> Entries { get; } = new();
         /// <summary>true = 读取原剪贴板本身失败（区别于"原剪贴板为空"）。恢复阶段绝不
-        /// <see cref="Clipboard.Clear"/>，优先保留识别结果、让用户自行复制（R3-2）。</summary>
+        /// <see cref="Clipboard.Clear"/>，优先保留识别结果、让用户自行复制。</summary>
         public bool ReadFailed { get; set; }
     }
 
@@ -179,14 +178,14 @@ internal sealed class TextInsertionService : ITextInserting
     public TextInsertionResult Insert(string text, ForegroundTarget expected) =>
         Insert(text, expected.Window, expected.ProcessId);
 
-    /// <summary>改写模式原子替换选区写回（INV-4 / AS-D12）：复用安全剪贴板 + SendInput Ctrl+V 保障一步 Ctrl+Z 撤销。</summary>
+    /// <summary>改写与回复原子替换选区写回：复用安全剪贴板 + SendInput Ctrl+V 保障一步 Ctrl+Z 撤销。</summary>
     public TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected) =>
         Insert(text, expected.Window, expected.ProcessId);
 
     ForegroundElevation ITextInserting.CheckForegroundElevation() => CheckForegroundWindowElevation();
 
     /// <param name="expectedForegroundWindow">录音开始时记录的前台窗口句柄；插入前若与当前
-    /// 前台窗口不一致，说明用户已切换焦点，直接放弃插入（F-10）。</param>
+    /// 前台窗口不一致，说明用户已切换焦点，直接放弃插入。</param>
     /// <param name="expectedForegroundProcessId">同一时刻的前台窗口所属进程 id，用于防止
     /// 句柄被系统复用给另一个窗口时误判为"焦点未变化"。</param>
     public TextInsertionResult Insert(string text, IntPtr expectedForegroundWindow, uint expectedForegroundProcessId)
@@ -200,7 +199,7 @@ internal sealed class TextInsertionService : ITextInserting
             return TextInsertionResult.FocusChanged;
         }
 
-        // Alt/Shift/Win 仍按住时 Ctrl+V 会变成别的快捷键（R3-2）。放弃自动粘贴改为复制。
+        // Alt/Shift/Win 仍按住时 Ctrl+V 会变成别的快捷键，放弃自动粘贴改为复制。
         if (AreNonPasteModifiersHeld())
         {
             return TextInsertionResult.ModifiersHeld;
@@ -264,7 +263,7 @@ internal sealed class TextInsertionService : ITextInserting
     }
 
     /// <summary>
-    /// 将浮卡解读/改写结果临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板（AS-D15 / AS-D18）：
+    /// 将结果卡片内容临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板：
     /// 复用既有原始快照继承与排除历史标记写入；<paramref name="deferRestoreUntilDismiss"/> 为 true 时在卡片展示期间不启动倒计时，
     /// 待关闭卡片调用 <see cref="ScheduleDeferredClipboardRestore"/> 时再开始 30s 倒计时。
     /// </summary>
@@ -315,7 +314,7 @@ internal sealed class TextInsertionService : ITextInserting
         return true;
     }
 
-    /// <summary>浮卡关闭后启动延迟剪贴板恢复倒计时（AS-D18）；若无待恢复快照或已启动倒计时则为空操作。</summary>
+    /// <summary>结果卡片关闭后启动延迟剪贴板恢复倒计时；若无待恢复快照或已启动倒计时则为空操作。</summary>
     public void ScheduleDeferredClipboardRestore(TimeSpan delay)
     {
         if (_pendingRestoreCts is not null || _pendingRestore is not { } pending) return;
@@ -324,7 +323,7 @@ internal sealed class TextInsertionService : ITextInserting
 
     /// <summary>插入失败/焦点已变化时的兜底：把识别结果写入剪贴板，避免长听写内容彻底丢失。
     /// 取消待恢复任务，防止把这次的文本又还原掉。返回是否真正写入成功——调用方不应在
-    /// 写失败时仍告诉用户"结果已复制到剪贴板"（R3-2）。</summary>
+    /// 写失败时仍告诉用户"结果已复制到剪贴板"。</summary>
     public bool CopyToClipboard(string text)
     {
         _prefetch = null;
@@ -415,7 +414,7 @@ internal sealed class TextInsertionService : ITextInserting
     {
         // ExcludeClipboardContentFromMonitorProcessing 只要求格式"存在"，数据被忽略。
         dataObject.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(new byte[] { 0 }));
-        // CanIncludeInClipboardHistory / CanUploadToCloudClipboard 的契约要求写 4 字节 DWORD = 0（R3-2）。
+        // CanIncludeInClipboardHistory / CanUploadToCloudClipboard 的契约要求写 4 字节 DWORD = 0。
         foreach (var format in new[] { "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" })
         {
             dataObject.SetData(format, false, new MemoryStream(BitConverter.GetBytes(0)));
@@ -466,13 +465,13 @@ internal sealed class TextInsertionService : ITextInserting
         {
             if (snapshot.ReadFailed)
             {
-                // 此前读不出原剪贴板：不清空、不覆盖，保留识别结果让用户自行复制（R3-2）。
+                // 读取原剪贴板失败时：不清空、不覆盖，保留识别结果让用户自行复制。
                 AppLog.Debug("input", "原剪贴板此前读取失败，保留识别结果不做清空");
                 return;
             }
             if (snapshot.Entries.Count == 0)
             {
-                // 原剪贴板确实为空：不能"什么都不做"，否则我们写入的识别文本会永久留在剪贴板（W-08b）。
+                // 原剪贴板确实为空：不能"什么都不做"，否则我们写入的识别文本会永久留在剪贴板。
                 Clipboard.Clear();
                 return;
             }
@@ -518,7 +517,7 @@ internal sealed class TextInsertionService : ITextInserting
     /// <summary>
     /// UIPI（User Interface Privilege Isolation）会阻止非提权进程向提权窗口的
     /// <c>SendInput</c> 生效——在以管理员身份运行的记事本/终端里听写会静默失败。
-    /// 读取前台进程令牌的 TokenElevation 与本进程比较（R3-2）。无法判定时返回
+    /// 读取前台进程令牌的 TokenElevation 与本进程比较。无法判定时返回
     /// <see cref="ForegroundElevation.Unknown"/> 而不是一律当作未提权。
     /// </summary>
     public static ForegroundElevation CheckForegroundWindowElevation()

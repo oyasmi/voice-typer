@@ -7,7 +7,7 @@ using VoiceTyper.Support;
 
 namespace VoiceTyper.UI;
 
-/// <summary>「词汇」页表格的一行草稿（VOC-9）。<see cref="AliasesText"/> 是逗号分隔的「听起来像」。</summary>
+/// <summary>「词汇」页表格的一行草稿。<see cref="AliasesText"/> 是逗号分隔的「听起来像」。</summary>
 internal sealed record VocabularyRow(string Term, string AliasesText)
 {
     /// <summary>半角 / 全角逗号与顿号都算分隔符（与 macOS <c>VocabularyRow.entry</c> 一致）。</summary>
@@ -79,7 +79,7 @@ internal static class VocabularyRows
     }
 
     /// <summary>
-    /// 「从最近结果添加」（§8.2）：<paramref name="heard"/> 是用户在识别结果里选中的、被认错的片段，
+    /// 「从最近结果添加」：<paramref name="heard"/> 是用户在识别结果里选中的、被认错的片段，
     /// <paramref name="term"/> 是正确写法。已有同名词条（不区分大小写）时把片段并入它的「听起来像」；
     /// 片段与正确写法只差大小写时不作为 alias（替换层本来就不区分大小写）。
     /// </summary>

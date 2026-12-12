@@ -2,7 +2,7 @@ import Carbon.HIToolbox
 import XCTest
 @testable import VoiceTyper
 
-/// R2-05a 回归：AX 控件返回的 `CFRange` 不可信，非法值必须被识别出来而不是直接
+/// AX 控件返回的 `CFRange` 不可信，非法值必须被识别出来而不是直接
 /// 喂给 `NSString.replacingCharacters` 触发 `NSRangeException`（Swift 无法捕获，直接崩溃）。
 final class TextInsertionServiceTests: XCTestCase {
     func testInsertionRangeValidation() {
@@ -16,7 +16,7 @@ final class TextInsertionServiceTests: XCTestCase {
         }
     }
 
-    // MARK: - R8-A3a：回读判定（按字符数）
+    // MARK: - AX 回读判定（按字符数）
 
     func testVerificationClassifiesByCharacterCountDelta() {
         // 在插入点插入 4 个字符。
@@ -117,7 +117,7 @@ final class TextInsertionServiceTests: XCTestCase {
         ))
     }
 
-    // MARK: - A4：按键盘布局取粘贴键码
+    // MARK: - 按键盘布局取粘贴键码
 
     private let qwertyV = CGKeyCode(kVK_ANSI_V)
 

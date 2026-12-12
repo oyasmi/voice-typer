@@ -3,12 +3,12 @@ import Foundation
 import XCTest
 @testable import VoiceTyper
 
-/// P0/P1 深度审查优化的专项回归测试：
+/// 体验与可靠性加固专项回归测试：
 /// 覆盖纯算法抗噪 VAD、跨段英文拼接、LLM 校对鲁棒性、声学备选增强、Fn 干净手势过滤、
 /// 文本插入快速路径/超时判定、更新校验、设置页草稿脏检测与串行保存、HUD 无障碍与 120Hz 波形平滑。
 final class P0P1HardeningTests: XCTestCase {
 
-    // MARK: - 1. 纯算法抗噪 VAD（P1-A2）
+    // MARK: - 纯算法抗噪语音活动检测
 
     func testAdaptiveVoiceDetectorAdaptsToSteadyNoiseAndRejectsSingleKeyClick() {
         var detector = AdaptiveVoiceDetector()
@@ -43,7 +43,7 @@ final class P0P1HardeningTests: XCTestCase {
         XCTAssertTrue(detector.containsSpeech(chunk), "50ms 子窗轻声尾音不应被静音稀释")
     }
 
-    // MARK: - 2. 预览英文跨段拼接（P1-A2）
+    // MARK: - 预览英文跨段拼接
 
     func testRecognitionBufferJoinSegmentTextsOnlySpacesASCIIBoundaries() {
         XCTAssertEqual(RecognitionBuffer.joinSegmentTexts("hello", "world"), "hello world")
@@ -55,7 +55,7 @@ final class P0P1HardeningTests: XCTestCase {
         XCTAssertEqual(RecognitionBuffer.joinSegmentTexts("hello", ""), "hello")
     }
 
-    // MARK: - 3. LLM 校对鲁棒性（P0-8）
+    // MARK: - LLM 校对鲁棒性
 
     func testEffectiveTimeoutScalesWithTextLengthAndRespectsLargerUserConfig() {
         XCTAssertEqual(LLMCorrector.effectiveTimeout(for: "短句", configuredTimeout: 5.0), 5.0, accuracy: 1e-6)
@@ -194,7 +194,7 @@ final class P0P1HardeningTests: XCTestCase {
         XCTAssertEqual(counter.count, 2)
     }
 
-    // MARK: - 4. 声学备选增强（ASCII 连接符 + 高置信度锚点 + 压缩 forcedAlign）
+    // MARK: - 声学备选增强（ASCII 连接符 + 高置信度锚点 + 压缩 forcedAlign）
 
     func testAcousticHintExtractorMergesASCIIConnectorsAndPrioritizesHighConfidenceAnchor() {
         // 词表：0=blank, 1="▁GPT", 2="-", 3="4o", 4="40", 5=".", 6="甲", 7="乙", 8="丙", 9="丁"
@@ -255,7 +255,7 @@ final class P0P1HardeningTests: XCTestCase {
         XCTAssertEqual(alignedB?.map(\.peakFrame), [1, 3])
     }
 
-    // MARK: - 5. Fn 干净手势过滤（P1-B2）& AppConfig 容错与 HIG 展示（P1-C3 / P1-D2）
+    // MARK: - Fn 干净手势过滤与 AppConfig 容错及 HIG 展示
 
     func testFnCombinationCancelsGestureInsteadOfTriggeringDictation() {
         var filter = HotkeyEventFilter(hotkey: HotkeyConfig(modifiers: [], key: "fn", mode: .hold))
@@ -315,7 +315,7 @@ final class P0P1HardeningTests: XCTestCase {
         XCTAssertEqual(loaded.llm.timeout, 5.0, accuracy: 1e-6)
     }
 
-    // MARK: - 6. 文本插入快速路径/超时判定、更新校验、校对日志无副作用清空
+    // MARK: - 文本插入快速路径/超时判定、更新校验、校对日志无副作用清空
 
     func testTextInsertionFastPathAndCannotCompleteTimeoutClassification() {
         XCTAssertTrue(TextInsertionService.isPastePreferredBundleID("com.google.Chrome"))
@@ -340,7 +340,7 @@ final class P0P1HardeningTests: XCTestCase {
         XCTAssertEqual(UpdateChecker.compareVersionStrings("v3.6.7", "3.6.7"), .orderedSame)
     }
 
-    // MARK: - 7. HUD 单次排版、无障碍映射与 120Hz 帧率无关平滑（P1-C1 / P1-D1）
+    // MARK: - HUD 单次排版、无障碍映射与 120Hz 帧率无关平滑
 
     @MainActor
     func testHUDFitPreviewWithCaretMatchesLegacyAndSupportsAccessibilityOpacity() {
@@ -394,7 +394,7 @@ final class P0P1HardeningTests: XCTestCase {
         XCTAssertEqual(h60[4], h120[4], accuracy: 0.35, "120Hz 阻尼速度不应快于 60Hz 一倍")
     }
 
-    // MARK: - 8. 设置页草稿脏检测、预设、串行保存与词汇导入导出（P0-7 / P1-C3）
+    // MARK: - 设置页草稿脏检测、预设、串行保存与词汇导入导出
 
     @MainActor
     func testSettingsViewModelDirtyDraftPresetsSerializedSavesAndVocabularyIO() async {

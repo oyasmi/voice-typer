@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 import Foundation
 
-/// 读取系统当前焦点控件的性质。控制器通过协议依赖它，测试注入假实现（R8-B2）。
+/// 读取系统当前焦点控件的性质。控制器通过协议依赖它，测试注入假实现。
 @MainActor
 protocol FocusInspecting: AnyObject {
     /// 焦点控件是否为密码输入框（`AXSecureTextField`）或系统认证弹窗（`SecurityAgent`）。

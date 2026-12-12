@@ -45,7 +45,7 @@ final class HUDMotionTests: XCTestCase {
         XCTAssertEqual((rise as? CABasicAnimation)?.keyPath, "opacity")
     }
 
-    // MARK: - 9 柱中心对称滚动波浪（HUD-2）
+    // MARK: - 9 柱中心对称滚动波浪
 
     func testRollingWaveformPropagatesSymmetricallyFromCenterOutward() {
         var model = RollingWaveformModel()
@@ -78,7 +78,7 @@ final class HUDMotionTests: XCTestCase {
             model.reset(to: mode, now: 0)
             var minObserved = CGFloat.greatestFiniteMagnitude
             var maxObserved: CGFloat = 0
-            // 跑 1.2 秒的 60fps 帧循环，验证波浪起伏清晰可辨（修复旧版 1.2~3pt 几乎静止的缺陷）。
+            // 跑 1.2 秒的 60fps 帧循环，验证波浪起伏清晰可辨（4.5–13.5pt 区间）。
             for frame in 1...72 {
                 let heights = model.step(dt: 1.0 / 60.0, now: Double(frame) / 60.0, reduceMotion: false)
                 for h in heights {

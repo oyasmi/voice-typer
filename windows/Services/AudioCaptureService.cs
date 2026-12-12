@@ -61,9 +61,9 @@ internal sealed class AudioStartTimings
     public long InitTicks;
     /// <summary>输入端点是否命中缓存（见 <see cref="AudioCaptureService.PrepareInput"/>）。</summary>
     public bool DeviceCached;
-    /// <summary>是否命中 15 秒连续听写热保持（2C，无需重新 Initialize/Start）。</summary>
+    /// <summary>是否命中 15 秒连续听写热保持（无需重新 Initialize/Start）。</summary>
     public bool WarmReused;
-    /// <summary>是否命中空闲预激活的 IAudioClient（2B，零指示灯预热）。</summary>
+    /// <summary>是否命中空闲预激活的 IAudioClient（零指示灯预热）。</summary>
     public bool PrewarmedActivated;
 }
 
@@ -77,7 +77,7 @@ internal sealed class AudioStartTimings
 /// <item>端点缓存（<see cref="_resolved"/>）：通过 <see cref="IMMNotificationClient"/> 监听设备拓扑变化，省去枚举；</item>
 /// <item>零指示灯预激活（<see cref="_prewarmed"/>）：空闲或选区探测并行期间提前完成 <see cref="MMDevice"/> 打开与
 ///   <c>IAudioClient</c> 激活（绝不调用 <c>Initialize</c>/<c>Start</c>，绝不点亮麦克风灯）；</item>
-/// <item>20ms 低延迟共享缓冲 + 可选 15 秒连续听写热保持（2C）：正常听写结束后可保持采集流 15 秒（期间仅直接丢弃包、
+/// <item>20ms 低延迟共享缓冲 + 可选 15 秒连续听写热保持：正常听写结束后可保持采集流 15 秒（期间仅直接丢弃包、
 ///   绝不拷贝或缓存任何音频样本，严格无 Pre-roll），避免 Windows 声卡空闲 ~10 秒进 D3 休眠造成连续说话开头漏字；
 ///   取消 / 误触 / 手势作废 / 锁屏 / 睡眠 / 暂停 / 麦克风测试 / 设备变更 / 超时均立即彻底释放。</item>
 /// </list>
@@ -86,7 +86,7 @@ internal sealed class AudioStartTimings
 /// <see cref="_controlThread"/> 上执行，不占用 UI 线程，也消除跨线程竞态。
 ///
 /// <see cref="_lock"/> 同时保护 <see cref="_running"/>、<see cref="_chunker"/> 与启动撤销标记，保证投递到
-/// <see cref="_deliveryQueue"/> 的 chunk 与 tail 严格有序（R3-01）。这把锁不在任何 WASAPI 调用期间持有。
+/// <see cref="_deliveryQueue"/> 的 chunk 与 tail 严格有序。这把锁不在任何 WASAPI 调用期间持有。
 /// </summary>
 internal sealed class AudioCaptureService : IAudioCapturing
 {
@@ -105,7 +105,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
     /// <summary>
     /// 录音期间输入设备变化（拔麦克风、切换音频设备等）导致本次录音被迫结束时触发一次。
     /// 已采到的音频仍会通过 <see cref="OnTailChunk"/>（本回调触发前已同步投递）正常交给当前会话
-    /// 完成识别；这里只做"可见告知"，不做自动重建/自动恢复（F-15 / R2-03）。在 UI 线程触发。
+    /// 完成识别；这里只做"可见告知"，不做自动重建/自动恢复。在 UI 线程触发。
     /// </summary>
     public Action? OnDeviceChanged { get; set; }
 
@@ -131,7 +131,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
     /// <summary>尚未完成、也未被撤销的那次启动的代号，0 表示没有。<see cref="_lock"/> 保护。</summary>
     private long _pendingStart;
 
-    /// <summary>"stop() 之后的迟到样本"丢帧计数：R3-01 场景 (a) 的正常代价，不代表出错（R4-07）。</summary>
+    /// <summary>"stop() 之后的迟到样本"丢帧计数：锁外并发停麦时的正常现象，不代表出错。</summary>
     private int _droppedNotRunningCount;
 
     /// <summary>串行投递队列：保证 OnChunk 与 OnTailChunk 的相对顺序与 <see cref="_lock"/> 临界区一致。</summary>
@@ -567,7 +567,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
             {
                 BufferDuration = TimeSpan.FromSeconds(2),
                 DiscardOnBufferOverflow = true,
-                // 关键（R1-1）：ReadFully=false，防止重采样器把短读补零陷入死循环。
+                // 关键：ReadFully=false，防止重采样器把短读补零陷入死循环。
                 ReadFully = false,
             };
             var resampled = BuildResamplingChain(input, format.Channels);
@@ -610,7 +610,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
                 _droppedNotRunningCount = 0;
                 _lastLevelTicks = 0;
                 _current = ctx;
-                // _running 与 Capturing 必须在 AudioClient.Start() 之前置位（R4-07）。
+                // _running 与 Capturing 必须在 AudioClient.Start() 之前置位。
                 _running = true;
             }
             ctx.Capturing = true;
@@ -1062,7 +1062,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
     // ─── 停止 ─────────────────────────────────────────────────────
 
     /// <summary>
-    /// 正常结束录音，发出尾音帧。若开启连续听写热保持（2C），保留采集流 15 秒待命（期间不缓存任何音频）；
+    /// 正常结束录音，发出尾音帧。若开启连续听写热保持，保留采集流 15 秒待命（期间不缓存任何音频）；
     /// 否则立即释放设备与流。启动尚未完成时只撤销启动，不发尾音。
     /// </summary>
     public void Stop()

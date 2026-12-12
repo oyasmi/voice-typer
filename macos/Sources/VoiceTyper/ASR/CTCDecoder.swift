@@ -15,7 +15,7 @@ enum CTCDecoder {
     }
 
     /// 零拷贝入口：直接在 ORT 输出的底层内存上解码，不构造中间 `[Float]` 副本。
-    /// 300 秒音频场景下可省去约 500MB 的 logits 拷贝峰值（F-07a）。
+    /// 300 秒音频场景下可省去约 500MB 的 logits 拷贝峰值。
     /// - Parameter logits: 指向 `[numFrames * vocabSize]` 行主序展平数据的指针。
     static func decode(logits: UnsafePointer<Float>?, numFrames: Int, vocabSize: Int, tokens: [String]) -> String {
         guard numFrames > 0, vocabSize > 0, let logits else { return "" }
@@ -50,7 +50,7 @@ enum CTCDecoder {
         return ids
     }
 
-    /// 贪心解码并同时记录每个非特殊 token 的非 blank 峰值核心帧（HINT-1）。
+    /// 贪心解码并同时记录每个非特殊 token 的非 blank 峰值核心帧。
     /// 开头的 `<|…|>` 特殊标签仍保留在 `ids`（供 `TextPostprocessor` 走统一路径），但不进入 `aligned`。
     static func greedyAlignedTokens(
         logits: UnsafePointer<Float>,

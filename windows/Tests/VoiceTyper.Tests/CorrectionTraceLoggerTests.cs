@@ -10,7 +10,7 @@ using YamlDotNet.Serialization;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// TRACE-6：校对效果诊断记录配置往返、路径解析、JSONL Schema v1、滚动备份与清空测试。
+/// 校对效果诊断记录配置往返、路径解析、JSONL Schema v1、滚动备份与清空测试。
 /// </summary>
 public class CorrectionTraceLoggerTests : IDisposable
 {

@@ -1,17 +1,17 @@
 import Accelerate
 import Foundation
 
-/// 统一对齐后的发射 token（HINT-1），供 `AcousticHintExtractor` 消费。
+/// 统一对齐后的发射 token，供 `AcousticHintExtractor` 消费。
 struct AlignedToken: Equatable, Sendable {
     /// 词表中的 token id（已去 blank 与连续重复）。
     let id: Int
     /// 该 token 的代表性发射帧索引（0..<numFrames）。
     let peakFrame: Int
-    /// true 表示该 token 属于已命中的热词区间，禁止为它生成备选（HINT-D5）。
+    /// true 表示该 token 属于已命中的热词区间，禁止为它生成备选。
     let protectedByHotword: Bool
 }
 
-/// 局部声学低置信度备选（HINT-5）。
+/// 局部声学低置信度备选。
 /// **隐私红线**：不得写入主系统日志（`OSLog`）或 `DictationMetrics`。
 struct AcousticHint: Equatable, Sendable {
     /// 清洗后的 1-best 局部片段（可能含上下文锚点）。
@@ -22,18 +22,18 @@ struct AcousticHint: Equatable, Sendable {
     let bestMargin: Double
 }
 
-/// 带局部声学备选的识别结果（HINT-5）。
+/// 带局部声学备选的识别结果。
 struct RecognitionResult: Equatable, Sendable {
     let text: String
     let hints: [AcousticHint]
 }
 
-/// 局部低置信度声学备选提取器（HINT-1 – HINT-4）。
+/// 局部低置信度声学备选提取器。
 ///
 /// 纯逻辑模块，不依赖 AppKit / ONNX Runtime，由单元测试与共享夹具 `asr_hints_cases.json` 直接驱动。
 /// 与 Windows `windows/Asr/AcousticHintExtractor.cs` 保持逐条对齐与同分确定性。
 enum AcousticHintExtractor {
-    /// 提取算法参数（HINT-4.5）；不进入 `config.yaml`。
+    /// 提取算法参数；不进入 `config.yaml`。
     struct Parameters: Equatable, Sendable {
         var marginThreshold: Double = 1.15
         var maxHintsPerUtterance: Int = 5
@@ -45,7 +45,7 @@ enum AcousticHintExtractor {
         static let `default` = Parameters()
     }
 
-    /// 词表静态元数据（HINT-2），引擎初始化后一次性预计算，与具体音频无关。
+    /// 词表静态元数据，引擎初始化后一次性预计算，与具体音频无关。
     struct TokenMetadata: Sendable {
         let count: Int
         let isExcluded: [Bool]
@@ -143,7 +143,7 @@ enum AcousticHintExtractor {
 
     private static let scanBlock = 256
 
-    /// 单路径 CTC Viterbi 强制对齐（HINT-1）：用于热词束搜索胜出路径。
+    /// 单路径 CTC Viterbi 强制对齐：用于热词束搜索胜出路径。
     /// 只对跳过开头 `<|…|>` 标签后的 `contentTokens` 与有效帧对齐，并标记热词保护区间。
     /// 数值异常（NaN / 路径不可达）时返回 nil，调用方按安全阀回落空 hints。
     static func forcedAlign(
@@ -271,7 +271,7 @@ enum AcousticHintExtractor {
                 let absFrame = startFrame + t
                 let row = logits + absFrame * vocabSize
                 let adv = row[ext[state]] - row[0]
-                // 倒序遍历：同分用 >= 以保留最早帧（HINT-1）。
+                // 倒序遍历：同分用 >= 以保留最早帧。
                 if adv >= bestAdvForToken[tokenIdx] {
                     bestAdvForToken[tokenIdx] = adv
                     bestFrameForToken[tokenIdx] = absFrame
@@ -319,7 +319,7 @@ enum AcousticHintExtractor {
         }
     }
 
-    /// 零拷贝主入口：在 `logits` 底层内存上提取最多 `maxHintsPerUtterance` 处局部低置信度备选（HINT-3 / HINT-4）。
+    /// 零拷贝主入口：在 `logits` 底层内存上提取最多 `maxHintsPerUtterance` 处局部低置信度备选。
     static func extract(
         logits: UnsafePointer<Float>,
         numFrames: Int,
@@ -334,7 +334,7 @@ enum AcousticHintExtractor {
             return []
         }
 
-        // 步骤 0：单帧分块向量化扫描，收集各位置低置信度备选（HINT-3）。
+        // 步骤 0：单帧分块向量化扫描，收集各位置低置信度备选。
         var frameAlts = [[(text: String, delta: Double)]](repeating: [], count: n)
         for i in 0..<n {
             let tok = aligned[i]
@@ -410,7 +410,7 @@ enum AcousticHintExtractor {
             frameAlts[i] = deduped
         }
 
-        // 步骤 1：词/段分组（HINT-4）。
+        // 步骤 1：词/段分组。
         struct Candidate {
             var startIndex: Int
             var surface: String
@@ -565,7 +565,7 @@ enum AcousticHintExtractor {
             }
         }
 
-        // 步骤 2：孤立单汉字上下文锚点扩展（HINT-4）。
+        // 步骤 2：孤立单汉字上下文锚点扩展。
         singleCJKIndices.sort { a, b in
             let da = frameAlts[a][0].delta
             let db = frameAlts[b][0].delta
@@ -635,7 +635,7 @@ enum AcousticHintExtractor {
             ))
         }
 
-        // 步骤 3：去重、按 bestMargin 截断前 maxHintsPerUtterance 条、按原文顺序重排（HINT-4）。
+        // 步骤 3：去重、按 bestMargin 截断前 maxHintsPerUtterance 条、按原文顺序重排。
         var dedupBySurface: [String: Candidate] = [:]
         for cand in candidates where !cand.surface.isEmpty && !cand.alternatives.isEmpty {
             if let prev = dedupBySurface[cand.surface] {

@@ -2,7 +2,7 @@ import CoreAudio
 import XCTest
 @testable import VoiceTyper
 
-/// 验证 P2-2 无锁 SPSC 音频环形缓冲的环绕边界、溢出计数与双线程并发数据完整性，
+/// 验证无锁 SPSC 音频环形缓冲的环绕边界、溢出计数与双线程并发数据完整性，
 /// 以及 `AUHALCaptureEngine` 的流格式与低延迟缓冲计算逻辑。
 final class SPSCAudioRingBufferTests: XCTestCase {
     func testCapacityRoundsUpToPowerOfTwoWithMinimum1024() {

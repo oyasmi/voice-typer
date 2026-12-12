@@ -1,10 +1,10 @@
 import AppKit
 import Foundation
 
-/// `RecordingHUDController` 的纯排版度量、宽度档位、文本分行、光标定位与状态格式化逻辑（S-6 / HUD-1~7）。
+/// `RecordingHUDController` 的纯排版度量、宽度档位、文本分行、光标定位与状态格式化逻辑。
 /// 与窗口状态机和动画拆分后，几何与文本计算保持无副作用纯函数，供 `HUDLayoutTests` 直接钉死。
 extension RecordingHUDController {
-    // MARK: - 几何与字体常量（HUD-1 / HUD-5 / HUD-6）
+    // MARK: - 几何与字体常量
 
     /// 录音 / 识别紧凑态宽度：起步轻巧小胶囊（~196pt），带键帽提示或自动切换设备名时按实测放宽至多 280pt。
     static let compactWidthRange: ClosedRange<CGFloat> = 196...280
@@ -14,11 +14,11 @@ extension RecordingHUDController {
     static let expandedShortWidth: CGFloat = 380
     /// 展开态最宽档（约 36 个汉字一行，中文舒适行长），之后按整行滚动换行。
     static let maximumHudWidth: CGFloat = 540
-    /// 跟随插入点模式下的展开上限：收窄宽度减少对光标下方正文/代码的遮挡（HUD-6）。
+    /// 跟随插入点模式下的展开上限：收窄宽度减少对光标下方正文/代码的遮挡。
     static let nearCursorMaximumHudWidth: CGFloat = 420
     static let maximumScreenWidthRatio: CGFloat = 0.5
     static let screenMargin: CGFloat = 16
-    /// 窗口相对可见卡片的透明外扩阴影边距（HUD-5）。
+    /// 窗口相对可见卡片的透明外扩阴影边距。
     static let shadowOutset = NSEdgeInsets(top: 12, left: 20, bottom: 26, right: 20)
 
     /// 纵向排版：顶部内边距 + 状态行 + 状态行与预览的间距 + 预览 N 行 + 底部内边距。
@@ -48,7 +48,7 @@ extension RecordingHUDController {
     static let topRowSpacing: CGFloat = 8
     /// 计时位预留的宽度样本：录音上限 120 秒，最长显示为「2:00」。
     static let timeWidthSample = "0:00"
-    /// 底部落点距屏幕可见区下沿的距离（`visibleFrame` 已扣掉 Dock，24pt 贴底不压聊天/终端输入框，HUD-6）。
+    /// 底部落点距屏幕可见区下沿的距离（`visibleFrame` 已扣掉 Dock，24pt 贴底不压聊天/终端输入框）。
     static let screenBottomOffset: CGFloat = 24
     /// 跟随光标（回退鼠标）时浮窗与鼠标之间留出的间距。
     static let cursorGap: CGFloat = 20
@@ -57,18 +57,18 @@ extension RecordingHUDController {
     static let leadingEllipsis = "…"
     /// 蓝牙自动切换或警告中设备名的显示上限，超出截断。
     static let inputDeviceNameLimit = 12
-    /// 蓝牙自动切换设备名在录音开头展示的时长（秒），到期后回落为极简「录音中」（HUD-3）。
+    /// 蓝牙自动切换设备名在录音开头展示的时长（秒），到期后回落为极简「录音中」。
     static let autoSwitchDeviceHintDuration: TimeInterval = 1.8
     /// 状态行常规色（次级灰白）。flashWarning 期间临时升为警示色。
     static let statusTextColor: NSColor = NSColor(white: 1.0, alpha: 0.78)
     static let timeTextColor: NSColor = NSColor(white: 1.0, alpha: 0.54)
     static let highContrastStatusTextColor: NSColor = NSColor(white: 1.0, alpha: 0.96)
     static let highContrastTimeTextColor: NSColor = NSColor(white: 1.0, alpha: 0.80)
-    /// 录音剩余不足这么多秒时，计时位置改为橙色倒计时（R8-C3）。
+    /// 录音剩余不足这么多秒时，计时位置改为橙色倒计时。
     static let countdownWindowSeconds = 15
-    /// 预览尾部变化的平滑淡入总时长（R8-D3 / HUD-7）。
+    /// 预览尾部变化的平滑淡入总时长。
     static let previewHighlightDuration: TimeInterval = 0.26
-    /// 脉冲光标尺寸（HUD-7）。
+    /// 脉冲光标尺寸。
     static let previewCaretSize = CGSize(width: 2, height: 13)
     static let previewCaretLeadingGap: CGFloat = 3
 
@@ -86,12 +86,12 @@ extension RecordingHUDController {
         previewLineHeight * CGFloat(max(1, min(previewMaximumLines, lineCount)))
     }
 
-    /// 按位置返回允许的最大卡片宽度（`nearCursor` 窄化避免遮挡正文，HUD-6）。
+    /// 按位置返回允许的最大卡片宽度（`nearCursor` 窄化避免遮挡正文）。
     static func maximumWidth(for position: HUDPosition) -> CGFloat {
         position == .nearCursor ? nearCursorMaximumHudWidth : maximumHudWidth
     }
 
-    // MARK: - 窗口 / 卡片阴影边距换算（HUD-5）
+    // MARK: - 窗口 / 卡片阴影边距换算
 
     /// 可见卡片矩形 → 含透明阴影边距的实际窗口 frame。
     static func windowFrame(forCardFrame card: NSRect) -> NSRect {
@@ -113,9 +113,9 @@ extension RecordingHUDController {
         )
     }
 
-    /// 不透明度滑杆（0.4…1.0）→ 磨砂层 alpha 与内部深色底膜不透明度映射（HUD-4）。
+    /// 不透明度滑杆（0.4…1.0）→ 磨砂层 alpha 与内部深色底膜不透明度映射。
     /// 边框层位于磨砂层之外不随之变淡，保证任意滑杆位置下边缘清晰、变化明显。
-    /// 同步适配「降低透明度」与「增强对比度」无障碍选项（P1-D1）。
+    /// 同步适配「降低透明度」与「增强对比度」无障碍选项。
     static func opacityLayers(
         for opacity: Double,
         reduceTransparency: Bool = false,
@@ -127,7 +127,7 @@ extension RecordingHUDController {
         let clamped = min(max(opacity, 0.4), 1.0)
         let t = (clamped - 0.4) / 0.6
         let effectAlpha = CGFloat(0.62 + 0.38 * t)
-        // 提高低透明度下的深色底膜底线，避免浅色背景上文字对比度不足 WCAG AA（P1-C1）。
+        // 提高低透明度下的深色底膜底线，避免浅色背景上文字对比度不足 WCAG AA。
         var dimOpacity = Float(0.22 + 0.50 * t)
         if increaseContrast {
             dimOpacity = max(dimOpacity, 0.76)
@@ -138,7 +138,7 @@ extension RecordingHUDController {
     // MARK: - 预览分行、滚动检测与前缀比较
 
     /// 单次 TextKit 排版结果，同时返回最后 `previewMaximumLines` 行文本、行数、滚出标记与末字光标矩形，
-    /// 消除 `fitPreview` + `previewCaretFrame` 的重复 TextKit 布局开销（P1-C1）。
+    /// 消除 `fitPreview` + `previewCaretFrame` 的重复 TextKit 布局开销。
     struct FittedPreviewLayout {
         let text: String
         let lineCount: Int
@@ -209,7 +209,7 @@ extension RecordingHUDController {
     }
 
     /// 按卡片宽度排预览：扣掉左右内缩与标签自身的行片段内边距，得到标签真正的换行宽度。
-    /// `didScroll` 表示原文超过上限行数、顶部已滚出视野（用于启用顶部渐隐遮罩，HUD-7）。
+    /// `didScroll` 表示原文超过上限行数、顶部已滚出视野（用于启用顶部渐隐遮罩）。
     static func fitPreview(_ display: String, hudWidth: CGFloat) -> (text: String, lineCount: Int, didScroll: Bool) {
         let wrapWidth = max(40, hudWidth - contentHorizontalInset * 2) - labelTextPadding
         return lastLines(display, width: wrapWidth, maximumLines: previewMaximumLines, font: previewFont)
@@ -224,7 +224,7 @@ extension RecordingHUDController {
         return count
     }
 
-    /// 把「与上一次预览分叉的位置」换算成排版后文本里的下标（R8-D3）。
+    /// 把「与上一次预览分叉的位置」换算成排版后文本里的下标。
     static func highlightStart(divergence: Int, displayCount: Int, fittedCount: Int) -> Int {
         let dropped = max(0, displayCount - fittedCount)
         return min(max(divergence - dropped, 0), fittedCount)
@@ -261,7 +261,7 @@ extension RecordingHUDController {
         return starts
     }
 
-    /// 计算录音态脉冲光标在 `previewClipView` 坐标系（非翻转，左下原点）中的 frame（HUD-7）。
+    /// 计算录音态脉冲光标在 `previewClipView` 坐标系（非翻转，左下原点）中的 frame。
     /// 不修改字符串本身，因此零影响折行；行满放不下光标时返回 nil。
     static func previewCaretFrame(
         for fittedText: String,
@@ -307,7 +307,7 @@ extension RecordingHUDController {
         return max(ceil(height), 1)
     }
 
-    // MARK: - 宽度档位与文案格式化（HUD-1 / HUD-3）
+    // MARK: - 宽度档位与文案格式化
 
     /// 录音 / 识别紧凑态宽度：声波 + 状态文字 + 可选键帽徽章 + 计时，夹在 `compactWidthRange`（196…280）内。
     static func compactWidth(status: String, badge: HUDShortcutBadge? = nil) -> CGFloat {
@@ -359,7 +359,7 @@ extension RecordingHUDController {
         return singleLine <= shortTarget ? shortTarget : maxW
     }
 
-    /// 录音状态行文案（HUD-3）：
+    /// 录音状态行文案：
     /// 常规跟随默认输入时不展示设备名，保持胶囊极简；仅在蓝牙自动切换为内置麦克风时展示设备名。
     static func recordingStatus(inputDeviceName: String?, switchedByAuto: Bool = false) -> String {
         guard switchedByAuto, let shortened = shortenedDeviceName(inputDeviceName) else {
@@ -368,7 +368,7 @@ extension RecordingHUDController {
         return LF("录音中 · %@", shortened)
     }
 
-    /// 警告闪现文案：静音探针或设备异常时附加当前实际输入设备名，方便第一时间排障（HUD-3）。
+    /// 警告闪现文案：静音探针或设备异常时附加当前实际输入设备名，方便第一时间排障。
     static func warningStatus(_ message: String, inputDeviceName: String?) -> String {
         let base = message.isEmpty ? L("识别提示") : message
         guard let shortened = shortenedDeviceName(inputDeviceName),
@@ -400,7 +400,7 @@ extension RecordingHUDController {
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
 
-    /// 距单段录音上限还剩多少秒；剩余多于 15 秒或已到上限返回 nil（R8-C3）。
+    /// 距单段录音上限还剩多少秒；剩余多于 15 秒或已到上限返回 nil。
     static func countdownSeconds(
         elapsed: TimeInterval, maximumSeconds: Int = LocalASRSession.maxSessionSeconds
     ) -> Int? {

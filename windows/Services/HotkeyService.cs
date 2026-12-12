@@ -33,18 +33,18 @@ internal sealed class HotkeyService : IHotkeyListening
     public Action? OnCancel { get; set; }
     /// <summary>单独修饰键被用作组合快捷键，本次录音应静默丢弃。在 UI 线程触发。</summary>
     public Action? OnGestureCancelled { get; set; }
-    /// <summary>双槽位热键按下回调（AS-6）。在 UI 线程触发。</summary>
+    /// <summary>双槽位热键按下回调。在 UI 线程触发。</summary>
     public Action<HotkeySlot>? OnSlotPress { get; set; }
-    /// <summary>双槽位热键松开回调（AS-6）。在 UI 线程触发。</summary>
+    /// <summary>双槽位热键松开回调。在 UI 线程触发。</summary>
     public Action<HotkeySlot>? OnSlotRelease { get; set; }
-    /// <summary>双槽位卡键看门狗强制释放回调（AS-6）。在 UI 线程触发。</summary>
+    /// <summary>双槽位卡键看门狗强制释放回调。在 UI 线程触发。</summary>
     public Action<HotkeySlot>? OnSlotForcedRelease { get; set; }
-    /// <summary>双槽位单独修饰键手势作废回调（AS-6）。在 UI 线程触发。</summary>
+    /// <summary>双槽位单独修饰键手势作废回调。在 UI 线程触发。</summary>
     public Action<HotkeySlot>? OnSlotGestureCancelled { get; set; }
-    /// <summary>钩子健康状态变化（R3-5）：false = 钩子已失效且自愈失败中（应向用户显示不可用），
+    /// <summary>钩子健康状态变化：false = 钩子已失效且自愈失败中（应向用户显示不可用），
     /// true = （重新）安装成功。在 UI 线程触发。</summary>
     public Action<bool>? OnHealthChanged { get; set; }
-    /// <summary>只读选区结果浮卡全局键控回调（P0-1 / AS-D15）。在 UI 线程触发。</summary>
+    /// <summary>结果卡片全局键控回调。在 UI 线程触发。</summary>
     public Action<ResultCardDismissReason>? OnResultCardDismiss { get; set; }
     public Action? OnResultCardEnterDisarmed { get; set; }
 
@@ -82,7 +82,7 @@ internal sealed class HotkeyService : IHotkeyListening
 
     private HookThread? _thread;
 
-    // ─── 以下字段只在钩子线程上访问（_stateMachine 例外：UI 线程只读引用）──────
+    // ─── 以下字段只在钩子线程上访问（_coordinator 例外：UI 线程只读引用）───────
     private IntPtr _hookHandle = IntPtr.Zero;
     private LowLevelKeyboardProc? _proc;  // 保活，避免 GC
     /// <summary>仅单独修饰键热键才安装的鼠标钩子：按住修饰键期间点了鼠标 = 组合用法，作废本次手势。</summary>
@@ -93,7 +93,7 @@ internal sealed class HotkeyService : IHotkeyListening
     /// <summary>右 Alt 作为单独修饰键时为 true：干净手势开始需要注入哑键掩掉菜单栏激活。</summary>
     private bool _primaryNeedsMenuBarMask;
     private bool _secondaryNeedsMenuBarMask;
-    /// <summary>双槽位按键协调器（AS-6），单槽时退化为单个 <see cref="HotkeyStateMachine"/>。</summary>
+    /// <summary>双槽位按键协调器，单槽时退化为单个 <see cref="HotkeyStateMachine"/>。</summary>
     private volatile MultiHotkeyCoordinator? _coordinator;
     private readonly ResultCardKeyFilter _resultCardFilter = new();
 
@@ -105,7 +105,7 @@ internal sealed class HotkeyService : IHotkeyListening
     private UIntPtr _watchdogTimerId;
     /// <summary>最近一次钩子回调被系统调用的时间戳（<see cref="Environment.TickCount"/>）。</summary>
     private int _lastHookActivityTick;
-    /// <summary>连续两次健康检查都可疑才真正重装——降低 GetLastInputInfo 含鼠标带来的误判影响（R3-5）。</summary>
+    /// <summary>连续两次健康检查都可疑才真正重装——降低 GetLastInputInfo 含鼠标带来的误判影响。</summary>
     private bool _healthSuspectLastTick;
     private int _recoveryFailures;
     private int _lastRecoveryAttemptTick;
@@ -118,7 +118,7 @@ internal sealed class HotkeyService : IHotkeyListening
 
     public void Start(HotkeyConfig hotkey) => Start(hotkey, null);
 
-    /// <summary>启动单钩子双槽位热键监听（AS-6 / AS-D11）。</summary>
+    /// <summary>启动单钩子双槽位热键监听。</summary>
     public void Start(HotkeyConfig primary, HotkeyConfig? secondary)
     {
         var primaryVk = MapKeyToVk(primary.Key);
@@ -149,7 +149,7 @@ internal sealed class HotkeyService : IHotkeyListening
             _healthSuspectLastTick = false;
             InstallHook(primaryVk, primaryCopy, secondaryVk, secondaryCopy);
 
-            // 健康检查定时器的生命周期独立于钩子实例：重装失败也不销毁它，靠它按退避重试（R3-5）。
+            // 健康检查定时器的生命周期独立于钩子实例：重装失败也不销毁它，靠它按退避重试。
             _healthTimerId = thread.StartTimer(HealthCheckIntervalMs, CheckHookHealth);
             ReportHealth(true);
         });
@@ -265,7 +265,7 @@ internal sealed class HotkeyService : IHotkeyListening
     }
 
     /// <summary>
-    /// 钩子存活性自愈（R3-5），在钩子线程的定时器上运行：
+    /// 钩子存活性自愈，在钩子线程的定时器上运行：
     /// <list type="bullet">
     /// <item>句柄已丢失（上次重装失败）→ 按退避重试。</item>
     /// <item>句柄仍在但长时间零回调、且期间确有输入 → 连续两次可疑才重装
@@ -365,7 +365,7 @@ internal sealed class HotkeyService : IHotkeyListening
         }
     }
 
-    // ─── 卡键看门狗（B3）──────────────────────────────────────
+    // ─── 卡键看门狗 ────────────────────────────────────────────
 
     /// <summary>干净手势 / 组合键命中时开启；状态机回到空闲后下一次检查会自行关闭。只在钩子线程上调用。</summary>
     private void EnsureWatchdog()
@@ -517,7 +517,7 @@ internal sealed class HotkeyService : IHotkeyListening
         var msg = wParam.ToInt32();
         var data = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
 
-        // 忽略 SendInput 注入的事件（含 VTPA 粘贴与 VTCP 安全复制魔数，AS-6），绝不污染热键状态机。
+        // 忽略 SendInput 注入的事件（含 VTPA 粘贴与 VTCP 安全复制魔数），绝不污染热键状态机。
         if ((data.flags & LLKHF_INJECTED) != 0
             || data.dwExtraInfo == SyntheticPasteMagic
             || data.dwExtraInfo == SyntheticCopyMagic)
@@ -635,11 +635,11 @@ internal sealed class HotkeyService : IHotkeyListening
     /// 且"按住期间出现过其他键"即视为组合用法、不激活——哑键正是利用这一点，它本身
     /// 不映射任何字符、不影响修饰键状态。
     /// 不采用"吞掉 Alt 的 keyup"：低级钩子吞掉的事件不会更新 GetAsyncKeyState 的异步
-    /// 键状态表（2026-10-08 本机实测：放行 down、吞 up 会把 VK_MENU 永久卡在按下），
+    /// 键状态表（实测：放行 down、吞 up 会把 VK_MENU 永久卡在按下），
     /// TextInsertionService 的修饰键检查与其后所有 Ctrl+V 都会被误判破坏。掩码方案对
     /// 按键流零干预：AltGr 组合字符、右 Alt+Tab 全部照常工作。GUI_INMENUMODE 实测证据
     /// 见 <see cref="ModifierHotkeys"/> 的类注释。失败只记日志：掩码缺失的后果退化为
-    /// 松开右 Alt 时菜单栏被激活（老问题），热键与听写本身不受影响。
+    /// 松开右 Alt 时菜单栏被激活，热键与听写本身不受影响。
     /// </summary>
     private static void SendMenuBarMask()
     {

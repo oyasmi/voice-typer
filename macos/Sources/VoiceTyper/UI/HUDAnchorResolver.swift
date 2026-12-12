@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// 负责 HUD 落屏选择、插入点 / 鼠标锚点快照与安全区夹逼计算（P2-1）：
+/// 负责 HUD 落屏选择、插入点 / 鼠标锚点快照与安全区夹逼计算：
 /// 将屏幕几何与状态解耦出 `RecordingHUDController`，并把核心坐标计算收拢为可脱离 `NSScreen` 独立测试的纯函数。
 @MainActor
 final class HUDAnchorResolver {
@@ -11,7 +11,7 @@ final class HUDAnchorResolver {
     private(set) var caretPlacement: FocusGeometry.CaretPlacement = .below
     private(set) var isResolved = false
 
-    /// 浮窗出现时确定一次落屏、插入点、鼠标快照及插入点展开方向（R8-E2 / R8-E3 / HUD-6 / P1-C2）。
+    /// 浮窗出现时确定一次落屏、插入点、鼠标快照及插入点展开方向。
     func refresh(for position: HUDPosition) {
         anchorScreen = nil
         caretAnchor = nil
@@ -37,7 +37,7 @@ final class HUDAnchorResolver {
                 )
                 return
             }
-            // 取不到插入点时一次性快照当前鼠标坐标，并回退聚焦窗口锁屏，避免录音途中误碰触控板导致 HUD 跳动（P1-C2）。
+            // 取不到插入点时一次性快照当前鼠标坐标，并回退聚焦窗口锁屏，避免录音途中误碰触控板导致 HUD 跳动。
             let mouse = NSEvent.mouseLocation
             mouseAnchor = mouse
             if let window = FocusGeometry.focusedWindowFrame(),
@@ -231,7 +231,7 @@ final class HUDAnchorResolver {
         let minX = visible.minX + RecordingHUDController.screenMargin
         let maxX = max(minX, visible.maxX - RecordingHUDController.screenMargin - width)
         let minY = visible.minY + RecordingHUDController.screenMargin
-        // 尊重刘海屏顶部安全区（全屏模式下 `visibleFrame` 可能延伸至屏幕顶沿，P1-C2）。
+        // 尊重刘海屏顶部安全区（全屏模式下 `visibleFrame` 可能延伸至屏幕顶沿）。
         let maxY = max(minY, visible.maxY - topSafeInset - height)
         return (
             CGPoint(

@@ -7,7 +7,7 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// SendInput 的 INPUT/InputUnion 原生 ABI 布局回归（R1-2）。
+/// SendInput 的 INPUT/InputUnion 原生 ABI 布局回归。
 /// 这些断言只覆盖托管结构体大小与字段偏移，<b>不能替代</b>真机上"记事本收到粘贴文本"的验证。
 /// </summary>
 public class NativeLayoutTests

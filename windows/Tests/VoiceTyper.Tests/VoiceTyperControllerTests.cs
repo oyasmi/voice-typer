@@ -552,7 +552,7 @@ public class VoiceTyperControllerTests
         Assert.False(h.Hotkey.AcceptsCancelWhenInactive);
     }
 
-    // ─── 终稿看门狗（REVIEW_UX W-01）────────────────────────────
+    // ─── 终稿看门狗 ──────────────────────────────────────────────
 
     [Theory]
     [InlineData(0, 30)]     // 下限：短音频也要能抓到真卡死
@@ -733,7 +733,7 @@ public class VoiceTyperControllerTests
         Assert.False(h.Controller.HasActiveDictation);
     }
 
-    // ─── 锁屏 / 睡眠 / 唤醒（B4）─────────────────────────────────────
+    // ─── 锁屏 / 睡眠 / 唤醒 ──────────────────────────────────────────
 
     [Fact]
     public void SystemInterruption_WhileRecording_DiscardsSilently()
@@ -775,7 +775,7 @@ public class VoiceTyperControllerTests
         Assert.Equal(1, h.Audio.InvalidateCount);
     }
 
-    // ─── 剪贴板备份未就绪：UI 线程不等，轮询重试（B1）──────────────────
+    // ─── 剪贴板备份未就绪：UI 线程不等，轮询重试 ──────────────────────
 
     [Fact]
     public void BackupPending_ThenReady_InsertsOnRetry_WithoutTouchingClipboard()
@@ -1306,7 +1306,7 @@ public class VoiceTyperControllerTests
         Assert.Equal(DictationOutcome.StartFailed, Assert.Single(h.Metrics).Outcome);
     }
 
-    // ─── R8-F2：上屏文本与预览统一格式化 ─────────────────────────
+    // ─── 上屏文本与预览统一格式化 ──────────────────────────────────
 
     [Fact]
     public void FinalText_IsFormattedBeforeInsertion()

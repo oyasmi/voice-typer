@@ -8,8 +8,8 @@ using VoiceTyper.Core;
 namespace VoiceTyper.Asr.Hotword;
 
 /// <summary>
-/// 词汇编译报告（VOC-3）：逐条给出识别层的生效状态。报告里有词条文本，只在内存里使用，
-/// <b>不得写入日志</b>（VOC-D9）。C# 直译自 <c>macos/Sources/VoiceTyper/ASR/Hotword/HotwordCompiler.swift</c>。
+/// 词汇编译报告：逐条给出识别层的生效状态。报告里有词条文本，只在内存里使用，
+/// <b>不得写入日志</b>。C# 直译自 <c>macos/Sources/VoiceTyper/ASR/Hotword/HotwordCompiler.swift</c>。
 /// </summary>
 internal sealed class HotwordCompileReport
 {
@@ -17,7 +17,7 @@ internal sealed class HotwordCompileReport
     {
         /// <summary>至少一条 token 序列进入上下文图。</summary>
         Biased,
-        /// <summary>写法只有 1 个 token（单个汉字、单个词片），不参与偏置，只做替换（VOC-D6）。</summary>
+        /// <summary>写法只有 1 个 token（单个汉字、单个词片），不参与偏置，只做替换。</summary>
         TooShort,
         /// <summary>含词表里没有的字符（生僻扩展区汉字、emoji、全角符号等）。</summary>
         UnsupportedCharacters,
@@ -44,7 +44,7 @@ internal sealed class HotwordCompileReport
 }
 
 /// <summary>
-/// 模型词表的字符级前缀树，用来把热词写法切成 token（VOC-3 步骤 2）。只收普通 token：排除 id 0–2
+/// 模型词表的字符级前缀树，用来把热词写法切成 token。只收普通 token：排除 id 0–2
 /// （<c>&lt;unk&gt;</c> <c>&lt;s&gt;</c> <c>&lt;/s&gt;</c>）与 <c>&lt;|…|&gt;</c> 特殊 token。一个引擎只建一次，之后不可变。
 /// 按 Unicode 标量（<see cref="Rune"/>）切分，与 Swift 的 <c>unicodeScalars</c> 一致。
 /// </summary>
@@ -147,7 +147,7 @@ internal sealed class TokenTrie
     }
 }
 
-/// <summary>把词汇表编译成上下文图要用的 token 序列（VOC-3）。纯函数，可在任意线程调用。</summary>
+/// <summary>把词汇表编译成上下文图要用的 token 序列。纯函数，可在任意线程调用。</summary>
 internal static class HotwordCompiler
 {
     /// <summary>SentencePiece 的词首标记 ▁。</summary>
@@ -221,7 +221,7 @@ internal static class HotwordCompiler
         {
             var found = trie.BestSegmentations(Scalars(variants[index]));
             if (found.Count == 0) continue;
-            // 原写法本身就是一个 token：模型能直接输出它，其余大小写变体的偏置只会把结果推向别的写法（VOC-D6）。
+            // 原写法本身就是一个 token：模型能直接输出它，其余大小写变体的偏置只会把结果推向别的写法。
             if (index == 0 && found[0].Length < 2) return new SurfaceResult(SurfaceKind.TooShort, new List<int[]>());
             best.Add(found[0]);
             secondBest.AddRange(found.Skip(1));
@@ -240,7 +240,7 @@ internal static class HotwordCompiler
             : new SurfaceResult(SurfaceKind.Sequences, result);
     }
 
-    // ─── 原始串变体（VOC-3 步骤 1）──────────────────────────────
+    // ─── 原始串变体 ──────────────────────────────────────────────
 
     private enum SegmentKind { Alphanumeric, Punctuation, Wide }
 

@@ -86,7 +86,7 @@ func applyCMVN(_ feats: [[Float]], stats: CMVNStats) -> [[Float]] {
     }
 }
 
-/// 扁平化 LFR + CMVN 融合计算（S-5，对齐 Windows `LfrCmvn.ApplyLfrCmvnFlat`）：
+/// 扁平化 LFR + CMVN 融合计算（对齐 Windows `LfrCmvn.ApplyLfrCmvnFlat`）：
 /// 输入行优先 `[frameCount × featureDim]` 特征，一次分配直接产出 `[lfrFrames × (m * featureDim)]`
 /// 的归一化扁平特征，省去 `padded` 帧数组拷贝、数千个每帧堆数组分配以及推理前的二次展平。
 func applyLFRCMVNFlat(

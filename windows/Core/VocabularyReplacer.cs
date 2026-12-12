@@ -8,7 +8,7 @@ using VoiceTyper.Asr.Hotword;
 namespace VoiceTyper.Core;
 
 /// <summary>
-/// 自定义词汇的确定性替换（VOC-7）：把识别结果里的 alias 换成 term，并把 term 的大小写、空格、连字符变体
+/// 自定义词汇的确定性替换：把识别结果里的 alias 换成 term，并把 term 的大小写、空格、连字符变体
 /// 统一成 term 的写法（<c>voice typer</c> → <c>VoiceTyper</c>）。由 <see cref="VocabularyConfig"/> 编译出的不可变对象，
 /// <see cref="Apply"/> 是纯函数。C# 直译自 <c>macos/Sources/VoiceTyper/Text/VocabularyReplacer.swift</c>，
 /// 两边读同一份 <c>vocabulary_cases.json</c>；按 Unicode 标量匹配，与 Swift 一致。
@@ -25,7 +25,7 @@ internal sealed class VocabularyReplacer
     public static readonly VocabularyReplacer Empty = new(new VocabularyConfig());
     public const int MaxRounds = 4;
 
-    /// <summary>全部 term，按词汇表顺序；供 LLM 词表（VOC-8）使用。</summary>
+    /// <summary>全部 term，按词汇表顺序；供 LLM 词表使用。</summary>
     public IReadOnlyList<string> Terms { get; }
     private readonly List<Pattern> _patterns = new();
     /// <summary>模式首字符（ASCII 已转小写）→ 以它开头的模式下标，按优先级排列。</summary>
@@ -74,7 +74,7 @@ internal sealed class VocabularyReplacer
     }
 
     /// <summary>
-    /// 词汇替换后的一致性过滤（HINT-5.3 / HINT-D7）：
+    /// 词汇替换后的一致性过滤：
     /// 1. <c>Surface</c> 不再出现在替换后的文本中 → 丢弃并计入 <c>DroppedByVocab</c>；
     /// 2. <c>Surface</c> 精确等于词汇表中任一 <c>term</c>（不区分大小写）→ 丢弃并计入 <c>DroppedByVocab</c>；
     /// 3. 备选逐项过一遍 <see cref="Apply"/> 规整 alias，去重并剔除与 <c>Surface</c> 相同项；

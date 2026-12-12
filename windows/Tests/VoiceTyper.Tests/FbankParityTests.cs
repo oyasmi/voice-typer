@@ -12,7 +12,7 @@ namespace VoiceTyper.Tests;
 /// <c>macos/scripts/dump_reference_fixtures.py</c> 生成）——两个平台的 fbank 实现共用同一份
 /// Python 参考输出，不需要各自造一遍。
 ///
-/// 夹具分两类（R0-3）：<b>必需夹具</b>（<c>fbank_input/fbank_reference/fbank_parity_shapes</c>
+/// 夹具分两类：<b>必需夹具</b>（<c>fbank_input/fbank_reference/fbank_parity_shapes</c>
 /// 等，已随 <c>macos/</c> 入库）缺失时直接 <see cref="Assert.Fail"/>，不允许静默跳过——
 /// 一个夹具路径配错的绿色 CI 不会告诉任何人；<b>需要真实模型</b>的用例（<c>am.mvn</c>）无模型时跳过，
 /// <c>VOICETYPER_REQUIRE_MODEL=1</c> 时失败，并带 <c>Category=Model</c> 供发版任务单独运行。
@@ -61,10 +61,10 @@ public class FbankParityTests
     }
 
     /// <summary>
-    /// 全零输入的对数下限回归（W-03）：两个平台共用同一份金标准夹具，但夹具的合成信号
+    /// 全零输入的对数下限回归：两个平台共用同一份金标准夹具，但夹具的合成信号
     /// （正弦+噪声）能量恒不为零，永远走不到下限分支，两边都测不到这个数量级写错的问题。
     /// 用真实全零输入直接实测：全零帧的对数能量应为 log(FLT_EPSILON) ≈ -15.942385，
-    /// 而不是 log(FLT_MIN) ≈ -87.3（对齐 macOS bb25282 的
+    /// 而不是 log(FLT_MIN) ≈ -87.3（对齐 macOS 的
     /// testAllZeroInputHitsDocumentedLogFloor）。
     /// </summary>
     [Fact]

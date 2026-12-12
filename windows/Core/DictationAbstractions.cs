@@ -7,9 +7,9 @@ using VoiceTyper.Services;
 
 namespace VoiceTyper.Core;
 
-// 控制器依赖的四个外部能力。抽成接口的目的只有一个：让状态机（Esc 取消、切换模式、门禁、
-// 连按、收尾幂等……）能脱离真实钩子 / 麦克风 / 剪贴板 / ONNX 单测（对应 macOS 的
-// HotkeyListening / AudioCapturing / TextInserting 三个协议，VW-24）。
+// 控制器依赖的外部能力接口。抽成接口的目的只有一个：让状态机（Esc 取消、切换模式、门禁、
+// 连按、收尾幂等……）能脱离真实钩子 / 麦克风 / 剪贴板 / ONNX / 选区 / 网络单测（对应 macOS 的
+// HotkeyListening / AudioCapturing / TextInserting 等协议）。
 
 internal interface IHotkeyListening : IDisposable
 {
@@ -21,14 +21,14 @@ internal interface IHotkeyListening : IDisposable
     Action? OnCancel { get; set; }
     /// <summary>单独修饰键被用作组合快捷键（按住期间又按了别的键 / 点了鼠标）。</summary>
     Action? OnGestureCancelled { get; set; }
-    /// <summary>双槽位热键回调（AS-6），默认兼容单槽测试替身。</summary>
+    /// <summary>双槽位热键回调，默认兼容单槽测试替身。</summary>
     Action<HotkeySlot>? OnSlotPress { get => null; set { } }
     Action<HotkeySlot>? OnSlotRelease { get => null; set { } }
     Action<HotkeySlot>? OnSlotForcedRelease { get => null; set { } }
     Action<HotkeySlot>? OnSlotGestureCancelled { get => null; set { } }
     /// <summary>钩子健康状态变化：false = 钩子已失效且自愈失败中，true = （重新）安装成功。</summary>
     Action<bool>? OnHealthChanged { get; set; }
-    /// <summary>结果卡片全局键控回调（P0-1 / AS-D15 / AS-8）。默认空实现兼容测试替身。</summary>
+    /// <summary>结果卡片全局键控回调。默认空实现兼容测试替身。</summary>
     Action<ResultCardDismissReason>? OnResultCardDismiss { get => null; set { } }
     Action? OnResultCardEnterDisarmed { get => null; set { } }
     void SetResultCardKeyState(bool visible, bool enterArmed) { }
@@ -83,7 +83,7 @@ internal interface IAudioCapturing : IDisposable
     void InvalidateInput() { }
 }
 
-/// <summary>录音开始时的前台窗口；插入前据此判断焦点是否已变化（F-10）。
+/// <summary>录音开始时的前台窗口；插入前据此判断焦点是否已变化。
 /// 进程 id 用来防止窗口句柄被系统复用给另一个窗口时误判为"焦点未变化"。</summary>
 internal readonly record struct ForegroundTarget(IntPtr Window, uint ProcessId);
 
@@ -91,16 +91,16 @@ internal interface ITextInserting
 {
     ForegroundTarget CaptureForegroundTarget();
     TextInsertionResult Insert(string text, ForegroundTarget expected);
-    /// <summary>改写模式原子替换选区写回（INV-4 / AS-D12）；默认转发 <see cref="Insert"/>。</summary>
+    /// <summary>改写与回复原子替换选区写回；默认转发 <see cref="Insert"/>。</summary>
     TextInsertionResult ReplaceSelection(string text, ForegroundTarget expected) => Insert(text, expected);
     /// <summary>把文本写入剪贴板作为兜底；返回是否真正写入成功。</summary>
     bool CopyToClipboard(string text);
-    /// <summary>将浮卡解读/改写结果临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板（AS-D15）。</summary>
+    /// <summary>将结果卡片内容临时暂存到剪贴板并在 <paramref name="restoreAfter"/> 后自动恢复原剪贴板。</summary>
     bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter) => CopyToClipboard(text);
-    /// <summary>支持浮卡关闭后再启动倒计时的剪贴板暂存重载（AS-D18）。</summary>
+    /// <summary>支持结果卡片关闭后再启动倒计时的剪贴板暂存重载。</summary>
     bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter, bool deferRestoreUntilDismiss) =>
         CopyTemporarilyToClipboard(text, restoreAfter);
-    /// <summary>浮卡关闭后启动延迟剪贴板恢复倒计时（AS-D18）。</summary>
+    /// <summary>结果卡片关闭后启动延迟剪贴板恢复倒计时。</summary>
     void ScheduleDeferredClipboardRestore(TimeSpan delay) { }
     /// <summary>目标窗口是否以更高权限运行（UIPI 会阻止向它注入输入）。</summary>
     ForegroundElevation CheckForegroundElevation();
@@ -111,7 +111,7 @@ internal interface ITextInserting
     void DiscardPreparedBackup() { }
 }
 
-/// <summary>前台选区安全捕获抽象（AS-5），供控制器脱离真实 UIA / 剪贴板单测。</summary>
+/// <summary>前台选区安全捕获抽象，供控制器脱离真实 UIA / 剪贴板单测。</summary>
 internal interface ISelectionCapturing
 {
     /// <summary>在控制器启动且启用改写时预热后台 UIA 工作线程，避免首次按热键被冷启动吃掉超时预算。</summary>
@@ -120,11 +120,11 @@ internal interface ISelectionCapturing
     /// <summary>复用主热键模式下 L1 未命中时，判断是否应安全触发条件 L2 剪贴板兜底。</summary>
     bool ShouldFallbackToClipboardInSharedMode(SelectionCaptureResult l1Result) => false;
     Task<SelectionCaptureResult> CaptureAsync(bool allowClipboardFallback, int maxChars, CancellationToken cancellationToken = default);
-    /// <summary>写回前轻量复核 UIA 选区存活与内容一致（INV-4 / AS-D19）；不可读或非 UIA 来源保守返回 true。</summary>
+    /// <summary>写回前轻量复核 UIA 选区存活与内容一致；不可读或非 UIA 来源保守返回 true。</summary>
     bool IsSelectionStillPresent(SelectionContext context) => true;
 }
 
-/// <summary>改写与回复 / 生成执行器抽象（AS-3），供控制器脱离真实网络单测。</summary>
+/// <summary>改写与回复 / 生成执行器抽象，供控制器脱离真实网络单测。</summary>
 internal interface IAssistExecuting : IDisposable
 {
     AssistSourceTag SourceTag { get; }
@@ -149,7 +149,7 @@ internal interface IAssistExecuting : IDisposable
 internal interface IDictationSession
 {
     Action<string>? OnPartial { get; set; }
-    /// <summary>流式 LLM 校对期间推送的中间预览（P2-3）：仅供 HUD 实时展示进度，不覆盖兜底原文。默认兼容测试替身。</summary>
+    /// <summary>流式 LLM 校对期间推送的中间预览：仅供 HUD 实时展示进度，不覆盖兜底原文。默认兼容测试替身。</summary>
     Action<string>? OnCorrectionPartial { get => null; set { } }
     Action<string>? OnFinal { get; set; }
     Action<string>? OnWarning { get; set; }
@@ -162,7 +162,7 @@ internal interface IDictationSession
     Action<bool>? OnEngineWait { get; set; }
     /// <summary>分阶段打点；收尾时由控制器并入 <see cref="DictationMetrics"/>。</summary>
     AsrSessionTimings Timings { get; }
-    /// <summary>仅在启用校对诊断记录且进入校对阶段时填充的轻量草稿（TRACE-4）。</summary>
+    /// <summary>仅在启用校对诊断记录且进入校对阶段时填充的轻量草稿。</summary>
     CorrectionTraceDraft? TraceDraft => null;
     void SendAudio(byte[] data);
     /// <summary>松键后停止预览，但继续接受尾音；不改变终稿音频。</summary>

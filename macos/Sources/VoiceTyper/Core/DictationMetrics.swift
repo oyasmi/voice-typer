@@ -11,7 +11,7 @@ struct ASRSessionTimings: Equatable {
         case corrected
         case fellBack = "fell_back"
         case off
-        /// 校对中用户再按热键，直接上屏识别原文（R8-C2）。
+        /// 校对中用户再按热键，直接上屏识别原文。
         case skipped
     }
 
@@ -26,26 +26,26 @@ struct ASRSessionTimings: Equatable {
     var llmStartedAt: UInt64?
     var llmCompletedAt: UInt64?
     var llmResult: LLMResult?
-    /// 是否因服务拒绝 `thinking` 字段而重发过（A1）。
+    /// 是否因服务拒绝 `thinking` 字段而重发过。
     var llmRetriedWithoutThinking = false
     var previewRuns = 0
     var previewSkipped = 0
     var previewMaxNanos: UInt64 = 0
-    /// 终稿看门狗是否触发过（R8-A1）。
+    /// 终稿看门狗是否触发过。
     var finalizeTimedOut = false
-    /// 校对回落原文的原因；仅 `llmResult == .fellBack` 时有值（R8-C1）。
+    /// 校对回落原文的原因；仅 `llmResult == .fellBack` 时有值。
     var llmFallbackReason: LLMCorrector.FallbackReason?
-    /// 预览从发起到文字送达主线程的累计耗时与送达次数（R8-D1，求平均用）。
+    /// 预览从发起到文字送达主线程的累计耗时与送达次数（求平均用）。
     var previewDeliveredNanos: UInt64 = 0
     var previewDeliveredCount = 0
-    /// `finalize` 派发到 asrQueue 的时刻，与推理真正开始的时刻（R8-D1，二者之差即 `final_wait`）。
+    /// `finalize` 派发到 asrQueue 的时刻，与推理真正开始的时刻（二者之差即 `final_wait`）。
     var finalizeDispatchedAt: UInt64?
     var finalizeInferenceStartedAt: UInt64?
-    /// 终稿的解码方式、最优路径上的热词命中次数与解码耗时（VOC-10）；没有终稿推理为 nil / 0。
+    /// 终稿的解码方式、最优路径上的热词命中次数与解码耗时；没有终稿推理为 nil / 0。
     var decodeMode: DecodeStats.Mode?
     var hotwordHits = 0
     var decodeNanos: UInt64 = 0
-    /// 经词汇表一致性过滤后、实际发给 LLM 的 `<asr_hints>` 条数（HINT-7）。
+    /// 经词汇表一致性过滤后、实际发给 LLM 的 `<asr_hints>` 条数。
     var asrHintCount = 0
 }
 
@@ -65,19 +65,19 @@ struct DictationMetrics {
         case gestureCancelled = "gesture_cancelled"
         case failed
         case startFailed = "start_failed"
-        /// 焦点在密码输入框，拒绝开始听写（R8-B2）。
+        /// 焦点在密码输入框，拒绝开始听写。
         case secureField = "secure_field"
-        /// 锁屏 / 睡眠 / 切换用户打断了录音：静默丢弃，不弹「已取消」（R8-B3）。
+        /// 锁屏 / 睡眠 / 切换用户打断了录音：静默丢弃，不弹「已取消」。
         case interrupted
-        /// 专属改写热键触发时未检测到选中文本，或被终端/敏感剪贴板拦截（AS-1 / AS-8）。
+        /// 专属热键触发时未检测到选中文本，或被终端/敏感剪贴板拦截。
         case noSelection = "no_selection"
-        /// 选区字数超出 `rewrite.max_selection_chars` 上限（INV-5）。
+        /// 选区字数超出 `assist.max_selection_chars` 上限。
         case selectionTooLong = "selection_too_long"
-        /// 触发改写与回复/生成但模型配置不完整（AS-1）。
+        /// 触发改写与回复/生成但模型配置不完整。
         case assistNotConfigured = "assist_not_configured"
-        /// 改写与回复/生成 LLM 调用失败或未通过安全校验，原文保持未动（INV-2）。
+        /// 改写与回复/生成 LLM 调用失败或未通过安全校验，原文保持未动。
         case assistFailed = "assist_failed"
-        /// 结果已通过结果卡片展示并暂存剪贴板（AS-D15 / AS-D23）。
+        /// 结果已通过结果卡片展示并暂存剪贴板。
         case resultCard = "result_card"
     }
 
@@ -147,27 +147,27 @@ struct DictationMetrics {
     var inputSwitchedByAuto = false
 
     /// 松键时用户是否仍在说话（最后 100ms 内有高于静音阈值的电平）；未测量（设备变化、达到上限等
-    /// 没有「松键」的路径）为 nil（R8-D2a）。本批只采数据。
+    /// 没有「松键」的路径）为 nil。
     var tailSpeech: Bool?
-    /// AX 插入后的回读判定；粘贴路径或未走 AX 为 nil（R8-A3a）。
+    /// AX 插入后的回读判定；粘贴路径或未走 AX 为 nil。
     var insertVerify: InsertionVerification?
-    /// 提前备份剪贴板的耗时；没有提前备份为 nil（R8-A5）。
+    /// 提前备份剪贴板的耗时；没有提前备份为 nil。
     var clipBackupNanos: UInt64?
 
-    // MARK: - 改写与回复零文本度量字段（AS-8，严禁任何 String 存储属性）
+    // MARK: - 改写与回复零文本度量字段（严禁任何 String 存储属性）
     var intent: IntentKind = .dictate
     var selectionSource: SelectionSource?
     var selectionCharCount: Int?
     var selectionProbeNanos: UInt64?
     var assistSource: AssistSourceTag?
     var assistFailure: AssistFailureReason?
-    /// 选区可编辑性三档置信度（AS-D18，严格零 String）。
+    /// 选区可编辑性三档置信度（严格零 String）。
     var selectionConfidence: EditabilityConfidence?
-    /// 模型解析出的使用模式（AS-D21 / AS-8）。
+    /// 模型解析出的使用模式。
     var assistMode: AssistModeTag?
-    /// 最终结果去向（AS-D23 / AS-8）。
+    /// 最终结果去向。
     var assistDisposition: ResultDestination?
-    /// 结果去向裁决依据（AS-D23 / AS-8）。
+    /// 结果去向裁决依据。
     var assistDispositionBy: AssistDispositionReason?
 
     init(sessionID: UInt16, mode: HotkeyMode, hotkey: HotkeyKind, pressedAt: UInt64) {
@@ -207,7 +207,7 @@ struct DictationMetrics {
             ("previews_skipped", String(timings.previewSkipped)),
             ("preview_max", timings.previewRuns == 0 ? "-" : Self.ms(timings.previewMaxNanos)),
             ("cold", timings.coldAtStart ? "1" : "0"),
-            // R8 起新增字段一律追加在末尾，不打乱既有字段顺序。
+            // 新增扩展字段一律追加在末尾，不打乱既有字段顺序。
             ("finalize_timeout", timings.finalizeTimedOut ? "1" : "0"),
             ("llm_fail", timings.llmFallbackReason?.rawValue ?? "-"),
             ("preview_avg", timings.previewDeliveredCount == 0
@@ -216,15 +216,15 @@ struct DictationMetrics {
             ("tail_speech", tailSpeech.map { $0 ? "1" : "0" } ?? "-"),
             ("insert_verify", insertVerify?.rawValue ?? "-"),
             ("clip_backup", Self.ms(clipBackupNanos)),
-            // VOC-10：解码耗时通常不足 1ms，保留一位小数。
+            // 解码耗时通常不足 1ms，保留一位小数。
             ("decode_mode", timings.decodeMode?.rawValue ?? "-"),
             ("vocab_hits", timings.decodeMode == nil ? "-" : String(timings.hotwordHits)),
             ("decode_ms", timings.decodeMode == nil
                 ? "-" : String(format: "%.1f", locale: posix, Double(timings.decodeNanos) / 1_000_000)),
-            // HINT-7：未启用校对时输出 `-`，启用校对时输出非负整数。
+            // 未启用校对时输出 `-`，启用校对时输出非负整数。
             ("asr_hints", (timings.llmResult == nil || timings.llmResult == .off)
                 ? "-" : String(timings.asrHintCount)),
-            // AS-8：改写与回复字段追加在末尾，保持既有字段顺序不变。
+            // 改写与回复字段追加在末尾，保持既有字段顺序不变。
             ("intent", intent.rawValue),
             ("sel_src", selectionSource?.rawValue ?? "-"),
             ("sel_chars", selectionCharCount.map(String.init) ?? "-"),
@@ -250,7 +250,7 @@ struct DictationMetrics {
     }
 }
 
-/// 结果卡片关闭原因（独立零文本事件 `result_card_dismissed`，AS-8）。
+/// 结果卡片关闭原因（独立零文本事件 `result_card_dismissed`）。
 enum ResultCardDismissReason: String, Equatable, Sendable {
     case paste
     case esc

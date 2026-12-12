@@ -383,7 +383,7 @@ extension L10n {
         "识别超时": "Recognition timed out",
         "识别引擎尚未就绪": "The speech engine is not ready yet",
 
-        // MARK: - R8：最近结果 / 失败兜底 / 校对回落 / 密码框
+        // MARK: - 最近结果 / 失败兜底 / 校对回落 / 密码框
         "复制上一次结果": "Copy Last Result",
         "最近结果": "Recent Results",
         "清空最近结果": "Clear Recent Results",
@@ -406,7 +406,7 @@ extension L10n {
             "%@. The Fn hotkey is usually not affected.",
         "某个应用": "An app",
 
-        // MARK: - R8 第二批
+        // MARK: - 下载详情 / 录音提示 / 重新授权 / 快捷切换
         "已下载 %@ / %@ · %d%%": "%@ of %@ downloaded · %d%%",
         "已下载 %@ / %@ · %d%% · %@/s，约剩 %@": "%@ of %@ downloaded · %d%% · %@/s, about %@ left",
         "%d 秒": "%d s",
@@ -451,7 +451,7 @@ extension L10n {
         "没有可用的音频输入设备，请检查麦克风连接": "No audio input device is available; check your microphone connection",
         "无法创建音频格式转换器": "Could not create the audio format converter",
 
-        // MARK: - 自定义词汇（VOC-9）
+        // MARK: - 自定义词汇
         "词汇": "Vocabulary",
         "关": "Off",
         "轻": "Light",
@@ -498,7 +498,7 @@ extension L10n {
         "添加": "Add",
         "，": ", ",
 
-        // MARK: - 校对效果诊断记录（TRACE-1）
+        // MARK: - 校对效果诊断记录
         "记录校对日志（用于效果评估）": "Record proofreading log (for evaluation)",
         "日志路径": "Log path",
         "留空默认 /tmp/voice_typer/correction_trace.jsonl": "Leave empty for /tmp/voice_typer/correction_trace.jsonl",
@@ -514,7 +514,7 @@ extension L10n {
         "已清空本机校对日志。": "Local proofreading log cleared.",
         "智能校对（记录中）": "AI proofreading (logging)",
 
-        // MARK: - P0/P1 深度体验与可靠性加固
+        // MARK: - 体验与可靠性提示
         "窗口": "Window",
         "关闭窗口": "Close Window",
         "最小化": "Minimize",
@@ -583,12 +583,12 @@ extension L10n {
         "离线识别引擎正在初始化，很快就好。": "The on-device recognition engine is initializing and will be ready shortly.",
         "前往更换热键…": "Change Hotkey…",
 
-        // MARK: - P2 流式校对开关
+        // MARK: - 流式校对开关
         "流式显示校对进度": "Stream proofreading progress",
         "开启后通过流式接口在浮窗实时预览校对进度，待整段校验通过后再一次性上屏；默认关闭以兼容所有接口网关。":
             "Streams incremental proofreading progress in the HUD via SSE and inserts only after full validation. Off by default for broad gateway compatibility.",
 
-        // MARK: - 改写与回复模式（AS）
+        // MARK: - 改写与回复模式
         "模型输出未通过安全校验（%@）": "Model output failed safety validation (%@)",
         "改写": "Rewrite",
         "改写与回复": "Rewrite & Reply",
@@ -695,7 +695,7 @@ extension L10n {
         "请先在「识别」页填写智能校对 API Key，或切换为「完全独立配置」。":
             "Enter the AI Proofreading API key in Recognition, or switch to Independent configuration.",
 
-        // MARK: - 结果卡片（AS-D15 / AS-D23）
+        // MARK: - 结果卡片
         "（结果卡片）": "(Result card)",
         "改写 · 已复制": "Rewrite · Copied",
         "回复 · 已复制": "Reply · Copied",

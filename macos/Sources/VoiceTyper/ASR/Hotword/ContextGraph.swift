@@ -1,6 +1,6 @@
 import Foundation
 
-/// 热词上下文图（VOC-4）：所有热词 token 序列建成一棵前缀树，再补 Aho–Corasick 失配指针。
+/// 热词上下文图：所有热词 token 序列建成一棵前缀树，再补 Aho–Corasick 失配指针。
 /// 构建后不可变，可跨线程共享；束搜索里每个假设只携带一个很小的 `State`。
 ///
 /// 打分语义（与 icefall / WeNet 的上下文偏置同构）：
@@ -26,7 +26,7 @@ final class ContextGraph: Sendable {
     /// `(节点 << 32) | token` → 子节点。
     private let edges: [Int: Int32]
     private let fail: [Int32]
-    /// 每个节点在前缀树中的深度（根为 0），用于标记命中热词区间（HINT-1）。
+    /// 每个节点在前缀树中的深度（根为 0），用于标记命中热词区间。
     private let depth: [Int]
     /// `S(node) = b × min(depth, Dmax)`。
     private let score: [Double]
@@ -134,7 +134,7 @@ final class ContextGraph: Sendable {
         return next
     }
 
-    /// 在已选定的 token 序列上线性步进一遍，返回每个下标是否属于已命中的热词区间（HINT-1）。
+    /// 在已选定的 token 序列上线性步进一遍，返回每个下标是否属于已命中的热词区间。
     func protectedMask(for tokens: [Int]) -> [Bool] {
         var mask = [Bool](repeating: false, count: tokens.count)
         var state = State()

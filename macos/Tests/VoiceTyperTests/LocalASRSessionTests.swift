@@ -1,9 +1,9 @@
 import XCTest
 @testable import VoiceTyper
 
-/// `LocalASRSession` 是并发最密集的一层（预览 in-flight 跳过、finalize 看门狗、引擎未就绪
-/// 时的 pendingAudio 重试、单段上限、close() 后的迟到回调抑制、LLM 校对期间的收尾），
-/// 此前完全没有直接测试——`asrQueue`/`engineAccessor` 都是构造注入，覆盖成本很低（R4-11）。
+/// `LocalASRSession` 的并发与生命周期测试（预览 in-flight 跳过、finalize 看门狗、引擎未就绪
+/// 时的 pendingAudio 重试、单段上限、close() 后的迟到回调抑制、LLM 校对期间的收尾）；
+/// 通过构造注入 `asrQueue` 与 `engineAccessor` 实现确定性单测。
 ///
 /// 除引擎未就绪那条外，均不依赖真实 5s/120s 量级的 wall-clock 等待：用可控的
 /// `GatedFakeEngine`（信号量阻塞 `recognize()`）制造确定性的"仍在执行中"窗口，
@@ -308,7 +308,7 @@ final class LocalASRSessionTests: XCTestCase {
         XCTAssertEqual(engine.callSampleCounts.last, max, "pendingAudio 必须被裁剪到恰好上限")
     }
 
-    /// LLM 校对失败回落原文时，LocalASRSession 必须调用 onWarning（DESIGN.md 约定），
+    /// LLM 校对失败回落原文时，不发 onWarning（原因写入 timings 供控制器在「已输入 · 未校对」里说明），
     /// 且最终仍以原文调用 onFinal。
     func testLLMFallbackTriggersWarningAndFinalizesWithOriginalText() async {
         let engine = GatedFakeEngine()
@@ -328,7 +328,7 @@ final class LocalASRSessionTests: XCTestCase {
 
         await poll(timeout: 3) { finalText != nil }
         XCTAssertEqual(finalText, "raw-asr-text")
-        // 原因交给控制器在「已输入 · 未校对」里说明，不再发会被成功提示盖掉的 warning（R8-C1）。
+        // 原因交给控制器在「已输入 · 未校对」里说明，不再发会被成功提示盖掉的 warning。
         XCTAssertTrue(warnings.isEmpty, "回落不应再发 onWarning：\(warnings)")
         XCTAssertEqual(session.timings.llmResult, .fellBack)
         XCTAssertEqual(session.timings.llmFallbackReason, .server)
@@ -450,9 +450,9 @@ final class LocalASRSessionTests: XCTestCase {
         XCTAssertEqual(finalCalls, 0, "close() 之后即使 LLM 校对稍后完成，也不应再转发 onFinal")
     }
 
-    // MARK: - A7：分阶段打点
+    // MARK: - 分阶段打点
 
-    // MARK: - R8-A1：看门狗起算点、引擎不可用、等待阶段
+    // MARK: - 看门狗起算点、引擎不可用与等待阶段
 
     /// 看门狗从推理真正派发时起算，不含等待引擎加载：慢机上引擎加载超过看门狗时长，
     /// 不应该被误判成「识别超时」。
@@ -512,7 +512,7 @@ final class LocalASRSessionTests: XCTestCase {
         XCTAssertEqual(stages, [.recording], "同一阶段至多提示一次")
     }
 
-    // MARK: - R8-C2：校对中跳过
+    // MARK: - 校对中跳过
 
     private func makeGatedCorrector(gate: DispatchSemaphore) -> LLMCorrector {
         StubURLProtocol.handler = { _ in
@@ -551,7 +551,7 @@ final class LocalASRSessionTests: XCTestCase {
         XCTAssertEqual(finals, ["raw-asr-text"], "迟到的校对结果必须被忽略")
     }
 
-    // MARK: - R8-D1：事件驱动的预览调度
+    // MARK: - 事件驱动的预览调度
 
     private final class TestClock: @unchecked Sendable {
         private let lock = NSLock()
@@ -764,7 +764,7 @@ final class LocalASRSessionTests: XCTestCase {
         XCTAssertEqual(engine.callCount, 0, "排队中的预览应被跳过")
     }
 
-    // MARK: - VOC-7 / VOC-8 / VOC-10：自定义词汇
+    // MARK: - 自定义词汇替换与词表透传
 
     private final class BeamStatsEngine: SenseVoiceRecognizing, @unchecked Sendable {
         let text: String

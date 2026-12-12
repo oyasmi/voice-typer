@@ -17,7 +17,7 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// HINT-8：局部声学低置信度备选提取（共享夹具 <c>asr_hints_cases.json</c>）、词汇表一致性过滤、
+/// 局部声学低置信度备选提取（共享夹具 <c>asr_hints_cases.json</c>）、词汇表一致性过滤、
 /// Prompt 拼装与标签防御、TokenUsage 解析与度量字段测试。
 /// </summary>
 public class AcousticHintExtractorTests

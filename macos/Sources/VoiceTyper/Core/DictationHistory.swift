@@ -1,6 +1,6 @@
 import Foundation
 
-/// 最近的听写结果，只保存在内存里（R8-A2）：退出即清，不落盘、不进日志。
+/// 最近的听写结果，只保存在内存里：退出即清，不落盘、不进日志。
 ///
 /// 存在的意义：Esc 取消、焦点变化、插入失败、识别超时，用户说过的话不能就此找不回来。
 @MainActor
@@ -69,7 +69,7 @@ final class DictationHistory {
 
     // MARK: - 菜单展示
 
-    /// 来源标签：区分听写 / 改写 / 回复 / 生成（AS-7 §8.5）。
+    /// 来源标签：区分听写 / 改写 / 回复 / 生成。
     static func sourceLabel(for source: Source) -> String {
         switch source {
         case .dictate: return L("听写")

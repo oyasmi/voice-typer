@@ -10,7 +10,7 @@ using VoiceTyper.Support;
 
 namespace VoiceTyper.Core;
 
-/// <summary>结果卡片展示载荷（文本 + 结果去向计划 + 零文本关闭遥测，AS-7 / AS-8）。</summary>
+/// <summary>结果卡片展示载荷（文本 + 结果去向计划 + 零文本关闭遥测）。</summary>
 internal sealed record ResultCardPresentation(
     string Text,
     DispositionPlan Plan,
@@ -24,7 +24,7 @@ internal sealed record ResultCardPresentation(
 /// （主流程本就是单段 Idle → Recording → Recognizing → Inserting）。
 ///
 /// <b>录音阶段分两步</b>：按下热键立即进入 Recording（HUD 显示"麦克风启动中"），麦克风在采集服务的
-/// 控制线程上异步打开（实测 0.4~1.2s，不能占用 UI 线程，否则 HUD 要等设备打开后才出现）；
+/// 控制线程上异步打开（冷启动实测 0.4~1.2s，15s 热保持命中时可即时恢复；不能占用 UI 线程，否则 HUD 要等设备打开后才出现）；
 /// 收到第一段音频后触发 <see cref="MicrophoneReady"/>，HUD 才切到"录音中"——这才是用户可以开口的时刻。
 /// 启动完成前松开热键，本次没有任何音频，按 <see cref="Outcome.NotReady"/> 收尾。所有终止路径（识别完成、
 /// 出错、Esc 取消、短录音丢弃、组合手势作废、Stop）都只走 <see cref="Finish"/>：靠"先取走
@@ -32,7 +32,7 @@ internal sealed record ResultCardPresentation(
 /// </summary>
 internal sealed class VoiceTyperController : IDisposable
 {
-    /// <summary>当前会话意图（AS-1 §3.1）。</summary>
+    /// <summary>当前会话意图。</summary>
     internal abstract record SessionIntent
     {
         public sealed record Dictate : SessionIntent;
@@ -69,7 +69,7 @@ internal sealed class VoiceTyperController : IDisposable
         public bool ReadyAnnounced { get; set; }
         /// <summary>识别已出结果、正在等 LLM 纠错（可被再次按下热键跳过）。</summary>
         public bool Correcting { get; set; }
-        /// <summary>改写/生成口令已识别完成、正在等待 <see cref="IAssistExecuting"/> 返回（AS-D10：此时按热键或 Esc 一律取消）。</summary>
+        /// <summary>改写与回复 / 生成口令已识别完成、正在等待 <see cref="IAssistExecuting"/> 返回（此时按热键或 Esc 一律取消）。</summary>
         public bool IsAssisting { get; set; }
         public CancellationTokenSource? AssistCts { get; set; }
         public IDisposable? TailTimer { get; set; }
@@ -103,10 +103,7 @@ internal sealed class VoiceTyperController : IDisposable
         public sealed record Shutdown : Outcome;
     }
 
-    /// <summary>
-    /// 录音时长低于此阈值的会话直接丢弃。单进程架构下这不再是"省流量"的约定，纯粹是防误触
-    /// （见 client-server/PROTOCOL.md §5.1 的历史出处）。
-    /// </summary>
+    /// <summary>录音时长低于此阈值的会话直接丢弃，用于防误触。</summary>
     private static readonly TimeSpan MinimumRecordingDuration = TimeSpan.FromMilliseconds(300);
 
     /// <summary>修饰键未松开时重试插入的间隔与最大次数（合计约 0.4s）。</summary>
@@ -129,7 +126,7 @@ internal sealed class VoiceTyperController : IDisposable
 
     /// <summary>
     /// 终稿看门狗：finalize 对整段音频重跑，耗时约等于 <c>音频时长 × RTF</c>，慢机器上两分钟的长听写
-    /// 可能要跑半分钟以上——固定 30s 会在识别中途把整段结果判死（REVIEW_UX W-01）。按音频时长放大
+    /// 可能要跑半分钟以上——固定 30s 会在识别中途把整段结果判死。按音频时长放大
     /// （覆盖 RTF 到 5×），下限 30s 保证真正的卡死仍能被发现，上限 5 分钟避免极端挂死让 HUD 永远停在"识别中"。
     /// </summary>
     internal static TimeSpan FinalizeWatchdogTimeout(double audioSeconds)
@@ -154,11 +151,11 @@ internal sealed class VoiceTyperController : IDisposable
     public Action<string>? BlockedAttempt;
     /// <summary>ASR 已出结果、开始等待 LLM 纠错。UI 据此把"识别中"改成"纠错中"。</summary>
     public Action? CorrectionStarted;
-    /// <summary>改写与回复/生成指令已识别完毕、开始等待 <see cref="IAssistExecuting"/> 返回（AS-7）。</summary>
+    /// <summary>改写与回复/生成指令已识别完毕、开始等待 <see cref="IAssistExecuting"/> 返回。</summary>
     public Action<AssistTask>? AssistStarted;
-    /// <summary>流式首行 <c>&lt;mode&gt;</c> 标签解析完成时触发，供 HUD 从「处理中…」实时切为「改写中…」/「回复中…」（AS-D26）。</summary>
+    /// <summary>流式首行 <c>&lt;mode&gt;</c> 标签解析完成时触发，供 HUD 从「处理中…」实时切为「改写中…」/「回复中…」。</summary>
     public Action<AssistMode>? AssistModeResolved;
-    /// <summary>改写与回复前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板 / 终端黑名单，AS-1）。</summary>
+    /// <summary>改写与回复前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板 / 终端黑名单）。</summary>
     public Action<AssistRejectReason, string>? AssistRejected;
     /// <summary>松键后引擎仍在加载：true = 值得告诉用户"在等模型加载"，false = 等待结束。</summary>
     public Action<bool>? EngineWait;
@@ -181,7 +178,7 @@ internal sealed class VoiceTyperController : IDisposable
     public Action<string, RecognitionHistory.ResultSource, RecognitionHistory.ResultKind>? HistoryEntryReady;
     /// <summary>每次听写收尾时恰好触发一次（<see cref="Stop"/> 除外），内容只含数字与枚举。</summary>
     public Action<DictationMetrics>? MetricsReported;
-    /// <summary>结果需由结果卡片展示时触发：已暂存剪贴板 30 秒，交由结果卡片呈现（AS-D15 / AS-D23）。</summary>
+    /// <summary>结果需由结果卡片展示时触发：已暂存剪贴板 30 秒，交由结果卡片呈现。</summary>
     public Action<ResultCardPresentation>? ResultCardReady;
     public Action<ResultCardDismissReason>? ResultCardDismissRequested;
     public Action? ResultCardEnterDisarmed;
@@ -189,7 +186,7 @@ internal sealed class VoiceTyperController : IDisposable
     public void SetResultCardKeyState(bool visible, bool enterArmed) =>
         _hotkey.SetResultCardKeyState(visible, enterArmed);
 
-    /// <summary>浮卡关闭收口（AS-D18）：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。</summary>
+    /// <summary>结果卡片关闭收口：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。</summary>
     public void NotifyResultCardDismissed()
     {
         _hotkey.SetResultCardKeyState(false, false);
@@ -221,7 +218,7 @@ internal sealed class VoiceTyperController : IDisposable
     private string? _blockedReason;
     private PendingInsert? _pendingInsert;
     private IDisposable? _pendingInsertTimer;
-    /// <summary>异步 L2 捕获代号与槽位：捕获期间松键 / 按 Esc / Stop 递增作废迟到回调（Plan §3.3 #12）。</summary>
+    /// <summary>异步 L2 捕获代号与槽位：捕获期间松键 / 按 Esc / Stop 递增作废迟到回调。</summary>
     private ulong _pendingCaptureGeneration;
     private CancellationTokenSource? _pendingCaptureCts;
     private HotkeySlot? _pendingCaptureSlot;
@@ -229,8 +226,7 @@ internal sealed class VoiceTyperController : IDisposable
 
     /// <summary>
     /// 非 null 表示"热键监听已启动，但现在还不能听写"，字符串是给用户看的原因（模型还在下载…）。
-    /// 存在的意义：此前只要没完全就绪，协调器就干脆不启动控制器，于是按下热键什么都不会发生——
-    /// 用户得到的反馈与"应用挂了"完全一致，无从判断缺什么。现在热键照常监听，按下时把缺什么说出来。
+    /// 未就绪期间仍保持热键监听，按下时明确告知用户缺失的准备项，避免按下热键毫无反应。
     /// </summary>
     public string? BlockedReason
     {
@@ -249,7 +245,7 @@ internal sealed class VoiceTyperController : IDisposable
     /// 重建控制器、暂停热键）的门禁依据——比协调器的显示状态可靠：显示状态会被错误提示等覆盖。</summary>
     public bool HasActiveDictation => _active is not null || _pendingInsert is not null || IsCapturingSelection;
 
-    /// <summary>当前活跃会话的意图（常规听写 / 选中改写 / 无选区生成），供 HUD 驱动紫光主题（AS-7）。</summary>
+    /// <summary>当前活跃会话的意图（常规听写 / 选中改写与回复 / 无选区生成），供 HUD 驱动紫光主题。</summary>
     public SessionIntent ActiveSessionIntent => _active?.Intent ?? new SessionIntent.Dictate();
 
     /// <summary>当前活跃会话使用的热键配置。</summary>
@@ -269,7 +265,7 @@ internal sealed class VoiceTyperController : IDisposable
     /// <summary>录音阶段（含麦克风仍在打开的 Starting）：松键 / 再按一次 / Esc 都要结束它。</summary>
     private bool IsCapturing => _active?.Phase is Phase.Starting or Phase.Recording;
 
-    /// <summary>当前录音实际使用的输入设备信息（含是否蓝牙自动切换），供 HUD 按需展示（WHUD-4）；Start 成功后才有值。</summary>
+    /// <summary>当前录音实际使用的输入设备信息（含是否蓝牙自动切换），供 HUD 按需展示；Start 成功后才有值。</summary>
     public ActiveInputDevice? RecordingInputDevice => _audio.ActiveDevice;
 
     /// <summary>当前录音实际使用的输入设备名，供 HUD 显示；Start 成功后才有值。</summary>
@@ -381,8 +377,8 @@ internal sealed class VoiceTyperController : IDisposable
 
         BindHotkeyCallbacks();
 
-        // 电平回调在音频线程触发，跳回 UI 线程再转发。音频引擎仅在录音期间运行，
-        // 故无需按会话单独装卸此回调。
+        // 电平回调在音频线程触发，跳回 UI 线程再转发。15s 热保持空闲期不对外推送音频与电平，
+        // 仅在活跃录音期间触发，故无需按会话单独装卸此回调。
         _audio.OnLevel = level =>
         {
             // 首帧时间必须在音频线程上取，跳到 UI 线程之后再取会把调度延迟算进去。
@@ -430,7 +426,7 @@ internal sealed class VoiceTyperController : IDisposable
         _hotkey.OnResultCardEnterDisarmed = () => ResultCardEnterDisarmed?.Invoke();
     }
 
-    /// <summary>热键监听健康状态变化（R3-5）：失效时向用户显示不可用，恢复后回到就绪。</summary>
+    /// <summary>热键监听健康状态变化：失效时向用户显示不可用，恢复后回到就绪。</summary>
     private void OnHotkeyHealthChanged(bool healthy)
     {
         if (!_isRunning) return;
@@ -465,9 +461,9 @@ internal sealed class VoiceTyperController : IDisposable
     }
 
     /// <summary>
-    /// 暂停全局热键监听但不销毁进行中的听写（R2-04）：设置页保存热键、重新加载模型等
+    /// 暂停全局热键监听但不销毁进行中的听写：设置页保存热键、重新加载模型等
     /// 操作只应停掉按键钩子，不应该销毁用户正在说的内容。调用方须先确认当前没有进行中
-    /// 的听写（<see cref="AppStateExtensions.IsActiveDictation"/>），否则应拒绝暂停请求。
+    /// 的听写（<see cref="HasActiveDictation"/>），否则应拒绝暂停请求。
     /// </summary>
     public void SuspendHotkeyListening() => _hotkey.Stop();
 
@@ -574,7 +570,7 @@ internal sealed class VoiceTyperController : IDisposable
 
         if (_active is { IsAssisting: true })
         {
-            // AS-D10：改写/生成等待 LLM 期间再按热键一律取消，绝不上屏语音口令。
+            // 改写与回复 / 生成等待 LLM 期间再按热键一律取消，绝不上屏语音口令。
             CancelByUser();
             return;
         }
@@ -605,7 +601,7 @@ internal sealed class VoiceTyperController : IDisposable
         var slotHotkey = HotkeyConfigFor(slot);
         if (IsCapturingSelection && _pendingCaptureSlot == slot && slotHotkey.ModeValue == HotkeyMode.Hold)
         {
-            // Plan §3.3 #12：异步 L2 捕获尚未返回时用户已松开按住热键，立即作废迟到回调。
+            // 异步 L2 捕获尚未返回时用户已松开按住热键，立即作废迟到回调。
             CancelPendingSelectionCapture();
             _hotkey.AcceptsCancelWhenInactive = false;
             return;
@@ -703,12 +699,12 @@ internal sealed class VoiceTyperController : IDisposable
         }
         if (_active is not null)
         {
-            // 上一段听写仍在识别 / 插入：拒绝新会话并给出可见反馈（R3-1）。
+            // 上一段听写仍在识别 / 插入：拒绝新会话并给出可见反馈。
             PreviewWarning?.Invoke(L10n.T("上一段听写尚未完成，请稍候再试"));
             return;
         }
 
-        // 未启用改写模式时零开销短路（Plan §3.3 #1）：0 次调用选区探测。
+        // 未启用改写与回复时零开销短路：0 次调用选区探测。
         if (!_config.Assist.Enabled)
         {
             if (slot == HotkeySlot.Dictation)
@@ -727,7 +723,7 @@ internal sealed class VoiceTyperController : IDisposable
         }
 
         var probeStart = _now();
-        // 措施 2A：在执行选区探测（L1 UIA / L2 异步剪贴板）的同时，后台并行预热输入端点与 IAudioClient
+        // 在执行选区探测（L1 UIA / L2 异步剪贴板）的同时，后台并行预热输入端点与 IAudioClient
         // （绝不调用 Start / 不点亮指示灯，严守「拒止不开麦」不变量），将设备激活耗时与选区探测完全重叠。
         _audio.PrewarmForStart(AudioInputPolicy.FromConfigValue(_config.Audio.InputDevice));
         // 复用主热键模式：先执行同步 L1 UIA 探测；未命中但命中安全条件兜底（自绘应用/浏览器且非终端/密码管理器/整行复制 IDE）时，
@@ -745,8 +741,8 @@ internal sealed class VoiceTyperController : IDisposable
             return;
         }
 
-        // 专属改写热键：先同步 L1 探测，命中即零异步开销进入；仅 L1 落空时走 UI/STA 异步 L2 安全 Ctrl+C 兜底，
-        // 受 generation 代号门禁保护（Plan §3.3 #12）。
+        // 独立热键：先同步 L1 探测，命中即零异步开销进入；仅 L1 落空时走 UI/STA 异步 L2 安全 Ctrl+C 兜底，
+        // 受 generation 代号门禁保护。
         var l1 = _selectionCapture?.CaptureSyncL1(_config.Assist.MaxSelectionChars) ?? SelectionCaptureResult.None;
         if (l1.ProbeOutcome.Kind is SelectionProbeKind.Valid
             or SelectionProbeKind.Oversized
@@ -928,7 +924,7 @@ internal sealed class VoiceTyperController : IDisposable
     }
 
     /// <summary>录音期间输入设备变化：采集服务已自行走过收尾路径把已采到的音频交给当前会话继续识别，
-    /// 这里只需要把"设备变了"这件事明确告知用户（R2-03）。</summary>
+    /// 这里只需要把"设备变了"这件事明确告知用户。</summary>
     private void HandleDeviceChanged()
     {
         if (_active is null) return;
@@ -936,7 +932,7 @@ internal sealed class VoiceTyperController : IDisposable
     }
 
     /// <summary>会话达到单段录音上限：不能任由用户继续说下去而内容被静默丢弃，主动走一次与松键完全
-    /// 相同的收尾路径——<c>Stop()</c> 会触发 OnTailChunk，把已录到的内容正常推进到 Recognizing 并上屏（R3-03）。</summary>
+    /// 相同的收尾路径——<c>Stop()</c> 会触发 OnTailChunk，把已录到的内容正常推进到 Recognizing 并上屏。</summary>
     private void HandleSessionCapped()
     {
         if (_active is not { Phase: Phase.Recording or Phase.TailCapturing }) return;
@@ -1009,7 +1005,7 @@ internal sealed class VoiceTyperController : IDisposable
         session.OnPartial = text =>
         {
             if (!IsCurrent()) return;
-            // _previewText 保存原始文本（供终稿超时兜底）；浮窗显示的是上屏用的格式化文本（R8-F2）。
+            // _previewText 保存原始文本（供终稿超时兜底）；浮窗显示的是上屏用的格式化文本。
             _previewText = text;
             PreviewUpdate?.Invoke(OutputFormatter.FormatForOutput(_previewText, _vocabulary));
         };
@@ -1174,14 +1170,14 @@ internal sealed class VoiceTyperController : IDisposable
         _silenceProbes.Clear();
     }
 
-    // ─── 改写 / 生成 LLM 阶段（AS-3 / INV-2 / AS-D10）─────────────
+    // ─── 改写与回复 / 生成 LLM 阶段 ───────────────────────────────
 
     private void BeginAssistPhase(Utterance utterance, string rawInstruction)
     {
         var instruction = _vocabulary.Apply((rawInstruction ?? "").Trim()).Trim();
         if (string.IsNullOrEmpty(instruction))
         {
-            // INV-2：口令为空时绝不调用 LLM，也绝不覆写原选区。
+            // 口令为空时绝不调用 LLM，也绝不覆写原选区。
             Finish(new Outcome.Text(""));
             return;
         }
@@ -1314,13 +1310,13 @@ internal sealed class VoiceTyperController : IDisposable
                 result = inserted;
                 break;
             case Outcome.AssistSucceeded assisted:
-                // 改写与回复 / 生成结果跳过 OutputFormatter（保留代码缩进与格式）；去向统一由 ResultDisposition.Decide 裁决（AS-D23 / INV-6）。
+                // 改写与回复 / 生成结果跳过 OutputFormatter（保留代码缩进与格式）；去向统一由 ResultDisposition.Decide 裁决。
                 var assistContext = utterance.Intent is SessionIntent.Selection rwIntent ? rwIntent.Context : null;
                 if (HandleAssistFinalText(assisted, assistContext, utterance.Target, metrics) is not { } rwInserted) return;
                 result = rwInserted;
                 break;
             case Outcome.AssistFailed rwFailed:
-                // INV-2：改写与回复失败绝不写入指令原文，绝不修改选区。
+                // 改写与回复失败绝不写入指令原文，绝不修改选区。
                 metrics.AssistFailure = rwFailed.Reason;
                 StateChanged?.Invoke(AppStateInfo.ErrorWith(AssistFailureMessage(rwFailed.Reason)));
                 result = DictationOutcome.AssistFailed;
@@ -1330,7 +1326,7 @@ internal sealed class VoiceTyperController : IDisposable
                 {
                     RetainPartial(lastPreview, RecognitionHistory.ResultKind.Partial);
                     // 终稿推理看门狗超时：预览里已经固化了大部分文字，复制到剪贴板兜底，
-                    // 不让用户说了很久的话一个字都找不回来（REVIEW_UX W-01 的第二层防护）。
+                    // 不让用户说了很久的话一个字都找不回来。
                     if (metrics.Timings.FinalizeTimedOut && !string.IsNullOrWhiteSpace(lastPreview))
                     {
                         var salvaged = _text.CopyToClipboard(OutputFormatter.FormatForOutput(lastPreview.Trim(), _vocabulary));
@@ -1419,8 +1415,8 @@ internal sealed class VoiceTyperController : IDisposable
 
         if (!_isRunning) return DictationOutcome.Discarded;
 
-        // 上屏用的最终文本：位于识别契约之后的确定性格式化（R8-F2），与是否启用 LLM 无关。
-        // 插入、复制兜底、重试、RecognizedText、FinalTextReady 一律用它；LLM 收到的仍是识别原文。
+        // 上屏用的最终文本：位于识别契约之后的确定性格式化，与是否启用 LLM 无关。
+        // 插入、复制兜底、重试、RecognizedText、FinalTextReady 一律用它；LLM 校对输入不经过 OutputFormatter 空格格式化（仍按会话管线应用确定性词汇替换）。
         var output = OutputFormatter.FormatForOutput(trimmed, _vocabulary);
         EmitTraceRecordIfEnabled(traceDraft, output, metrics);
         FinalTextReady?.Invoke(output);
@@ -1510,7 +1506,7 @@ internal sealed class VoiceTyperController : IDisposable
             HistoryText: finalText));
     }
 
-    /// <summary>拼装并异步投递独立本机诊断记录（TRACE-3 / TRACE-4）；关闭时直接返回、零开销。</summary>
+    /// <summary>拼装并异步投递独立本机诊断记录；关闭时直接返回、零开销。</summary>
     private void EmitTraceRecordIfEnabled(CorrectionTraceDraft? draft, string finalText, DictationMetrics metrics)
     {
         if (!_config.Llm.TraceLog || _traceLogger is not { } logger || draft is null) return;
@@ -1680,7 +1676,7 @@ internal sealed class VoiceTyperController : IDisposable
                 }
                 else
                 {
-                    // UIPI 会阻止向提权窗口 SendInput；无法判定权限时用不确定语气（R3-2）。
+                    // UIPI 会阻止向提权窗口 SendInput；无法判定权限时用不确定语气。
                     reason = _text.CheckForegroundElevation() switch
                     {
                         ForegroundElevation.Elevated => L10n.T("目标窗口以管理员身份运行，Windows 安全机制阻止了输入注入，已复制到剪贴板，可手动粘贴"),

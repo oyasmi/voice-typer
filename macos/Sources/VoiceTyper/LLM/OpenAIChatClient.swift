@@ -1,6 +1,6 @@
 import Foundation
 
-/// OpenAI 兼容聊天补全单次请求参数（AS-3 / AS-D6）。
+/// OpenAI 兼容聊天补全单次请求参数。
 struct OpenAIChatRequest: Sendable {
     let chatCompletionsURL: URL
     let apiKey: String
@@ -11,7 +11,7 @@ struct OpenAIChatRequest: Sendable {
     let timeout: TimeInterval
     let stream: Bool
     /// `false` = 尝试发送 `thinking: {"type": "disabled"}`（支持 400/422 降级与能力缓存）；
-    /// `true` = 直接省略 `thinking` 字段，允许推理模型开启思考（AS-D7）。
+    /// `true` = 直接省略 `thinking` 字段，允许推理模型开启思考。
     let allowThinking: Bool
     /// `true` 时忽略能力缓存重新探测 `thinking` 字段支持性（供设置页测试按钮使用）。
     let probeFresh: Bool
@@ -50,7 +50,7 @@ struct OpenAIChatResponse: Sendable {
     let thinkingParameter: LLMCorrector.ThinkingParameterUsage
 }
 
-/// 共享的 OpenAI 兼容传输内核（AS-3 / AS-D6），供 `LLMCorrector` 与 `LLMAssistant` 共同委托：
+/// 共享的 OpenAI 兼容传输内核，供 `LLMCorrector` 与 `LLMAssistant` 共同委托：
 /// - 统一请求构建与 Bearer 鉴权；
 /// - `thinking: { "type": "disabled" }` 发送 / 省略、400/422 探测降级与 `LLMCapabilityStore` 缓存；
 /// - SSE 流式读取、忽略 `delta.reasoning_content` / `delta.thinking` 与 `application/json` 透明降级；
@@ -390,7 +390,7 @@ actor OpenAIChatClient {
                 if let reason = first["finish_reason"] as? String, !reason.isEmpty {
                     finishReason = reason
                 }
-                // 仅拼接 delta.content，显式忽略 delta.reasoning_content / delta.thinking（AS-D7）。
+                // 仅拼接 delta.content，显式忽略 delta.reasoning_content / delta.thinking。
                 if let delta = first["delta"] as? [String: Any],
                    let piece = delta["content"] as? String,
                    !piece.isEmpty {

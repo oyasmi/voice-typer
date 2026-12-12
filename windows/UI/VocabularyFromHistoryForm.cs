@@ -9,7 +9,7 @@ using VoiceTyper.Support;
 namespace VoiceTyper.UI;
 
 /// <summary>
-/// 「从最近结果添加」（VOC-9 §8.2）：选一条最近结果，在全文里选中被认错的片段，填上正确写法。
+/// 「从最近结果添加」：选一条最近结果，在全文里选中被认错的片段，填上正确写法。
 /// 与 macOS <c>VocabularyFromHistorySheet</c> 同一流程。识别文本只在本窗口内显示，不进日志。
 /// </summary>
 internal sealed class VocabularyFromHistoryForm : Form

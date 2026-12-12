@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// R8-E2 / R8-E3 的纯计算：AX → Cocoa 坐标换算、选屏、插入点可信度、浮窗相对插入点的定位。
+/// 屏幕几何纯计算：AX → Cocoa 坐标换算、选屏、插入点可信度、浮窗相对插入点的定位。
 final class FocusGeometryTests: XCTestCase {
     func testCocoaRectFlipsYAroundThePrimaryScreen() {
         let ax = CGRect(x: 100, y: 50, width: 200, height: 300)

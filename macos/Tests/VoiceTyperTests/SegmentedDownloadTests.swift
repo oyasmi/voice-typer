@@ -5,8 +5,7 @@ import XCTest
 /// 分段并行下载里可以确定性验证的部分：分段切分、`Content-Range` 解析、文件大小读取，
 /// 以及"服务端不支持 Range 时必须回落单连接"这条安全网。
 ///
-/// 真实网络行为（ModelScope 302 → OSS、206、断点续传）仍然只能靠手工验收，
-/// 见 macos/DESIGN.md §11.3 的待验证清单。
+/// 真实网络行为（ModelScope 302 → OSS、206、断点续传）仍需通过手工验收覆盖。
 @MainActor
 final class SegmentedDownloadTests: XCTestCase {
     override func tearDown() {
@@ -177,7 +176,7 @@ final class SegmentedDownloadTests: XCTestCase {
         )
     }
 
-    /// S-3 回归：分段下载中途失败（部分 .seg* 已落盘）后回落到单连接并成功完装时，
+    /// 分段下载中途失败（部分 .seg* 已落盘）后回落到单连接并成功安装时，
     /// 必须把残留的 .seg* 与 .segmeta 清理干净，不能在磁盘上永久泄漏百兆碎片。
     func testFallbackToSingleConnectionCleansUpOrphanedSegmentFiles() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -224,7 +223,7 @@ final class SegmentedDownloadTests: XCTestCase {
         )
     }
 
-    /// S-3 回归：服务端 ETag 变化时必须作废旧分段重下，避免新老字节混拼；ETag 一致时保留续传能力。
+    /// 服务端 ETag 变化时必须作废旧分段重下，避免新老字节混拼；ETag 一致时保留续传能力。
     func testSegmentResumeValidatesETagMetadata() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

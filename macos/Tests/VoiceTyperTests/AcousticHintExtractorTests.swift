@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// HINT-8：局部声学低置信度备选提取、词汇表一致性过滤、Prompt 拼装与标签防御、度量字段测试。
+/// 局部声学低置信度备选提取、词汇表一致性过滤、Prompt 拼装与标签防御、度量字段测试。
 final class AcousticHintExtractorTests: XCTestCase {
     private struct CaseFile: Decodable {
         let version: Int

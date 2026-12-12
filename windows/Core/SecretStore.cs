@@ -13,7 +13,7 @@ namespace VoiceTyper.Core;
 /// </summary>
 internal enum SecretReadStatus { Ok, NotSaved, Failed }
 
-/// <summary>双密钥槽隔离（AS-2）：日常校对主槽与改写与回复独立槽分别落盘并使用独立 DPAPI Entropy。</summary>
+/// <summary>双密钥槽隔离：日常校对主槽与改写与回复独立槽分别落盘并使用独立 DPAPI Entropy。</summary>
 internal enum SecretSlot
 {
     LlmCorrection,
@@ -23,7 +23,7 @@ internal enum SecretSlot
 /// <summary>
 /// LLM API Key 存储：DPAPI（<see cref="ProtectedData"/>），当前用户范围加密后落盘为
 /// <c>%APPDATA%\VoiceTyper\llm_api_key.dat</c> 或 <c>assist_llm_api_key.dat</c>（并支持从旧槽
-/// <c>rewrite_llm_api_key.dat</c> 幂等向前迁移，AS-D28）。
+/// <c>rewrite_llm_api_key.dat</c> 幂等向前迁移）。
 /// </summary>
 internal static class SecretStore
 {
@@ -40,7 +40,7 @@ internal static class SecretStore
     /// <summary>
     /// 传入空字符串会删除指定槽位已保存的密钥。
     /// 对于 <see cref="SecretSlot.LlmAssist"/>，保存新密钥或清除密钥成功后均同步清理旧槽
-    /// <c>rewrite_llm_api_key.dat</c>，防止日后清空新槽时旧密钥“复活”（AS-D28）。
+    /// <c>rewrite_llm_api_key.dat</c>，防止日后清空新槽时旧密钥“复活”。
     /// </summary>
     public static bool SaveApiKey(string apiKey, SecretSlot slot)
     {
@@ -68,7 +68,7 @@ internal static class SecretStore
     }
 
     /// <summary>
-    /// 纯逻辑幂等密钥槽向前迁移（AS-D28，可脱离真实 DPAPI 单测）：
+    /// 纯逻辑幂等密钥槽向前迁移（可脱离真实 DPAPI 单测）：
     /// 先读新槽；新槽未保存时读旧槽；读到非空值后写入新槽并回读逐字节比对一致才删旧槽；
     /// 任一步失败保留旧槽并直接返回旧槽密钥供本次运行，不弹窗、不丢数据。
     /// </summary>
@@ -124,7 +124,7 @@ internal static class SecretStore
 
             var plain = Encoding.UTF8.GetBytes(trimmed);
             var protectedBytes = ProtectedData.Protect(plain, entropy, DataProtectionScope.CurrentUser);
-            // 原子替换：先写临时文件再 File.Replace/Move，避免写一半崩溃留下截断的密钥文件（R2-4）。
+            // 原子替换：先写临时文件再 File.Replace/Move，避免写一半崩溃留下截断的密钥文件。
             var tmp = filePath + ".tmp";
             File.WriteAllBytes(tmp, protectedBytes);
             if (File.Exists(filePath))

@@ -4,7 +4,7 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// 热键按键状态机（R2-1）。纯逻辑、不依赖 Win32 钩子与 UI 线程。
+/// 热键按键状态机。纯逻辑、不依赖 Win32 钩子与 UI 线程。
 /// 真机仍需验证：目标应用收不到被接管的热键、中文 IME / AltGr 不受影响。
 /// </summary>
 public class HotkeyStateMachineTests
@@ -181,7 +181,7 @@ public class HotkeyStateMachineTests
         Assert.False(sm.IsEngaged); // 回到 Idle
     }
 
-    // ─── 卡键看门狗（B3）─────────────────────────────────────────
+    // ─── 卡键看门狗 ──────────────────────────────────────────────
 
     private static void EngageCtrlF2(HotkeyStateMachine sm)
     {

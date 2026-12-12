@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// `AppCoordinator` 的就绪判定拆成了几个纯函数（R3-12）：不需要构造协调器的全部依赖
+/// `AppCoordinator` 的就绪判定纯函数测试：不需要构造协调器的全部依赖
 /// （权限中心、状态栏、ASR 服务…）即可验证。
 /// - `computeReadiness`：暂停 > 权限缺失 > 下载中 > 模型状态；
 /// - `shouldInterruptDictation`：哪些未就绪必须拆掉进行中的听写；
@@ -60,7 +60,7 @@ final class AppCoordinatorReadinessTests: XCTestCase {
         XCTAssertEqual(readiness(asrState: .failed("模型损坏")), .error("模型加载失败: 模型损坏"))
     }
 
-    /// 空闲卸载后仍算就绪：热键照常监听，下次按热键时按需加载（F-04）。
+    /// 空闲卸载后仍算就绪：热键照常监听，下次按热键时按需加载。
     func testReadyAndSuspendedForIdleAreBothIdle() {
         XCTAssertEqual(readiness(asrState: .ready), .idle)
         XCTAssertEqual(readiness(asrState: .suspendedForIdle), .idle)
@@ -146,7 +146,7 @@ final class AppCoordinatorReadinessTests: XCTestCase {
         }
     }
 
-    /// 替换层在控制器构造时编译（VOC-7）：改词条或偏置强度都要重建才会生效。
+    /// 替换层在控制器构造时编译：改词条或偏置强度都要刷新才会生效。
     func testVocabularyChangeRebuildsController() {
         var entries = AppConfig()
         entries.vocabulary.entries = [VocabularyEntry(term: "Claude", aliases: ["克劳德"])]
@@ -157,7 +157,7 @@ final class AppCoordinatorReadinessTests: XCTestCase {
         }
     }
 
-    // MARK: - P2-1：ConfigChangeScope 细粒度热更新判定
+    // MARK: - ConfigChangeScope 细粒度热更新判定
 
     func testOnlyHotkeyChangeRequiresHotkeyRestart() {
         var audioChanged = AppConfig()

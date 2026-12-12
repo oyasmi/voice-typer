@@ -2,7 +2,7 @@ import XCTest
 import Yams
 @testable import VoiceTyper
 
-/// R2-12 回归：`clamp` 的 `value < lower || value > upper` 对 NaN 两边都是 false，
+/// `clamp` 的 `value < lower || value > upper` 对 NaN 两边都是 false，
 /// 会让 NaN 原样穿透而不是被夹逼，必须为浮点字段单独处理非有限数值。
 final class AppConfigTests: XCTestCase {
     func testValidatedResetsNonFiniteValuesToDefaults() {
@@ -23,7 +23,7 @@ final class AppConfigTests: XCTestCase {
         XCTAssertEqual(validated.asr.threads, 32)
     }
 
-    /// R4-05：设置窗口的 UI 校验（`SettingsViewModel.applyHotkey`）不是改配置的唯一入口，
+    /// 设置窗口的 UI 校验（`SettingsViewModel.applyHotkey`）不是改配置的唯一入口，
     /// 手改 `config.yaml` 可以绕过它写出一个不带修饰键的普通字母键，导致在任何 App 里
     /// 正常打字都会触发录音。`validated()` 必须是这条规则的最后一道防线。
     func testValidatedFallsBackToFnWhenNonFnKeyHasNoModifier() {
@@ -51,7 +51,7 @@ final class AppConfigTests: XCTestCase {
         XCTAssertEqual(validated.hotkey.modifiers, ["cmd", "shift"])
     }
 
-    // MARK: - A3：单独修饰键热键
+    // MARK: - 单独修饰键热键
 
     func testValidatedAcceptsEachModifierOnlyHotkey() {
         for hotkey in ModifierHotkey.allCases {
@@ -97,7 +97,7 @@ final class AppConfigTests: XCTestCase {
         XCTAssertEqual(validated.ui.opacity, 0.85)
     }
 
-    // MARK: - VOC-1：自定义词汇
+    // MARK: - 自定义词汇
 
     func testVocabularyDefaultsWhenSectionMissing() throws {
         let decoded = try YAMLDecoder().decode(AppConfig.self, from: "hotkey:\n  key: fn\n")
@@ -158,7 +158,7 @@ final class AppConfigTests: XCTestCase {
         XCTAssertTrue(VocabularyConfig(bias: .light, entries: [VocabularyEntry(term: "Claude")]).biasesRecognition)
     }
 
-    /// M-06：非法修饰键名必须被过滤；若过滤后无有效修饰键则回落 fn，防止单字母劫持；fn 忽略多余 modifiers。
+    /// 非法修饰键名必须被过滤；若过滤后无有效修饰键则回落 fn，防止单字母劫持；fn 忽略多余 modifiers。
     func testValidatedHotkeyFiltersUnsupportedModifiersAndStripsFnModifiers() {
         var unsupported = AppConfig()
         unsupported.hotkey = HotkeyConfig(modifiers: ["super", "meta"], key: "d", mode: .toggle)
@@ -175,7 +175,7 @@ final class AppConfigTests: XCTestCase {
         XCTAssertEqual(fnWithMods.validated().hotkey, HotkeyConfig(modifiers: [], key: "fn", mode: .toggle))
     }
 
-    // MARK: - AS-2：改写配置向后兼容、边界夹逼与双热键冲突兜底
+    // MARK: - 改写与回复配置向后兼容、边界夹逼与双热键冲突兜底
 
     func testLegacyYAMLWithoutRewriteSectionUsesDefaults() throws {
         let yaml = """

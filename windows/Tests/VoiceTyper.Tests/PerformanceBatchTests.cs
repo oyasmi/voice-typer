@@ -8,7 +8,7 @@ using Xunit;
 
 namespace VoiceTyper.Tests;
 
-/// <summary>2026-10「跟嘴 · 跟手 · 稳健」批次（DESIGN §23）里可以脱离 Win32 / UI 线程验证的部分。</summary>
+/// <summary>预览调度、热键延迟与收尾稳健性中可脱离 Win32 / UI 线程验证的纯逻辑单测。</summary>
 public class PerformanceBatchTests
 {
     [Fact]

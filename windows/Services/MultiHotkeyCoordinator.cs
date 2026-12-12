@@ -4,7 +4,7 @@ using VoiceTyper.Core;
 namespace VoiceTyper.Services;
 
 /// <summary>
-/// 单钩子双槽位热键协调器（AS-6 / AS-D11），与 macOS <c>MultiHotkeyEventFilter</c> 对等实现。
+/// 单钩子双槽位热键协调器，与 macOS <c>MultiHotkeyEventFilter</c> 对等实现。
 /// 纯逻辑、不依赖 Win32 钩子，可脱离真机单测。
 /// </summary>
 internal sealed class MultiHotkeyCoordinator
@@ -49,7 +49,7 @@ internal sealed class MultiHotkeyCoordinator
             return (HotkeySlot.Dictation, action, consume);
         }
 
-        // 若某槽位当前已接管物理按键：仅路由给活跃槽位，另一槽位只同步修饰键状态防漂移（AS-6 互斥）。
+        // 若某槽位当前已接管物理按键：仅路由给活跃槽位，另一槽位只同步修饰键状态防漂移。
         if (_activeSlot == HotkeySlot.Dictation)
         {
             var (action, consume) = _primary.OnKey(vk, isDown);
@@ -158,8 +158,9 @@ internal static class ResultCardKeyActionExtensions
 }
 
 /// <summary>
-/// 只读选区轻量结果浮卡的安全全局键控过滤器（P0-1 / AS-D15），与 macOS <c>ResultCardKeyFilter</c> 对等：
-/// - 卡片展示时武装 Enter 与 Esc，两者均只关闭卡片（不影响 30s 剪贴板暂存）；
+/// 结果卡片的安全全局键控过滤器，与 macOS <c>ResultCardKeyFilter</c> 对等：
+/// - 卡片展示时按配置武装 Esc（以及仅在 <c>enterArmed</c> 时武装 Enter）关闭卡片（关窗后启动 30s 剪贴板恢复）；
+/// - 外部纯 Ctrl+V 粘贴时放行按键并自动关闭卡片；
 /// - 任意其他非修饰键按下立即解除 Enter 拦截并放行原键，绝不劫持外部应用的回车；
 /// - 严格配对消费已吞按键的 keyUp。
 /// </summary>
@@ -229,7 +230,7 @@ internal sealed class ResultCardKeyFilter
             return (ResultCardKeyAction.DismissEnter, true);
         }
 
-        // AS-D18：用户按纯 Ctrl+V 粘贴时放行按键（不消费），同时自动关闭结果卡片。
+        // 用户按纯 Ctrl+V 粘贴时放行按键（不消费），同时自动关闭结果卡片。
         if (isPureCtrl && vk == VkV)
         {
             _isVisible = false;

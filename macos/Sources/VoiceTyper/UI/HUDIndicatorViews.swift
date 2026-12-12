@@ -1,13 +1,13 @@
 import AppKit
 import QuartzCore
 
-// MARK: - 9 柱中心对称滚动波浪纯算法模型（HUD-2，可脱离 UI 单测）
+// MARK: - 9 柱中心对称滚动波浪纯算法模型（可脱离 UI 单测）
 
 /// 9 柱中心对称滚动波浪的无副作用状态模型（方案 B）。
 ///
 /// 录音时维护 5 槽历史能量环（对应距中心距离 `d = 0…4`），按固定步进节拍将最新音量
 /// 从中心柱向两侧推进，配合对称衰减包络与 60fps 阻尼平滑，产生柔和流畅的涟漪韵律；
-/// 识别与校对阶段以明确可辨的相移正弦波浪（4.5–13.5pt）替代原先 1.2–3pt 几乎静止的脉动。
+/// 识别与校对阶段使用清晰可辨的相移正弦波浪（4.5–13.5pt）表达处理进度。
 struct RollingWaveformModel {
     enum Mode: Equatable {
         case idle
@@ -165,7 +165,7 @@ struct RollingWaveformModel {
     }
 }
 
-// MARK: - 9 柱中心对称滚动声波视图（HUD-2）
+// MARK: - 9 柱中心对称滚动声波视图
 
 /// 合并原「呼吸红点 + 5 条声波」后的单一核心声学状态指示器。
 /// 录音（珊瑚红滚动涟漪）→ 识别（琥珀流波）→ 校对（蓝紫流波）无缝过渡。
@@ -213,7 +213,7 @@ final class WaveformView: NSView {
     private static let assistAccentRGB = RGB(HUDMotion.assistAccentColor)
     private static let assistPeakRGB = RGB(HUDMotion.assistPeakColor)
 
-    /// 当前色板主题（`.dictation` 默认，`.rewrite` 紫光主题，AS-7 §9.2）。
+    /// 当前色板主题（`.dictation` 默认，`.assist` 紫光主题）。
     var theme: HUDTheme = .dictation
 
     override init(frame: NSRect) {

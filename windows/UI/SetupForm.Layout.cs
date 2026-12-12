@@ -412,7 +412,7 @@ internal sealed partial class SetupForm
         var input = Card(page, L10n.T("语音输入"));
         _micDeviceCombo.DropDownStyle = ComboBoxStyle.DropDownList;
         AddField(input, L10n.T("麦克风"), L10n.T("自动模式优先避免蓝牙通话模式影响声音。"), _micDeviceCombo, fullWidth: true);
-        // 展开时按需后台刷新设备列表：插拔麦克风后不必关窗重开（REVIEW_UX U-04 / U-05），不阻塞下拉动画。
+        // 展开时按需后台刷新设备列表：插拔麦克风后不必关窗重开，不阻塞下拉动画。
         _micDeviceCombo.DropDown += (_, _) => BeginRefreshMicChoices();
         // 测试的是下拉框里当前选中的设备（含尚未保存的草稿）；换设备就结束上一次测试，免得电平条对应的是旧设备。
         _micTest.DeviceValue = () => (_micDeviceCombo.SelectedItem as MicChoice)?.Value ?? AudioConfig.Auto;

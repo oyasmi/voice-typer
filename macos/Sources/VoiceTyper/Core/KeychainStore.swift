@@ -4,8 +4,8 @@ import Security
 
 /// LLM API Key 的 Keychain 封装。不落配置文件——配置文件在 Application Support 下
 /// 权限 0644，长期有效的密钥明文写进去不合适。
-/// 支持日常校对（`.llmCorrection`）与改写与回复独立槽（`.llmAssist`）双密钥槽隔离（AS-2），
-/// 并在 `.llmAssist` 上提供旧槽 `rewrite_llm_api_key` 的幂等向前迁移（AS-D28）。
+/// 支持日常校对（`.llmCorrection`）与改写与回复独立槽（`.llmAssist`）双密钥槽隔离，
+/// 并在 `.llmAssist` 上提供旧槽 `rewrite_llm_api_key` 的幂等向前迁移。
 enum KeychainStore {
     enum SecretSlot: String, Sendable {
         case llmCorrection = "llm_api_key"
@@ -27,7 +27,7 @@ enum KeychainStore {
         case malformedData
     }
 
-    /// 纯逻辑幂等密钥槽迁移（AS-D28，可脱离真实 Keychain 单测）：
+    /// 纯逻辑幂等密钥槽迁移（可脱离真实 Keychain 单测）：
     /// 先读新槽；新槽不存在（返回空串）时读旧槽；读到非空值后写入新槽并回读逐字比对一致才删旧槽；
     /// 任一步失败保留旧槽不删、本次继续返回旧槽值，不弹窗、不清空。
     static func migrateSecret(
@@ -203,7 +203,7 @@ enum KeychainStore {
         return .failure(.status(updateStatus))
     }
 
-    /// 传入空字符串会删除已保存的密钥；对于 `.llmAssist`，保存新密钥与清除密钥成功后均同步清理旧槽（AS-D28）。
+    /// 传入空字符串会删除已保存的密钥；对于 `.llmAssist`，保存新密钥与清除密钥成功后均同步清理旧槽。
     static func saveAPIKeyResult(_ key: String, slot: SecretSlot) -> Result<Void, KeychainSaveError> {
         let result = saveAccountResult(key, account: slot.rawValue)
         if case .success = result, slot == .llmAssist {

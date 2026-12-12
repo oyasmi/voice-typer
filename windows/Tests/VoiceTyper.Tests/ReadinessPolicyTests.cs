@@ -6,8 +6,8 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// 就绪判定（<see cref="ReadinessPolicy"/>）：显示状态、热键门禁与要执行的动作。历轮评审的就绪类缺陷
-/// （WT-01/WT-03/VW-11/VW-13）都出在这一层，这里把每个分支钉住。文案随界面语言变化，只断言结构与关键片段。
+/// 就绪判定（<see cref="ReadinessPolicy"/>）：覆盖显示状态、热键门禁与待执行动作的各分支约束。
+/// 文案随界面语言变化，只断言结构与关键片段。
 /// </summary>
 public class ReadinessPolicyTests
 {
@@ -80,7 +80,7 @@ public class ReadinessPolicyTests
     [Fact]
     public void Loading_KeepsActiveDictationDisplay_WithoutGating()
     {
-        // 空闲卸载后首次按热键：引擎边加载边录音，进行中的听写不能被"未就绪"覆盖（VW-13）。
+        // 空闲卸载后首次按热键：引擎边加载边录音，进行中的听写不能被"未就绪"覆盖。
         var during = ReadinessPolicy.Decide(Snapshot(AsrState.Loading, dictating: true, current: AppStateInfo.Recording));
         Assert.Equal(AppStateInfo.Recording, during.State);
         Assert.Equal(HotkeyGate.Unchanged, during.Gate);

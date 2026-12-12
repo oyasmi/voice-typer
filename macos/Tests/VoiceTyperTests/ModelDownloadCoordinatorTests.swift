@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// `ModelDownloadCoordinator` 的确定性编排测试（S-6）：
+/// `ModelDownloadCoordinator` 的确定性编排测试：
 /// 验证首次自动触发单次约束、指数退避重试与耗尽告警、用户取消中断退避、手动重试清零退避计数。
 @MainActor
 final class ModelDownloadCoordinatorTests: XCTestCase {

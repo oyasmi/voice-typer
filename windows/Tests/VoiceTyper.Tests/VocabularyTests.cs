@@ -7,7 +7,7 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// VOC-1 / VOC-7 / VOC-8：词汇配置、确定性替换与 LLM 词表。替换规则用例来自与 macOS 共享的
+/// 词汇配置、确定性替换与 LLM 词表。替换规则用例来自与 macOS 共享的
 /// <c>vocabulary_cases.json</c>（csproj 里 Link 自 <c>macos/Tests/VoiceTyperTests/Fixtures/</c>）。
 /// </summary>
 public class VocabularyTests
@@ -103,7 +103,7 @@ public class VocabularyTests
         Assert.Equal("用 Claude 写", OutputFormatter.FormatForOutput("用克劳德写", replacer));
     }
 
-    // ─── 配置（与 macOS AppConfigTests 的 VOC-1 段对应）─────────────
+    // ─── 配置（与 macOS AppConfigTests 的词汇段对应）────────────────
 
     [Fact]
     public void ValidationNormalizesEntries()
@@ -177,7 +177,7 @@ public class VocabularyTests
         Assert.True(config.Clone().Vocabulary.ContentEquals(config.Vocabulary));
     }
 
-    // ─── LLM 词表（VOC-8）──────────────────────────────────────
+    // ─── LLM 词表 ──────────────────────────────────────────────
 
     private static LlmCorrector.Config PayloadConfig() => new()
     {

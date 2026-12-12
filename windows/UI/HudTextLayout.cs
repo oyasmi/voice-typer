@@ -5,10 +5,10 @@ using VoiceTyper.Support;
 
 namespace VoiceTyper.UI;
 
-/// <summary>HUD 顶部行右侧的 Fluent 键帽提示（WHUD-4），例如 <c>[Right Ctrl] 跳过</c>、<c>[Right Ctrl] 结束</c>。</summary>
+/// <summary>HUD 顶部行右侧的 Fluent 键帽提示，例如 <c>[Right Ctrl] 跳过</c>、<c>[Right Ctrl] 结束</c>。</summary>
 internal readonly record struct HudShortcutBadge(string Key, string Action);
 
-/// <summary>跟随插入点时锁定的展开方向（WHUD-5）。</summary>
+/// <summary>跟随插入点时锁定的展开方向。</summary>
 internal enum HudCaretPlacement
 {
     Below,
@@ -17,7 +17,7 @@ internal enum HudCaretPlacement
 
 /// <summary>
 /// HUD 预览文本的排版、宽度档位、插入点方向锁定与文案格式化（纯逻辑，测量函数由调用方注入，可脱离 GDI+ 单测）。
-/// 对应 macOS 的 <c>RecordingHUDLayout.swift</c>（WHUD-1 / WHUD-4 / WHUD-5 / WHUD-7）。
+/// 对应 macOS 的 <c>RecordingHUDLayout.swift</c>。
 /// </summary>
 internal static class HudTextLayout
 {
@@ -31,7 +31,7 @@ internal static class HudTextLayout
     public const int ExpandedShortWidth = 380;
     /// <summary>展开态最宽档（约 36 个汉字一行，中文舒适行长），之后按整行滚动换行。</summary>
     public const int MaxWidth = 540;
-    /// <summary>跟随光标 / 插入点模式下的最大宽度：收窄宽度减少对光标下方正文/代码的遮挡（WHUD-5）。</summary>
+    /// <summary>跟随光标 / 插入点模式下的最大宽度：收窄宽度减少对光标下方正文/代码的遮挡。</summary>
     public const int NearCursorMaxWidth = 420;
 
     /// <summary>按落点返回允许的最大逻辑宽度（@96DPI）。</summary>
@@ -71,7 +71,7 @@ internal static class HudTextLayout
         Math.Clamp((int)Math.Ceiling(statusRowWidth), TransientCompactMinWidth, TransientCompactMaxWidth);
 
     /// <summary>
-    /// 浮窗出现时按三行预留高度决定落在插入点下方还是上方（WHUD-5）：
+    /// 浮窗出现时按三行预留高度决定落在插入点下方还是上方：
     /// 优先下方（不挡住正在输入的行）；下方装不下预留高度且上方装得下则翻到上方；
     /// 两侧都装不下完整三行时选剩余空间更大的一侧。
     /// </summary>
@@ -99,7 +99,7 @@ internal static class HudTextLayout
 
     /// <summary>
     /// 把 <paramref name="text"/> 从头按词换行，超过 <paramref name="maxLines"/> 行时只返回最后 <paramref name="maxLines"/> 行，
-    /// 并报告是否发生了顶部滚出（<c>DidScroll</c>，用于启用顶部渐隐，WHUD-7）。
+    /// 并报告是否发生了顶部滚出（<c>DidScroll</c>，用于启用顶部渐隐）。
     /// </summary>
     public static (string[] Lines, bool DidScroll) LastLinesWithScroll(
         string text, int maxLines, float maxWidth, Func<string, float> measure)
@@ -188,7 +188,7 @@ internal static class HudTextLayout
         return trimmed.Length <= InputDeviceNameLimit ? trimmed : trimmed[..InputDeviceNameLimit].TrimEnd() + "…";
     }
 
-    /// <summary>录音状态行文案（WHUD-4）：常规默认输入不常驻设备名，仅蓝牙自动切换内置麦时开头短暂展示。</summary>
+    /// <summary>录音状态行文案：常规默认输入不常驻设备名，仅蓝牙自动切换内置麦时开头短暂展示。</summary>
     public static string FormatRecordingStatus(string? inputDeviceName, bool switchedByAuto)
     {
         if (!switchedByAuto || string.IsNullOrWhiteSpace(inputDeviceName))
@@ -198,7 +198,7 @@ internal static class HudTextLayout
         return L10n.T("录音中") + " · " + TruncateDeviceName(inputDeviceName);
     }
 
-    /// <summary>录音期警告闪现附加当前实际设备名线索，便于第一时间排查静音麦克风（WHUD-4）。</summary>
+    /// <summary>录音期警告闪现附加当前实际设备名线索，便于第一时间排查静音麦克风。</summary>
     public static string FormatWarningStatus(string? message, string? inputDeviceName)
     {
         var baseText = string.IsNullOrWhiteSpace(message) ? L10n.T("识别提示") : message!;

@@ -88,7 +88,7 @@ public class HudTextLayoutTests
         Assert.Equal(new[] { "abcdefghij", "klmnopqrst", "uvwxyz" }, lines);
     }
 
-    // ─── 宽度档位与单行确认收束（WHUD-1 / WHUD-5）──────────────────
+    // ─── 宽度档位与单行确认收束 ────────────────────────────────────
 
     [Theory]
     [InlineData(160f, 0f, 0, nameof(HudPlacement.BottomCenter), 196)]   // 状态行很短：起步小胶囊
@@ -113,7 +113,7 @@ public class HudTextLayoutTests
         Assert.Equal(HudTextLayout.TransientCompactMaxWidth, HudTextLayout.ChooseTransientCompactWidth(500f));
     }
 
-    // ─── 插入点方向锁定（WHUD-5）─────────────────────────────────────
+    // ─── 插入点方向锁定 ────────────────────────────────────────────
 
     [Fact]
     public void CaretPlacement_LocksAboveWhenBelowCannotFitThreeLines()
@@ -146,7 +146,7 @@ public class HudTextLayoutTests
         Assert.Equal(326, tallTop);
     }
 
-    // ─── 按需设备名格式化（WHUD-4）───────────────────────────────────
+    // ─── 按需设备名格式化 ──────────────────────────────────────────
 
     [Fact]
     public void DeviceNameShownOnlyOnAutoSwitchOrWarning()

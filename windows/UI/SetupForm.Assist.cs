@@ -13,7 +13,7 @@ using VoiceTyper.Support;
 namespace VoiceTyper.UI;
 
 /// <summary>
-/// 设置窗口「改写与回复」页（AS-7）：三段式信息架构（开关与触发 / 三档模型与并行测试 / 安全上限）。
+/// 设置窗口「改写与回复」页：三段式信息架构（开关与触发 / 三档模型与并行测试 / 安全上限）。
 /// 复用 <see cref="SetupForm"/> 统一的 Fluent 卡片、字段、折叠区、DPI 缩放、常用服务商预设与底部统一保存事务。
 /// </summary>
 internal sealed partial class SetupForm

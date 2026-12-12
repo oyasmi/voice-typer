@@ -57,7 +57,7 @@ public class ConfigParityTests
         Assert.True(back.Llm.Stream);
     }
 
-    /// <summary>此前序列化根本没写 <c>interface_language</c>：用户在设置里切到英文，保存后重启又变回中文。</summary>
+    /// <summary>验证 <c>interface_language</c> 在序列化保存与重新加载后保持不变。</summary>
     [Fact]
     public void InterfaceLanguage_SurvivesSaveAndLoad()
     {

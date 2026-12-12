@@ -99,7 +99,7 @@ final class FbankParityTests: XCTestCase {
 
     /// 全零输入是唯一会触发对数下限分支的输入：`dump_reference_fixtures.py` 的合成信号
     /// 是正弦+噪声，能量永远不为零，两条金标准测试都测不到这个分支。不依赖模型/Python，
-    /// 直接用真实麦克风静音输入实测过的 Python 参考值做回归（R4-10）：全零输入的对数
+    /// 直接用真实麦克风静音输入实测过的 Python 参考值做回归：全零输入的对数
     /// 能量恒为 `log(FLT_EPSILON) ≈ -15.942385`，不是 `log(FLT_MIN) ≈ -87.3`。
     func testAllZeroInputHitsDocumentedLogFloor() {
         let frontend = FbankFrontend()

@@ -8,7 +8,7 @@ namespace VoiceTyper.Llm;
 
 /// <summary>
 /// 把用户填写的 LLM Base URL 结构化解析为最终请求地址，供设置页校验与
-/// <see cref="LlmCorrector"/> 复用同一份规则，避免非法输入在请求期才触发异常（F-03）。
+/// <see cref="LlmCorrector"/> 复用同一份规则，避免非法输入在请求期才触发异常。
 /// C# 直译自 <c>macos/Sources/VoiceTyper/LLM/LLMEndpoint.swift</c>。
 /// </summary>
 internal static class LlmEndpoint
@@ -45,7 +45,7 @@ internal static class LlmEndpoint
     /// 允许 https 用于任意 host；http 仅放行回环/私网地址（本机或局域网跑的
     /// Ollama/vLLM 等本地模型服务是常见场景，不应误伤）——明文 HTTP 下识别文本与
     /// <c>Authorization: Bearer &lt;key&gt;</c> 全程明文，放行任意公网 host 等于把两者
-    /// 交给链路上任何中间人（R2-07）。若输入已包含 <c>/chat/completions</c> 后缀则不重复追加。
+    /// 交给链路上任何中间人。若输入已包含 <c>/chat/completions</c> 后缀则不重复追加。
     /// </summary>
     public static ResolveResult Resolve(string baseUrl)
     {

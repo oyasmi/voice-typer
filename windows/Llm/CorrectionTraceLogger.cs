@@ -10,7 +10,7 @@ using VoiceTyper.Support;
 
 namespace VoiceTyper.Llm;
 
-/// <summary>校对会话在内存中暂存的轻量诊断草稿（TRACE-4）；仅在 <c>traceEnabled == true</c> 时构造。</summary>
+/// <summary>校对会话在内存中暂存的轻量诊断草稿；仅在 <c>traceEnabled == true</c> 时构造。</summary>
 internal sealed class CorrectionTraceDraft
 {
     public required string AsrRawText { get; init; }
@@ -27,7 +27,7 @@ internal sealed class CorrectionTraceDraft
 }
 
 /// <summary>
-/// 校对效果诊断记录 Schema v1（TRACE-3），以单行紧凑 JSON 写入独立本机 <c>.jsonl</c> 文件。
+/// 校对效果诊断记录 Schema v1，以单行紧凑 JSON 写入独立本机 <c>.jsonl</c> 文件。
 /// <b>白名单红线</b>：严禁包含 API Key、base_url、完整词汇表、音频样本、前台窗口标题或剪贴板内容。
 /// </summary>
 internal sealed class CorrectionTraceRecord
@@ -88,7 +88,7 @@ internal sealed class CorrectionTraceRecord
 }
 
 /// <summary>
-/// 独立本机校对诊断记录写入器（TRACE-2）。
+/// 独立本机校对诊断记录写入器。
 /// 默认写入 <c>%TEMP%\VoiceTyper\correction_trace.jsonl</c>，单文件上限 5 MB，保留最多 2 个备份
 /// （<c>.1</c> / <c>.2</c>），总容量硬顶 15 MB。独立锁串行写入，与 <see cref="AppLog"/> 彻底隔离；
 /// 任何 IO 失败只向主日志记脱敏错误类型并冷却 60 秒，绝不阻断上屏或泄露用户文本。
@@ -133,7 +133,7 @@ internal sealed class CorrectionTraceLogger
     }
 
     /// <summary>
-    /// 路径解析纯函数（TRACE-1 §3.1）：
+    /// 路径解析纯函数：
     /// 空串 / 含控制字符 / 相对路径 → 回落默认路径；支持环境变量展开；
     /// 以目录分隔符结尾或指向已存在目录 → 自动拼接 <c>correction_trace.jsonl</c>。
     /// </summary>
@@ -216,7 +216,7 @@ internal sealed class CorrectionTraceLogger
         }
     }
 
-    /// <summary>删除当前生效路径的主文件及全部 <c>.1</c>/<c>.2</c> 滚动备份（TRACE-2）。</summary>
+    /// <summary>删除当前生效路径的主文件及全部 <c>.1</c>/<c>.2</c> 滚动备份。</summary>
     public void Clear()
     {
         lock (_lock)

@@ -3,7 +3,7 @@ import Foundation
 
 /// 首次启动时从 ModelScope 拉取 SenseVoice-Small 权重。
 ///
-/// 端点与 sha256 均已实测验证（见 macos/DESIGN.md §4.4）：
+/// 端点与 sha256 均已实测验证：
 /// `https://www.modelscope.cn/api/v1/models/iic/SenseVoiceSmall-onnx/repo?Revision=master&FilePath=<file>`，
 /// 大文件走 302 → OSS，`Range` 请求返回 206，断点续传可用。
 @MainActor
@@ -95,7 +95,7 @@ final class ModelDownloader: NSObject {
     private var isCancelled = false
     /// 节流状态：241MB 的文件下载会产生几千次 `didWriteData` 回调，若每次都不加过滤地
     /// 跳到 MainActor 触发 `onProgress`，`AppCoordinator` 侧会跟着做几千次全量 UI 刷新
-    /// （`updateStatusUI` + `syncAuxiliaryWindows`）（R3-09）。`nonisolated(unsafe)`：需要在
+    /// （`updateStatusUI` + `syncAuxiliaryWindows`）。`nonisolated(unsafe)`：需要在
     /// `didWriteData`（nonisolated 的 delegate 回调）里同步判断是否要跳过本次回调，避免
     /// 为每一次回调都创建一个 `Task { @MainActor }`。只在 `URLSession` 的私有串行 delegate
     /// 队列（写）与 `performDownload` 在任务 resume 之前（重置）访问，二者有明确的先后关系，
@@ -107,7 +107,7 @@ final class ModelDownloader: NSObject {
     /// `nonisolated`：需要在 `urlSession(_:task:didCompleteWithError:)`（nonisolated 的
     /// delegate 回调）里落盘 resume data 时使用注入的目录，而不是硬编码
     /// `ModelLocator.downloadDestination`——否则测试注入的临时目录会被绕过，
-    /// `.resume` 碎片文件写进用户真实的模型目录（R2-11）。
+    /// `.resume` 碎片文件写进用户真实的模型目录。
     private nonisolated let downloadDestination: URL
     private var totalBytes: Int64 { fileSpecs.reduce(0) { $0 + $1.sizeHint } }
 
@@ -143,7 +143,7 @@ final class ModelDownloader: NSObject {
             if isCancelled { throw DownloadError.cancelled }
             let destURL = dir.appendingPathComponent(spec.name)
             if FileManager.default.fileExists(atPath: destURL.path), await Self.sha256Matches(destURL, spec.sha256) {
-                // 目标文件已完整就绪时顺带清掉可能遗留的临时碎片（S-3）。
+                // 目标文件已完整就绪时顺带清掉可能遗留的临时碎片。
                 try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(spec.name).part"))
                 try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(spec.name).resume"))
                 Self.removeSegmentFiles(for: spec, in: dir)
@@ -164,7 +164,7 @@ final class ModelDownloader: NSObject {
     /// 用 `cancel(byProducingResumeData:)` 而不是普通 `cancel()`：后者产生的
     /// `NSURLErrorCancelled` 不带 resume data，`didCompleteWithError` 里那段落盘逻辑
     /// 只对"系统触发的取消"（网络中断等）生效，用户主动点取消时永远走不到——
-    /// 表现为"取消再重来"等价于从零开始，241MB 的模型文件每次取消都要重下（R4-02）。
+    /// 表现为"取消再重来"等价于从零开始，241MB 的模型文件每次取消都要重下。
     func cancel() {
         isCancelled = true
         activeSegmentedTask?.cancel()
@@ -180,7 +180,7 @@ final class ModelDownloader: NSObject {
                 try? data.write(to: resumeDataURL, options: .atomic)
             } else {
                 // 系统未能产出可用的续传数据：清掉可能残留的旧 .resume，避免下次
-                // 用一份与本次进度无关的陈旧数据去续传（R4-03 的另一面）。
+                // 用一份与本次进度无关的陈旧数据去续传。
                 try? FileManager.default.removeItem(at: resumeDataURL)
             }
         })
@@ -210,7 +210,7 @@ final class ModelDownloader: NSObject {
                     resumeDataURL: resumeDataURL,
                     // 第二次本地重试强制丢弃 resume 数据、从零开始：陈旧或与本次失败
                     // 相关的 .resume 内容会让"重试"精确重放同一个失败，跨越一次
-                    // app 重启也不会自愈（R4-03）。
+                    // app 重启也不会自愈。
                     useResumeData: attempt == 0,
                     onProgress: onProgress
                 )
@@ -222,7 +222,7 @@ final class ModelDownloader: NSObject {
                 }
                 try Self.install(partURL, to: destURL)
                 try? FileManager.default.removeItem(at: resumeDataURL)
-                // S-3：若此前分段下载半途失败后回落到单连接并成功完装，清理遗留的 .seg* / .segmeta 碎片。
+                // 若分段下载半途失败后回落到单连接并成功安装，清理遗留的 .seg* / .segmeta 碎片。
                 Self.removeSegmentFiles(for: spec, in: dir)
                 return
             } catch {
@@ -295,7 +295,7 @@ final class ModelDownloader: NSObject {
 
     // MARK: - 分段并行下载
 
-    /// 分段续传旁路元数据（S-3）：记录切分时的总字节数与服务端 ETag，
+    /// 分段续传旁路元数据：记录切分时的总字节数与服务端 ETag，
     /// 避免远端文件更新或总长变化后把新老字节静默拼成损坏文件。
     private struct SegmentMetadata: Codable, Equatable {
         let totalBytes: Int64
@@ -355,7 +355,7 @@ final class ModelDownloader: NSObject {
             if isCancelled { throw DownloadError.cancelled }
             AppLog.model.warning("分段下载失败，回落单连接: \(String(describing: error), privacy: .public)")
             // 分段文件暂留：若后续单连接也因断网失败，下次启动仍可从已落盘的分段续传；
-            // 若单连接回落成功安装，则由 downloadOne 统一清理（S-3）。
+            // 若单连接回落成功安装，则由 downloadOne 统一清理。
             segmentedDownloadDisabled = true
             return false
         }
@@ -692,7 +692,7 @@ extension ModelDownloader: URLSessionDownloadDelegate {
         let fraction = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
 
         // 节流：变化 ≥0.5% 或距上次 ≥200ms 才转发一次；首尾两次（fraction 归零后的首次
-        // 回调、以及下载完成的 fraction==1）不节流，保证 UI 立即看到开始与结束（R3-09）。
+        // 回调、以及下载完成的 fraction==1）不节流，保证 UI 立即看到开始与结束。
         let now = CFAbsoluteTimeGetCurrent()
         let isEdge = fraction >= 1.0 || lastReportedProgress < 0
         guard isEdge
@@ -714,7 +714,7 @@ extension ModelDownloader: URLSessionDownloadDelegate {
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
     ) {
-        // 非 2xx（如 ModelScope 返回 404/HTML）不应把响应体当模型文件落盘（F-12）。
+        // 非 2xx（如 ModelScope 返回 404/HTML）不应把响应体当模型文件落盘。
         if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             let name = Self.fileName(for: downloadTask) ?? "unknown"
             Task { @MainActor in

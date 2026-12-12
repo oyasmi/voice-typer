@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 
-// MARK: - 无约束浮窗面板（允许透明阴影边距伸入屏幕边沿，HUD-5）
+// MARK: - 无约束浮窗面板（允许透明阴影边距伸入屏幕边沿）
 
 /// 允许内容中的透明阴影边距贴近或略微超出 `visibleFrame`，避免 AppKit 默认的
 /// `constrainFrameRect` 把紧贴屏幕底沿（24pt）的浮窗悄悄顶高。可见卡片本身仍由
@@ -13,7 +13,7 @@ final class HUDPanel: NSPanel {
     }
 }
 
-// MARK: - 双层同步投影（HUD-4 / HUD-5）
+// MARK: - 双层同步投影
 
 /// 替代系统默认 `NSWindow.hasShadow` 的自绘双层柔和投影。
 ///
@@ -49,7 +49,7 @@ final class HUDShadowView: NSView {
         layer?.masksToBounds = false
 
         // 收紧弥散影半径与偏移（10pt + 5pt 偏下 = 25pt <= bottom outset 26pt，左右 20pt），
-        // 避免高斯模糊边缘被透明窗口边界硬裁切（P1-C1）。
+        // 避免高斯模糊边缘被透明窗口边界硬裁切。
         ambientLayer.shadowColor = NSColor.black.cgColor
         ambientLayer.shadowOpacity = 0.34
         ambientLayer.shadowRadius = 10
@@ -116,7 +116,7 @@ final class HUDShadowView: NSView {
     }
 }
 
-// MARK: - 双层 0.5pt 光学描边（HUD-4）
+// MARK: - 双层 0.5pt 光学描边
 
 /// 独立于 `NSVisualEffectView` 的双层玻璃光学描边：
 /// - 外圈极细暗边（`black@0.40`）：在白色网页/文档等浅色背景上轮廓依然锐利；
@@ -229,7 +229,7 @@ final class HUDOpticalBorderView: NSView {
     }
 }
 
-// MARK: - 左侧克制状态微光（HUD-4）
+// MARK: - 左侧克制状态微光
 
 /// 位于磨砂层与前景之间的左侧径向状态柔光，提供克制的色彩情绪线索（alpha ≤ 0.15）。
 @MainActor
@@ -324,7 +324,7 @@ final class HUDAmbientGlowView: NSView {
     }
 }
 
-// MARK: - 极简键帽提示徽章（HUD-3）
+// MARK: - 极简键帽提示徽章
 
 /// 顶部行右侧的键帽操作提示，例如 `[Esc] 取消`、`[Fn🌐] 结束`、`[Fn🌐] 跳过`。
 /// 用独立低饱和微键帽呈现，替代早期与状态行拼接的纯文本 `· 再按 X 结束`。

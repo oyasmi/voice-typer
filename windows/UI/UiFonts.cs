@@ -5,8 +5,8 @@ using VoiceTyper.Support;
 namespace VoiceTyper.UI;
 
 /// <summary>
-/// 窗口界面用的字体：按界面语言选字体族，并按 (字体族, 字号, 粗细) 共享实例。
-/// 此前每个标签都 <c>new Font</c>，设置页光标签就有几十个互不相同的 GDI+ 字体对象。
+/// 窗口界面用的字体：按界面语言选字体族，并按 (字体族, 字号, 粗细) 共享实例，
+/// 避免各控件重复创建 GDI+ 字体对象。
 /// 实例随进程存活，不要 Dispose；只在 UI 线程使用。
 /// </summary>
 internal static class UiFonts

@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// VOC-5：带偏置的 CTC 前缀束搜索。合成 logits 的规则用例来自与 Windows 共享的 `ctc_hotword_cases.json`。
+/// 带偏置的 CTC 前缀束搜索。合成 logits 的规则用例来自与 Windows 共享的 `ctc_hotword_cases.json`。
 final class CTCPrefixBeamSearchTests: XCTestCase {
     private struct CaseFile: Decodable {
         let version: Int
@@ -130,7 +130,7 @@ final class CTCPrefixBeamSearchTests: XCTestCase {
         }
     }
 
-    /// §5.8：logits 含 NaN 时抛错（由引擎回退贪心），不返回垃圾结果、不崩溃。
+    /// logits 含 NaN 时抛错（由引擎回退贪心），不返回垃圾结果、不崩溃。
     func testNonFiniteLogitsThrow() {
         let tokens = ["<unk>", "<s>", "</s>", "A", "B"]
         let logits = [Float](repeating: .nan, count: 3 * tokens.count)
@@ -145,7 +145,7 @@ final class CTCPrefixBeamSearchTests: XCTestCase {
         XCTAssertLessThan(light.acousticGate, strong.acousticGate)
     }
 
-    // MARK: - 性能（§10.4）
+    // MARK: - 性能
 
     /// 2000 帧（≈120s）× 25055、约 75% blank 帧、200 条词汇。只断言宽松上限防数量级退化：
     /// 测试按 Debug 构建运行，比 Release 慢约 10 倍；真实数值看真机度量日志的 `decode_ms`。

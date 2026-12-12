@@ -2,11 +2,7 @@ import XCTest
 @testable import VoiceTyper
 
 /// `applyLFR`/`applyCMVN` 的纯 Swift 结构性测试：不依赖模型或 Python 参考实现，
-/// 任何机器都能跑。这两个函数此前只通过 `FbankParityTests`（需要真实模型，无模型环境
-/// 下 XCTSkip）间接覆盖，而现有金标准夹具（0.62s 合成正弦，60 帧）恰好凑不出
-/// `applyLFR` 的尾帧补齐分支——`framesLFR=10` 时最后一帧 `paddedT-start=9 ≥ m=7`，
-/// 走的是普通分支，补齐逻辑一次都没被跑到过（R4-09）。这里用手算验证过的小数组
-/// 直接覆盖尾帧补齐与左侧补齐两条路径。
+/// 任何机器都能跑。这里用手算验证过的小数组直接覆盖左侧补齐、普通帧与尾帧补齐路径。
 final class LFRCMVNTests: XCTestCase {
     /// 构造第 i 帧为 `[Float(i)]`（1 维），便于从输出直接读出用了哪些原始帧拼接而成。
     private func indexedFeats(count: Int) -> [[Float]] {
@@ -73,7 +69,7 @@ final class LFRCMVNTests: XCTestCase {
         XCTAssertEqual(normalized[1], expectedRow1)
     }
 
-    /// S-5 回归：`applyLFRCMVNFlat` 在含左侧复制、普通帧、尾帧补齐以及多维特征下，
+    /// `applyLFRCMVNFlat` 在含左侧复制、普通帧、尾帧补齐以及多维特征下，
     /// 必须与 `applyCMVN(applyLFR(...))` 逐 bit 完全一致。
     func testApplyLFRCMVNFlatMatchesTwoStagePipelineBitForBit() {
         for frameCount in [0, 1, 5, 12, 13, 19] {

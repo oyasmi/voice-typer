@@ -8,14 +8,13 @@ namespace VoiceTyper;
 
 internal static class Program
 {
-    // 会话范围（Local\）而非 Global\：不跨登录会话互斥，同机多用户可各自独立运行（R4-1）。
+    // 会话范围（Local\）而非 Global\：不跨登录会话互斥，同机多用户可各自独立运行。
     private const string MutexName = "Local\\VoiceTyper.Unified.SingleInstance";
 
     [STAThread]
     private static int Main()
     {
-        // 单例保护；与 client_windows_native（VoiceTyperClient）用不同的 mutex 名，
-        // 两个 App 可以同时装但不建议同时跑（见 windows/DESIGN.md §11 "两个 App 同时安装"）。
+        // 单例保护；与旧客户端（VoiceTyperClient）用不同的 mutex 名，两个应用可同时安装但不建议同时运行。
         // 托盘菜单与设置窗口都是带着文案构造出来的，界面语言必须在这之前定下来。
         L10n.Bootstrap();
 
@@ -92,7 +91,7 @@ internal static class Program
     }
 
     /// <summary>创建会话范围单实例互斥体。命名冲突 / 权限不足时退化为"不做单例保护"
-    /// 而非拒绝启动（R4-1）。</summary>
+    /// 而非拒绝启动。</summary>
     private static Mutex? TryCreateSingleInstanceMutex(out bool createdNew)
     {
         try

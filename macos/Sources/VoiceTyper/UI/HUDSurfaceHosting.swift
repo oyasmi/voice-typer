@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// HUD 卡片底面材质宿主抽象（P2-1）：
+/// HUD 卡片底面材质宿主抽象：
 /// - macOS 14–15：`VibrantGlassHUDSurface`（`NSVisualEffectView(.hudWindow)` + 调暗遮罩层）；
 /// - macOS 26+（Xcode 26 / Swift 6.2+ 编译）：`LiquidGlassHUDSurface`（原生 `NSGlassEffectView`），
 ///   并同样响应「降低透明度」与「增强对比度」系统无障碍偏好。

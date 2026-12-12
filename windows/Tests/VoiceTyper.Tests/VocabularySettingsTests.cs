@@ -6,7 +6,7 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// VOC-9：设置页「词汇」不依赖 WinForms 的逻辑（行 ↔ 配置、状态列、从最近结果添加），与 macOS
+/// 设置页「词汇」不依赖 WinForms 的逻辑（行 ↔ 配置、状态列、从最近结果添加），与 macOS
 /// <c>SettingsViewModelVocabularyTests</c> 同一组语义。界面线程上的表格行为见 <c>SetupFormTests</c>。
 /// 文案可能被并行的语言测试切换，这里只断言种类与结构，不断言提示文字。
 /// </summary>

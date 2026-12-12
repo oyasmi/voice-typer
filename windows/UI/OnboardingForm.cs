@@ -71,7 +71,7 @@ internal sealed class OnboardingForm : Form
     private int _contentPadX = 28;
     private int _contentInnerWidth = 604;
     /// <summary>本次重排要显示的控件集合（<see cref="Place"/> 系列填入）。重排结束统一做可见性 diff：
-    /// 先全部隐藏再逐个显示会在下载进度每 200ms 刷一次时产生可见的闪烁（REVIEW_UX U-01）。</summary>
+    /// 先全部隐藏再逐个显示会在下载进度每 200ms 刷一次时产生可见的闪烁。</summary>
     private readonly HashSet<Control> _shown = new();
 
     public OnboardingForm(OnboardingModel model)

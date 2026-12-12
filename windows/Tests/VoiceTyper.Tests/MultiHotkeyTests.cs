@@ -5,7 +5,7 @@ using Xunit;
 
 namespace VoiceTyper.Tests;
 
-/// <summary>验证单钩子双槽位热键协调器（AS-6 / AS-D11）：双槽互斥、修饰键同步、Esc 取消与双魔数。</summary>
+/// <summary>验证单钩子双槽位热键协调器：双槽互斥、修饰键同步、Esc 取消与双魔数。</summary>
 public class MultiHotkeyTests
 {
     private const int VK_SPACE = 0x20;
@@ -118,7 +118,7 @@ public class MultiHotkeyTests
         Assert.Equal((ResultCardKeyAction.DismissEsc, true), filter.OnKey(NativeMethods.VK_ESCAPE, isDown: true, hasModifiers: false));
         Assert.Equal((ResultCardKeyAction.None, true), filter.OnKey(NativeMethods.VK_ESCAPE, isDown: false, hasModifiers: false));
 
-        // AS-D18：卡片展示期间按纯 Ctrl+V 粘贴，必须放行按键（不消费）同时自动关闭浮卡
+        // 卡片展示期间按纯 Ctrl+V 粘贴，必须放行按键（不消费）同时自动关闭浮卡
         filter.SetState(visible: true, enterArmed: true);
         Assert.Equal(
             (ResultCardKeyAction.DismissPaste, false),

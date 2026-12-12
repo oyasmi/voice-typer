@@ -1,12 +1,12 @@
 import Foundation
 
-/// 词汇编译报告（VOC-3）：逐条给出识别层的生效状态，供设置页「状态」列显示。
-/// 报告里有词条文本，只在内存里交给界面，**不得写入日志**（VOC-D9）。
+/// 词汇编译报告：逐条给出识别层的生效状态，供设置页「状态」列显示。
+/// 报告里有词条文本，只在内存里交给界面，**不得写入日志**。
 struct HotwordCompileReport: Equatable, Sendable {
     enum Status: String, Sendable {
         /// 至少一条 token 序列进入上下文图。
         case biased
-        /// 写法只有 1 个 token（单个汉字、单个词片），不参与偏置，只做替换（VOC-D6）。
+        /// 写法只有 1 个 token（单个汉字、单个词片），不参与偏置，只做替换。
         case tooShort = "too_short"
         /// 含词表里没有的字符（生僻扩展区汉字、emoji、全角符号等）。
         case unsupportedCharacters = "unsupported"
@@ -34,7 +34,7 @@ struct HotwordCompileReport: Equatable, Sendable {
     }
 }
 
-/// 模型词表的字符级前缀树，用来把热词写法切成 token（VOC-3 步骤 2）。
+/// 模型词表的字符级前缀树，用来把热词写法切成 token。
 /// 只收普通 token：排除 id 0–2（`<unk>` `<s>` `</s>`）与 `<|…|>` 特殊 token。
 /// 一个引擎只建一次（约 25k token），之后不可变。
 final class TokenTrie: Sendable {
@@ -117,7 +117,7 @@ final class TokenTrie: Sendable {
     }
 }
 
-/// 把词汇表编译成上下文图要用的 token 序列（VOC-3）。纯函数，可在任意线程调用。
+/// 把词汇表编译成上下文图要用的 token 序列。纯函数，可在任意线程调用。
 enum HotwordCompiler {
     /// SentencePiece 的词首标记。
     static let wordBoundary: Unicode.Scalar = "\u{2581}"
@@ -195,7 +195,7 @@ enum HotwordCompiler {
         for (index, variant) in rawVariants(of: surface).enumerated() {
             let found = trie.bestSegmentations(of: Array(variant.unicodeScalars))
             guard let first = found.first else { continue }
-            // 原写法本身就是一个 token：模型能直接输出它，其余大小写变体的偏置只会把结果推向别的写法（VOC-D6）。
+            // 原写法本身就是一个 token：模型能直接输出它，其余大小写变体的偏置只会把结果推向别的写法。
             if index == 0, first.count < 2 { return .tooShort }
             best.append(first)
             secondBest.append(contentsOf: found.dropFirst())
@@ -210,7 +210,7 @@ enum HotwordCompiler {
         return result.isEmpty ? .tooShort : .sequences(result)
     }
 
-    // MARK: - 原始串变体（VOC-3 步骤 1）
+    // MARK: - 原始串变体
 
     private enum SegmentKind {
         /// 连续 ASCII 字母数字。

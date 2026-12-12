@@ -107,7 +107,7 @@ final class SettingsViewModelAssistTests: XCTestCase {
         let slots = InMemoryKeySlots()
         let vm = makeViewModel(slots: slots)
         var base = AppConfig()
-        base.llm.enabled = false // 刻意关闭日常校对，验证 AS-D5 独立运行
+        base.llm.enabled = false // 刻意关闭日常校对，验证改写与回复独立运行
         base.llm.baseURL = "https://api.openai.com/v1"
         base.llm.model = "gpt-4o-mini"
         vm.load(config: base, launchAtLogin: false)

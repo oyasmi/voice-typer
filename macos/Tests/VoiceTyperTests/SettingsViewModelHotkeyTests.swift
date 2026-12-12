@@ -5,7 +5,7 @@ import XCTest
 ///
 /// 这里只碰热键相关的入口，**刻意不调用 `SettingsViewModel.load(config:launchAtLogin:)`**：
 /// 它会去读 Keychain，而 hosted 单元测试里那会触碰用户真实的钥匙串（同 `AppDelegate`
-/// 里 R2-02 的理由）。直接给 `hotkeyConfig` 赋初值即可覆盖被测逻辑。
+/// 里的测试宿主隔离理由）。直接给 `hotkeyConfig` 赋初值即可覆盖被测逻辑。
 @MainActor
 final class SettingsViewModelHotkeyTests: XCTestCase {
     /// 捕获 `onSaveConfig` 收到的配置。用引用类型，避免闭包捕获值语义的拷贝。
@@ -133,7 +133,7 @@ final class SettingsViewModelHotkeyTests: XCTestCase {
         XCTAssertEqual(vm.hotkeyMessageKind, .error)
     }
 
-    /// S-4 回归：识别语言作为「语音模型」分组下的即时保存项，切换立即落盘；保存失败回退到已生效语言。
+    /// 识别语言作为「语音模型」分组下的即时保存项，切换立即落盘；保存失败回退到已生效语言。
     func testCommitLanguagePersistsImmediatelyAndRevertsOnFailure() async {
         let vm = SettingsViewModel()
         var saved: AppConfig?
@@ -153,7 +153,7 @@ final class SettingsViewModelHotkeyTests: XCTestCase {
         XCTAssertEqual(vm.modelMessageKind, .error)
     }
 
-    /// S-4 回归：空闲卸载时长保存失败时必须回退 Picker 显示值（此前漏写回退）。
+    /// 空闲卸载时长保存失败时必须回退 Picker 显示值。
     func testCommitIdleUnloadMinutesRevertsOnFailure() async {
         let vm = SettingsViewModel()
         vm.onSaveConfig = { _ in }
@@ -170,7 +170,7 @@ final class SettingsViewModelHotkeyTests: XCTestCase {
         XCTAssertEqual(vm.modelMessageKind, .error)
     }
 
-    /// S-4 回归：即时保存项或菜单栏快捷开关回写配置时（`syncAppliedConfig`），
+    /// 即时保存项或菜单栏快捷开关回写配置时（`syncAppliedConfig`），
     /// 不得冲掉用户在「智能校对」区尚未点击保存的草稿或 API Key，也不得清空既有提示。
     func testSyncAppliedConfigPreservesUnsavedLLMDraftsAndMessages() async {
         let vm = SettingsViewModel()

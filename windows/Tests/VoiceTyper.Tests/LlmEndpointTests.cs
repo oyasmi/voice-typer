@@ -4,7 +4,7 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>API Base URL 是用户手输的，且 API Key 会随请求发往这个地址：归一化要稳，
-/// 明文 HTTP 只允许回环 / 私网（R2-07），其余一律拒绝。对应 macOS <c>LLMEndpointTests</c>。</summary>
+/// 明文 HTTP 只允许回环 / 私网，其余一律拒绝。对应 macOS <c>LLMEndpointTests</c>。</summary>
 public class LlmEndpointTests
 {
     private static string? Resolved(string input) => LlmEndpoint.ChatCompletionsUrl(input)?.AbsoluteUri;

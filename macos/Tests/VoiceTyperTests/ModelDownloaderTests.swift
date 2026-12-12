@@ -4,8 +4,8 @@ import XCTest
 /// 完整的网络下载流程（断点续传、并发下载任务）依赖 URLSessionDownloadTask 的
 /// 系统级行为，不适合用 URLProtocol 打桩做确定性单测；这里覆盖可以纯函数化验证的部分：
 /// sha256 校验、pin 常量的自洽性，以及用 URLProtocol 打桩可以确定性覆盖的失败路径：
-/// HTTP 非 2xx、取消后不再重试、sha256 不匹配（F-11/F-12）。真正的下载路径由
-/// `scripts/fetch_model.sh` 与手动验收覆盖（见 macos/DESIGN.md §7、§10 P5）。
+/// HTTP 非 2xx、取消后不再重试、sha256 不匹配。真正的下载路径由
+/// `scripts/fetch_model.sh` 与手动验收覆盖。
 @MainActor
 final class ModelDownloaderTests: XCTestCase {
     func testSha256MatchesKnownFile() async throws {
@@ -182,15 +182,15 @@ final class ModelDownloaderTests: XCTestCase {
         XCTAssertEqual(attemptCounter.count, 1, "取消后不应发起第二次尝试")
     }
 
-    // 注：cancel()/performDownload 围绕真实 resume data 的行为（R4-02/R4-03，见
+    // 注：cancel()/performDownload 围绕真实 resume data 的行为（见
     // ModelDownloader.swift 的对应注释）没有配套单测——实测过程中确认，只要预先在磁盘上
     // 放一份非本次会话产出的 `.resume` 文件，`downloadOne` 第一次尝试就会把它喂给
     // `downloadTask(withResumeData:)`，而系统对不是自己刚刚产出的续传数据长期缺乏
     // 健壮的容错：无论是完全无关的字节，还是结构正确但语义不对的 plist，都会在
     // CFNetwork 内部直接让进程 abort，不是可捕获的 Swift 错误。这正是本文件顶部
     // doc comment 里"断点续传...不适合用 URLProtocol 打桩做确定性单测"这句话想说的事，
-    // 用合成数据去验证这条路径反而会让测试本身变成一个偶发崩溃源。这两处修复改为靠
-    // 代码审查 + 手工验证覆盖（见 macos/DESIGN.md §7 的模型下载验收步骤）。
+    // 用合成数据去验证这条路径反而会让测试本身变成一个偶发崩溃源。这部分行为通过
+    // 代码审查与手工验证覆盖。
 
     private func shell(_ command: String) throws -> String {
         let process = Process()

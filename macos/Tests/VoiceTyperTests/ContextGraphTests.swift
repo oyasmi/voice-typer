@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// VOC-4：上下文图的逐步打分。token id 用小整数即可，图不关心词表。
+/// 上下文图的逐步打分。token id 用小整数即可，图不关心词表。
 final class ContextGraphTests: XCTestCase {
     private let b = 1.5
 

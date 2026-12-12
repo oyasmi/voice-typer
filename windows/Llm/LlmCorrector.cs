@@ -15,7 +15,7 @@ namespace VoiceTyper.Llm;
 
 /// <summary>
 /// 稳定的领域错误分类，只暴露状态码/错误类型，绝不携带响应正文——响应正文可能回显了
-/// 送去的识别文本，落日志等于把用户听写内容留档（W-02，见 AGENTS.md 日志约束）。
+/// 送去的识别文本，落日志等于把用户听写内容留档（见 AGENTS.md 日志约束）。
 /// C# 直译自 macOS <c>LLMCorrector.LLMError</c>。
 /// </summary>
 internal enum LlmErrorKind { RequestFailed, HttpStatus, MalformedResponse }
@@ -32,7 +32,7 @@ internal sealed class LlmException : Exception
 
 /// <summary>
 /// OpenAI 兼容的 LLM 纠错客户端。底层 HTTP / SSE / <c>thinking</c> 探测与能力缓存统一委托给共享的
-/// <see cref="OpenAiChatClient"/>（AS-D6）。任何失败（网络/超时/鉴权/解析）都返回原文，绝不丢掉已识别文本。
+/// <see cref="OpenAiChatClient"/>。任何失败（网络/超时/鉴权/解析）都返回原文，绝不丢掉已识别文本。
 /// </summary>
 internal sealed class LlmCorrector : IDisposable
 {
@@ -45,7 +45,7 @@ internal sealed class LlmCorrector : IDisposable
         public required double Temperature { get; init; }
         public required int MaxTokens { get; init; }
         public required double Timeout { get; init; }
-        /// <summary>是否使用 SSE 流式响应实时推送校对预览（P2-3）；默认关闭。</summary>
+        /// <summary>是否使用 SSE 流式响应实时推送校对预览；默认关闭。</summary>
         public bool Stream { get; init; } = false;
     }
 
@@ -56,7 +56,7 @@ internal sealed class LlmCorrector : IDisposable
     /// <summary>把待校对文本包裹在标签内，与指令结构性隔离，降低被当成对话/指令的概率。</summary>
     private static string Wrap(string text) => $"<asr_text>\n{text}\n</asr_text>";
 
-    /// <summary>最后一条 user 消息：顺序为 <c>&lt;scene&gt;</c>（可选）→ <c>&lt;glossary&gt;</c>（可选）→ <c>&lt;asr_hints&gt;</c>（可选）→ <c>&lt;asr_text&gt;</c>（必选）（VOC-8 / HINT-6 / P2-3）。</summary>
+    /// <summary>最后一条 user 消息：顺序为 <c>&lt;scene&gt;</c>（可选）→ <c>&lt;glossary&gt;</c>（可选）→ <c>&lt;asr_hints&gt;</c>（可选）→ <c>&lt;asr_text&gt;</c>（必选）。</summary>
     internal static string UserMessage(string text, IReadOnlyList<string>? glossary,
         IReadOnlyList<AcousticHint>? hints = null, AppSceneCategory scene = AppSceneCategory.General)
     {
@@ -92,7 +92,7 @@ internal sealed class LlmCorrector : IDisposable
         return sb.ToString();
     }
 
-    /// <summary>过滤词条中的 <c>&lt;</c>、<c>&gt;</c> 与换行，避免类似 <c>Vector&lt;float&gt;</c> 的术语干扰 XML 提示边界（P0-8）。</summary>
+    /// <summary>过滤词条中的 <c>&lt;</c>、<c>&gt;</c> 与换行，避免类似 <c>Vector&lt;float&gt;</c> 的术语干扰 XML 提示边界。</summary>
     internal static string? SanitizeGlossaryTerm(string term)
     {
         var cleaned = term
@@ -104,7 +104,7 @@ internal sealed class LlmCorrector : IDisposable
         return cleaned.Length == 0 ? null : cleaned;
     }
 
-    /// <summary>动态放宽长口述校对超时上限（P0-8，对齐 macOS）。</summary>
+    /// <summary>动态放宽长口述校对超时上限（对齐 macOS）。</summary>
     internal static double EffectiveTimeout(string text, double configuredTimeout)
     {
         var configured = Math.Max(1.0, configuredTimeout);

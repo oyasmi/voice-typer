@@ -2,7 +2,7 @@ import Foundation
 
 /// 识别文本上屏前的确定性格式化。位于 `TextPostprocessor`（识别契约）之后，
 /// 不参与金标准比对；规则与 `Resources/correction.md` 第 7 条一致，
-/// 与 Windows 共用 `Fixtures/text_format_cases.json`（R8-F2）。
+/// 与 Windows 共用 `Fixtures/text_format_cases.json`。
 enum OutputFormatter {
     /// 中文与英文单词之间补一个半角空格。只增不删，幂等。
     ///
@@ -48,16 +48,16 @@ enum OutputFormatter {
     /// 上屏前的完整格式化链。完整处理链：
     ///
     /// ```
-    /// CTC 解码（VOC-5）→ TextPostprocessor（识别契约，不变）
+    /// CTC 解码 → TextPostprocessor（识别契约，不变）
     ///   → VocabularyReplacer.apply        —— LocalASRSession.completeWithASRText，LLM 之前
-    ///   → LLM 校对（附词表，VOC-8）
+    ///   → LLM 校对（附词表）
     ///   → formatForOutput：
     ///         VocabularyReplacer.apply    —— LLM 可能改回去；幂等，未启用 LLM 时是空操作
-    ///       → applyCJKLatinSpacing（R8-F2）
+    ///       → applyCJKLatinSpacing
     /// ```
     ///
     /// 替换必须在加空格之前：`用克劳德写` 先变成 `用Claude写`，才能再补成 `用 Claude 写`。
-    /// 预览不经过 `completeWithASRText`，只在这里替换一次。R8-F3（衔接空格）会在这里扩展。
+    /// 预览不经过 `completeWithASRText`，只在这里替换一次。
     static func formatForOutput(_ text: String, vocabulary: VocabularyReplacer) -> String {
         applyCJKLatinSpacing(vocabulary.apply(text))
     }

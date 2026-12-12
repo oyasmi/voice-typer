@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import VoiceTyper
 
-/// HUD 的排版、尺寸档位、阴影边距、光标定位与状态收束测试（HUD-1~7）。
+/// HUD 的排版、尺寸档位、阴影边距、光标定位与状态收束测试。
 ///
 /// 值得测的理由：`lastLines` 决定了长听写时用户看到的是自己**刚说完**的话还是
 /// 一段话的开头；行数、宽度档位与阴影边距换算一旦失准，就会静默退化为裁字或跳动。
@@ -36,7 +36,7 @@ final class HUDLayoutTests: XCTestCase {
         )
     }
 
-    /// 按整行滚动：文字逐字增长时，显示窗口的起点只会跳到原先某一行的行首，不会逐字往前爬；
+    /// 按整行滚动：文字逐字增长时，显示窗口的起点只会跳到已有某一行的行首，不会逐字往前爬；
     /// 起点不变期间，已经显示的行一字不动。
     func testOverflowScrollsByWholeLines() {
         let source = String(repeating: "我们下周和 backend 一起 review 一下接口的设计，", count: 12)
@@ -134,7 +134,7 @@ final class HUDLayoutTests: XCTestCase {
         }
     }
 
-    // MARK: - 宽度档位、设备名策略与阴影换算（HUD-1 / HUD-3 / HUD-5 / HUD-6）
+    // MARK: - 宽度档位、设备名策略与阴影换算
 
     func testWidthStepsFollowContentAndNearCursorCap() {
         let compactRange = RecordingHUDController.compactWidthRange
@@ -249,7 +249,7 @@ final class HUDLayoutTests: XCTestCase {
         XCTAssertEqual(successCard.height, RecordingHUDController.compactHeight, accuracy: 0.5)
     }
 
-    // MARK: - 只读解读结果浮卡阅读排版（三档宽度 + 屏幕比例动态高度）
+    // MARK: - 结果卡片阅读排版（三档宽度 + 屏幕比例动态高度）
 
     func testReadOnlyResultCardWidthTiersAndNearCursorAllowance() {
         XCTAssertEqual(

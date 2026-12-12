@@ -1,12 +1,12 @@
 import Foundation
 
-/// 改写与回复 / 生成请求任务类型（AS-3 / AS-4）。
+/// 改写与回复 / 生成请求任务类型。
 enum AssistTask: String, Equatable, Sendable {
     case selection
     case generate
 }
 
-/// 改写与回复失败原因分类（AS-3 §5.3）。严格零文本枚举，可直接进入 `DictationMetrics`。
+/// 改写与回复失败原因分类。严格零文本枚举，可直接进入 `DictationMetrics`。
 enum AssistFailureReason: String, Equatable, Error, Sendable {
     case timeout
     case cancelled
@@ -21,7 +21,7 @@ enum AssistFailureReason: String, Equatable, Error, Sendable {
     case degenerateLoop = "degenerate_loop"
 }
 
-/// `LLMAssistant` 强类型结果（INV-2：失败时不携带指令原文，调用方严禁覆写原选区）。
+/// `LLMAssistant` 强类型结果（失败时不携带指令原文，调用方严禁覆写原选区）。
 enum AssistOutcome: Equatable, Sendable {
     case succeeded(
         text: String,
@@ -51,7 +51,7 @@ struct ValidatedAssistOutput: Equatable, Sendable {
     let isTruncated: Bool
 }
 
-/// 首行 `<mode>rewrite|reply</mode>` 解析器（AS-D21 / §5.4，与 Windows `AssistModeParser` 逐字一致）。
+/// 首行 `<mode>rewrite|reply</mode>` 解析器（与 Windows `AssistModeParser` 逐字一致）。
 /// 仅跳过前导空行，未命中时完整保留正文首行水平缩进。
 enum AssistModeParser {
     private static let leadingModeTagPattern = try! NSRegularExpression(
@@ -127,7 +127,7 @@ enum AssistModeParser {
     }
 }
 
-/// 流式前缀触发解析器（AS-D21 / §5.5，与 Windows `AssistStreamParser` 逐字一致）：
+/// 流式前缀触发解析器（与 Windows `AssistStreamParser` 逐字一致）：
 /// - 剥离已闭合 `<think>…</think>`；未闭合 `<think` 不计数、不决策；
 /// - 首字符非 `<` 立即判 `missing` 零延迟放行；
 /// - 仅首字符为 `<` 且仍可能是 `<mode` 前缀、不含换行且 UTF-16 长度 < 48 时缓冲。
@@ -214,7 +214,7 @@ private final class OnceFlag: @unchecked Sendable {
     }
 }
 
-/// 选中文本改写与回复及无选区生成客户端（AS-3 / AS-4 / INV-2）。
+/// 选中文本改写与回复及无选区生成客户端。
 /// 与 `LLMCorrector` 共享底层 `OpenAIChatClient`，使用独立 Prompt、16 组 Few-Shot 与严格失败熔断策略。
 actor LLMAssistant {
     let config: ResolvedLLMConfig
@@ -438,7 +438,7 @@ actor LLMAssistant {
         }
     }
 
-    // MARK: - 动态预算计算（§5.2）
+    // MARK: - 动态预算计算
 
     static func effectiveMaxTokens(
         configured: Int,
@@ -484,7 +484,7 @@ actor LLMAssistant {
         "约 \(recommendedMaxOutputChars(for: maxOutputTokens)) 字以内（上限 \(maxOutputTokens) tokens）"
     }
 
-    // MARK: - XML 组装与防逃逸（§5.2）
+    // MARK: - XML 组装与防逃逸
 
     private static let selectedTextEscapeRegexes: [(NSRegularExpression, String)] = [
         (try! NSRegularExpression(pattern: "</selected_text>", options: [.caseInsensitive]), "<\\/selected_text>"),
@@ -581,7 +581,7 @@ actor LLMAssistant {
         return messages
     }
 
-    // MARK: - 输出安全校验与流式预览脱敏（§5.4 / §5.5）
+    // MARK: - 输出安全校验与流式预览脱敏
 
     private static let leadingThinkOpenPattern = try! NSRegularExpression(
         pattern: "^[ \\t]*<think(?:\\s[^>]*)?>",
@@ -801,7 +801,7 @@ actor LLMAssistant {
         return originalLower.contains("<\(tagName)") || originalLower.contains("</\(tagName)")
     }
 
-    /// 仅对可编辑直接替换路径生效的选区首尾空白/换行「信封还原」与 CRLF 归一（AS-D19）。
+    /// 仅对可编辑直接替换路径生效的选区首尾空白/换行「信封还原」与 CRLF 归一。
     static func restoreSelectionEnvelope(_ rewritten: String, original: String) -> String {
         guard !rewritten.isEmpty, !original.isEmpty else { return rewritten }
 
@@ -990,7 +990,7 @@ actor LLMAssistant {
         return false
     }
 
-    // MARK: - 固定 16 组 Few-Shot（§7，与 Windows LlmAssistant.cs 逐字一致）
+    // MARK: - 固定 16 组 Few-Shot（与 Windows LlmAssistant.cs 逐字一致）
 
     static let assistFewShotMessages: [[String: String]] = [
         // 1. 中译英 + 去指令填充词 + 无动词短指令
@@ -1056,7 +1056,7 @@ actor LLMAssistant {
             "role": "assistant",
             "content": "<mode>rewrite</mode>\n/// 将整数夹逼到指定闭区间内；若上下界颠倒则自动交换。\nfunc clamp(_ value: Int, min lo: Int, max hi: Int) -> Int {\n    let lower = Swift.min(lo, hi)\n    let upper = Swift.max(lo, hi)\n    return Swift.min(Swift.max(value, lower), upper)\n}",
         ],
-        // 8. 口述新内容（AS-D16）
+        // 8. 口述新内容
         [
             "role": "user",
             "content": "<selected_text>\n下周二下午三点在 B 会议室\n</selected_text>\n<instruction>\n呃后天上午十点，不对，下午两点线上腾讯会议。\n</instruction>",
@@ -1074,7 +1074,7 @@ actor LLMAssistant {
             "role": "assistant",
             "content": "<mode>reply</mode>\n请求触发了接口频率限制（HTTP 429），当前模型为 gpt-4.1。服务端建议等待 30 秒后再重试，或降低并发请求频率。",
         ],
-        // 10. 只读选区 · 中文聊天来信起草委婉回复（AS-D17）
+        // 10. 只读选区 · 中文聊天来信起草委婉回复
         [
             "role": "user",
             "content": "<scene>chat</scene>\n<editability>readonly</editability>\n<selected_text>\n周六下午我们组里约了一起去爬山聚餐，你有空一起吗？\n</selected_text>\n<instruction>\n委婉回复他我不能参加\n</instruction>",
@@ -1083,7 +1083,7 @@ actor LLMAssistant {
             "role": "assistant",
             "content": "<mode>reply</mode>\n谢谢邀请！这周六下午我这边有点事抽不开身，这次就先不参加了，祝大家玩得开心，下次再聚！",
         ],
-        // 11. 只读选区 · 英文邮件来信 + 中文指令按对方语种回复（AS-D17）
+        // 11. 只读选区 · 英文邮件来信 + 中文指令按对方语种回复
         [
             "role": "user",
             "content": "<scene>document</scene>\n<editability>readonly</editability>\n<selected_text>\nHi, could you share the updated Q4 launch timeline by tomorrow afternoon? We'd like to align with the design team before Friday.\n</selected_text>\n<instruction>\n礼貌回复他明天中午前发过去，顺便说一下设计稿评审已经完成了\n</instruction>",
@@ -1119,7 +1119,7 @@ actor LLMAssistant {
             "role": "assistant",
             "content": "<mode>reply</mode>\n有两处语病：1）「通过……使……」连用导致缺少主语，去掉其中一个即可；2）「降低」不能与「一倍以上」搭配，且「将近」和「以上」矛盾，可改为具体的百分比（如「降低了约 50%」）。",
         ],
-        // 15. 可编辑段落 + 续写补句（AS-D22：rewrite，逐字保留原文 + 补句）
+        // 15. 可编辑段落 + 续写补句（rewrite，逐字保留原文 + 补句）
         [
             "role": "user",
             "content": "<selected_text>\n周三的版本发布已全部完成，目前线上监控指标平稳。\n</selected_text>\n<instruction>\n后面补一句感谢对方支持\n</instruction>",

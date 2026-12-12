@@ -10,7 +10,7 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// 读取跨平台必需共享夹具 <c>Fixtures/assist_cases.json</c>（AS-D13），验证 Windows 侧的
+/// 读取跨平台必需共享夹具 <c>Fixtures/assist_cases.json</c>，验证 Windows 侧的
 /// 路由真值表、三档 LLM 解析、XML 组装与防逃逸、输出安全熔断及动态预算与 macOS 完全一致。
 /// </summary>
 public class AssistConfigTests

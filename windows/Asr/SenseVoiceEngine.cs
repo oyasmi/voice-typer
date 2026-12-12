@@ -18,7 +18,7 @@ internal interface ISenseVoiceRecognizing
 {
     string Recognize(ReadOnlySpan<float> samples);
 
-    /// <summary>终稿启用 LLM 校对时调用：除 1-best 文本外，同步提取局部声学低置信度备选（HINT-5）。</summary>
+    /// <summary>终稿启用 LLM 校对时调用：除 1-best 文本外，同步提取局部声学低置信度备选。</summary>
     RecognitionResult RecognizeWithHints(ReadOnlySpan<float> samples) =>
         new(Recognize(samples), Array.Empty<AcousticHint>());
 }
@@ -32,7 +32,7 @@ internal interface IAsrEngine : ISenseVoiceRecognizing, IDisposable
 {
     void SetLanguage(AsrLanguage language);
 
-    /// <summary>只在 <see cref="AsrPump"/> 线程上调用。编译在调用线程同步完成，返回报告（VOC-2）。
+    /// <summary>只在 <see cref="AsrPump"/> 线程上调用。编译在调用线程同步完成，返回报告。
     /// 默认空实现：测试替身不需要。</summary>
     HotwordCompileReport? SetVocabulary(VocabularyConfig vocabulary) => null;
 
@@ -53,10 +53,10 @@ internal interface IAsrEngine : ISenseVoiceRecognizing, IDisposable
 
 /// <summary>
 /// SenseVoice-Small ONNX 推理封装：fbank → LFR/CMVN → ORT session → CTC 解码（无词汇时贪心，有词汇时带热词偏置的束搜索）。
-/// 对外只有一个方法 <see cref="Recognize"/>，非线程安全——只应在 <see cref="AsrPump"/> 的
-/// 专用线程上使用（与服务端单 worker executor 的约束一致：ONNX session 与前端状态都有可变缓冲）。
+/// 非线程安全——除 <see cref="Abort"/> 外，所有成员只应在 <see cref="AsrPump"/> 的
+/// 专用线程上使用（ONNX session 与前端状态都有可变缓冲）。
 ///
-/// 模型 I/O 契约（与 macOS 侧一致，已实测确认，见 windows/DESIGN.md §4.2）：
+/// 模型 I/O 契约（与 macOS 侧一致，已实测确认）：
 /// <code>
 /// IN   speech           float32  [1, feats_length, 560]
 /// IN   speech_lengths   int32    [1]
@@ -72,7 +72,7 @@ internal sealed class SenseVoiceEngine : IAsrEngine
     private const int TextNormWithItn = 14;
 
     /// <summary>模型契约的输入/输出名称（见类文档顶部的 I/O 表）。加载期一次性校验，
-    /// 避免侧载模型 I/O 不齐时直到每次推理才失败（R2-09）。</summary>
+    /// 避免侧载模型 I/O 不齐时直到每次推理才失败。</summary>
     private static readonly string[] ExpectedInputNames = { "speech", "speech_lengths", "language", "textnorm" };
     private static readonly string[] ExpectedOutputNames = { "ctc_logits", "encoder_out_lens" };
 
@@ -91,19 +91,18 @@ internal sealed class SenseVoiceEngine : IAsrEngine
     /// <summary>词表前缀树与 token 类别：第一次 <see cref="SetVocabulary"/> 时懒构建，之后复用（与具体词汇无关）。</summary>
     private TokenTrie? _tokenTrie;
     private CtcPrefixBeamSearch.TokenClasses? _tokenClasses;
-    /// <summary><c>&lt;asr_hints&gt;</c> 静态 token 属性表：首次提取备选时懒构建，之后复用（HINT-2）。</summary>
+    /// <summary><c>&lt;asr_hints&gt;</c> 静态 token 属性表：首次提取备选时懒构建，之后复用。</summary>
     private AcousticHintExtractor.TokenMetadata? _hintMetadata;
-    /// <summary>当前词汇的上下文图；null = 走贪心解码，金标准与既有输出逐字节不变（VOC-D4）。</summary>
+    /// <summary>当前词汇的上下文图；null = 走贪心解码，金标准与既有输出逐字节不变。</summary>
     private ContextGraph? _contextGraph;
     private CtcPrefixBeamSearch.Parameters? _beamParameters;
 
     public DecodeStats LastDecodeStats { get; private set; } = DecodeStats.Greedy;
 
     /// <summary>
-    /// 侧载模型（<c>asr.model_dir</c>）的 config.yaml / am.mvn 相互独立，解析失败时各自静默
-    /// 回落默认值，二者之间此前没有任何一致性校验：<c>lfr_m × n_mels</c> 与 am.mvn 实际维度
-    /// 不匹配会在 <see cref="LfrCmvn.ApplyCmvn"/> 里数组越界，<c>lfr_n = 0</c> 会在
-    /// <see cref="LfrCmvn.ApplyLfr"/> 里除零（F-08）。
+    /// 侧载模型（<c>asr.model_dir</c>）的 config.yaml / am.mvn 相互独立，加载期必须校验二者
+    /// 维度一致，防止 <c>lfr_m × n_mels</c> 与 am.mvn 维度不匹配导致 <see cref="LfrCmvn.ApplyCmvn"/>
+    /// 数组越界，或 <c>lfr_n = 0</c> 导致 <see cref="LfrCmvn.ApplyLfr"/> 除零。
     /// </summary>
     public sealed class ModelContractException : Exception
     {
@@ -155,8 +154,7 @@ internal sealed class SenseVoiceEngine : IAsrEngine
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
             LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_WARNING,
         };
-        // 实测（macOS 侧）：这一行把常驻内存从 ~800MB 降到 ~510MB，30s 音频推理耗时几乎不变。
-        // 详见 windows/DESIGN.md §4.2。Windows 上的实际数字需 P0 阶段用真机复测。
+        // 禁用权重预打包以降低 ORT 会话常驻内存（macOS 实测从 ~800MB 降至 ~510MB，30s 音频推理耗时几乎不变）。
         options.AddSessionConfigEntry("session.disable_prepacking", "1");
 
         // session 所有权：构造成功并通过契约校验后才转交给字段；任何异常路径由 finally 释放。
@@ -252,7 +250,7 @@ internal sealed class SenseVoiceEngine : IAsrEngine
     public string Recognize(ReadOnlySpan<float> samples) =>
         RunInference(samples, "", Decode);
 
-    /// <summary>终稿且启用 LLM 校对时调用：与 <see cref="Recognize"/> 共用同一推理主干，仅末步解码同步提取 <c>&lt;asr_hints&gt;</c>（HINT-5）。</summary>
+    /// <summary>终稿且启用 LLM 校对时调用：与 <see cref="Recognize"/> 共用同一推理主干，仅末步解码同步提取 <c>&lt;asr_hints&gt;</c>。</summary>
     public RecognitionResult RecognizeWithHints(ReadOnlySpan<float> samples) =>
         RunInference(samples, new RecognitionResult("", Array.Empty<AcousticHint>()), DecodeWithHints);
 
@@ -284,7 +282,7 @@ internal sealed class SenseVoiceEngine : IAsrEngine
         using var results = _session.Run(inputs, new[] { "ctc_logits", "encoder_out_lens" }, _runOptions);
         var logitsResult = results.FirstOrDefault(r => r.Name == "ctc_logits");
         var lensResult = results.FirstOrDefault(r => r.Name == "encoder_out_lens");
-        // 输出缺失是模型契约错误，不是合法静音——用 throw 让两者可区分（R2-09）。
+        // 输出缺失是模型契约错误，不是合法静音——用 throw 让两者可区分。
         if (logitsResult is null || lensResult is null)
         {
             throw new ModelContractException("推理输出缺失 ctc_logits/encoder_out_lens");
@@ -298,8 +296,7 @@ internal sealed class SenseVoiceEngine : IAsrEngine
         var shape = logitsTensor.Dimensions;
         int vocabSize = shape[shape.Length - 1];
         if (vocabSize <= 0) return emptyValue;
-        // 只有拿到推理输出的实际 shape 才能知道 vocabSize；此前不匹配时 CtcDecoder 会
-        // 静默跳过越界 id，表现为"识别成功但缺字"，比报错更难排查（R2-09）。
+        // 拿到推理输出的实际 shape 后校验 vocabSize，防止 CtcDecoder 静默跳过越界 id 导致"识别成功但缺字"。
         if (vocabSize != _tokens.Count)
         {
             throw new ModelContractException($"模型输出 vocab 维度({vocabSize}) 与词表大小({_tokens.Count}) 不一致");
@@ -323,7 +320,7 @@ internal sealed class SenseVoiceEngine : IAsrEngine
     private AcousticHintExtractor.TokenMetadata ResolvedHintMetadata() =>
         _hintMetadata ??= new AcousticHintExtractor.TokenMetadata(_tokens);
 
-    /// <summary>终稿启用 LLM 校对时的解码与局部声学备选提取（HINT-1 / HINT-5 / HINT-7）。</summary>
+    /// <summary>终稿启用 LLM 校对时的解码与局部声学备选提取。</summary>
     private RecognitionResult DecodeWithHints(ReadOnlySpan<float> logits, int numFrames, int vocabSize)
     {
         var startedAt = Stopwatch.GetTimestamp();
@@ -378,7 +375,7 @@ internal sealed class SenseVoiceEngine : IAsrEngine
             }
             else
             {
-                // 复用束搜索已计算的每帧非 blank 峰值，免去零命中回落时第二次全词表 25055 argmax 扫描（P1-A3）。
+                // 复用束搜索已计算的每帧非 blank 峰值，免去零命中回落时第二次全词表 25055 argmax 扫描。
                 ReadOnlySpan<float> cachedMaxima = result.NonBlankMaxima is { } arr
                     ? arr.AsSpan()
                     : ReadOnlySpan<float>.Empty;
@@ -418,7 +415,7 @@ internal sealed class SenseVoiceEngine : IAsrEngine
         }
         catch (CtcPrefixBeamSearch.DecodeException ex)
         {
-            // 束搜索的内部不一致不应让本次听写失败：记录后回退贪心结果（§5.8）。
+            // 束搜索的内部不一致不应让本次听写失败：记录后回退贪心结果。
             AppLog.Error("asr", "热词束搜索失败，回退贪心解码", ex);
             var greedy = CtcDecoder.Decode(logits, numFrames, vocabSize, _tokens);
             LastDecodeStats = new DecodeStats(DecodeStats.DecodeMode.Greedy, 0, Stopwatch.GetTimestamp() - startedAt);

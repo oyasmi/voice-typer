@@ -7,26 +7,26 @@ using VoiceTyper.Asr.Hotword;
 
 namespace VoiceTyper.Asr;
 
-/// <summary>统一对齐后的发射 token（HINT-1），供 <see cref="AcousticHintExtractor"/> 消费。</summary>
+/// <summary>统一对齐后的发射 token，供 <see cref="AcousticHintExtractor"/> 消费。</summary>
 internal readonly record struct AlignedToken(int Id, int PeakFrame, bool ProtectedByHotword);
 
 /// <summary>
-/// 局部声学低置信度备选（HINT-5）。
+/// 局部声学低置信度备选。
 /// <b>隐私红线</b>：不得写入主系统日志（<c>app.log</c>）或 <see cref="Core.DictationMetrics"/>。
 /// </summary>
 internal sealed record AcousticHint(string Surface, IReadOnlyList<string> Alternatives, double BestMargin);
 
-/// <summary>带局部声学备选的识别结果（HINT-5）。</summary>
+/// <summary>带局部声学备选的识别结果。</summary>
 internal readonly record struct RecognitionResult(string Text, IReadOnlyList<AcousticHint> Hints);
 
 /// <summary>
-/// 局部低置信度声学备选提取器（HINT-1 – HINT-4）。C# 直译自
+/// 局部低置信度声学备选提取器。C# 直译自
 /// <c>macos/Sources/VoiceTyper/ASR/AcousticHintExtractor.swift</c>，两平台共用同一份
 /// <c>asr_hints_cases.json</c> 共享夹具，同分排序完全确定。
 /// </summary>
 internal static class AcousticHintExtractor
 {
-    /// <summary>提取算法参数（HINT-4.5）；不进入 <c>config.yaml</c>。</summary>
+    /// <summary>提取算法参数；不进入 <c>config.yaml</c>。</summary>
     internal sealed record Parameters(
         double MarginThreshold = 1.15,
         int MaxHintsPerUtterance = 5,
@@ -38,7 +38,7 @@ internal static class AcousticHintExtractor
         public static readonly Parameters Default = new();
     }
 
-    /// <summary>词表静态元数据（HINT-2），引擎初始化后一次性预计算，与具体音频无关。</summary>
+    /// <summary>词表静态元数据，引擎初始化后一次性预计算，与具体音频无关。</summary>
     internal sealed class TokenMetadata
     {
         private static readonly HashSet<string> PureFillers = new(StringComparer.Ordinal)
@@ -136,7 +136,7 @@ internal static class AcousticHintExtractor
     private const int ScanBlock = 256;
 
     /// <summary>
-    /// 单路径 CTC Viterbi 强制对齐（HINT-1）：用于热词束搜索胜出路径。
+    /// 单路径 CTC Viterbi 强制对齐：用于热词束搜索胜出路径。
     /// 数值异常（NaN / 路径不可达）时返回 null，调用方按安全阀回落空 hints。
     /// </summary>
     public static List<AlignedToken>? ForcedAlign(
@@ -296,7 +296,7 @@ internal static class AcousticHintExtractor
         return aligned;
     }
 
-    /// <summary>零拷贝主入口：在 <paramref name="logits"/> 底层 Span 上提取最多 5 处局部低置信度备选（HINT-3 / HINT-4）。</summary>
+    /// <summary>零拷贝主入口：在 <paramref name="logits"/> 底层 Span 上提取最多 5 处局部低置信度备选。</summary>
     public static IReadOnlyList<AcousticHint> Extract(
         ReadOnlySpan<float> logits,
         int numFrames,
@@ -393,7 +393,7 @@ internal static class AcousticHintExtractor
             }
         }
 
-        // 步骤 1：词/段分组（HINT-4）。
+        // 步骤 1：词/段分组。
         var candidates = new List<Candidate>();
         var singleCjkIndices = new List<int>();
         int pos = 0;
@@ -558,7 +558,7 @@ internal static class AcousticHintExtractor
             }
         }
 
-        // 步骤 2：孤立单汉字上下文锚点扩展（HINT-4）。
+        // 步骤 2：孤立单汉字上下文锚点扩展。
         singleCjkIndices.Sort((a, b) =>
         {
             int cmp = frameAlts[a][0].Delta.CompareTo(frameAlts[b][0].Delta);
@@ -643,7 +643,7 @@ internal static class AcousticHintExtractor
             candidates.Add(new Candidate(startIdx, surface, expandedAlts, margin));
         }
 
-        // 步骤 3：去重、按 bestMargin 截断前 maxHintsPerUtterance 条、按原文顺序重排（HINT-4）。
+        // 步骤 3：去重、按 bestMargin 截断前 maxHintsPerUtterance 条、按原文顺序重排。
         var dedupBySurface = new Dictionary<string, Candidate>(StringComparer.Ordinal);
         foreach (var cand in candidates)
         {

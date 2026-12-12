@@ -23,7 +23,7 @@ internal enum AppState
 
 internal static class AppStateExtensions
 {
-    /// <summary>录音/识别/输入进行中：此时保存设置若销毁控制器会丢已录制内容（F-13）。</summary>
+    /// <summary>录音/识别/输入进行中：此时保存设置若销毁控制器会丢已录制内容。</summary>
     public static bool IsActiveDictation(this AppState state) =>
         state is AppState.Recording or AppState.Recognizing or AppState.Inserting;
 }

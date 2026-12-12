@@ -11,7 +11,7 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// 覆盖 <c>REWRITE_MODE_PLAN.md §3.3</c> 全部 12 条控制器核心路径与 INV-2 故障安全不变量（对等 macOS <c>AssistControllerTests.swift</c>）。
+/// 覆盖改写与回复及无选区生成的全部控制器核心路径与故障安全不变量（对等 macOS <c>AssistControllerTests.swift</c>）。
 /// </summary>
 public class AssistControllerTests
 {
@@ -445,7 +445,7 @@ public class AssistControllerTests
         Assert.Equal(new[] { "// 你好World" }, h.FinalTexts);
     }
 
-    /// <summary>#4: INV-5 shared_hotkey + 超限选区 → 不开麦、不退回听写，outcome == SelectionTooLong。</summary>
+    /// <summary>#4: shared_hotkey + 超限选区 → 不开麦、不退回听写，outcome == SelectionTooLong。</summary>
     [Fact]
     public void Path04_SharedHotkeyOversizedSelectionRejectsWithoutOpeningMic()
     {
@@ -486,7 +486,7 @@ public class AssistControllerTests
         Assert.Equal(DictationOutcome.AssistNotConfigured, h.Metrics[^1].Outcome);
     }
 
-    /// <summary>#6: AS-D4 dedicated_hotkey + 无选区 + allow_without_selection == false → 拒止且 outcome == NoSelection。</summary>
+    /// <summary>#6: dedicated_hotkey + 无选区 + allow_without_selection == false → 拒止且 outcome == NoSelection。</summary>
     [Fact]
     public async Task Path06_DedicatedHotkeyNoSelectionWithoutAllowRejects()
     {
@@ -533,7 +533,7 @@ public class AssistControllerTests
         Assert.Empty(h.Text.Replaced);
     }
 
-    /// <summary>#8: INV-2 改写中空口令 / 短录音 &lt;300ms / 手势取消 → 0 次调用改写器、0 次插入/替换。</summary>
+    /// <summary>#8: 改写与回复中空口令 / 短录音 &lt;300ms / 手势取消 → 0 次调用改写器、0 次插入/替换。</summary>
     [Fact]
     public void Path08_EmptyShortOrGestureCancelNeverTouchesSelection()
     {
@@ -568,7 +568,7 @@ public class AssistControllerTests
         Assert.Empty(h.Text.Replaced);
     }
 
-    /// <summary>#9: INV-2 改写失败枚举（超时 / HTTP / Auth / 截断 / 标签泄漏 / 空响应 / 复读）→ 0 次插入/替换，outcome == AssistFailed。</summary>
+    /// <summary>#9: 改写与回复失败枚举（超时 / HTTP / Auth / 截断 / 标签泄漏 / 空响应 / 复读）→ 0 次插入/替换，outcome == AssistFailed。</summary>
     [Fact]
     public async Task Path09_RewriteFailuresNeverTouchSelection()
     {
@@ -607,7 +607,7 @@ public class AssistControllerTests
         }
     }
 
-    /// <summary>#10: INV-2 &amp; AS-D10 等待 LLM 期间按 Esc 或再按热键 → 取消请求、0 次写入。</summary>
+    /// <summary>#10: 等待 LLM 期间按 Esc 或再按热键 → 取消请求、0 次写入。</summary>
     [Fact]
     public async Task Path10_CancelOrPressHotkeyDuringRewriteCancelsSafely()
     {
@@ -631,7 +631,7 @@ public class AssistControllerTests
         Assert.Empty(h.Text.Inserted);
         Assert.Empty(h.Text.Replaced);
 
-        // (b) 再按热键同样取消（AS-D10）
+        // (b) 再按热键同样取消
         h.Assistant.StartedSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         h.Hotkey.Press(HotkeySlot.Dictation);
         h.Clock.AdvanceMs(500);
@@ -643,7 +643,7 @@ public class AssistControllerTests
         Assert.Empty(h.Text.Replaced);
     }
 
-    /// <summary>#11: INV-4 改写完成时前台窗口已切换 → 不盲目替换，改为复制到剪贴板并记历史。</summary>
+    /// <summary>#11: 改写完成时前台窗口已切换 → 不盲目替换，改为复制到剪贴板并记历史。</summary>
     [Fact]
     public async Task Path11_FocusChangedDegradesToClipboardWithoutReplacing()
     {
@@ -695,7 +695,7 @@ public class AssistControllerTests
         Assert.False(h.Controller.HasActiveDictation);
     }
 
-    /// <summary>#13: P0-1 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴、自动 30s 暂存剪贴板、走 ResultCardReady 轻卡与内存历史。</summary>
+    /// <summary>#13: 只读选区同热键触发 → 透传 isReadOnly=true、绝不粘贴、自动暂存剪贴板、走 ResultCardReady 结果卡片与内存历史。</summary>
     [Fact]
     public async Task Path13_ReadOnlySelectionEmitsResultCardWithoutPastingOrTouchingClipboard()
     {
@@ -727,7 +727,7 @@ public class AssistControllerTests
         Assert.Equal(EditabilityConfidence.ReadOnly, h.Metrics[^1].SelectionConfidence);
         Assert.Contains("sel_conf=ro", h.Metrics[^1].SummaryLine());
 
-        // 只读选区失败时（INV-2）：绝不弹结果浮卡、不写剪贴板
+        // 只读选区失败时：绝不弹结果卡片、不写剪贴板
         h.Assistant.NextOutcome = AssistOutcome.Fail(AssistFailureReason.Timeout);
         h.Hotkey.Press(HotkeySlot.Dictation);
         h.Clock.AdvanceMs(500);
@@ -849,7 +849,7 @@ public class AssistControllerTests
     }
 
     /// 路径 17：三档置信度 Uncertain 走安全浮卡（不带 readonly 标签、关卡后才启动 30s 恢复）；
-    /// 可编辑直替则做写前选区内容复核（选区消失降级剪贴板）与首尾换行/CRLF 信封还原（AS-D18 / AS-D19）。
+    /// 可编辑直替则做写前选区内容复核（选区消失降级剪贴板）与首尾换行/CRLF 信封还原。
     [Fact]
     public async Task Path17_UncertainUsesCardWithDeferredRestoreAndEditableVerifiesSelectionAndRestoresEnvelope()
     {
@@ -981,7 +981,7 @@ public class AssistControllerTests
         Assert.Contains("as_disp_by=fallback", line);
     }
 
-    /// 路径 20：可编辑选区 + Rewrite 模式 + 截断 → 拒绝覆写原文（INV-2），降级为结果卡片并照常暂存剪贴板。
+    /// 路径 20：可编辑选区 + Rewrite 模式 + 截断 → 拒绝覆写原文，降级为结果卡片并照常暂存剪贴板。
     [Fact]
     public async Task Path20_TruncatedEditableRewriteDegradesToCardAndStagesClipboard()
     {

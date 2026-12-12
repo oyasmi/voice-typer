@@ -47,8 +47,8 @@ final class EndToEndRecognitionTests: XCTestCase {
         )
     }
 
-    /// 50 条与音频内容无关的词汇、最强档：无热词命中时，输出与同一引擎的贪心结果逐字相同
-    /// （VOC-D4 / §10.3）。比对象是本机贪心而非 Python 参考，避免跨构建 ORT 的浮点差异混进来。
+    /// 50 条与音频内容无关的词汇、最强档：无热词命中时，输出与同一引擎的贪心结果逐字相同。
+    /// 比较对象是本机贪心而非 Python 参考，避免跨构建 ORT 的浮点差异混进来。
     func testIrrelevantVocabularyKeepsOutputIdentical() throws {
         let bundle = try TestRequirements.requireModel(
             ModelLocator.locate(explicitDir: ""),

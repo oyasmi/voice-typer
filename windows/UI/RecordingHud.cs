@@ -12,7 +12,7 @@ using static VoiceTyper.Support.NativeMethods;
 namespace VoiceTyper.UI;
 
 /// <summary>
-/// 无边框、置顶、不抢焦点、完全点击穿透的 Windows Fluent 风格听写浮窗（WHUD-1~WHUD-7）。
+/// 无边框、置顶、不抢焦点、完全点击穿透的 Windows Fluent 风格听写浮窗。
 /// 对应 macOS 的 <c>RecordingHUDController</c>，按 Windows 11 Fluent Design 2 视觉习惯本土化：
 ///
 /// - 紧凑起步 196–280×40px（@96DPI）Fluent 圆角条，出字平滑展宽为 380/540px 预览卡（NearCursor 限 420px），
@@ -49,7 +49,7 @@ internal sealed class RecordingHud : Form
     private const int FadeInDurationMs = 140;
     private const int FadeOutDurationMs = 120;
 
-    // ─── Fluent Design 2 Dark 语义色板（WHUD-3）────────────────────────
+    // ─── Fluent Design 2 Dark 语义色板 ──────────────────────────────────
     private static readonly Color SurfaceTop = Color.FromArgb(42, 43, 48);
     private static readonly Color SurfaceBottom = Color.FromArgb(28, 29, 33);
     private static readonly Color PreparingColor = Color.FromArgb(156, 163, 175);
@@ -58,7 +58,7 @@ internal sealed class RecordingHud : Form
     private static readonly Color RecognizingColor = Color.FromArgb(252, 185, 65);
     private static readonly Color CorrectingStartColor = Color.FromArgb(96, 205, 255);
     private static readonly Color CorrectingEndColor = Color.FromArgb(146, 138, 255);
-    /// <summary>改写/生成模式 Fluent 紫光色板（AS-7 §9.2）。</summary>
+    /// <summary>改写与回复 / 生成模式 Fluent 紫光色板。</summary>
     private static readonly Color AssistStartColor = Color.FromArgb(177, 123, 255);
     private static readonly Color AssistEndColor = Color.FromArgb(143, 117, 255);
     private static readonly Color AssistPeakColor = Color.FromArgb(243, 232, 255);
@@ -113,13 +113,13 @@ internal sealed class RecordingHud : Form
     private bool _isFading;
     private bool _hideAfterFade;
 
-    // ─── 平滑几何形变插值状态（WHUD-6）─────────────────────────────────
+    // ─── 平滑几何形变插值状态 ──────────────────────────────────────────
     private Rectangle _morphFromBounds;
     private Rectangle _morphTargetBounds;
     private long _morphStartedAt;
     private bool _isMorphing;
 
-    // ─── 定位与锚点状态（WHUD-5）───────────────────────────────────────
+    // ─── 定位与锚点状态 ────────────────────────────────────────────────
     private Point _anchor;
     private readonly record struct FollowPoint(int X, int CaretTop, int CaretBottom, HudCaretPlacement Placement);
     private FollowPoint _follow;
@@ -139,7 +139,7 @@ internal sealed class RecordingHud : Form
     private static bool MotionEnabled => SystemInformation.UIEffectsEnabled;
 
     /// <summary>"麦克风启动中"（false）/"录音中"（true）第一次真正画到屏幕上时触发，参数二是
-    /// <see cref="Stopwatch"/> 时间戳。供耗时日志打点，语义与此前一致。</summary>
+    /// <see cref="Stopwatch"/> 时间戳，供耗时日志打点。</summary>
     public Action<bool, long>? ProgressPainted;
     private bool? _pendingPaintReady;
 
@@ -177,7 +177,7 @@ internal sealed class RecordingHud : Form
         get
         {
             var cp = base.CreateParams;
-            // 保持完全点击穿透、不抢焦点、不入任务栏（WHUD-D3）。
+            // 保持完全点击穿透、不抢焦点、不入任务栏。
             cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
             return cp;
         }
@@ -217,7 +217,7 @@ internal sealed class RecordingHud : Form
     }
 
     /// <param name="inputDeviceName">本次录音实际使用的输入设备名。</param>
-    /// <param name="switchedByAuto">是否由「自动」策略从蓝牙切换至内置麦克风（仅此时在开头短暂展示，WHUD-4）。</param>
+    /// <param name="switchedByAuto">是否由「自动」策略从蓝牙切换至内置麦克风（仅此时在开头短暂展示）。</param>
     /// <param name="shortcutBadge">可选键帽提示（如 Toggle 模式下的 <c>[热键] 结束</c>）。</param>
     public void ShowRecording(
         string? inputDeviceName,
@@ -274,7 +274,7 @@ internal sealed class RecordingHud : Form
         RelayoutIfVisible();
     }
 
-    /// <summary>识别已出结果、正在等待粘贴上屏（REVIEW_UX F-05）。</summary>
+    /// <summary>识别已出结果、正在等待粘贴上屏。</summary>
     public void SetInserting()
     {
         if (SuppressesProgress || _phase is not (Phase.Recognizing or Phase.Inserting)) return;
@@ -289,7 +289,7 @@ internal sealed class RecordingHud : Form
         RelayoutIfVisible();
     }
 
-    /// <summary>本地识别已出结果，正在等 LLM 纠错（WHUD-2 / WHUD-4 / WHUD-7）。</summary>
+    /// <summary>本地识别已出结果，正在等 LLM 纠错。</summary>
     public void SetCorrecting(string? skipHotkey = null)
     {
         if (SuppressesProgress || _phase != Phase.Recognizing) return;
@@ -307,7 +307,7 @@ internal sealed class RecordingHud : Form
         RelayoutIfVisible();
     }
 
-    /// <summary>改写与回复 / 生成指令已识别完成、正在等待 LLM 响应（AS-7 / AS-D26）：紫光流扫，键帽严格仅显示 <c>[Esc] 取消</c>。</summary>
+    /// <summary>改写与回复 / 生成指令已识别完成、正在等待 LLM 响应：紫光流扫，键帽严格仅显示 <c>[Esc] 取消</c>。</summary>
     public void SetAssisting(AssistTask mode)
     {
         if (SuppressesProgress || _phase != Phase.Recognizing) return;
@@ -325,7 +325,7 @@ internal sealed class RecordingHud : Form
         RelayoutIfVisible();
     }
 
-    /// <summary>流式解析到首行 <c>&lt;mode&gt;</c> 标签后，将等待文案从「处理中…」实时更新为「改写中…」/「回复中…」（AS-D26）。</summary>
+    /// <summary>流式解析到首行 <c>&lt;mode&gt;</c> 标签后，将等待文案从「处理中…」实时更新为「改写中…」/「回复中…」。</summary>
     public void UpdateAssistMode(AssistMode mode)
     {
         if (SuppressesProgress || _phase != Phase.Recognizing || _theme != HudTheme.Assist) return;
@@ -339,7 +339,7 @@ internal sealed class RecordingHud : Form
         RelayoutIfVisible();
     }
 
-    /// <summary>改写与回复前置门禁拒止短时提示（1.8s，不受「不显示」隐藏，AS-7）。</summary>
+    /// <summary>改写与回复前置门禁拒止短时提示（1.8s，不受「不显示」隐藏）。</summary>
     public void ShowAssistRejection(string message) =>
         ShowTransient(
             L10n.T("已跳过"),
@@ -606,7 +606,7 @@ internal sealed class RecordingHud : Form
         _shortcutBadge = shortcutBadge;
         _glyph = glyph;
         _accent = accent;
-        // 无正文的单行确认（「已输入」「已取消」等）重置宽度下限，优雅收敛回紧凑确认条（WHUD-1）。
+        // 无正文的单行确认（「已输入」「已取消」等）重置宽度下限，优雅收敛回紧凑确认条。
         if (string.IsNullOrWhiteSpace(message)) _widthFloor = 0;
         SetStatus(status);
         SetPreviewSource(message);
@@ -804,7 +804,7 @@ internal sealed class RecordingHud : Form
 
     private static int Lerp(int from, int to, double t) => (int)Math.Round(from + (to - from) * t);
 
-    // ─── 布局与定位（WHUD-1 / WHUD-5）──────────────────────────────
+    // ─── 布局与定位 ────────────────────────────────────────────────────
 
     private HudPlacement EffectivePlacement => SuppressesProgress ? HudPlacement.BottomCenter : _placement;
 
@@ -817,7 +817,7 @@ internal sealed class RecordingHud : Form
             {
                 _follow = ResolveFollowPoint();
                 _targetScreen = ResolveTargetScreen();
-                // 锁定展开方向（按最大三行高度预判空间，防止长高时突然上下翻转，WHUD-5）。
+                // 锁定展开方向（按最大三行高度预判空间，防止长高时突然上下翻转）。
                 var wa = _targetScreen.WorkingArea;
                 var reservedHeight = S(CompactHeight) + S(PreviewPadTop) + PreviewMaxLines * PreviewLineHeight() + S(PreviewPadBottom);
                 var locked = HudTextLayout.ChooseCaretPlacement(
@@ -1095,7 +1095,7 @@ internal sealed class RecordingHud : Form
         previous?.Dispose();
     }
 
-    // ─── Fluent GDI+ 绘制（WHUD-2 / WHUD-3 / WHUD-4 / WHUD-7）──────
+    // ─── Fluent GDI+ 绘制 ──────────────────────────────────────────────
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -1112,7 +1112,7 @@ internal sealed class RecordingHud : Form
         var rowCenterY = S(CompactHeight) / 2f;
         var x = (float)inset;
 
-        // 左侧单一核心指示器：过程态画 9 柱中心对称波浪，结果态画 Fluent 状态圆徽（WHUD-2）。
+        // 左侧单一核心指示器：过程态画 9 柱中心对称波浪，结果态画 Fluent 状态圆徽。
         if (_phase is Phase.Preparing or Phase.Recording or Phase.Recognizing or Phase.Inserting)
         {
             var waveWidth = S(44f);
@@ -1153,12 +1153,12 @@ internal sealed class RecordingHud : Form
             }
         }
 
-        // 状态文字（纠错态使用横向高光流扫 LinearGradientBrush，WHUD-7）。
+        // 状态文字（纠错态使用横向高光流扫 LinearGradientBrush）。
         var statusText = CurrentStatusText(out var countingDown);
         var statusRect = new RectangleF(x, 0, Math.Max(0, rightEdge - x), S(CompactHeight));
         DrawStatusText(g, statusText, statusRect, countingDown, highContrast);
 
-        // 预览 / 提示正文（顶部渐隐 + 尾字平滑淡入 + 脉冲光标，WHUD-7）。
+        // 预览 / 提示正文（顶部渐隐 + 尾字平滑淡入 + 脉冲光标）。
         if (_previewLines.Length > 0)
         {
             DrawPreviewLines(g, inset, highContrast);
@@ -1266,7 +1266,7 @@ internal sealed class RecordingHud : Form
 
         if (_isCorrecting && MotionEnabled && statusRect.Width > 8f)
         {
-            // 纠错中横向单道流光扫描（WHUD-7）：画刷跨度取 3 倍文字宽，
+            // 纠错中横向单道流光扫描：画刷跨度取 3 倍文字宽，
             // u ∈ [0.16, 0.84] 保证 5 个 ColorBlend 节点严格递增且不在文字上重复平铺。
             var textWidth = Math.Max(S(48f), Math.Min(statusRect.Width, g.MeasureString(statusText, _statusFont).Width + S(8f)));
             var u = 0.16f + (float)_shimmerPhase * 0.68f;
@@ -1339,7 +1339,7 @@ internal sealed class RecordingHud : Form
         var format = _previewFormat;
         var contentMaxX = Width - inset;
 
-        // 计算尾字平滑淡入的当前 alpha（280ms ease-out：135 → 238，WHUD-7）。
+        // 计算尾字平滑淡入的当前 alpha（280ms ease-out：135 → 238）。
         var (dimRemaining, freshAlpha) = FreshTailFadeState();
         var dimPerLine = new int[_previewLines.Length];
         for (int i = _previewLines.Length - 1; i >= 0 && dimRemaining > 0; i--)
@@ -1362,7 +1362,7 @@ internal sealed class RecordingHud : Form
             var fresh = line[stable.Length..];
             float lineX = inset;
 
-            // 超三行整行滚动时，对第一行施加柔和顶部纵向渐隐（WHUD-7）。
+            // 超三行整行滚动时，对第一行施加柔和顶部纵向渐隐。
             Brush lineStableBrush = previewBrush;
             LinearGradientBrush? topFadeBrush = null;
             if (i == 0 && _previewDidScroll && !highContrast)
@@ -1398,7 +1398,7 @@ internal sealed class RecordingHud : Form
             y += lineHeight;
         }
 
-        // 录音态脉冲输入光标（纯绘制覆盖，不影响文本折行，WHUD-7）。
+        // 录音态脉冲输入光标（纯绘制覆盖，不影响文本折行）。
         if (_phase == Phase.Recording && MotionEnabled)
         {
             var caretW = Math.Max(1.5f, S(2f));

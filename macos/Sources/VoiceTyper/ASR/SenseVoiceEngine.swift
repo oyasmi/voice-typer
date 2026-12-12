@@ -2,10 +2,11 @@ import Darwin
 import Foundation
 
 /// SenseVoice-Small ONNX 推理封装：fbank → LFR/CMVN → ORT session → CTC 解码（无词汇时贪心，有词汇时带热词偏置的束搜索）。
-/// 对外只有一个方法 `recognize`，非线程安全——只应在 `ASRService.asrQueue` 上使用
-/// （与服务端单 worker executor 的约束一致：ONNX session 与前端状态都有可变缓冲）。
+/// 识别与状态变更方法（`recognize` / `recognizeWithHints` / `setLanguage` / `setVocabulary` / `resetAbort`）
+/// 非线程安全，须在 `ASRService.asrQueue` 上串行调用（ONNX session 与前端状态均有可变缓冲）；
+/// 仅 `abort()` 跨线程安全，用于在松键或取消时中止在飞推理。
 ///
-/// 模型 I/O 契约（已实测确认，见 macos/DESIGN.md §4.1）：
+/// 模型 I/O 契约：
 /// ```
 /// IN   speech           float32  [1, feats_length, 560]
 /// IN   speech_lengths   int32    [1]
@@ -18,10 +19,10 @@ import Foundation
 /// （见 RecognitionBufferTests）而不必加载真实 ONNX 模型。
 protocol SenseVoiceRecognizing: AnyObject, Sendable {
     func recognize(_ samples: [Float]) throws -> String
-    /// 终稿启用 LLM 校对时调用：除 1-best 文本外，同步提取局部声学低置信度备选（HINT-5）。
+    /// 终稿启用 LLM 校对时调用：除 1-best 文本外，同步提取局部声学低置信度备选。
     func recognizeWithHints(_ samples: [Float]) throws -> RecognitionResult
     func setLanguage(_ language: ASRLanguage)
-    /// 只在 asrQueue 上调用。编译在调用线程同步完成，返回报告供设置页显示（VOC-2）。
+    /// 只在 asrQueue 上调用。编译在调用线程同步完成，返回报告供设置页显示。
     func setVocabulary(_ vocabulary: VocabularyConfig) -> HotwordCompileReport?
     /// 跨线程中止正在执行的推理（松键或取消时用于打断在飞预览，缩短 `final_wait`）。
     /// 终止标志会保持到下一次 `resetAbort()`，因此每次新推理开始前须在 `asrQueue` 上先调用后者。
@@ -70,16 +71,16 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
     /// 词表前缀树与 token 类别：第一次 `setVocabulary` 时懒构建，之后复用（与具体词汇无关）。
     private var tokenTrie: TokenTrie?
     private var tokenClasses: CTCPrefixBeamSearch.TokenClasses?
-    /// `<asr_hints>` 静态 token 属性表：首次提取备选时懒构建，之后复用（HINT-2）。
+    /// `<asr_hints>` 静态 token 属性表：首次提取备选时懒构建，之后复用。
     private var hintMetadata: AcousticHintExtractor.TokenMetadata?
-    /// 当前词汇的上下文图；nil = 走贪心解码，金标准与既有输出逐字节不变（VOC-D4）。
+    /// 当前词汇的上下文图；nil = 走贪心解码，金标准与既有输出逐字节不变。
     private var contextGraph: ContextGraph?
     private var beamParameters: CTCPrefixBeamSearch.Parameters?
     private(set) var lastDecodeStats = DecodeStats.greedy
 
-    /// 侧载模型（`asr.model_dir`）的 config.yaml / am.mvn 相互独立，解析失败时各自静默
-    /// 回落默认值，二者之间此前没有任何一致性校验：`lfr_m × n_mels` 与 am.mvn 实际维度
-    /// 不匹配会在 `applyCMVN` 里数组越界崩溃，`lfr_n = 0` 会在 `applyLFR` 里除零 trap（F-08）。
+    /// 侧载模型（`asr.model_dir`）的 config.yaml 与 am.mvn 相互独立，加载期须校验维度一致性：
+    /// 避免 `lfr_m × n_mels` 与 am.mvn 实际维度不匹配导致 `applyCMVN` 数组越界崩溃，
+    /// 或 `lfr_n == 0` 导致 `applyLFR` 除零 trap。
     enum ConfigurationError: LocalizedError {
         case inconsistentDimensions(String)
 
@@ -92,7 +93,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
     }
 
     /// 模型契约的输入/输出名称（见类文档顶部的 I/O 表）。加载期一次性校验，
-    /// 避免侧载模型 I/O 不齐时直到每次推理才失败（R2-09）。
+    /// 避免侧载模型 I/O 不齐时直到每次推理才失败。
     private static let expectedInputNames: Set<String> = ["speech", "speech_lengths", "language", "textnorm"]
     private static let expectedOutputNames: Set<String> = ["ctc_logits", "encoder_out_lens"]
 
@@ -124,8 +125,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         try options.setInterOpNumThreads(1)
         try options.disableMemPattern()
         try options.setGraphOptimizationLevel(.all)
-        // 实测：这一行把常驻内存从 ~800MB 降到 ~510MB，30s 音频推理耗时几乎不变
-        // （262ms vs 260ms）。详见 macos/DESIGN.md §4.3。
+        // 实测可把常驻内存从 ~800MB 降到 ~510MB，30s 音频推理耗时几乎不变（262ms vs 260ms）。
         try options.addConfigEntry(withKey: "session.disable_prepacking", value: "1")
         // 单次推理结束后立即停止线程池自旋，降低后台常驻菜单栏应用的间歇功耗。
         try options.addConfigEntry(withKey: "session.force_spinning_stop", value: "1")
@@ -250,7 +250,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         }
     }
 
-    /// 终稿且启用 LLM 校对时调用：与 `recognize(_:)` 共用同一推理主干，仅末步解码同步提取 `<asr_hints>`（HINT-5）。
+    /// 终稿且启用 LLM 校对时调用：与 `recognize(_:)` 共用同一推理主干，仅末步解码同步提取 `<asr_hints>`。
     func recognizeWithHints(_ samples: [Float]) throws -> RecognitionResult {
         try runInference(samples, emptyValue: RecognitionResult(text: "", hints: [])) { logits, numFrames, vocabSize in
             decodeWithHints(logits: logits, numFrames: numFrames, vocabSize: vocabSize)
@@ -301,7 +301,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
             runOptions: activeRunOptions
         )
 
-        // 输出缺失是模型契约错误，不是合法静音——用 throw 让两者可区分（R2-09）。
+        // 输出缺失是模型契约错误，不是合法静音——用 throw 让两者可区分。
         guard let logitsValue = outputs["ctc_logits"], let lensValue = outputs["encoder_out_lens"] else {
             throw ConfigurationError.inconsistentDimensions("推理输出缺失 ctc_logits/encoder_out_lens")
         }
@@ -324,15 +324,15 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         }
         guard let rawVocabSize = shapeInfo.shape.last, rawVocabSize > 0 else { return emptyValue }
         let vocabSize = Int(rawVocabSize)
-        // 只有拿到推理输出的实际 shape 才能知道 vocabSize；此前不匹配时 CTCDecoder 会
-        // 静默跳过越界 id，表现为"识别成功但缺字"，比报错更难排查（R2-09）。
+        // 仅在拿到推理输出的实际 shape 后才能校验 vocabSize；若不匹配则直接报错，
+        // 避免 CTCDecoder 静默跳过越界 id 而表现为"识别成功但缺字"。
         guard vocabSize == tokens.count else {
             throw ConfigurationError.inconsistentDimensions(
                 "模型输出 vocab 维度(\(vocabSize)) 与词表大小(\(tokens.count)) 不一致"
             )
         }
 
-        // 通过 withTensorBytes 零拷贝直读 ORT 底层内存（120s 约 200MB / 300s 约 500MB，兑现 F-07a）。
+        // 通过 withTensorBytes 零拷贝直读 ORT 底层内存（120s 约 200MB / 300s 约 500MB）。
         let numFrames = Int(validFrames)
         let neededFloats = numFrames * vocabSize
         return try logitsValue.withTensorBytes { bytes in
@@ -351,7 +351,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         return created
     }
 
-    /// 终稿启用 LLM 校对时的解码与局部声学备选提取（HINT-1 / HINT-5 / HINT-7）。
+    /// 终稿启用 LLM 校对时的解码与局部声学备选提取。
     private func decodeWithHints(logits: UnsafePointer<Float>, numFrames: Int, vocabSize: Int) -> RecognitionResult {
         let startedAt = DispatchTime.now().uptimeNanoseconds
         let meta = resolvedHintMetadata()
@@ -454,7 +454,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
             )
             return TextPostprocessor.process(raw)
         } catch {
-            // 束搜索的内部不一致不应让本次听写失败：记录后回退贪心结果（§5.8）。
+            // 束搜索的内部不一致不应让本次听写失败：记录后回退贪心结果。
             AppLog.asr.error("热词束搜索失败，回退贪心解码: \(String(describing: error), privacy: .public)")
             let text = CTCDecoder.decode(logits: logits, numFrames: numFrames, vocabSize: vocabSize, tokens: tokens)
             lastDecodeStats = DecodeStats(

@@ -41,11 +41,11 @@ internal sealed class AsrSessionTimings
     public bool FinalizeTimedOut;
     /// <summary>松键前最后 100ms 是否仍有语音能量；缓冲区尚未建立（引擎未就绪）时为 null。</summary>
     public bool? TailSpeech;
-    /// <summary>终稿的解码方式、最优路径上的热词命中次数与解码耗时（VOC-10）；没有终稿推理为 null / 0。</summary>
+    /// <summary>终稿的解码方式、最优路径上的热词命中次数与解码耗时；没有终稿推理为 null / 0。</summary>
     public DecodeStats.DecodeMode? DecodeMode;
     public int HotwordHits;
     public long DecodeTicks;
-    /// <summary>经词汇表一致性过滤后、实际发给 LLM 的 <c>&lt;asr_hints&gt;</c> 条数（HINT-7）。</summary>
+    /// <summary>经词汇表一致性过滤后、实际发给 LLM 的 <c>&lt;asr_hints&gt;</c> 条数。</summary>
     public int AsrHintCount;
 }
 
@@ -63,15 +63,15 @@ internal enum DictationOutcome
     StartFailed,
     /// <summary>麦克风还没启动完成就松开了热键：没有录到任何音频。</summary>
     NotReady,
-    /// <summary>专属改写热键触发时未检测到选中文本，或被终端/敏感剪贴板拦截（AS-1 / AS-8）。</summary>
+    /// <summary>改写与回复独立热键触发时未检测到选中文本，或被终端/敏感剪贴板拦截。</summary>
     NoSelection,
-    /// <summary>选区字数超出 <c>rewrite.max_selection_chars</c> 上限（INV-5）。</summary>
+    /// <summary>选区字数超出 <c>assist.max_selection_chars</c> 上限。</summary>
     SelectionTooLong,
-    /// <summary>触发改写/生成但改写 LLM 配置不完整（AS-1）。</summary>
+    /// <summary>触发改写与回复/生成但改写与回复 LLM 配置不完整。</summary>
     AssistNotConfigured,
-    /// <summary>改写/生成 LLM 调用失败或未通过安全校验，原选区保持未动（INV-2）。</summary>
+    /// <summary>改写与回复/生成 LLM 调用失败或未通过安全校验，原选区保持未动。</summary>
     AssistFailed,
-    /// <summary>只读选区解读成功，已通过轻量结果浮卡展示（P0-1 / AS-D15）。</summary>
+    /// <summary>结果已通过结果卡片展示（回复 / 只读 / 不确定 / 截断改写，并暂存剪贴板）。</summary>
     ResultCard,
 }
 
@@ -89,7 +89,7 @@ internal enum AssistSourceTag
     Custom,
 }
 
-/// <summary>模型解析出的使用模式标签（严格零文本枚举，AS-D21 / AS-8）。</summary>
+/// <summary>模型解析出的使用模式标签（严格零文本枚举）。</summary>
 internal enum AssistModeTag
 {
     Rewrite,
@@ -97,7 +97,7 @@ internal enum AssistModeTag
     Missing,
 }
 
-/// <summary>结果去向枚举（AS-D23 / AS-8）。</summary>
+/// <summary>结果去向枚举。</summary>
 internal enum ResultDestination
 {
     ReplaceInPlace,
@@ -105,7 +105,7 @@ internal enum ResultDestination
     InsertAtCursor,
 }
 
-/// <summary>结果去向裁决依据枚举（AS-D23 / AS-8）。</summary>
+/// <summary>结果去向裁决依据枚举。</summary>
 internal enum AssistDispositionReason
 {
     Mode,
@@ -113,7 +113,7 @@ internal enum AssistDispositionReason
     Editability,
 }
 
-/// <summary>结果卡片关闭原因（独立零文本事件 <c>result_card_dismissed</c>，AS-8）。</summary>
+/// <summary>结果卡片关闭原因（独立零文本事件 <c>result_card_dismissed</c>）。</summary>
 internal enum ResultCardDismissReason
 {
     Paste,
@@ -253,20 +253,20 @@ internal sealed class DictationMetrics
     /// <summary>本进程是否已成功退出 EcoQoS 节流（见 <see cref="Support.PowerThrottling"/>）。</summary>
     public bool? EcoQosOptedOut;
 
-    // ─── 改写与回复零文本度量字段（AS-8，严禁任何 string 字段）────────
+    // ─── 改写与回复零文本度量字段（严禁任何 string 字段）────────────
     public DictationIntentKind Intent = DictationIntentKind.Dictate;
     public SelectionSource? SelectionSource;
     public int? SelectionCharCount;
     public long? SelectionProbeTicks;
     public AssistSourceTag? AssistSource;
     public AssistFailureReason? AssistFailure;
-    /// <summary>选区可编辑性三档置信度（AS-D18，严格零 string）。</summary>
+    /// <summary>选区可编辑性三档置信度（严格零 string）。</summary>
     public EditabilityConfidence? SelectionConfidence;
-    /// <summary>模型解析出的使用模式（AS-D21 / AS-8）。</summary>
+    /// <summary>模型解析出的使用模式。</summary>
     public AssistModeTag? AssistMode;
-    /// <summary>最终结果去向（AS-D23 / AS-8）。</summary>
+    /// <summary>最终结果去向。</summary>
     public ResultDestination? AssistDisposition;
-    /// <summary>结果去向裁决依据（AS-D23 / AS-8）。</summary>
+    /// <summary>结果去向裁决依据。</summary>
     public AssistDispositionReason? AssistDispositionBy;
 
     private static long? Interval(long? from, long? to) => from is { } f && to is { } t && t >= f ? t - f : null;
@@ -369,7 +369,7 @@ internal sealed class DictationMetrics
             ("tail_speech", Timings.TailSpeech is { } tail ? (tail ? "1" : "0") : "-"),
             ("qos", EcoQosOptedOut is { } qos ? (qos ? "1" : "0") : "-"),
             ("cold", Timings.ColdAtStart ? "1" : "0"),
-            // VOC-10：追加在末尾；解码耗时通常不足 1ms，保留一位小数。
+            // 解码统计追加在末尾；解码耗时通常不足 1ms，保留一位小数。
             ("decode_mode", Timings.DecodeMode switch
             {
                 DecodeStats.DecodeMode.Beam => "beam",
@@ -379,10 +379,10 @@ internal sealed class DictationMetrics
             ("vocab_hits", Timings.DecodeMode is null ? "-" : Timings.HotwordHits.ToString(inv)),
             ("decode_ms", Timings.DecodeMode is null
                 ? "-" : Stopwatch.GetElapsedTime(0, Timings.DecodeTicks).TotalMilliseconds.ToString("F1", inv)),
-            // HINT-7：未启用校对时输出 -，启用校对时输出非负整数。
+            // 局部声学备选条数：未启用校对时输出 -，启用校对时输出非负整数。
             ("asr_hints", Timings.LlmResult is null or AsrSessionTimings.LlmOutcome.Off
                 ? "-" : Timings.AsrHintCount.ToString(inv)),
-            // AS-8：改写与回复零文本扩展字段，追加在末尾。
+            // 改写与回复零文本扩展字段，追加在末尾。
             ("intent", Intent.ToLogValue()),
             ("sel_src", SelectionSource is { } selSrc ? selSrc.ToMetricsTag() : "-"),
             ("sel_chars", SelectionCharCount is { } selChars ? selChars.ToString(inv) : "-"),

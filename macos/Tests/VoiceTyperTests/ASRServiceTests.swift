@@ -2,7 +2,7 @@ import XCTest
 @testable import VoiceTyper
 
 /// 用假引擎 + 可控空闲调度器验证 ASRService 的生命周期，不依赖真实 ONNX 模型或
-/// 真实 wall-clock 等待（F-16 回归测试，覆盖 F-04 修复）。
+/// 真实 wall-clock 等待（覆盖空闲卸载与状态切换回归）。
 @MainActor
 final class ASRServiceTests: XCTestCase {
     /// 捕获 schedule/cancel 调用，供测试手动触发回调，模拟计时器到期。
@@ -38,7 +38,7 @@ final class ASRServiceTests: XCTestCase {
         func recognize(_ samples: [Float]) throws -> String { "" }
     }
 
-    /// 记录 `setLanguage` 调用，供 R4-13 回归测试验证"加载期间发生的语言变化最终生效"。
+    /// 记录 `setLanguage` 调用，供回归测试验证"加载期间发生的语言变化最终生效"。
     private final class LanguageTrackingFakeEngine: SenseVoiceRecognizing, @unchecked Sendable {
         private let lock = NSLock()
         private var _lastLanguage: ASRLanguage?
@@ -123,7 +123,7 @@ final class ASRServiceTests: XCTestCase {
         _ = service.makeSession(llmCorrector: nil)
         XCTAssertFalse(scheduler.hasPendingSchedule, "录音会话进行中不应有待触发的空闲卸载")
 
-        // S-1：会话进行中修改空闲卸载配置，也不应绕过会话租约挂起计时器。
+        // 会话进行中修改空闲卸载配置，不应绕过会话租约挂起计时器。
         service.updateConfig(ASRConfig(language: .auto, threads: 0, modelDir: "", idleUnloadMinutes: 2))
         XCTAssertFalse(scheduler.hasPendingSchedule, "录音进行中 updateConfig 不应重新挂起空闲卸载计时器")
 
@@ -150,8 +150,8 @@ final class ASRServiceTests: XCTestCase {
         XCTAssertTrue(scheduler.hasPendingSchedule)
     }
 
-    /// R4-13 回归：`updateConfig` 收到的语言变化若恰好落在 `load()` 已经取到旧语言快照、
-    /// 但 `setEngine(built)` 还没执行完这段窗口内，此前会被随后的 `setEngine` 覆盖掉、
+    /// `updateConfig` 收到的语言变化若恰好落在 `load()` 已经取到旧语言快照、
+    /// 但 `setEngine(built)` 还没执行完这段窗口内，必须通过装载完成后的重放确保最新语言生效。
     /// 静默丢失，要等下一次 reload 才生效。用一个"构造耗时"的假引擎工厂制造这段窗口。
     func testLanguageChangedDuringLoadEndsUpAppliedToNewEngine() async {
         let scheduler = FakeIdleScheduler()

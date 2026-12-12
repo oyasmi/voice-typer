@@ -30,7 +30,7 @@ internal static class StartupRegistration
         }
     }
 
-    /// <summary>返回是否真正写入成功（R4-2）：调用方应在失败时把 UI 勾选状态恢复为
+    /// <summary>返回是否真正写入成功：调用方应在失败时把 UI 勾选状态恢复为
     /// <see cref="IsEnabled"/> 的真实值并提示，而不是让用户以为已生效。</summary>
     public static bool SetEnabled(bool enabled)
     {

@@ -32,7 +32,7 @@ internal sealed class AppCoordinator : IDisposable
     private readonly AsrService _asrService = new();
     /// <summary>应用级唯一的剪贴板插入服务：控制器重建时只是借用它，剪贴板恢复状态不随控制器丢失。</summary>
     private readonly TextInsertionService _textInsertion = new();
-    /// <summary>独立本机校对效果诊断记录器（TRACE-4）；默认关闭，不创建文件。</summary>
+    /// <summary>独立本机校对效果诊断记录器；默认关闭，不创建文件。</summary>
     private readonly CorrectionTraceLogger _traceLogger = new();
 
     /// <summary>设置页 / 引导页的「测试麦克风」。懒创建；听写开始、锁屏 / 睡眠、退出时都会停掉。</summary>
@@ -70,18 +70,15 @@ internal sealed class AppCoordinator : IDisposable
     /// <summary>最近一次探测失败的详情（真实异常消息与 HRESULT），来自 <see cref="MicPermissionProbe"/>。</summary>
     private string? _micProbeDetail;
     private bool _userOpenedSetup;
-    /// <summary>用户是否已从托盘菜单主动暂停听写。暂停时不监听热键（W-28）。</summary>
+    /// <summary>用户是否已从托盘菜单主动暂停听写。暂停时不监听热键。</summary>
     private bool _isPaused;
     /// <summary>听写进行中点了「暂停听写」：等这一段收尾（<see cref="VoiceTyperController.MetricsReported"/>）再暂停，
     /// 不打断用户正在说、正在识别或纠错的内容。</summary>
     private bool _pauseRequested;
 
-    /// <summary>已经"强制弹窗"过的理由。每个理由在一次未就绪期内只抢一次焦点。
-    ///
-    /// 此前 <see cref="ReevaluateReadiness"/> 的 ModelMissing 分支每次重评估都会
-    /// 无条件 <see cref="OpenSetup"/>——用户刚点完"取消下载"，窗口反而抢焦点跳到最前面
-    /// （VW-11，对齐 macOS 的 B7）。恢复就绪时清空（见 <see cref="ActivateReadyState"/>），
-    /// 这样"就绪 → 又不就绪"仍然会再提醒一次。</summary>
+    /// <summary>已经"强制弹窗"过的理由。每个理由在一次未就绪期内只抢一次焦点，
+    /// 避免状态重评估（例如取消下载后）反复把设置窗口推到最前面。恢复就绪时清空
+    /// （见 <see cref="ActivateReadyState"/>），这样"就绪 → 又不就绪"仍会再次提醒。</summary>
     private readonly HashSet<ForcedPresentation> _forcedPresentations = new();
     private enum ForcedPresentation { Permissions, Model }
 
@@ -96,11 +93,10 @@ internal sealed class AppCoordinator : IDisposable
     /// 防闪烁延迟到点时据此决定显示"麦克风启动中"还是直接"录音中"。</summary>
     private bool _microphoneReady;
     /// <summary>每个进程对缺失模型至少自动尝试一次，同一进程内失败后不无限重试。
-    /// 下次启动会再自动尝试，并复用 <see cref="ModelDownloader"/> 已保存的断点数据（W-29）。</summary>
+    /// 下次启动会再自动尝试，并复用 <see cref="ModelDownloader"/> 已保存的断点数据。</summary>
     private bool _hasAttemptedAutomaticModelDownload;
-    /// <summary>听写流程内的一次性错误（识别失败/插入失败/焦点变化）超时自愈到 Idle。
-    /// HUD 已在 2.5s 后自动隐藏该提示，但此前托盘状态没有对应的回落，会一直停留在
-    /// 红色错误态直到下一次听写（R3-04）。</summary>
+    /// <summary>听写流程内的一次性错误（识别失败/插入失败/焦点变化）超时自愈到 Idle，
+    /// 使托盘状态与 HUD（2.5s 自动隐藏）同步回落，避免一直停留在红色错误态直到下一次听写。</summary>
     private System.Windows.Forms.Timer? _dictationErrorRecoveryTimer;
 
     public AppCoordinator()
@@ -212,7 +208,7 @@ internal sealed class AppCoordinator : IDisposable
         // 投递而不是直接调用：启动阶段的重评估失败只记录，不让整个应用起不来。
         UiDispatcher.PostAsync(ReevaluateReadiness);
         // 探测要真的打开一次麦克风：系统托盘的"麦克风使用中"指示会闪一下，"隐私 → 麦克风"里也会留下记录。
-        // 引导已走完的老用户每次开机都来这一下没有必要（真正听写时的失败有明确提示），改为在用户打开设置页
+        // 引导已走完的用户开机不重复探测（真正听写时的失败有明确提示），仅在打开设置页
         // 或引导页时按需探测（见 ProbeMicrophoneIfUnknown）。
         if (!onboardingCompleted) ProbeMicrophone(isFirstProbe: true);
     }
@@ -253,10 +249,9 @@ internal sealed class AppCoordinator : IDisposable
                 L10n.F("已暂时改用默认设置，原文件已另存为 {0}。", System.IO.Path.GetFileName(brokenConfigBackup)),
                 ToolTipIcon.Warning);
         }
-        // HUD 是长生命周期组件：配置变更就地生效，不重建。此前每次保存非 UI 配置
-        // （例如改热键）都会丢弃整个 HUD 实例、连带丢弃窗口句柄与几何状态（VW-15，
-        // 对齐 macOS 的 B8）。界面语言文案在每次 Show*() 调用时通过 L10n.T 现取，
-        // 不需要重建实例就能反映语言变化。
+        // HUD 是长生命周期组件：配置变更就地生效、不重建实例，避免保存非 UI 配置
+        // （例如改热键）时丢弃窗口句柄与几何状态。界面语言文案在每次 Show*() 调用时
+        // 通过 L10n.T 现取，不需要重建实例就能反映语言变化。
         if (_hud is null)
         {
             _hud = new RecordingHud(_config.UI);
@@ -295,14 +290,14 @@ internal sealed class AppCoordinator : IDisposable
         _assistConfiguredCache = resolved.IsOk;
     }
 
+    private bool IsAssistConfiguredForQuickToggle() => _assistConfiguredCache;
+
     /// <summary>
-    /// 设置窗口统一保存的单一事务（R2-4）：先做全部校验、先判断当前是否允许应用，<b>通过之后</b>再
+    /// 设置窗口统一保存的单一事务：先做全部校验、先判断当前是否允许应用，<b>通过之后</b>再
     /// 依次写密钥和配置。任一步失败给出准确的分状态提示（密钥写失败 / 配置写失败 / 活跃听写拒绝），
     /// 不出现"密钥已落盘但提示保存失败"，也不出现"只改密钥后实际听写仍用旧密钥"
     /// （密钥变化被当作显式更新信号，走控制器重建路径，让新密钥立即在下次听写生效）。
     /// </summary>
-    private bool IsAssistConfiguredForQuickToggle() => _assistConfiguredCache;
-
     private void SaveRecognition(AppConfig draft, string? newApiKey, string? newAssistApiKey = null)
     {
         if (draft.Llm.Enabled)
@@ -622,7 +617,7 @@ internal sealed class AppCoordinator : IDisposable
     }
 
     /// <summary>
-    /// 托盘菜单"暂停/恢复听写"。暂停时停掉热键监听与 HUD，恢复时重新走一遍就绪判定（W-28）。
+    /// 托盘菜单"暂停/恢复听写"。暂停时停掉热键监听与 HUD，恢复时重新走一遍就绪判定。
     /// 听写进行中不立即暂停（那会丢掉正在说、正在识别或纠错的内容），而是登记下来，等这一段收尾后再暂停。
     /// </summary>
     private void TogglePause()
@@ -708,7 +703,7 @@ internal sealed class AppCoordinator : IDisposable
     /// <summary>解除门禁并确保热键在监听；显示状态已由 <see cref="ReevaluateReadiness"/> 定好，启动失败时改为错误态。</summary>
     private void ActivateReadyState()
     {
-        // 就绪：允许"下次再不就绪时"重新提醒一次（VW-11）。
+        // 就绪：允许"下次再不就绪时"重新提醒一次。
         _forcedPresentations.Clear();
         EnsureController();
         _controller!.BlockedReason = null;
@@ -962,7 +957,7 @@ internal sealed class AppCoordinator : IDisposable
     }
 
     /// <summary>与 <see cref="UI.RecordingHud.ShowError"/> 的自动隐藏时长（2.5s）保持一致，
-    /// 让托盘状态与 HUD 同步回落，而不是一直停在红色错误态直到下一次听写（R3-04）。</summary>
+    /// 让托盘状态与 HUD 同步回落，而不是一直停在红色错误态直到下一次听写。</summary>
     /// <param name="errorState">这次听写的错误态。到点时只回落它本身：期间换成了别的错误
     /// （模型加载失败、下载失败）就不能被改成"就绪"。</param>
     private void ScheduleDictationErrorRecovery(AppStateInfo errorState)
@@ -1037,8 +1032,7 @@ internal sealed class AppCoordinator : IDisposable
             if (_config.Asr.PreloadOnLaunch) await _asrService.ReloadAsync().ConfigureAwait(true);
             else _asrService.PrepareWithoutLoading();
             ReevaluateReadiness();
-            // 下载是首启时最长的等待，用户多半切去干别的了：完成时给一条气泡（此前只有托盘
-            // 图标变色，用户毫不知情，REVIEW_UX F-01）。被系统通知设置禁用时静默降级。
+            // 下载耗时较长，用户可能已切往其他窗口：完成时弹气泡提示，被系统通知设置禁用时静默降级。
             if (_asrService.State is AsrState.Ready or AsrState.SuspendedForIdle)
             {
                 _tray.ShowBalloonTip(L10n.T("语音模型已就绪"),
@@ -1057,7 +1051,7 @@ internal sealed class AppCoordinator : IDisposable
     /// <summary>设置页"重新加载模型"：返回非 null 表示被拒绝，内容是给用户看的原因。</summary>
     private string? ReloadModel()
     {
-        // 录音/识别/纠错期间重载会把正在使用的引擎 Dispose 掉（R2-3）。拒绝时不改显示状态：
+        // 录音/识别/纠错期间重载会把正在使用的引擎 Dispose 掉。拒绝时不改显示状态：
         // 改成 Error 会让依赖显示状态的门禁在 2.5 秒后失效，而会话其实还在。
         if (IsDictating)
         {
@@ -1084,7 +1078,7 @@ internal sealed class AppCoordinator : IDisposable
     /// <summary>
     /// 与 <see cref="LlmCorrector.CorrectAsync"/> 不同，失败时把具体错误抛出而不是回落原文——
     /// 用户需要看到"401 未授权 / 超时 / 网络不通"等真实原因，否则"网络不通"和"模型认为
-    /// 无需修改"会被显示成同一个结果（R3-13）。
+    /// 无需修改"会被显示成同一个结果。
     /// </summary>
     private async Task<LlmTestResult> TestLlmCorrectionAsync(LlmConfig llmConfig, string apiKey)
     {
@@ -1122,7 +1116,7 @@ internal sealed class AppCoordinator : IDisposable
         }
     }
 
-    /// <summary>设置页「测试」沙盒：并行发 1 条改写样例 + 1 条回复样例，不接触真实前台选区（AS-7 §8.5）。</summary>
+    /// <summary>设置页「测试」沙盒：并行发 1 条改写样例 + 1 条回复样例，不接触真实前台选区。</summary>
     private async Task<LlmTestResult> TestLlmAssistAsync(ResolvedLlmConfig resolved)
     {
         using var assistant = new LlmAssistant(resolved, capabilityStore: FileLlmCapabilityStore.Shared);
@@ -1179,9 +1173,9 @@ internal sealed class AppCoordinator : IDisposable
     /// <summary>
     /// 强制把设置窗口摆到用户面前，但**不**把它标记为"用户主动打开"——与 <see cref="OpenSetup"/>
     /// 的区别在于 <see cref="_userOpenedSetup"/>：这里的调用方（未就绪时的引导弹窗）不应该让
-    /// <see cref="HideSetupWindowIfVisible"/> 从此永久失效，就绪后仍要能自动收起窗口（VW-11）。
+    /// <see cref="HideSetupWindowIfVisible"/> 从此永久失效，就绪后仍要能自动收起窗口。
     /// 在 <see cref="SetupForm.Present"/> 前通过 <c>SyncSetupWindow(forceSetupForm: true)</c> 一次性
-    /// 填齐状态横幅与文案，既满足首次显示拿到最新状态（REVIEW_UX U-02），又避免 Show() 后立刻二次重排。
+    /// 填齐状态横幅与文案，既确保首次显示拿到最新状态，又避免 Show() 后立刻二次重排。
     /// </summary>
     private void PresentSetupForced(SetupTab? preferredTab)
     {
@@ -1216,7 +1210,7 @@ internal sealed class AppCoordinator : IDisposable
             $"total={(int)System.Diagnostics.Stopwatch.GetElapsedTime(t0, t3).TotalMilliseconds}ms");
     }
 
-    /// <summary>未就绪时的强制弹窗：同一个理由在一次未就绪期内只抢一次焦点（VW-11，对齐
+    /// <summary>未就绪时的强制弹窗：同一个理由在一次未就绪期内只抢一次焦点（对齐
     /// macOS 的 <c>presentBlockingGuidance</c>）。之后只同步窗口内容，不再抢焦点。</summary>
     private void PresentBlockingGuidance(ForcedPresentation reason, SetupTab preferredTab)
     {
@@ -1351,8 +1345,8 @@ internal sealed class AppCoordinator : IDisposable
         }, ReportMicTestStopped);
     }
 
-    /// <summary>结束麦克风测试。<paramref name="reason"/> 非空时展示给用户（听写开始等强制停止的场景，
-    /// 此前面板会静默变回初始状态，用户不知道测试为什么自己停了，REVIEW_UX U-03）。</summary>
+    /// <summary>结束麦克风测试。<paramref name="reason"/> 非空时向用户展示停止原因
+    /// （例如听写开始触发的强制停止），避免面板静默重置。</summary>
     private void StopMicTest(string? reason = null)
     {
         if (_micTest is not { IsRunning: true }) return;
@@ -1408,7 +1402,7 @@ internal sealed class AppCoordinator : IDisposable
         return DiagnosticsReport.Build(facts, _history.NewestFirst());
     }
 
-    /// <summary>录制热键期间暂停全局热键监听（R2-04）：不然按下当前热键会触发一次听写，而不是被录进设置页。
+    /// <summary>录制热键期间暂停全局热键监听：不然按下当前热键会触发一次听写，而不是被录进设置页。
     /// 正在听写时拒绝，避免销毁用户正在说的内容。</summary>
     private bool BeginHotkeyRecording()
     {
@@ -1494,8 +1488,7 @@ internal sealed class AppCoordinator : IDisposable
             if (!OnboardingRecord.IsCompleted()
                 && OnboardingRecord.MarkDismissed() >= OnboardingRecord.AutoCompleteAfterDismissals)
             {
-                // 连续关掉引导三次 = 明确的"别再弹了"。托盘菜单「使用引导…」仍是随时可用的回头路
-                //（REVIEW_UX W-02：此前 × 关闭不算完成，每次启动都重新弹一个抢焦点的窗口）。
+                // 连续三次 × 关闭引导即视为不再需要自动弹出，后续仍可从托盘菜单「使用引导…」手动打开。
                 OnboardingRecord.MarkCompleted();
                 OnboardingRecord.ResetDismissals();
             }
@@ -1524,7 +1517,7 @@ internal sealed class AppCoordinator : IDisposable
         model.HotkeyMode = _config.Hotkey.ModeValue;
         model.InputDevice = _config.Audio.InputDevice;
         // 模型字段总是更新（下次 Present 会用到）；整体重排只在窗口可见时做，
-        // 否则下载期间每 200ms 一次的全量重排都在白做（REVIEW_UX U-01/U-02）。
+        // 否则下载期间每 200ms 一次的全量重排都在白做。
         if (form.Visible) form.RefreshFromModel();
     }
 
@@ -1601,7 +1594,7 @@ internal sealed class AppCoordinator : IDisposable
     /// <summary>
     /// 下载态不是 <see cref="AsrState"/> 的成员——下载是 <see cref="AppCoordinator"/> 的职责
     /// （<see cref="ModelDownloadOrchestrator"/>），不是引擎状态，
-    /// 与 macOS <c>ASRService.State</c> 同样不含下载态一致（W-00）。
+    /// 与 macOS <c>ASRService.State</c> 同样不含下载态一致。
     /// </summary>
     private string EngineStatusText()
     {

@@ -26,7 +26,7 @@ internal sealed class AppConfig
     [YamlMember(Alias = "ui")]
     public UIConfig UI { get; set; } = new();
 
-    /// <summary>自定义词汇（VOC-1）。设置窗口保存时以 <see cref="Clone"/> 出的草稿为基础，必须一并复制，
+    /// <summary>自定义词汇。设置窗口保存时以 <see cref="Clone"/> 出的草稿为基础，必须一并复制，
     /// 否则任何一次保存都会把词汇表清空。</summary>
     [YamlMember(Alias = "vocabulary")]
     public VocabularyConfig Vocabulary { get; set; } = new();
@@ -45,7 +45,7 @@ internal sealed class AppConfig
     /// <summary>
     /// 把手改 YAML 或历史脏数据里越界的值夹逼回合法范围，避免 <c>timeout: -1</c>、
     /// <c>opacity: 5.0</c>、<c>threads: 9999</c>、<c>idle_unload_minutes: -5</c>、
-    /// 裸键热键（无修饰键，正常打字就会触发录音）之类的值进入运行态（F-13 / R2-12 / R4-05）。
+    /// 裸键热键（无修饰键，正常打字就会触发录音）之类的值进入运行态。
     /// 越界时记一条 warning，不静默——但也不因此拒绝整份配置。<see cref="Core.ConfigStore"/>
     /// 的 load 与 save 两侧都应调用。
     /// </summary>
@@ -72,7 +72,7 @@ internal sealed class AppConfig
         return config;
     }
 
-    /// <summary>校验 <c>llm.trace_log_path</c>（TRACE-1）：去首尾空白；含控制字符时回落空串并记 warning（不打印原串）。</summary>
+    /// <summary>校验 <c>llm.trace_log_path</c>：去首尾空白；含控制字符时回落空串并记 warning（不打印原串）。</summary>
     private static string ValidatedTraceLogPath(string? raw)
     {
         var trimmed = (raw ?? "").Trim();
@@ -88,13 +88,6 @@ internal sealed class AppConfig
         return trimmed;
     }
 
-    /// <summary>
-    /// 设置窗口的热键 Tab 已经在 UI 路径校验过"主键是否支持"与"必须搭配至少一个修饰键"，
-    /// 但用户仍可能直接编辑配置文件。不经 UI 直接写一个 <c>key: "d"</c> 且不带修饰键的配置完全可达：
-    /// <see cref="Services.HotkeyService"/> 只检查键名是否受支持，不要求修饰键非空，
-    /// 结果是在任何应用里正常打字敲字母 d 都会触发一次录音（R4-05）。这里补上手改配置文件
-    /// 绕过 UI 校验的第二道防线，越界回落到默认热键（单独的右 Ctrl），不静默接受。
-    /// </summary>
     private static AssistConfig ValidatedAssist(AssistConfig rewrite, HotkeyConfig primaryHotkey)
     {
         var r = rewrite.Clone();
@@ -142,6 +135,13 @@ internal sealed class AppConfig
         return r;
     }
 
+    /// <summary>
+    /// 设置窗口的热键 Tab 已经在 UI 路径校验过"主键是否支持"与"必须搭配至少一个修饰键"，
+    /// 但用户仍可能直接编辑配置文件。不经 UI 直接写一个 <c>key: "d"</c> 且不带修饰键的配置完全可达：
+    /// <see cref="Services.HotkeyService"/> 只检查键名是否受支持，不要求修饰键非空，
+    /// 结果是在任何应用里正常打字敲字母 d 都会触发一次录音。这里补上手改配置文件
+    /// 绕过 UI 校验的第二道防线，越界回落到默认热键（单独的右 Ctrl），不静默接受。
+    /// </summary>
     private static HotkeyConfig ValidatedHotkey(
         HotkeyConfig hotkey,
         HotkeyConfig? fallback = null,
@@ -212,8 +212,8 @@ internal sealed class AppConfig
         return clamped;
     }
 
-    /// <summary>非有限数值（NaN/Infinity）直接重置为下限：<c>temperature: .nan</c> 会让
-    /// JSON 序列化产出非法字面量，每次纠错静默失败；<c>opacity: .nan</c> 会污染窗口 alpha（R2-12）。</summary>
+    /// <summary>非有限数值（NaN/Infinity）回退至 <paramref name="nonFiniteFallback"/>（未指定时取下限 <paramref name="lower"/>）：
+    /// <c>temperature: .nan</c> 会让 JSON 序列化产出非法字面量，每次纠错静默失败；<c>opacity: .nan</c> 会污染窗口 alpha。</summary>
     private static double ClampDouble(double value, double lower, double upper, string field, double? nonFiniteFallback = null)
     {
         if (double.IsNaN(value) || double.IsInfinity(value))
@@ -258,7 +258,7 @@ internal static class ConfigLimits
     public const decimal OpacityMinDecimal = 0.1m;
     public const decimal OpacityMaxDecimal = 1.0m;
 
-    // 改写模式（AS-2）边界常数
+    // 改写与回复边界常数
     public const int AssistMaxSelectionCharsMin = 500;
     public const int AssistMaxSelectionCharsMax = 20_000;
     public const int AssistMaxTokensMin = 128;
@@ -349,7 +349,7 @@ internal sealed class AsrConfig
     [YamlMember(Alias = "idle_unload_minutes")]
     public int IdleUnloadMinutes { get; set; } = 0;
 
-    /// <summary>启动时就把模型载入内存（默认开启，对齐 macOS 3.3.1）：多数用户是"每天高频使用"，
+    /// <summary>启动时就把模型载入内存（默认开启，对齐 macOS）：多数用户是"每天高频使用"，
     /// 启动即加载让首次按热键零等待。关掉之后首次按热键才加载，且加载与录音并行
     /// （<see cref="Asr.AsrService.MakeSession"/>），用户通常正在说第一句话，感知延迟也接近于零；
     /// 适合"今天可能一次都不用听写、且在意常驻内存"的场景。</summary>
@@ -394,15 +394,15 @@ internal sealed class LlmConfig
     [YamlMember(Alias = "timeout")]
     public double Timeout { get; set; } = 5.0;
 
-    /// <summary>是否启用 SSE 流式校对预览（P2-3）。默认关闭，保证对所有 OpenAI 兼容网关的保守兼容。</summary>
+    /// <summary>是否启用 SSE 流式校对预览。默认关闭，保证对所有 OpenAI 兼容网关的保守兼容。</summary>
     [YamlMember(Alias = "stream")]
     public bool Stream { get; set; } = false;
 
-    /// <summary>默认关闭的本机校对效果诊断记录开关（TRACE-1）。</summary>
+    /// <summary>默认关闭的本机校对效果诊断记录开关。</summary>
     [YamlMember(Alias = "trace_log")]
     public bool TraceLog { get; set; } = false;
 
-    /// <summary>非必填；留空时使用 <c>%TEMP%\VoiceTyper\correction_trace.jsonl</c>（TRACE-D3）。</summary>
+    /// <summary>非必填；留空时使用 <c>%TEMP%\VoiceTyper\correction_trace.jsonl</c>。</summary>
     [YamlMember(Alias = "trace_log_path")]
     public string TraceLogPath { get; set; } = "";
 

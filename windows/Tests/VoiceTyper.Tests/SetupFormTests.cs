@@ -109,7 +109,7 @@ public class SetupFormTests
         Assert.False(form.HasUnsavedChanges);
     });
 
-    /// <summary>「词汇」页（VOC-9）：载入不算改动；编辑中的文字立即进草稿；保存时与其他页同一事务；撤销恢复表格。</summary>
+    /// <summary>「词汇」页：载入不算改动；编辑中的文字立即进草稿；保存时与其他页同一事务；撤销恢复表格。</summary>
     [Fact]
     public void VocabularyPage_EditsEnterDraft_SaveIncludesThem_AndDiscardRestores() => OnUiThread(() =>
     {
@@ -330,7 +330,7 @@ public class SetupFormTests
     });
 
     /// <summary>标签宽度被冻结在初始值时，框架仍会按更宽的宽度只留一行高度：放不下的文字既不折行也看不见，
-    /// 只检查容器留白与按钮可见的断言发现不了（DESIGN §45）。中英文 × 宽窄两种窗宽 × 展开全部折叠区逐个核对。</summary>
+    /// 只检查容器留白与按钮可见的断言发现不了。中英文 × 宽窄两种窗宽 × 展开全部折叠区逐个核对。</summary>
     [Fact]
     public void WrapLabels_ShowFullText_OnEveryPageAndWindowWidth() => OnUiThread(() =>
     {

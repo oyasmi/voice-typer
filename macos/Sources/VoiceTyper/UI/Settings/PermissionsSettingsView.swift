@@ -5,7 +5,7 @@ struct PermissionsSettingsView: View {
 
     var body: some View {
         Form {
-            // 更新后权限失效的引导（R8-H1）：权限补齐后自动消失；每项下方的「系统设置」按钮直达对应页面。
+            // 更新后权限失效的引导：权限补齐后自动消失；每项下方的「系统设置」按钮直达对应页面。
             if let notice = vm.reauthorizationNotice, !vm.permissions.allRequiredGranted {
                 Section {
                     HStack(alignment: .top, spacing: 10) {

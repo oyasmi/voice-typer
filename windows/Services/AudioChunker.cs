@@ -8,10 +8,9 @@ namespace VoiceTyper.Services;
 /// 纯逻辑的分帧器：累积样本 → 吐出定长 chunk，<see cref="Drain"/> 吐出剩余尾音。
 /// 与 WASAPI/线程无关，可脱离真实麦克风单测。C# 直译自
 /// <c>macos/Sources/VoiceTyper/Services/AudioCaptureService.swift</c> 的 <c>AudioChunker</c>。
-/// 调用方（<see cref="AudioCaptureService"/>）负责所有线程安全（R3-01）。
+/// 调用方（<see cref="AudioCaptureService"/>）负责所有线程安全。
 ///
-/// 内部用一块定长 <c>float[]</c> 线性累积（容量 = 一个 chunk），凑满即整块拷出——
-/// 不再逐样本入队出队（VW-17）。
+/// 内部用一块定长 <c>float[]</c> 线性累积（容量 = 一个 chunk），凑满即整块拷出，避免逐样本入队出队。
 /// </summary>
 internal sealed class AudioChunker
 {
@@ -59,8 +58,6 @@ internal sealed class AudioChunker
     private static byte[] Encode(ReadOnlySpan<float> samples)
     {
         var bytes = new byte[samples.Length * sizeof(float)];
-        // 显式 AsSpan：C# 14 的 first-class span 会让 Cast(byte[]) 选中 ReadOnlySpan 重载，
-        // 之后对结果赋值会编译失败。
         MemoryMarshal.AsBytes(samples).CopyTo(bytes.AsSpan());
         return bytes;
     }

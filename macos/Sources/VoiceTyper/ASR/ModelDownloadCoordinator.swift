@@ -12,7 +12,7 @@ struct AutomaticModelDownloadPolicy {
     }
 }
 
-/// 模型下载器的最小抽象，供协调器编排测试注入可控桩（S-6）。
+/// 模型下载器的最小抽象，供协调器编排测试注入可控桩。
 @MainActor
 protocol ModelDownloading: AnyObject {
     func downloadAll(onProgress: @escaping (Double) -> Void) async throws
@@ -21,7 +21,7 @@ protocol ModelDownloading: AnyObject {
 
 extension ModelDownloader: ModelDownloading {}
 
-/// 模型下载编排器（S-6，对齐 Windows `ModelDownloadOrchestrator`）：
+/// 模型下载编排器（对齐 Windows `ModelDownloadOrchestrator`）：
 /// 将首次自动拉取策略、进度/速率统计、失败指数退避重试与手动取消从 `AppCoordinator` 中解耦。
 @MainActor
 final class ModelDownloadCoordinator {
@@ -32,7 +32,7 @@ final class ModelDownloadCoordinator {
     private(set) var isDownloading = false
     private(set) var progress = 0.0
     private(set) var errorMessage: String?
-    /// 下载完成后等待模型加载就绪时向用户弹一次「可以用了」提示（R8-C5）。
+    /// 下载完成后等待模型加载就绪时向用户弹一次「可以用了」提示。
     private(set) var pendingReadyNotice = false
 
     var onProgressChanged: ((Double) -> Void)?
@@ -67,7 +67,7 @@ final class ModelDownloadCoordinator {
         self.uptime = uptime
     }
 
-    /// 下载进度详情（已下载 / 总量 · 速度 · 剩余）；不在下载时为 nil（R8-C5）。
+    /// 下载进度详情（已下载 / 总量 · 速度 · 剩余）；不在下载时为 nil。
     var detailText: String? {
         guard isDownloading else { return nil }
         return downloadStats.text(progress: progress)

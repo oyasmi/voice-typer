@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 「改写与回复」设置页（AS-7）：三段式信息架构（开关与触发 / 三档模型与双样例测试 / 安全上限）。
+/// 「改写与回复」设置页：三段式信息架构（开关与触发 / 三档模型与双样例测试 / 安全上限）。
 struct AssistSettingsView: View {
     @Bindable var vm: SettingsViewModel
     @State private var showAdvancedParams = false

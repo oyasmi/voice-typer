@@ -9,7 +9,7 @@ import Yams
 /// 不监听该文件，改了也要重启才生效，是一条只会制造困惑的路径。
 /// 保留容错解析（缺字段回落默认、越界夹逼）是为了历史配置与手工误改能自愈，
 /// 不代表鼓励手改。整份文件读不出来时也不让应用停在错误态：另存一份备份、回落默认配置，
-/// 由调用方告知用户（与 Windows 的 W5-04 一致）。
+/// 由调用方告知用户。
 final class ConfigStore {
     /// 读不出来的配置文件另存为这个名字（与 config.yaml 同目录，覆盖上一份）。
     static let brokenBackupFileName = AppConstants.configFileName + ".broken"

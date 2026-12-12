@@ -2,7 +2,7 @@ import Carbon.HIToolbox
 import XCTest
 @testable import VoiceTyper
 
-/// `HotkeyEventFilter`：从 `HotkeyService` 迁出的「事件 → 动作」状态机（R8-B1）。
+/// `HotkeyEventFilter`：从 `HotkeyService` 抽离的「事件 → 动作」纯值类型状态机。
 /// 先钉住迁移前的行为（动作序列），再钉住吞键规则。
 final class HotkeyEventFilterTests: XCTestCase {
     private let fnFlag: UInt64 = 0x800000
@@ -92,7 +92,7 @@ final class HotkeyEventFilterTests: XCTestCase {
         XCTAssertEqual(f.handle(.flagsChanged(keyCode: 54, flags: 0), acceptsCancelWhenInactive: false).actions, [.release])
     }
 
-    // MARK: - 吞键规则（R8-B1）
+    // MARK: - 吞键规则
 
     func testComboPressRepeatAndReleaseAreConsumedAndPaired() {
         var f = filter(key: "space", modifiers: ["option"])
@@ -163,7 +163,7 @@ final class HotkeyEventFilterTests: XCTestCase {
         _ = down(&f, space, flags: option)
         XCTAssertEqual(down(&f, escape), HotkeyEventFilter.Decision(actions: [.cancel], consume: true))
         XCTAssertEqual(up(&f, escape).consume, true)
-        // M-14：Esc 取消后已复位激活态，松开主键不再多发 release，但 keyUp 仍配对吞掉。
+        // Esc 取消后已复位激活态，松开主键不再多发 release，但 keyUp 仍配对吞掉。
         XCTAssertEqual(up(&f, space), HotkeyEventFilter.Decision(actions: [], consume: true))
     }
 
@@ -222,7 +222,7 @@ final class HotkeyEventFilterTests: XCTestCase {
         XCTAssertEqual(up(&f, escape), HotkeyEventFilter.Decision())
     }
 
-    // MARK: - 卡键复位（R8-B3）
+    // MARK: - 卡键复位
 
     func testResetClearsActiveStateSoNextPressIsFresh() {
         var f = filter(key: "space", modifiers: ["option"])
@@ -247,7 +247,7 @@ final class HotkeyEventFilterTests: XCTestCase {
         )
     }
 
-    /// M-14：单独修饰键因组合快捷键作废后，尚未松开修饰键时按 Esc 不应误吞前台应用的 Esc。
+    /// 单独修饰键因组合快捷键作废后，尚未松开修饰键时按 Esc 不应误吞前台应用的 Esc。
     func testInvalidatedModifierDoesNotConsumeEscape() {
         var f = filter(key: "right_command")
         _ = f.handle(.flagsChanged(keyCode: 54, flags: command | 0x10), acceptsCancelWhenInactive: false)
@@ -255,7 +255,7 @@ final class HotkeyEventFilterTests: XCTestCase {
         XCTAssertEqual(down(&f, escape, flags: command | 0x10), HotkeyEventFilter.Decision())
     }
 
-    /// M-14：组合键按 Esc 取消后复位激活态，松开主键不再多发一次 release（keyUp 仍配对吞掉）。
+    /// 组合键按 Esc 取消后复位激活态，松开主键不再多发一次 release（keyUp 仍配对吞掉）。
     func testComboEscapeResetsActiveStateSoReleaseIsNotEmitted() {
         var f = filter(key: "space", modifiers: ["option"])
         XCTAssertEqual(down(&f, space, flags: option), HotkeyEventFilter.Decision(actions: [.press], consume: true))
@@ -264,7 +264,7 @@ final class HotkeyEventFilterTests: XCTestCase {
         XCTAssertEqual(up(&f, space), HotkeyEventFilter.Decision(actions: [], consume: true))
     }
 
-    /// M-13：组合键激活后先松修饰键、仅按住主键时，物理状态仍判为按住。
+    /// 组合键激活后先松修饰键、仅按住主键时，物理状态仍判为按住。
     func testPhysicalStateKeepsComboHeldWhileMainKeyIsDown() {
         let combo = HotkeyConfig(modifiers: ["option"], key: "space", mode: .hold)
         XCTAssertTrue(HotkeyPhysicalState.isHeld(combo, flags: 0, keyStateProvider: { $0 == CGKeyCode(kVK_Space) }))

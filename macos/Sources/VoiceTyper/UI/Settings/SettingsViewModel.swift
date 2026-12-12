@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// 常用 OpenAI 兼容校对服务商快速预设（P1-C3 / R8-G4）。
+/// 常用 OpenAI 兼容校对服务商快速预设。
 enum LLMProviderPreset: String, CaseIterable, Identifiable {
     case openAI
     case deepSeek
@@ -75,7 +75,7 @@ private enum SettingsValidationError: LocalizedError {
     }
 }
 
-/// 「词汇」页表格的一行草稿（VOC-9）。`aliasesText` 是逗号分隔的「听起来像」。
+/// 「词汇」页表格的一行草稿。`aliasesText` 是逗号分隔的「听起来像」。
 struct VocabularyRow: Identifiable, Equatable {
     let id: UUID
     var term: String
@@ -101,7 +101,7 @@ struct VocabularyRow: Identifiable, Equatable {
     }
 }
 
-/// 「词汇」页状态列的显示（VOC-9）。
+/// 「词汇」页状态列的显示。
 enum VocabularyRowStatus: Equatable {
     /// 模型未加载、尚未编译或识别偏向已关闭。
     case unknown(String)
@@ -140,9 +140,9 @@ final class SettingsViewModel {
     var asrState: ASRService.State = .unloaded
     /// nil 表示当前未在下载。
     var downloadProgress: Double?
-    /// 下载进度详情（已下载 / 总量 · 速度 · 剩余，R8-C5）；速度数据不足时只有前半段。
+    /// 下载进度详情（已下载 / 总量 · 速度 · 剩余）；速度数据不足时只有前半段。
     var downloadDetail: String?
-    /// 更新后重新授权引导横幅（R8-H1）；无需提示为 nil。
+    /// 更新后重新授权引导横幅；无需提示为 nil。
     var reauthorizationNotice: String?
     /// 自动下载的最近一次失败。重试启动后清空。
     var modelDownloadError: String?
@@ -171,7 +171,7 @@ final class SettingsViewModel {
     var recognitionMessageKind: SettingsMessageKind = .info
     var recognitionBusy = false
 
-    // MARK: 语音改写（草稿，显式保存，AS-7 §9.3）
+    // MARK: 改写与回复（草稿，显式保存）
     var assistEnabled = false
     var assistTrigger: AssistTrigger = .sharedHotkey
     var assistGenerateWithoutSelection = false
@@ -199,7 +199,7 @@ final class SettingsViewModel {
     /// 只在打开设置窗口与用户主动重新检测时刷新——`SystemKeyboardSettings` 每次查询都会
     /// 丢弃偏好缓存，不适合放在每秒会跑很多次的同步路径上。
     var fnConflictWarning: String?
-    /// 其他应用开启了「安全输入」、组合键热键暂时收不到时的说明（R8-B2）；否则为 nil。
+    /// 其他应用开启了「安全输入」、组合键热键暂时收不到时的说明；否则为 nil。
     /// 与 `fnConflictWarning` 同时机刷新：打开设置窗口与用户点「重新检测」。
     var secureInputWarning: String?
 
@@ -219,7 +219,7 @@ final class SettingsViewModel {
     var generalMessage = ""
     var generalMessageKind: SettingsMessageKind = .info
 
-    // MARK: 词汇（编辑后即时保存，VOC-9）
+    // MARK: 词汇（编辑后即时保存）
     var vocabularyBias: VocabularyBias = .standard
     var vocabularyRows: [VocabularyRow] = []
     var vocabularySearchQuery = ""
@@ -242,7 +242,7 @@ final class SettingsViewModel {
     var onOpenSystemSettings: ((PermissionKind) -> Void)?
     var onRetryReadinessCheck: (() -> Void)?
     var onSaveConfig: ((AppConfig) async throws -> Void)?
-    /// 返回值：暂停/恢复请求是否被接受。暂停请求在有进行中的听写时会被拒绝（R2-04）。
+    /// 返回值：暂停/恢复请求是否被接受。暂停请求在有进行中的听写时会被拒绝。
     var onSuspendHotkey: ((Bool) -> Bool)?
     var onPreviewHUDOpacity: ((Double) -> Void)?
     var onToggleLaunchAtLogin: ((Bool) -> Void)?
@@ -253,11 +253,11 @@ final class SettingsViewModel {
     var onTestLLMCorrection: ((LLMConfig, String) async -> Result<LLMCorrector.TestResult, SimpleMessageError>)?
     var onTestLLMAssist: ((ResolvedLLMConfig) async -> Result<String, SimpleMessageError>)?
     var onSelectTab: ((SetupTab) -> Void)?
-    /// 在访达中显示当前解析的校对诊断日志路径（TRACE-1）。
+    /// 在访达中显示当前解析的校对诊断日志路径。
     var onRevealTraceLog: ((String) -> Void)?
-    /// 清空当前解析的校对诊断日志及备份（TRACE-1）。
+    /// 清空当前解析的校对诊断日志及备份。
     var onClearTraceLog: ((String) async -> Void)?
-    /// 「从最近结果添加」读取最近的听写结果（只在内存，R8-A2）。
+    /// 「从最近结果添加」读取最近的听写结果（只在内存）。
     var historyEntriesProvider: (() -> [DictationHistory.Entry])?
 
     /// 可注入 Keychain 读写通道，便于单测在不触碰真实系统钥匙串的情况下校验双密钥槽行为。
@@ -270,16 +270,16 @@ final class SettingsViewModel {
 
     /// 已落盘的基线配置。即时保存（热键/透明度）以它为基准，避免带上未保存的识别草稿。
     private(set) var loadedConfig = AppConfig()
-    /// 上一次从 Keychain 读取或保存成功的 API Key 基线，用于判断智能校对草稿是否有未保存更改（P0-7）。
+    /// 上一次从 Keychain 读取或保存成功的 API Key 基线，用于判断智能校对草稿是否有未保存更改。
     private var loadedLLMAPIKey = ""
     /// 上一次从 Keychain 读取或保存成功的改写独立槽位 API Key 基线。
     private var loadedAssistAPIKey = ""
-    /// 串行化异步即时保存任务，避免连点多个控件时旧快照覆写新落盘字段（P0-7）。
+    /// 串行化异步即时保存任务，避免连点多个控件时旧快照覆写新落盘字段。
     private var lastConfigSaveTask: Task<Void, Never>?
     /// 设置页轻量麦克风电平试音实例，离开页面或关窗时立即销毁。
     private var micTestService: AudioCaptureService?
 
-    /// 智能校对区是否存在尚未点击「保存并应用」的修改（P0-7）。
+    /// 智能校对区是否存在尚未点击「保存并应用」的修改。
     var isLLMDraftDirty: Bool {
         let draft = draftLLMConfig()
         let saved = loadedConfig.llm
@@ -315,7 +315,7 @@ final class SettingsViewModel {
         llmModel = preset.recommendedModel
     }
 
-    // MARK: - 语音改写草稿与校验（AS-7 §9.3）
+    // MARK: - 改写与回复草稿与校验
 
     var isAssistDraftDirty: Bool {
         let draft = draftAssistConfig()
@@ -771,7 +771,7 @@ final class SettingsViewModel {
         vocabularyMessage = ""
 
         // 读取失败（而非"从未保存过"）必须让用户看得见，否则智能校对会静默停在
-        // "开着但从来没生效过"——现象只是不断 401，没有任何信号指向密钥本身（R4-06）。
+        // "开着但从来没生效过"——现象只是不断 401，没有任何信号指向密钥本身。
         switch apiKeyResult {
         case .success(let key):
             llmAPIKey = key
@@ -797,7 +797,7 @@ final class SettingsViewModel {
         }
     }
 
-    /// 已落盘配置同步回界面（供即时保存回写或菜单栏快捷切换推送使用，S-4）：
+    /// 已落盘配置同步回界面（供即时保存回写或菜单栏快捷切换推送使用）：
     /// 只同步已生效字段与基线 `loadedConfig`，**不**重读 Keychain、**不**清空提示文案，
     /// 也不覆盖用户在「智能校对」区尚未点击「保存并应用」的未提交草稿。
     func syncAppliedConfig(_ config: AppConfig) {
@@ -844,7 +844,7 @@ final class SettingsViewModel {
             llmTraceLogPath = config.llm.traceLogPath
         }
 
-        // 语音改写区同样为显式保存：仅当外部（如菜单栏快捷开关）确实改动已落盘字段时才同步对应字段。
+        // 改写与回复区同样为显式保存：仅当外部（如菜单栏快捷开关）确实改动已落盘字段时才同步对应字段。
         if previous.assist.enabled != config.assist.enabled {
             assistEnabled = config.assist.enabled
         }
@@ -899,8 +899,8 @@ final class SettingsViewModel {
                 ?? .failure(SimpleMessageError(message: L("内部错误：测试通道不可用")))
             let elapsed = Date().timeIntervalSince(startedAt)
             self.recognitionBusy = false
-            // 成功/失败严格以是否抛出异常为准，不再用"文本是否发生变化"猜测——网络不通
-            // 与"模型认为无需修改"此前会被误判成同一个结果，用户拿不到真实原因（R3-13）。
+            // 成功/失败严格以是否抛出异常为准，不用"文本是否发生变化"猜测，
+            // 避免把网络不通与"模型认为无需修改"混为一谈。
             switch outcome {
             case .success(let result):
                 var message = LF(
@@ -944,7 +944,7 @@ final class SettingsViewModel {
         let nextTask = Task { @MainActor [weak self] in
             await previousTask?.value
             guard let self else { return }
-            // 先写 Keychain、检查明确错误类型（区分签名变更 ACL 冲突与常规失败，F-13 / P1-D2）。
+            // 先写 Keychain、检查明确错误类型（区分签名变更 ACL 冲突与常规失败）。
             switch self.saveAPIKeySlot(apiKey, .llmCorrection) {
             case .success:
                 break
@@ -976,7 +976,7 @@ final class SettingsViewModel {
                 // YAML 写入失败：尽力把 Keychain 回滚到保存前的值，避免两者状态不一致——
                 // 但只在保存前那次读取本身就成功时才回滚。若那次读取也失败了，"回滚"会
                 // 把用户原本真实存在的 key 用一个空字符串覆盖掉，这是比"回滚失败"更糟的
-                // 数据丢失，宁可跳过回滚、把新写入的 key 留在 Keychain 里（R4-06）。
+                // 数据丢失，宁可跳过回滚、把新写入的 key 留在 Keychain 里。
                 if case .success(let previousAPIKey) = previousAPIKeyResult {
                     _ = self.saveAPIKeySlot(previousAPIKey, .llmCorrection)
                 } else {
@@ -1050,7 +1050,7 @@ final class SettingsViewModel {
             return
         }
         // 非 fn 主键必须至少带一个修饰键：录制器（HotkeyRecorderView）已经拦过一次，
-        // 这里是配置落盘前的第二道防线（例如未来其他入口直接调用 applyHotkey）（R3-05）。
+        // 这里是配置落盘前的第二道防线（例如未来其他入口直接调用 applyHotkey）。
         guard key == "fn" || ModifierHotkey(rawValue: key) != nil || !config.modifiers.isEmpty else {
             hotkeyMessage = SettingsValidationError.missingModifier(config.key).localizedDescription
             hotkeyMessageKind = .error
@@ -1117,7 +1117,7 @@ final class SettingsViewModel {
 
     /// 录制开始：挂起全局热键监听，避免录制时按 Fn 当场触发录音。
     /// 若当前有进行中的听写，挂起请求会被拒绝——调用方需据此不要进入录制态，
-    /// 否则听写内容会被静默销毁（R2-04）。
+    /// 否则听写内容会被静默销毁。
     /// - Returns: 是否已成功进入录制态。
     @discardableResult
     func beginHotkeyRecording() -> Bool {

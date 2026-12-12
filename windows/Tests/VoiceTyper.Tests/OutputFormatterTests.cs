@@ -5,7 +5,7 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// R8-F2：中英文之间统一加空格。用例来自与 macOS 共享的 <c>text_format_cases.json</c>
+/// 中英文之间统一加空格。用例来自与 macOS 共享的 <c>text_format_cases.json</c>
 /// （csproj 里 Link 自 <c>macos/Tests/VoiceTyperTests/Fixtures/</c>）。两平台规则只能一起改。
 /// </summary>
 public class OutputFormatterTests

@@ -8,7 +8,7 @@ using YamlDotNet.Serialization;
 
 namespace VoiceTyper.Core;
 
-/// <summary>识别偏置强度（VOC-D5）。只影响识别层偏置；替换层与 LLM 词表不受它控制。</summary>
+/// <summary>识别偏置强度。只影响识别层偏置；替换层与 LLM 词表不受它控制。</summary>
 internal enum VocabularyBias { Off, Light, Standard, Strong }
 
 internal static class VocabularyBiasExtensions
@@ -40,7 +40,7 @@ internal static class VocabularyBiasExtensions
     };
 }
 
-/// <summary>一条自定义词汇（VOC-D2）：<see cref="Term"/> 是正确写法，<see cref="Aliases"/> 是「听起来像 / 常被识别成」的写法。</summary>
+/// <summary>一条自定义词汇：<see cref="Term"/> 是正确写法，<see cref="Aliases"/> 是「听起来像 / 常被识别成」的写法。</summary>
 internal sealed class VocabularyEntry : IEquatable<VocabularyEntry>
 {
     [YamlMember(Alias = "term")]
@@ -70,8 +70,8 @@ internal sealed class VocabularyEntry : IEquatable<VocabularyEntry>
 }
 
 /// <summary>
-/// 自定义词汇表（VOC-1），与 macOS 同一 schema（<c>dev-docs/specs/002-vocabulary/design.md</c> §4）。
-/// 词条文本只存在 config.yaml，日志里只记条数（VOC-D9）。
+/// 自定义词汇表，与 macOS 同一 schema。
+/// 词条文本只存在 config.yaml，日志里只记条数。
 /// </summary>
 internal sealed class VocabularyConfig
 {
@@ -105,7 +105,7 @@ internal sealed class VocabularyConfig
     public bool ContentEquals(VocabularyConfig other) =>
         BiasValue == other.BiasValue && Entries.SequenceEqual(other.Entries);
 
-    /// <summary>§4.2 的逐条校验：去空白、去空、去重、合并同名 term、截断超限部分。越界只截断，warning 只记条数。</summary>
+    /// <summary>逐条校验：去空白、去空、去重、合并同名 term、截断超限部分。越界只截断，warning 只记条数。</summary>
     /// <param name="logWarnings">设置页的草稿每次按键都会规整一遍（空白新行必然被丢弃），传 false 免得刷屏日志。</param>
     public VocabularyConfig Validated(bool logWarnings = true)
     {

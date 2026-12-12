@@ -1,6 +1,6 @@
 import Foundation
 
-/// 零隐私粗粒度应用语境分类（P2-3）：
+/// 零隐私粗粒度应用语境分类：
 /// 仅依据前台应用的静态 `bundleIdentifier` 映射为 4 类粗粒度标签，绝不读取窗口标题、
 /// 浏览器 URL、光标周围文本或剪贴板内容，也不发送真实 Bundle ID 给云端服务。
 enum AppSceneCategory: String, Sendable, Equatable {

@@ -11,7 +11,7 @@ namespace VoiceTyper.Tests;
 /// 只测配置模型与序列化的纯逻辑；不接触真实 <c>%APPDATA%</c>（<see cref="ConfigStore"/>/
 /// <see cref="ConfigMigrator"/> 的文件路径来自固定的 <c>AppConstants</c>，在开发机上跑测试
 /// 时读写真实用户配置目录是不可接受的副作用）。文件系统层面的读写/迁移行为需要在真实
-/// Windows 环境下手工验证一次（见 windows/DESIGN.md P0/P1 阶段）。
+/// Windows 环境下手工验证。
 /// </summary>
 public class ConfigStoreTests
 {
@@ -119,7 +119,7 @@ public class ConfigStoreTests
             var path = Path.Combine(dir, "config.yaml");
             var store = new ConfigStore(dir, path);
 
-            // 状态 1：旧 3.6.8 仅含 rewrite:（含 allow_without_selection 与 stream: false）
+            // 状态 1：旧版仅含 rewrite:（含 allow_without_selection 与 stream: false）
             File.WriteAllText(path,
                 "rewrite:\n" +
                 "  enabled: true\n" +

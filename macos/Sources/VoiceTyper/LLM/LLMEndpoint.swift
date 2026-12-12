@@ -1,6 +1,6 @@
 import Foundation
 
-/// 「测试校对」等只需要展示一句错误文案、不需要区分具体错误类型的场景使用（R3-13）：
+/// 「测试校对」等只需要展示一句错误文案、不需要区分具体错误类型的场景使用：
 /// `Result` 的 Failure 类型必须遵循 `Error`，纯 `String` 不满足，故用这个最简包装。
 struct SimpleMessageError: Error, LocalizedError {
     let message: String
@@ -8,13 +8,13 @@ struct SimpleMessageError: Error, LocalizedError {
 }
 
 /// 把用户填写的 LLM Base URL 结构化解析为最终请求地址，供设置页校验与
-/// `LLMCorrector` 复用同一份规则，避免非法输入在请求期才触发强制解包崩溃（F-03）。
+/// `LLMCorrector` 复用同一份规则，避免非法输入在请求期才触发强制解包崩溃。
 enum LLMEndpoint {
     enum LLMEndpointError: LocalizedError, Equatable, Sendable {
         case malformed
         /// 明文 HTTP 只允许本机或私有网络地址：识别文本与 `Authorization: Bearer <key>`
         /// 全程明文传输，若放行任意公网 host，用户填一个 `http://example.com` 就会把
-        /// 两者都暴露给链路上的任何中间人（R2-07）。
+        /// 两者都暴露给链路上的任何中间人。
         case insecurePlaintextHost(String)
 
         var errorDescription: String? {

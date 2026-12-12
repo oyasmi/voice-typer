@@ -379,7 +379,7 @@ public class LocalAsrSessionBehaviorTests
         finally { pump.Dispose(); }
     }
 
-    // ─── 录音阶段的"在等模型"提示（REVIEW_UX F-02）──────────────
+    // ─── 录音阶段的"在等模型"提示 ─────────────────────────────────
 
     [Fact]
     public void EngineWaitDuringRecording_NotifiedAfterOneSecondOfPendingAudio()
@@ -408,7 +408,7 @@ public class LocalAsrSessionBehaviorTests
         finally { pump.Dispose(); }
     }
 
-    // ─── 纠错结果在上屏前经 OnPartial 预览（REVIEW_UX F-06）──────
+    // ─── 纠错结果在上屏前经 OnPartial 预览 ───────────────────────
 
     private sealed class StubHandler : HttpMessageHandler
     {

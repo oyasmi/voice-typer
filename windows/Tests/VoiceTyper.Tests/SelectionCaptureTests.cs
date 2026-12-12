@@ -6,7 +6,7 @@ using Xunit;
 
 namespace VoiceTyper.Tests;
 
-/// <summary>验证 Windows <see cref="SelectionCaptureService"/> 的安全边界（AS-5 / INV-3 / INV-5）。</summary>
+/// <summary>验证 Windows <see cref="SelectionCaptureService"/> 的安全边界。</summary>
 public class SelectionCaptureTests
 {
     [Theory]
@@ -297,7 +297,7 @@ public class SelectionCaptureTests
     [Fact]
     public void ThreeTierEditability_ScopesDocumentRuleToBrowsersAndMarksUnknownAsUncertain()
     {
-        // 非浏览器进程（如 WPS / Word / Win11 记事本）的 Document 控件无只读证据时不得误判为 ReadOnly，应落入 Uncertain（AS-D18 / AS-D19）
+        // 非浏览器进程（如 WPS / Word / Win11 记事本）的 Document 控件无只读证据时不得误判为 ReadOnly，应落入 Uncertain
         var (wpsConf, _) = SelectionCaptureService.ResolveEditabilityConfidence(
             rangeIsReadOnly: null,
             enclosingSignal: ReadOnlySignal.Indeterminate,

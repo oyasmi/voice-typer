@@ -28,7 +28,7 @@ private final class StartupResultBox: @unchecked Sendable {
     var error: Error?
 }
 
-/// 单次 `start()` 独占的 worker 线程状态（P0-6）：
+/// 单次 `start()` 独占的 worker 线程状态：
 /// 所有成员仅由归属的 worker 线程读写，主线程绝不直接清空或修改，彻底消除 `stop()`/`start()`
 /// 超时后主线程置 `filter = nil` 与滞留 worker 并发读写导致的数据竞争。
 private final class WorkerSession: @unchecked Sendable {
@@ -46,9 +46,9 @@ private final class WorkerSession: @unchecked Sendable {
     }
 }
 
-/// 每次 `start()` 独立创建的 worker 生命周期句柄，替代原先跨 start/stop 复用的
-/// 对象级 `shutdownSemaphore`：陈旧的信号量计数会让下一次 `stop()` 的 wait 立即
-/// 返回，在 worker 真正退出前就清空共享引用，留下孤立监听线程与仍启用的 tap（F-09）。
+/// 每次 `start()` 独立创建的 worker 生命周期句柄（不跨 start/stop 复用对象级信号量）：
+/// 避免陈旧的信号量计数让下一次 `stop()` 的 wait 立即返回、在 worker 真正退出前清空共享引用，
+/// 从而留下孤立监听线程与仍启用的 tap。
 private final class WorkerLifecycle: @unchecked Sendable {
     let shutdownSemaphore = DispatchSemaphore(value: 0)
     private let lock = NSLock()
@@ -152,15 +152,15 @@ final class HotkeyService: @unchecked Sendable {
     var onCancel: (() -> Void)?
     /// 单独修饰键或 Fn 被按住期间又按了别的键 / 点了鼠标（兼容单槽调用方）。保证在主线程触发。
     var onGestureCancelled: (() -> Void)?
-    /// 双槽位热键按下回调（AS-6）。保证在主线程触发。
+    /// 双槽位热键按下回调。保证在主线程触发。
     var onSlotPress: ((HotkeySlot) -> Void)?
-    /// 双槽位热键松开回调（AS-6）。保证在主线程触发。
+    /// 双槽位热键松开回调。保证在主线程触发。
     var onSlotRelease: ((HotkeySlot) -> Void)?
-    /// 双槽位手势作废回调（AS-6）。保证在主线程触发。
+    /// 双槽位手势作废回调。保证在主线程触发。
     var onSlotGestureCancelled: ((HotkeySlot) -> Void)?
     /// 事件 tap 被系统禁用且重新启用失败时回调（主线程），供协调器重新评估权限。
     var onTapInvalidated: (() -> Void)?
-    /// 结果卡片全局键控回调（P0-1 / AS-D15 / AS-8）。保证在主线程触发。
+    /// 结果卡片全局键控回调。保证在主线程触发。
     var onResultCardDismiss: ((ResultCardDismissReason) -> Void)?
     var onResultCardEnterDisarmed: (() -> Void)?
 
@@ -191,7 +191,7 @@ final class HotkeyService: @unchecked Sendable {
         try start(primary: hotkey, secondary: nil)
     }
 
-    /// 启动单 `CGEventTap` 双槽位热键监听（AS-6 / AS-D11）。
+    /// 启动单 `CGEventTap` 双槽位热键监听。
     func start(primary: HotkeyConfig, secondary: HotkeyConfig?) throws {
         // 上一次超时留下的 worker 可能仍未退出；先做有限等待，且因 session 彼此隔离，即使超时也不存在共享数据竞争。
         if let abandoned = abandonedLifecycle {
@@ -264,7 +264,7 @@ final class HotkeyService: @unchecked Sendable {
         acceptsCancelWhenInactive = false
     }
 
-    /// 在 worker 线程上复位激活态（R8-B3）：状态机只允许在归属的 worker 线程读写。
+    /// 在 worker 线程上复位激活态：状态机只允许在归属的 worker 线程读写。
     func resetActiveState() {
         guard let lifecycle = workerLifecycle, let session = activeSession else { return }
         lifecycle.performOnWorker {
@@ -272,7 +272,7 @@ final class HotkeyService: @unchecked Sendable {
         }
     }
 
-    /// 同步只读结果浮卡的按键拦截状态到 worker 线程（P0-1 / AS-D15）。
+    /// 同步结果卡片的按键拦截状态到 worker 线程。
     func setResultCardKeyState(visible: Bool, enterArmed: Bool) {
         guard let lifecycle = workerLifecycle, let session = activeSession else { return }
         lifecycle.performOnWorker {
@@ -294,7 +294,7 @@ final class HotkeyService: @unchecked Sendable {
         let contextPtr = Unmanaged.passRetained(context).toOpaque()
 
         // 回调里只允许 O(1) 计算与 `DispatchQueue.main.async`：主动 tap 的回调延迟会拖慢全系统输入，
-        // 不得加锁竞争、不得 sync 到主线程（R8-B1）。
+        // 不得加锁竞争、不得 sync 到主线程。
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let userInfo else {
                 return Unmanaged.passUnretained(event)
@@ -308,7 +308,7 @@ final class HotkeyService: @unchecked Sendable {
                 ctx.service?.reenableTap(session: ctx.session, reason: type)
                 return Unmanaged.passUnretained(event)
             }
-            // 忽略本应用自己发出的模拟粘贴（VTPA）与安全复制（VTCP）合成事件（P0-5 / AS-6），避免回环污染热键状态机。
+            // 忽略本应用自己发出的模拟粘贴（VTPA）与安全复制（VTCP）合成事件，避免回环污染热键状态机。
             let userData = event.getIntegerValueField(.eventSourceUserData)
             if userData == TextInsertionService.syntheticPasteEventUserData
                 || userData == SelectionCaptureService.syntheticCopyEventUserData {
@@ -482,7 +482,7 @@ final class HotkeyService: @unchecked Sendable {
             return decision.consume && session.tapIsActive
         }
 
-        // 无热键动作且未处于活跃热键按住态时，把事件交给只读结果浮卡键控过滤器（P0-1 / AS-D15）。
+        // 无热键动作且未处于活跃热键按住态时，把事件交给结果卡片键控过滤器。
         if !session.filter.isAnySlotActive {
             let cardDecision = session.resultCardFilter.handle(input)
             if let action = cardDecision.action {

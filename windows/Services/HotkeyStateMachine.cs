@@ -27,7 +27,7 @@ internal enum HotkeyAction
 }
 
 /// <summary>
-/// 热键按键状态机（R2-1）。与 Win32 低级钩子解耦，纯逻辑、可脱离真机单测。
+/// 热键按键状态机。与 Win32 低级钩子解耦，纯逻辑、可脱离真机单测。
 ///
 /// 状态：
 /// <list type="bullet">
@@ -131,7 +131,7 @@ internal sealed class HotkeyStateMachine
     }
 
     /// <summary>是否处于"已接管组合键"的任一状态（Engaged 或等待整组释放）——
-    /// 自愈重装时据此决定是否要替正在进行的听写补一个收尾信号（R3-5）。</summary>
+    /// 自愈重装时据此决定是否要替正在进行的听写补一个收尾信号。</summary>
     public bool IsEngaged => _state is S.Engaged or S.AwaitingFullRelease or S.HoldingClean or S.Invalidated;
 
     public HotkeyModifiers CurrentModifiers
@@ -288,13 +288,13 @@ internal sealed class HotkeyStateMachine
     }
 
     /// <summary>
-    /// 卡键看门狗（B3）：状态机以为热键还按着，但系统的物理按键状态说已经松开了——典型场景是 UAC 弹窗、
+    /// 卡键看门狗：状态机以为热键还按着，但系统的物理按键状态说已经松开了——典型场景是 UAC 弹窗、
     /// Ctrl+Alt+Del、Win+L 把输入切到安全桌面，松键事件根本到不了低级钩子，录音会一直进行到时长上限。
     /// 连续 <see cref="ReleasedObservationsRequired"/> 次判定才动作：状态回 Idle、清掉过期的修饰键记录，
     /// 并在原本正在录音时返回 <see cref="HotkeyAction.Release"/>。
     ///
     /// 判据只用<b>修饰键</b>（单独修饰键模式用目标键本身）：组合键的主键事件被钩子消费，
-    /// 不会更新 <c>GetAsyncKeyState</c>（DESIGN §15.2 的实测），用它判断主键会永远得到"已松开"。
+    /// 不会更新 <c>GetAsyncKeyState</c>，用它判断主键会永远得到"已松开"。
     /// 限制：用户在安全桌面期间仍然按住修饰键时无法发现，下一次真实按键事件会让状态机自行纠正。
     /// </summary>
     /// <param name="isPhysicallyDown">按虚拟键码查询物理按下状态（生产传 <c>GetAsyncKeyState</c>）。</param>

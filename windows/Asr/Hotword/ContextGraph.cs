@@ -5,7 +5,7 @@ using System.Linq;
 namespace VoiceTyper.Asr.Hotword;
 
 /// <summary>
-/// 热词上下文图（VOC-4）：所有热词 token 序列建成一棵前缀树，再补 Aho–Corasick 失配指针。构建后不可变，
+/// 热词上下文图：所有热词 token 序列建成一棵前缀树，再补 Aho–Corasick 失配指针。构建后不可变，
 /// 可跨线程共享。C# 直译自 <c>macos/Sources/VoiceTyper/ASR/Hotword/ContextGraph.swift</c>。
 /// <list type="bullet">
 /// <item>正在匹配的热词每多对上一个 token，排名分 +b（Dmax 封顶），让它能在束里活到匹配完成；</item>
@@ -24,7 +24,7 @@ internal sealed class ContextGraph
     /// <summary><c>(节点 &lt;&lt; 32) | token</c> → 子节点。</summary>
     private readonly Dictionary<long, int> _edges = new();
     private readonly int[] _fail;
-    /// <summary>每个节点在前缀树中的深度（根为 0），用于标记命中热词区间（HINT-1）。</summary>
+    /// <summary>每个节点在前缀树中的深度（根为 0），用于标记命中热词区间。</summary>
     private readonly int[] _depth;
     /// <summary><c>S(node) = b × min(depth, Dmax)</c>。</summary>
     private readonly double[] _score;
@@ -134,7 +134,7 @@ internal sealed class ContextGraph
         return new State(node, committed, anchor, hits);
     }
 
-    /// <summary>在已选定的 token 序列上线性步进一遍，返回每个下标是否属于已命中的热词区间（HINT-1）。</summary>
+    /// <summary>在已选定的 token 序列上线性步进一遍，返回每个下标是否属于已命中的热词区间。</summary>
     public bool[] ProtectedMask(IReadOnlyList<int> tokens)
     {
         var mask = new bool[tokens.Count];

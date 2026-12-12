@@ -1,7 +1,7 @@
 import Accelerate
 import Foundation
 
-/// 一次解码的统计（VOC-10），只含数字与枚举，可进入度量日志。
+/// 一次解码的统计，只含数字与枚举，可进入度量日志。
 struct DecodeStats: Equatable, Sendable {
     enum Mode: String, Sendable {
         case greedy
@@ -16,7 +16,7 @@ struct DecodeStats: Equatable, Sendable {
     static let greedy = DecodeStats(mode: .greedy, hotwordHits: 0, decodeNanos: 0)
 }
 
-/// 带热词偏置的 CTC 前缀束搜索（VOC-5）。
+/// 带热词偏置的 CTC 前缀束搜索。
 ///
 /// 不做 log-softmax：每个假设每帧恰好消费一个 token 或 blank，对整帧减同一个常数不改变任何假设之间的排名，
 /// 因此只减去帧最大值（`ℓ_t[k] = x_t[k] − max_k x_t[k]`）。偏置 b 与门限 G 都是同一帧内的分差。
@@ -34,8 +34,7 @@ enum CTCPrefixBeamSearch {
         var topK = 10
         var maxScoredDepth = 4
 
-        /// 三档保守预设（VOC-6）：降低累计奖励并收紧候选门限，保留近分纠错。
-        /// 仍需真实录音校准；合成回归与参数依据见 `DESIGN.md` §11.7。
+        /// 三档保守预设：降低累计奖励并收紧候选门限，保留近分纠错（待真实录音校准）。
         static func preset(_ bias: VocabularyBias) -> Parameters? {
             switch bias {
             case .off: return nil
@@ -178,7 +177,7 @@ enum CTCPrefixBeamSearch {
         /// 至少一帧的普通 token 达到帧最高分并超过 blank。
         var hasRegularPeak = false
 
-        // 每帧复用的缓冲（双缓冲束与排序区，消除热路径逐帧堆分配，P2-4）。
+        // 每帧复用的缓冲（双缓冲束与排序区，消除热路径逐帧堆分配）。
         var currentBeam: [Hypothesis] = []
         var nextBeam: [Hypothesis] = []
         var rankedBuffer: [(rank: Double, hypothesis: Hypothesis)] = []

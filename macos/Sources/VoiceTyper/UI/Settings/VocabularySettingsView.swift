@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 「词汇」页（VOC-9）：自定义词汇表、识别偏向强度、替换试一试、从最近结果添加。
+/// 「词汇」页：自定义词汇表、识别偏向强度、替换试一试、从最近结果添加。
 /// 编辑后即时生效：回车、离开输入框、增删行、改强度时落盘（`SettingsViewModel.commitVocabulary`）。
 struct VocabularySettingsView: View {
     @Bindable var vm: SettingsViewModel
@@ -261,7 +261,7 @@ struct VocabularySettingsView: View {
     }
 }
 
-/// 「从最近结果添加」：选一条最近结果，在其中选中被认错的片段，填上正确写法（VOC-9 §8.2）。
+/// 「从最近结果添加」：选一条最近结果，在其中选中被认错的片段，填上正确写法。
 private struct VocabularyFromHistorySheet: View {
     let entries: [DictationHistory.Entry]
     let onAdd: (_ term: String, _ heard: String) -> Void
@@ -270,7 +270,7 @@ private struct VocabularyFromHistorySheet: View {
     @State private var selectedID: DictationHistory.Entry.ID?
     @State private var heard = ""
     @State private var term = ""
-    /// 用户是否已经手动编辑过「正确写法」，避免再次微调选区时冲掉手动输入的内容（P1-C3）。
+    /// 用户是否已经手动编辑过「正确写法」，避免再次微调选区时冲掉手动输入的内容。
     @State private var hasUserEditedTerm = false
 
     var body: some View {
@@ -340,7 +340,7 @@ private struct VocabularyFromHistorySheet: View {
             hasUserEditedTerm = false
         }
         .onChange(of: heard) { _, newValue in
-            // 仅在用户尚未手动改写 `term` 时预填选中的片段，避免微调选区冲掉用户编辑（P1-C3）。
+            // 仅在用户尚未手动改写 `term` 时预填选中的片段，避免微调选区冲掉用户编辑。
             if !newValue.isEmpty, !hasUserEditedTerm {
                 term = newValue
             }

@@ -6,7 +6,7 @@ using VoiceTyper.Core;
 
 namespace VoiceTyper.Asr.Hotword;
 
-/// <summary>一次解码的统计（VOC-10），只含数字与枚举，可进入度量日志。</summary>
+/// <summary>一次解码的统计，只含数字与枚举，可进入度量日志。</summary>
 internal readonly record struct DecodeStats(DecodeStats.DecodeMode Mode, int HotwordHits, long DecodeTicks)
 {
     internal enum DecodeMode { Greedy, Beam }
@@ -15,7 +15,7 @@ internal readonly record struct DecodeStats(DecodeStats.DecodeMode Mode, int Hot
 }
 
 /// <summary>
-/// 带热词偏置的 CTC 前缀束搜索（VOC-5）。C# 直译自 <c>macos/Sources/VoiceTyper/ASR/Hotword/CTCPrefixBeamSearch.swift</c>，
+/// 带热词偏置的 CTC 前缀束搜索。C# 直译自 <c>macos/Sources/VoiceTyper/ASR/Hotword/CTCPrefixBeamSearch.swift</c>，
 /// 两边读同一份 <c>ctc_hotword_cases.json</c>。
 ///
 /// 不做 log-softmax：每个假设每帧恰好消费一个 token 或 blank，对整帧减同一个常数不改变任何假设之间的排名，
@@ -28,8 +28,7 @@ internal static class CtcPrefixBeamSearch
 {
     internal sealed record Parameters(double PerTokenBias, double AcousticGate, int BeamWidth = 8, int TopK = 10, int MaxScoredDepth = 4)
     {
-        /// <summary>三档保守预设（VOC-6）：降低累计奖励并收紧候选门限，保留近分纠错。
-        /// 仍需真实录音校准；合成回归与参数依据见 macOS <c>DESIGN.md</c> §11.7。</summary>
+        /// <summary>三档保守预设：降低累计奖励并收紧候选门限，保留近分纠错（待真实录音进一步校准）。</summary>
         public static Parameters? Preset(VocabularyBias bias) => bias switch
         {
             VocabularyBias.Light => new Parameters(0.75, 2.0),
@@ -66,7 +65,7 @@ internal static class CtcPrefixBeamSearch
 
     internal sealed record Result(int[] Tokens, int HotwordHits);
 
-    /// <summary>附带每帧非 blank 最大值快照的解码结果，供零命中回落路径复用（P1-A3）。</summary>
+    /// <summary>附带每帧非 blank 最大值快照的解码结果，供零命中回落路径复用。</summary>
     internal sealed record DetailedResult(int[] Tokens, int HotwordHits, float[]? NonBlankMaxima);
 
     private const int ScanBlock = 256;
@@ -139,7 +138,7 @@ internal static class CtcPrefixBeamSearch
         private readonly List<ContextGraph.State> _state = new() { ContextGraph.Root };
         private readonly Dictionary<long, int> _childIndex = new();
 
-        // 每帧复用的缓冲（双缓冲束与排序区，消除每帧 List 堆分配与 GC 压力，P2-4）。
+        // 每帧复用的缓冲（双缓冲束与排序区，消除每帧 List 堆分配与 GC 压力）。
         public List<Hypothesis> CurrentBeam { get; private set; }
         private List<Hypothesis> _nextBeam;
         private readonly List<(double Rank, Hypothesis Hypothesis)> _ranked = new(64);

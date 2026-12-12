@@ -13,7 +13,7 @@ using Xunit;
 
 namespace VoiceTyper.Tests;
 
-/// <summary>验证 <see cref="LlmAssistant"/> 的传输、thinking 策略、SSE 脱敏与失败分类（AS-3 / INV-2）。</summary>
+/// <summary>验证 <see cref="LlmAssistant"/> 的传输、thinking 策略、SSE 脱敏与失败分类。</summary>
 public class LlmAssistantTests
 {
     private sealed class StubHandler : HttpMessageHandler

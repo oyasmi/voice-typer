@@ -10,7 +10,7 @@ namespace VoiceTyper.Core;
 internal sealed class ConfigStore
 {
     /// <summary>
-    /// 反序列化中间 DTO：使用可空 <c>Assist</c> 与 <c>Rewrite</c> 精确区分四态（AS-D28）：
+    /// 反序列化中间 DTO：使用可空 <c>Assist</c> 与 <c>Rewrite</c> 精确区分四态：
     /// ① 仅 <c>assist:</c>；② 仅 <c>rewrite:</c>（向前迁移并标记回写）；
     /// ③ 两段共存（以 <c>assist:</c> 为准、标记回写清理旧段）；④ 两者均无（使用新默认值，含 <c>stream: true</c>）。
     /// </summary>
@@ -65,7 +65,7 @@ internal sealed class ConfigStore
     public string ConfigPath => _configPath;
 
     /// <summary>
-    /// 四态反序列化（AS-D28）：存在 <c>assist:</c> 时以它为准；仅存在旧 <c>rewrite:</c> 时迁移为
+    /// 四态反序列化：存在 <c>assist:</c> 时以它为准；仅存在旧 <c>rewrite:</c> 时迁移为
     /// <see cref="AssistConfig"/>（保留原 <c>stream</c> 值）并置 <paramref name="needsMigrationRewrite"/> 为 true；
     /// 两者并存时忽略 <c>rewrite:</c> 并标记回写以清理旧段。
     /// </summary>

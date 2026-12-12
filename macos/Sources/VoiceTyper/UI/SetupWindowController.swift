@@ -5,9 +5,9 @@ import SwiftUI
 enum SetupTab: Int, CaseIterable {
     case permissions
     case recognition
-    /// 选中文本 + 语音指令改写（AS-7 §9.3），排在「识别」之后。
+    /// 改写与回复，排在「识别」之后。
     case assist
-    /// 自定义词汇（VOC-9），排在「改写」之后。
+    /// 自定义词汇，排在「改写与回复」之后。
     case vocabulary
     case general
 
@@ -38,7 +38,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     var onOpenSystemSettings: ((PermissionKind) -> Void)?
     var onRetryReadinessCheck: (() -> Void)?
     var onSaveConfig: ((AppConfig) async throws -> Void)?
-    /// 热键录制期间挂起 / 恢复全局热键监听。返回值：请求是否被接受（R2-04）。
+    /// 热键录制期间挂起 / 恢复全局热键监听。返回值：请求是否被接受。
     var onSuspendHotkey: ((Bool) -> Bool)?
     /// 实时预览 HUD 背景不透明度。
     var onPreviewHUDOpacity: ((Double) -> Void)?
@@ -60,15 +60,12 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     private let tabController = NSTabViewController()
     private var hasBuiltUI = false
     private var preferredOrigin: NSPoint?
-    /// 权限页在"未授权"时的轮询：用户去系统设置里勾选后切回本窗口，之前没有任何
-    /// 机制会主动重新探测 TCC 状态——`onRetryReadinessCheck` 存在但从未被调用过，
-    /// 界面文案却写着"处理完成后本窗口会自动更新状态"，实际会一直卡在未授权直到
-    /// 用户再点一次「授权」按钮（R4-01）。TCC 查询是本地 IPC，2s 轮询成本可忽略；
-    /// 一旦权限齐全或窗口不可见就停表，不会无限期空转。
+    /// 权限页在"未授权"时的 2s 轮询：用户去系统设置勾选后切回本窗口可自动探测 TCC 变化并更新状态。
+    /// TCC 查询是本地 IPC，轮询成本可忽略；一旦权限齐全或窗口不可见就停表，不会无限期空转。
     private var permissionPollTimer: Timer?
 
     private static let contentWidth: CGFloat = 720
-    /// 以展开智能校对后的“识别”页为准，完整容纳最长页面且不留下过多空白（TRACE-1）。
+    /// 以展开智能校对后的“识别”页为准，完整容纳最长页面且不留下过多空白。
     private static let contentHeight: CGFloat = 580
     private static let minimumContentSize = NSSize(width: 720, height: 520)
     private static let maximumContentSize = NSSize(width: 960, height: 960)
@@ -99,7 +96,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         viewModel.load(config: config, launchAtLogin: LaunchAtLogin.isEnabled)
     }
 
-    /// 配置保存或菜单栏快捷切换后回灌已生效值，保留未提交草稿且不重读 Keychain（S-4）。
+    /// 配置保存或菜单栏快捷切换后回灌已生效值，保留未提交草稿且不重读 Keychain。
     func syncAppliedConfig(_ config: AppConfig) {
         ensureUIBuilt()
         viewModel.syncAppliedConfig(config)
@@ -130,7 +127,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         viewModel.hotkeyDisplay = hotkeyDisplay
         viewModel.engineStatus = engineStatus
         // 只要不在下载中，busy 状态就必须完全由当前 asrState 决定；
-        // 不能被 asrState == .modelMissing 卡住导致下载失败/取消后按钮永久 disabled（F-11）。
+        // 不能被 asrState == .modelMissing 卡住导致下载失败/取消后按钮永久 disabled。
         if downloadProgress == nil {
             viewModel.modelActionBusy = (asrState == .loading)
         }
@@ -142,7 +139,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// 词汇编译报告（VOC-9 状态列）；引擎从未加载过为 nil。
+    /// 词汇编译报告（设置页状态列）；引擎从未加载过为 nil。
     func updateVocabularyReport(_ report: HotwordCompileReport?) {
         ensureUIBuilt()
         viewModel.vocabularyReport = report
@@ -345,7 +342,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         let rootView = NSView(frame: NSRect(x: 0, y: 0, width: Self.contentWidth, height: Self.contentHeight))
         rootView.autoresizingMask = [.width, .height]
         container.view = rootView
-        // 不固定 `container.preferredContentSize`，防止用户手动拉大「词汇」等页面后切页被 AppKit 自动弹回初始尺寸（P2-1）。
+        // 不固定 `container.preferredContentSize`，防止用户手动拉大「词汇」等页面后切页被 AppKit 自动弹回初始尺寸。
         container.addChild(hosting)
         hosting.view.translatesAutoresizingMaskIntoConstraints = false
         container.view.addSubview(hosting.view)

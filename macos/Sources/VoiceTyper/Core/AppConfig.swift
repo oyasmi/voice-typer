@@ -67,7 +67,7 @@ struct AppConfig: Codable {
         case vocabulary
     }
 
-    /// 探测 YAML 是否包含旧 `rewrite:` 段以触发一次性原子回写（AS-D28）。
+    /// 探测 YAML 是否包含旧 `rewrite:` 段以触发一次性原子回写。
     struct MigrationEnvelope: Decodable {
         let config: AppConfig
         let needsMigrationRewrite: Bool
@@ -80,7 +80,7 @@ struct AppConfig: Codable {
     }
 
     /// 把手改 YAML 或历史脏数据里越界的值夹逼回合法范围，避免 `timeout: -1`、
-    /// `opacity: 5.0`、`threads: 9999`、`idle_unload_minutes: -5` 之类的值进入运行态（F-13）。
+    /// `opacity: 5.0`、`threads: 9999`、`idle_unload_minutes: -5` 之类的值进入运行态。
     /// 越界时记一条 warning，不静默——但也不因此拒绝整份配置。
     func validated() -> AppConfig {
         var config = self
@@ -97,7 +97,7 @@ struct AppConfig: Codable {
         return config
     }
 
-    /// 校验 `rewrite:` 段边界与主/专属热键冲突兜底（AS-2 / §4.2）。
+    /// 校验 `assist:` 段边界与主/专属热键冲突兜底。
     private static func validatedAssist(_ assist: AssistConfig, primaryHotkey: HotkeyConfig) -> AssistConfig {
         var r = assist
         r.maxSelectionChars = clamp(
@@ -145,7 +145,7 @@ struct AppConfig: Codable {
         return r
     }
 
-    /// 校验 `llm.trace_log_path`（TRACE-1）：去首尾空白；含 NUL 或控制字符时回落空串并记 warning（不打印原串）。
+    /// 校验 `llm.trace_log_path`：去首尾空白；含 NUL 或控制字符时回落空串并记 warning（不打印原串）。
     private static func validatedTraceLogPath(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -158,8 +158,8 @@ struct AppConfig: Codable {
 
     /// `SettingsViewModel.applyHotkey` 已经在 UI 路径校验过"主键是否支持"与"非 fn 主键
     /// 必须搭配至少一个修饰键"，但手改过的 config.yaml 会绕过 UI：一个 `key: "d"` 且不带修饰键的
-    /// 配置会让任何 App 里正常敲字母 d 都触发一次录音（`HotkeyService` 只检查键名是否受支持，
-    /// R4-05）。这里是第二道防线，越界回落到默认热键 fn，不静默接受。
+    /// 配置会让任何 App 里正常敲字母 d 都触发一次录音（`HotkeyService` 只检查键名是否受支持）。
+    /// 这里是第二道防线，越界回落到默认热键 fn，不静默接受。
     private static func validatedHotkey(
         _ hotkey: HotkeyConfig,
         fallback: HotkeyConfig = HotkeyConfig(),
@@ -338,11 +338,11 @@ struct LLMConfig: Codable, Equatable {
     var temperature: Double
     var maxTokens: Int
     var timeout: Double
-    /// 是否启用 SSE 流式校对预览（P2-3）。默认关闭，保证对所有 OpenAI 兼容网关的保守兼容。
+    /// 是否启用 SSE 流式校对预览。默认关闭，保证对所有 OpenAI 兼容网关的保守兼容。
     var stream: Bool
-    /// 默认关闭的本机校对效果诊断记录开关（TRACE-1）。
+    /// 默认关闭的本机校对效果诊断记录开关。
     var traceLog: Bool
-    /// 非必填；留空时使用 `/tmp/voice_typer/correction_trace.jsonl`（TRACE-D3）。
+    /// 非必填；留空时使用 `/tmp/voice_typer/correction_trace.jsonl`。
     var traceLogPath: String
 
     init(
@@ -528,7 +528,7 @@ enum HUDPosition: String, Codable, CaseIterable {
     /// 屏幕右下角。
     case bottomRight = "bottom_right"
     /// 跟随输入位置（插入点）就近显示；取不到输入位置时跟随鼠标。
-    /// 配置值仍是 `near_cursor`（兼容旧配置），显示名与行为在 R8-E3 改为跟随插入点。
+    /// 配置值沿用 `near_cursor` 以兼容既有配置，实际行为为优先跟随插入点。
     case nearCursor = "near_cursor"
     /// 不显示浮窗。
     ///
@@ -586,7 +586,7 @@ struct UIConfig: Codable, Equatable {
     }
 }
 
-/// 识别偏置强度（VOC-D5）。只影响识别层偏置；替换层与 LLM 词表不受它控制。
+/// 识别偏置强度。只影响识别层偏置；替换层与 LLM 词表不受它控制。
 enum VocabularyBias: String, Codable, CaseIterable {
     case off
     case light
@@ -603,7 +603,7 @@ enum VocabularyBias: String, Codable, CaseIterable {
     }
 }
 
-/// 一条自定义词汇（VOC-D2）：`term` 是正确写法，`aliases` 是「听起来像 / 常被识别成」的写法。
+/// 一条自定义词汇：`term` 是正确写法，`aliases` 是「听起来像 / 常被识别成」的写法。
 struct VocabularyEntry: Codable, Equatable {
     var term: String
     var aliases: [String]
@@ -638,7 +638,7 @@ struct VocabularyEntry: Codable, Equatable {
     }
 }
 
-/// 自定义词汇表（VOC-1）。词条文本只存在 config.yaml，日志里只记条数（VOC-D9）。
+/// 自定义词汇表。词条文本只存在 config.yaml，日志里只记条数。
 struct VocabularyConfig: Codable, Equatable {
     static let maxEntries = 200
     static let maxAliasesPerEntry = 10
@@ -671,7 +671,7 @@ struct VocabularyConfig: Codable, Equatable {
     /// 识别层是否需要编译上下文图：有词条且强度不是「关」。
     var biasesRecognition: Bool { bias != .off && !entries.isEmpty }
 
-    /// §4.2 的逐条校验：去空白、去空、去重、合并同名 term、截断超限部分。越界只截断，warning 只记条数。
+    /// 逐条校验：去空白、去空、去重、合并同名 term、截断超限部分。越界只截断，warning 只记条数。
     /// - Parameter logging: 设置页的草稿每次渲染都会规整一遍（空白新行必然被丢弃），传 false 免得刷屏日志。
     func validated(logging: Bool = true) -> VocabularyConfig {
         var merged: [VocabularyEntry] = []

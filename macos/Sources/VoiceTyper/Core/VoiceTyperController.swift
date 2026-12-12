@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// 结果卡片展示载荷（文本 + 结果去向计划 + 零文本关闭遥测，AS-7 / AS-8）。
+/// 结果卡片展示载荷（文本 + 结果去向计划 + 零文本关闭遥测）。
 struct ResultCardPresentation: Equatable, Sendable {
     let text: String
     let plan: DispositionPlan
@@ -10,7 +10,7 @@ struct ResultCardPresentation: Equatable, Sendable {
 
 @MainActor
 final class VoiceTyperController {
-    /// 当前会话意图（AS-1 §3.1）。
+    /// 当前会话意图。
     enum SessionIntent: Equatable, Sendable {
         case dictate
         case selection(SelectionContext)
@@ -31,7 +31,7 @@ final class VoiceTyperController {
             }
         }
 
-        /// 当前会话是否针对只读选区（P0-1 / AS-D15）。
+        /// 当前会话是否针对只读选区。
         var isReadOnlySelection: Bool {
             if case .selection(let ctx) = self { return ctx.isReadOnly }
             return false
@@ -40,15 +40,15 @@ final class VoiceTyperController {
 
     /// 一段听写的结局，随 `Event.finished` 恰好发出一次（`stop()` 收尾的除外）。
     enum Completion: Equatable {
-        /// 已上屏。`note` 是校对回落 / 被跳过的说明（R8-C1/C2），`nil` 表示一切正常。
+        /// 已上屏。`note` 是校对回落 / 被跳过的说明，`nil` 表示一切正常。
         case inserted(text: String, note: InsertionNote?)
-        /// 结果需由结果卡片展示：已暂存剪贴板（关卡后 30 秒自动恢复），由结果卡片呈现（AS-D15 / AS-D23）。
+        /// 结果需由结果卡片展示：已暂存剪贴板（关卡后 30 秒自动恢复），由结果卡片呈现。
         case resultCard(ResultCardPresentation)
-        /// 识别链路跑通但一个字都没有：几乎总是没说话、麦克风静音或选错输入设备（B4）。
+        /// 识别链路跑通但一个字都没有：几乎总是没说话、麦克风静音或选错输入设备。
         case empty
         /// 用户按 Esc 主动取消。
         case cancelled
-        /// 静默结束：短录音误触、单独修饰键被用作组合快捷键、锁屏 / 睡眠打断（R8-B3）。
+        /// 静默结束：短录音误触、单独修饰键被用作组合快捷键、锁屏 / 睡眠打断。
         case silent
         /// 失败或没能输入；参数是给用户看的说明（例如「目标窗口已变化，结果已复制到剪贴板」）。
         case error(String)
@@ -61,39 +61,39 @@ final class VoiceTyperController {
     /// 结局要用到的信息（上屏文本、校对说明）都在 `finished` 里，消费方不必依赖事件之间的先后约定。
     enum Event {
         case phaseChanged(DictationPhase)
-        /// 预览：上屏用的格式化全量文本，整体替换（R8-F2）；空串表示清空。
+        /// 预览：上屏用的格式化全量文本，整体替换；空串表示清空。
         case preview(String)
         /// 非致命提示（预览失败、设备变化、上一段尚未完成…），不打断录音。
         case warning(String)
         /// 录音期间的实时音量电平（0…1 量级），供浮窗波形显示。
         case audioLevel(Float)
-        /// 本地识别已出结果、开始等 LLM 校对：浮窗据此把「识别中」改成「校对中」（R6-03）。
+        /// 本地识别已出结果、开始等 LLM 校对：浮窗据此把「识别中」改成「校对中」。
         case correctionStarted
-        /// 改写与回复/生成指令已识别完毕、开始调用 `LLMAssistant`（AS-7）。
+        /// 改写与回复/生成指令已识别完毕、开始调用 `LLMAssistant`。
         case assistStarted(AssistTask)
-        /// 流式首行 `<mode>` 标签解析完成时触发，供 HUD 从「处理中…」实时切换为「改写中…」/「回复中…」（AS-D26）。
+        /// 流式首行 `<mode>` 标签解析完成时触发，供 HUD 从「处理中…」实时切换为「改写中…」/「回复中…」。
         case assistModeResolved(AssistMode)
-        /// 改写与回复前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板，AS-1）。
+        /// 改写与回复前置门禁拒止（无选区 / 超限 / 未配置 / 敏感剪贴板）。
         case assistRejected(AssistRouteDecision.RejectReason, String)
-        /// 引擎未就绪而用户在等待（R8-A1）。
+        /// 引擎未就绪而用户在等待。
         case engineWait(EngineWaitStage)
-        /// 未就绪时按下热键，参数是 `blockedReason`（B3）。
+        /// 未就绪时按下热键，参数是 `blockedReason`。
         case blocked(String)
-        /// 焦点在密码输入框，已拒绝开始听写（R8-B2）。
+        /// 焦点在密码输入框，已拒绝开始听写。
         case secureFieldRefused
-        /// 值得留存的结果（R8-A2 / AS-7）：已输入、结果卡片、没输进去（已复制）、被取消但有预览、失败 / 超时但有已识别部分。
+        /// 值得留存的结果：已输入、结果卡片、没输进去（已复制）、被取消但有预览、失败 / 超时但有已识别部分。
         /// 携带正交来源 `source` 与送达态 `kind`。
         case resultAvailable(String, DictationHistory.Kind, DictationHistory.Source)
         case finished(Completion)
         /// 每段听写恰好一次（`stop()` 收尾的除外），只含数字与枚举。走 AX 插入时要等回读，
-        /// 会比 `finished` 晚约 50ms（R8-A3a）。
+        /// 会比 `finished` 晚约 50ms。
         case metrics(DictationMetrics)
         /// 底层热键事件 tap 被系统禁用且无法恢复（如权限被撤销），需协调器重新评估。
         case hotkeyTapInvalidated
     }
 
     /// 一次听写的全部状态。控制器是它的唯一强持有者：一旦被下一段听写覆盖，
-    /// 旧值必须先经过 `finish(_:)` 收尾，绝不能被静默替换（R2-01）。
+    /// 旧值必须先经过 `finish(_:)` 收尾，绝不能被静默替换。
     ///
     /// 只属于这一段听写的东西（预览兜底文本、电平、定时器）都放在这里：新的一段天然从干净状态开始，
     /// 迟到的回调凭 `id` 判断自己是否还属于当前听写。
@@ -105,27 +105,27 @@ final class VoiceTyperController {
         let slot: HotkeySlot
         let hotkeyConfig: HotkeyConfig
         let scene: AppSceneCategory
-        /// 录音开始时的前台应用 pid；插入前据此判断焦点是否已变化（F-10）。
+        /// 录音开始时的前台应用 pid；插入前据此判断焦点是否已变化。
         let expectedFrontmostPID: pid_t?
         /// 只会是 `.recording` 或 `.recognizing`：插入在 `finish(_:)` 里同步完成。
         var phase: DictationPhase = .recording
         var metrics: DictationMetrics
-        /// 是否正在等待 `LLMAssistant` 返回（AS-D10：此时再按热键或 Esc 一律取消，绝不上屏口令）。
+        /// 是否正在等待 `LLMAssistant` 返回（此时再按热键或 Esc 一律取消，绝不上屏口令）。
         var isAssisting = false
         var assistTask: Task<Void, Never>?
-        /// 松键后的补录窗口（R8-D2b）：音频仍在采集，但用户视角已经进入「识别中」。
+        /// 松键后的补录窗口：音频仍在采集，但用户视角已经进入「识别中」。
         var isStoppingCapture = false
         /// 「识别中」状态是否已经对外宣布过（补录时松键即宣布，尾音到达时不再重复）。
         var announcedRecognizing = false
         var pendingStop: DispatchWorkItem?
-        /// 最近一次预览的原始文本（未格式化）：识别失败 / 取消时用户唯一能找回的内容（R8-A1/A2）。
+        /// 最近一次预览的原始文本（未格式化）：识别失败 / 取消时用户唯一能找回的内容。
         var previewText = ""
         /// 本次录音出现过的最大线性 RMS 电平（静音探测用）。
         var peakLevel: Float = 0
-        /// 最近 150ms 的带时间戳电平样本，松键时据此判断用户是否仍在说话（R8-D2a）。
+        /// 最近 150ms 的带时间戳电平样本，松键时据此判断用户是否仍在说话。
         var recentLevels: [(at: UInt64, level: Float)] = []
         var silenceProbes: [DispatchWorkItem] = []
-        /// 卡键看门狗（R8-B3）：按住模式录音期间定期读热键的物理状态。
+        /// 卡键看门狗：按住模式录音期间定期读热键的物理状态。
         var stuckKeyTimer: Timer?
         var stuckKeyReleasedPolls = 0
         /// 本次录音是否至少有一次观察到「物理上按着」。
@@ -184,7 +184,7 @@ final class VoiceTyperController {
         case gestureDiscarded
         /// stop()：控制器整体停止，不发任何事件。
         case shutdown
-        /// 锁屏 / 睡眠 / 切换用户打断了录音：静默丢弃，不弹「已取消」（R8-B3）。
+        /// 锁屏 / 睡眠 / 切换用户打断了录音：静默丢弃，不弹「已取消」。
         case interrupted
     }
 
@@ -195,13 +195,13 @@ final class VoiceTyperController {
     private let hasLLMCorrectorOverride: Bool
     private var llmAssistant: (any AssistExecuting)?
     private let hasLLMAssistantOverride: Bool
-    /// 独立本机校对效果诊断记录器（TRACE-4）；仅在 `config.llm.traceLog == true` 时启用。
+    /// 独立本机校对效果诊断记录器；仅在 `config.llm.traceLog == true` 时启用。
     private let traceLogger: CorrectionTraceLogger?
-    /// 由 `config.vocabulary` 编译；词汇变化时通过 `applyConfigInPlace` 原地热更新，无需重启热键监听（P2-1）。
+    /// 由 `config.vocabulary` 编译；词汇变化时通过 `applyConfigInPlace` 原地热更新，无需重启热键监听。
     private var vocabularyReplacer: VocabularyReplacer
     private let hotkeyService: HotkeyListening
     private let audioCaptureService: AudioCapturing
-    /// 内部可见仅为测试断言「协调器重建控制器后仍是同一个插入服务」（R8-A2）。
+    /// 内部可见仅为测试断言「协调器重建控制器后仍是同一个插入服务」。
     let textInsertionService: TextInserting
     private let selectionCaptureService: SelectionCapturing
     private let focusInspector: FocusInspecting
@@ -217,13 +217,13 @@ final class VoiceTyperController {
     private var isRunning = false
     /// 单独修饰键（hold）按下时确因焦点在密码框而跳过录音的标记，供干净单击松开时定向提示。
     private var pendingModifierSecureRefusal = false
-    /// 异步 L2 选区捕获代号与触发槽位：捕获期间松键 / 按 Esc / 手势作废时递增代号以作废迟到回调（Plan §3.3 #12）。
+    /// 异步 L2 选区捕获代号与触发槽位：捕获期间松键 / 按 Esc / 手势作废时递增代号以作废迟到回调。
     private var pendingCaptureGeneration: UInt64 = 0
     private var pendingCaptureSlot: HotkeySlot?
     private var pendingCaptureTask: Task<Void, Never>?
     private var isCapturingSelection: Bool { pendingCaptureTask != nil }
 
-    /// 当前活跃会话的意图与对应热键配置，供 `AppCoordinator` 驱动紫光 HUD（AS-7）。
+    /// 当前活跃会话的意图与对应热键配置，供 `AppCoordinator` 驱动紫光 HUD。
     var activeSessionIntent: SessionIntent { active?.intent ?? .dictate }
     var activeHotkeyConfig: HotkeyConfig { active?.hotkeyConfig ?? config.hotkey }
     /// 是否存在进行中的会话（听写、改写或生成）。
@@ -232,7 +232,7 @@ final class VoiceTyperController {
     var isUsingActiveTap: Bool { hotkeyService.isActiveTap }
 
     /// 非 nil 表示"热键监听已启动，但现在还不能听写"，字符串是给用户看的原因
-    /// （缺权限、模型还在下载…）。只要输入监控权限具备，热键就照常监听，按下时把缺什么明确说出来（B3）。
+    /// （缺权限、模型还在下载…）。只要输入监控权限具备，热键就照常监听，按下时把缺什么明确说出来。
     var blockedReason: String? {
         didSet {
             // 门禁期间不可能有进行中的听写，顺手关掉识别阶段的 Esc 取消窗口。
@@ -254,7 +254,7 @@ final class VoiceTyperController {
     /// 电平否掉，不会打扰。
     static let silenceProbeDelays: [TimeInterval] = [1.5, 4.5]
 
-    /// 正常松键后再补录这么久（R8-D2b）：按键到嘴停之间用户往往还在说最后半个字，`tail_speech` 度量就是为量化这件事。
+    /// 正常松键后再补录这么久：按键到嘴停之间用户往往还在说最后半个字，`tail_speech` 度量就是为量化这件事。
     /// 设为 0 即关闭补录、松键立即停止采集（回到 3.5.1 的行为）。
     /// 设备变化、达到上限、卡键看门狗触发的收尾不补录；补录期间 Esc 仍可取消。
     nonisolated static let defaultReleaseTailCapture: TimeInterval = 0.15
@@ -264,16 +264,16 @@ final class VoiceTyperController {
 
     /// 全部事件的唯一出口（见 `Event`），保证在主线程触发。
     var onEvent: ((Event) -> Void)?
-    /// 结果卡片全局键控回调（P0-1 / AS-D15 / AS-8）。
+    /// 结果卡片全局键控回调。
     var onResultCardDismissRequested: ((ResultCardDismissReason) -> Void)?
     var onResultCardEnterDisarmed: (() -> Void)?
 
-    /// 同步只读结果浮卡的全局键控状态（P0-1 / AS-D15）。
+    /// 同步结果卡片的全局键控状态。
     func setResultCardKeyState(visible: Bool, enterArmed: Bool) {
         hotkeyService.setResultCardKeyState(visible: visible, enterArmed: enterArmed)
     }
 
-    /// 浮卡关闭收口（AS-D18）：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。
+    /// 结果卡片关闭收口：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。
     func notifyResultCardDismissed() {
         hotkeyService.setResultCardKeyState(visible: false, enterArmed: false)
         textInsertionService.scheduleDeferredClipboardRestore(after: TextInsertionService.readOnlyClipboardRestoreDelay)
@@ -287,12 +287,12 @@ final class VoiceTyperController {
         let showsWhenHUDHidden: Bool
     }
 
-    /// 终稿看门狗时长：随录音时长放大，慢机上长录音不会被误判超时；真卡死仍会被发现（R8-A1）。
+    /// 终稿看门狗时长：随录音时长放大，慢机上长录音不会被误判超时；真卡死仍会被发现。
     nonisolated static func finalizeWatchdogTimeout(audioSeconds: Double) -> TimeInterval {
         min(max(audioSeconds * 5, 30), 300)
     }
 
-    /// 校对回落原因 → 给用户的一句话（R8-C1）。
+    /// 校对回落原因 → 给用户的一句话。
     static func insertionNote(for timings: ASRSessionTimings) -> InsertionNote? {
         if timings.llmResult == .skipped {
             return InsertionNote(message: L("已跳过智能校对"), showsWhenHUDHidden: false)
@@ -310,7 +310,7 @@ final class VoiceTyperController {
         return InsertionNote(message: message, showsWhenHUDHidden: timings.llmFallbackReason == .auth)
     }
 
-    /// 当前录音实际使用的输入设备信息（含是否蓝牙自动切换），供 HUD 按需展示（HUD-3）；`start` 成功后才有值。
+    /// 当前录音实际使用的输入设备信息（含是否蓝牙自动切换），供 HUD 按需展示；`start` 成功后才有值。
     var recordingInputDevice: ActiveInputDevice? {
         audioCaptureService.activeInputDevice
     }
@@ -439,7 +439,7 @@ final class VoiceTyperController {
         slot == .assist ? config.assist.hotkey : config.hotkey
     }
 
-    /// 原地热更新运行期配置（P2-1 / AS-2）：
+    /// 原地热更新运行期配置：
     /// - 修改音频策略、ASR 语言/卸载参数、自定义词汇、校对或改写 LLM 参数/API Key 时原地生效，**绝不重启 `CGEventTap`**；
     /// - 仅在 `scope.requiresHotkeyRestart` 且当前处于监听态时重启 `hotkeyService`。
     func applyConfigInPlace(
@@ -541,7 +541,7 @@ final class VoiceTyperController {
         pendingCaptureTask = nil
     }
 
-    /// 暂停全局热键监听但不销毁进行中的听写（R2-04）。
+    /// 暂停全局热键监听但不销毁进行中的听写。
     func suspendHotkeyListening() {
         hotkeyService.stop()
     }
@@ -568,7 +568,7 @@ final class VoiceTyperController {
 
     // MARK: - 录音流程
 
-    /// 热键按下的唯一入口，按槽位与对应 `hotkey.mode` 分发（AS-1 / AS-6）。
+    /// 热键按下的唯一入口，按槽位与对应 `hotkey.mode` 分发。
     private func handleHotkeyPress(slot: HotkeySlot) {
         let pressedAt = now()
         guard isRunning else { return }
@@ -578,14 +578,14 @@ final class VoiceTyperController {
             return
         }
 
-        // 若有活跃会话，另一槽位按下直接忽略（AS-6 单会话独占）。
+        // 若有活跃会话，另一槽位按下直接忽略（单会话独占）。
         if let utterance = active, utterance.slot != slot {
             return
         }
 
-        // 等待 LLM 期间再按触发它的热键（AS-D10）：
-        // - 常规听写校对中 = 跳过校对直接上屏识别原文（R8-C2）；
-        // - 改写/生成 LLM 等待期 = 取消本次改写，原选区保持不变（INV-2：严禁上屏口令！）。
+        // 等待 LLM 期间再按触发它的热键：
+        // - 常规听写校对中 = 跳过校对直接上屏识别原文；
+        // - 改写与回复/生成 LLM 等待期 = 取消本次请求，原选区保持不变（严禁上屏口令！）。
         if let utterance = active, utterance.phase == .recognizing {
             if utterance.isAssisting {
                 if !slotHotkey.isModifierOnly { cancelByUser() }
@@ -619,7 +619,7 @@ final class VoiceTyperController {
             return
         }
 
-        // L2 异步选区捕获尚未完成时用户已松手（hold 模式）：作废本次捕获，不产生孤儿录音（Plan §3.3 #12）。
+        // L2 异步选区捕获尚未完成时用户已松手（hold 模式）：作废本次捕获，不产生孤儿录音。
         if isCapturingSelection, slot == pendingCaptureSlot, slotHotkey.mode == .hold {
             cancelPendingSelectionCapture()
             return
@@ -691,7 +691,7 @@ final class VoiceTyperController {
         let slotHotkey = hotkeyConfig(for: slot)
         let isSecure = focusInspector.isFocusedElementSecure()
 
-        // 关闭改写或独立热键模式下按主热键：0 次选区探测（INV-1 / 规则 #1–#3）。
+        // 关闭改写与回复或独立热键模式下按主热键：0 次选区探测。
         let needsSelectionProbe = config.assist.enabled
             && (slot == .assist || config.assist.trigger == .sharedHotkey)
 
@@ -962,7 +962,7 @@ final class VoiceTyperController {
         let releasedAt = now()
         utterance.metrics.releasedAt = releasedAt
         utterance.stopStuckKeyWatchdog()
-        // 只采数据：松键时是否仍在说话（R8-D2a）。
+        // 只采数据：松键时是否仍在说话。
         utterance.metrics.tailSpeech = Self.tailSpeechDetected(
             levels: utterance.recentLevels, releasedAt: releasedAt, threshold: AppConstants.silenceRMSThreshold
         )
@@ -988,7 +988,7 @@ final class VoiceTyperController {
         audioCaptureService.stop()
     }
 
-    /// 松键后补录一小段（R8-D2b）：浮窗立即切到「识别中」，采集延后 `releaseTailCapture` 再停。
+    /// 松键后补录一小段：浮窗立即切到「识别中」，采集延后 `releaseTailCapture` 再停。
     /// 期间 phase 仍是 `.recording`（Esc 走「录音中取消」那条路，丢弃采集），到点或设备变化 / 达到上限
     /// 触发的 `stop()` 才把 phase 推进到 `.recognizing` 并 finalize。
     private func beginTailCapture(for utterance: Utterance) {
@@ -1007,8 +1007,8 @@ final class VoiceTyperController {
         DispatchQueue.main.asyncAfter(deadline: .now() + releaseTailCapture, execute: item)
     }
 
-    /// 锁屏 / 睡眠 / 切换用户时由协调器调用（R8-B3）：录音阶段静默丢弃（没有人在听，
-    /// 也不弹「已取消」）；已松键进入补录窗口或识别阶段不动——结果照常上屏或进入「最近结果」（P0-1）。
+    /// 锁屏 / 睡眠 / 切换用户时由协调器调用：录音阶段静默丢弃（没有人在听，
+    /// 也不弹「已取消」）；已松键进入补录窗口或识别阶段不动——结果照常上屏或进入「最近结果」。
     func interruptRecording() {
         guard let utterance = active, utterance.phase == .recording, !utterance.isStoppingCapture else { return }
         audioCaptureService.stopWithoutResult()
@@ -1038,7 +1038,7 @@ final class VoiceTyperController {
         emit(.audioLevel(level))
     }
 
-    // MARK: 卡键看门狗（R8-B3）
+    // MARK: 卡键看门狗
 
     private func startStuckKeyWatchdog(for utterance: Utterance) {
         guard utterance.hotkeyConfig.mode == .hold else { return }
@@ -1069,7 +1069,7 @@ final class VoiceTyperController {
         finishRecording(captureTail: false)
     }
 
-    /// 用户按 Esc 主动取消（录音中、识别中、改写等待期、L2 捕获期均受理，AS-D10）。
+    /// 用户按 Esc 主动取消（录音中、识别中、改写与回复等待期、L2 捕获期均受理）。
     private func cancelByUser() {
         if isCapturingSelection {
             cancelPendingSelectionCapture()
@@ -1083,7 +1083,7 @@ final class VoiceTyperController {
     }
 
     /// 录音期间输入设备变化：`AudioCaptureService` 已自行走过 `stop()` → `onTailChunk`
-    /// 把已采到的音频交给当前会话继续识别，这里只需要把"设备变了"这件事明确告知用户（R2-03）。
+    /// 把已采到的音频交给当前会话继续识别，这里只需要把"设备变了"这件事明确告知用户。
     private func handleDeviceChanged() {
         guard active != nil else { return }
         emit(.warning(L("输入设备已变化，本次录音已结束")))
@@ -1091,7 +1091,7 @@ final class VoiceTyperController {
 
     /// 会话达到单段录音上限：不能任由用户继续说下去而内容被静默丢弃，主动走一次与
     /// 松键相同的收尾路径——`audioCaptureService.stop()` 会触发 `onTailChunk`，
-    /// 把已录到的内容正常推进到 `.recognizing` 并 finalize 上屏（R3-03）。
+    /// 把已录到的内容正常推进到 `.recognizing` 并 finalize 上屏。
     private func handleSessionCapped(utteranceID: UInt64) {
         guard activeUtterance(utteranceID)?.phase == .recording else { return }
         audioCaptureService.stop()
@@ -1108,7 +1108,7 @@ final class VoiceTyperController {
         let frontmostApp = NSWorkspace.shared.frontmostApplication
         let scene = AppSceneCategory.from(bundleIdentifier: frontmostApp?.bundleIdentifier)
         let isRewrite = intent.usesAssistant
-        // AS-D8 / AS-D14：改写/生成模式下跳过日常校对 LLM、不提取 <asr_hints>、不写校对诊断日志。
+        // 改写与回复/生成模式下跳过日常校对 LLM、不提取 <asr_hints>、不写校对诊断日志。
         let sessionCorrector: LLMCorrector? = isRewrite ? nil : llmCorrector
         let traceEnabled = !isRewrite && config.llm.traceLog && traceLogger != nil
         let session = asrService.makeSession(
@@ -1261,10 +1261,10 @@ final class VoiceTyperController {
         // 收尾时由 finish(_:) 统一关闭这个窗口。
         hotkeyService.acceptsCancelWhenInactive = true
         // 本地推理没有网络往返，但仍设看门狗防止模型卡死导致 HUD 永久停在"识别中"。
-        // 时长随录音长度放大（R8-A1）。
+        // 时长随录音长度放大。
         let audioSeconds = Double(session.timings.receivedSamples) / 16_000
         session.finalize(timeout: finalizeWatchdogTimeoutProvider(audioSeconds))
-        // 与 asrQueue 上的推理并行，不在「松键 → 出字」的关键路径上（R8-A5）。
+        // 与 asrQueue 上的推理并行，不在「松键 → 出字」的关键路径上。
         utterance.metrics.clipBackupNanos = textInsertionService.prepareForInsert()
         if !utterance.announcedRecognizing {
             utterance.announcedRecognizing = true
@@ -1290,11 +1290,11 @@ final class VoiceTyperController {
         }
     }
 
-    // MARK: - 改写/生成 LLM 阶段（AS-3 / INV-2 / AS-D8 / AS-D9 / AS-D10）
+    // MARK: - 改写与回复 / 生成 LLM 阶段
 
     private func beginAssistPhase(utterance: Utterance, instructionText: String) {
         let instruction = instructionText.trimmingCharacters(in: .whitespacesAndNewlines)
-        // INV-2：口令为空时绝不调用 LLM，也绝不覆写选区。
+        // 口令为空时绝不调用 LLM，也绝不覆写选区。
         guard !instruction.isEmpty else {
             AppLog.asr.info("改写口令为空，保持原选区未修改")
             finish(.text(""))
@@ -1304,7 +1304,7 @@ final class VoiceTyperController {
             finish(.assistFailed(.auth))
             return
         }
-        // INV-3：送入云端前再次核验安全输入/密码框。
+        // 送入云端前再次核验安全输入/密码框。
         if focusInspector.isFocusedElementSecure() {
             finish(.cancelled)
             return
@@ -1356,7 +1356,7 @@ final class VoiceTyperController {
                     DispatchQueue.main.async { [weak self] in
                         MainActor.assumeIsolated {
                             guard let self, let current = self.activeUtterance(id), current.isAssisting else { return }
-                            // AS-D9：改写与回复流式预览原样展示，不经 OutputFormatter 强加空格。
+                            // 改写与回复流式预览原样展示，不经 OutputFormatter 强加空格。
                             self.emit(.preview(preview))
                         }
                     }
@@ -1454,13 +1454,13 @@ final class VoiceTyperController {
                 metrics: &metrics
             )
         case .assistFailed(let reason):
-            // INV-2：改写与回复失败绝不写入选区或把指令原文送入剪贴板。
+            // 改写与回复失败绝不写入选区或把指令原文送入剪贴板。
             metrics.assistFailure = reason
             emit(.finished(.error(Self.assistFailureMessage(for: reason))))
             result = .assistFailed
         case .failed(let message):
             if utterance.intent.usesAssistant {
-                // INV-2：改写与回复指令识别失败时绝不把指令片段粘贴或当成正文。
+                // 改写与回复指令识别失败时绝不把指令片段粘贴或当成正文。
                 emit(.finished(.error(L("处理失败，原文未修改"))))
             } else {
                 handleRecognitionFailure(message, partial: partial, timedOut: metrics.timings.finalizeTimedOut)
@@ -1522,7 +1522,7 @@ final class VoiceTyperController {
         }
     }
 
-    /// 改写与回复 / 生成成功后的安全写回（INV-4 / INV-6 / AS-D9 / AS-D12 / AS-D23）：
+    /// 改写与回复 / 生成成功后的安全写回：
     /// - 绝不经 `OutputFormatter` 强加空格；
     /// - 选区任务由 `ResultDisposition.decide` 统一裁决去向：结果卡片暂存剪贴板（关卡后 30 秒自动恢复），原文不动；
     /// - 原地替换写回前复核密码框、前台 PID 与选区存活，并走 `replaceSelection` 保证单步 `⌘Z` 撤销。
@@ -1665,7 +1665,7 @@ final class VoiceTyperController {
         }
     }
 
-    /// 识别失败的兜底（R8-A1，对应 R8-D-5）：只有**超时**才把已识别的部分复制到剪贴板；
+    /// 识别失败的兜底：只有**超时**才把已识别的部分复制到剪贴板；
     /// 其他失败只放进「最近结果」，不覆盖用户的剪贴板。无预览文本时两者都不发生。
     private func handleRecognitionFailure(_ message: String, partial: String, timedOut: Bool) {
         guard !partial.isEmpty else {
@@ -1695,7 +1695,7 @@ final class VoiceTyperController {
 
         guard !trimmed.isEmpty else {
             // 识别链路跑通了但一个字都没有：必须给一个可见反馈，否则 HUD 静默消失，
-            // 与"插进去了但没看见"无法区分（B4）。
+            // 与"插进去了但没看见"无法区分。
             AppLog.asr.info("识别结果为空，未插入任何文本")
             emit(.finished(.empty))
             return .empty
@@ -1703,11 +1703,11 @@ final class VoiceTyperController {
 
         guard isRunning else { return .discarded }
 
-        // 上屏用的最终文本：位于识别契约之后的确定性格式化（R8-F2），与是否启用 LLM 无关。
+        // 上屏用的最终文本：位于识别契约之后的确定性格式化，与是否启用 LLM 无关。
         let output = OutputFormatter.formatForOutput(trimmed, vocabulary: vocabularyReplacer)
         emitTraceRecordIfEnabled(draft: traceDraft, finalText: output, metrics: metrics)
 
-        // toggle 模式录音中途焦点可能移到了密码框：同一应用内的切换 PID 校验发现不了（R8-B2）。
+        // toggle 模式录音中途焦点可能移到了密码框：同一应用内的切换 PID 校验发现不了。
         if focusInspector.isFocusedElementSecure() {
             textInsertionService.copyToClipboard(text: output)
             AppLog.app.warning("目标是密码输入框，插入已取消，改为复制到剪贴板")
@@ -1749,7 +1749,7 @@ final class VoiceTyperController {
         }
     }
 
-    /// 拼装并异步投递独立本机诊断记录（TRACE-3 / TRACE-4）；关闭时直接返回、零开销。
+    /// 拼装并异步投递独立本机诊断记录；关闭时直接返回、零开销。
     private func emitTraceRecordIfEnabled(
         draft: CorrectionTraceDraft?,
         finalText: String,

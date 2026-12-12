@@ -56,7 +56,7 @@ public class AsrServiceLifecycleTests
 
         public int BuildCount { get { lock (BuildThreads) return BuildThreads.Count; } }
 
-        /// <summary>FIFO 屏障：等到此前已入队的 pump 任务全部执行完。</summary>
+        /// <summary>FIFO 屏障：等到已入队的 pump 任务全部执行完。</summary>
         public Task DrainAsync() => Pump.PostAsync(() => { });
 
         public void Dispose() => Service.Dispose();
@@ -84,7 +84,7 @@ public class AsrServiceLifecycleTests
         }
     }
 
-    // ─── T1-1：加载任务占位 ────────────────────────────────────
+    // ─── 加载任务占位 ──────────────────────────────────────────
 
     [Fact]
     public async Task ReloadAfterModelMissing_BuildsExactlyOnce_AndReachesReady()
@@ -163,7 +163,7 @@ public class AsrServiceLifecycleTests
         Assert.Equal(1, rig.LocateCalls);
     }
 
-    // ─── T1-2：会话租约 ────────────────────────────────────────
+    // ─── 会话租约 ──────────────────────────────────────────────
 
     private static async Task<Rig> ReadyRigWithIdleUnload()
     {
@@ -256,7 +256,7 @@ public class AsrServiceLifecycleTests
         Assert.Single(rig.Timers);
     }
 
-    // ─── T2-2：预览窗口热更新与校准复用 ─────────────────────────
+    // ─── 预览窗口热更新与校准复用 ─────────────────────────────────
 
     [Fact]
     public async Task Calibration_IsReusedAcrossReload_ButRedoneWhenThreadsChange()
@@ -293,7 +293,7 @@ public class AsrServiceLifecycleTests
         Assert.Equal(2, rig.Engines[0].RecognizeCalls);
     }
 
-    // ─── 校准让位（REVIEW_UX P-01）──────────────────────────────
+    // ─── 校准让位 ──────────────────────────────────────────────
 
     [Fact]
     public async Task Calibration_DefersWhileSessionActive_AndRunsAfterSessionEnded()

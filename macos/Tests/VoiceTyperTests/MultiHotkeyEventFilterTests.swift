@@ -3,8 +3,8 @@ import CoreGraphics
 import XCTest
 @testable import VoiceTyper
 
-/// 验证单 `CGEventTap` 双槽位热键协调器（AS-6 / AS-D11）：
-/// - 双槽互斥（`.dictation` 活跃时忽略 `.rewrite`，反之亦然）；
+/// 验证单 `CGEventTap` 双槽位热键协调器：
+/// - 双槽互斥（`.dictation` 活跃时忽略 `.assist`，反之亦然）；
 /// - 单独修饰键组合手势作废；
 /// - Esc 取消统一路由与配对吞键不变量；
 /// - 双合成事件魔数 `VTPA` / `VTCP` 数值稳定。
@@ -25,13 +25,13 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
         let r1 = filter.handle(.flagsChanged(keyCode: Int64(kVK_Function), flags: 0), acceptsCancelWhenInactive: false)
         XCTAssertEqual(r1.actions, [SlottedHotkeyAction(slot: .dictation, action: .release)])
 
-        // 按下 ⌃⌥Space -> .rewrite press & consume
+        // 按下 ⌃⌥Space -> .assist press & consume
         let mods = CGEventFlags([.maskControl, .maskAlternate]).rawValue
         let p2 = filter.handle(.keyDown(keyCode: Int64(kVK_Space), flags: mods, isRepeat: false), acceptsCancelWhenInactive: false)
         XCTAssertEqual(p2.actions, [SlottedHotkeyAction(slot: .assist, action: .press)])
         XCTAssertTrue(p2.consume)
 
-        // 松开 Space -> .rewrite release & consume (配对吞键)
+        // 松开 Space -> .assist release & consume (配对吞键)
         let r2 = filter.handle(.keyUp(keyCode: Int64(kVK_Space)), acceptsCancelWhenInactive: false)
         XCTAssertEqual(r2.actions, [SlottedHotkeyAction(slot: .assist, action: .release)])
         XCTAssertTrue(r2.consume)
@@ -45,7 +45,7 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
         let p1 = filter.handle(.keyDown(keyCode: Int64(kVK_ANSI_D), flags: cmdShift, isRepeat: false), acceptsCancelWhenInactive: false)
         XCTAssertEqual(p1.actions, [SlottedHotkeyAction(slot: .dictation, action: .press)])
 
-        // 主槽活跃期间按下副槽 ⌃⌥Space -> 绝不触发 .rewrite press
+        // 主槽活跃期间按下副槽 ⌃⌥Space -> 绝不触发 .assist press
         let ctrlAlt = CGEventFlags([.maskControl, .maskAlternate]).rawValue
         let p2 = filter.handle(.keyDown(keyCode: Int64(kVK_Space), flags: ctrlAlt, isRepeat: false), acceptsCancelWhenInactive: false)
         XCTAssertTrue(p2.actions.isEmpty)
@@ -154,7 +154,7 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
         let escUp = filter.handle(.keyUp(keyCode: Int64(kVK_Escape)))
         XCTAssertTrue(escUp.consume)
 
-        // AS-D18：卡片展示期间按纯 ⌘V 粘贴，必须放行按键（不消费）同时自动关闭浮卡
+        // 卡片展示期间按纯 ⌘V 粘贴，必须放行按键（不消费）同时自动关闭结果卡片
         filter.setState(visible: true, enterArmed: true)
         let pasteDown = filter.handle(.keyDown(
             keyCode: Int64(kVK_ANSI_V),

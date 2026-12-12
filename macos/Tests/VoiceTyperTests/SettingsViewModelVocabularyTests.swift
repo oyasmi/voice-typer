@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// VOC-9：「词汇」页的草稿、落盘与状态列。与热键测试一样不调用 `load(config:launchAtLogin:)`（它会读 Keychain）。
+/// 「词汇」页的草稿、落盘与状态列。与热键测试一样不调用 `load(config:launchAtLogin:)`（它会读 Keychain）。
 @MainActor
 final class SettingsViewModelVocabularyTests: XCTestCase {
     private final class SaveRecorder {

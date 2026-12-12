@@ -3,10 +3,10 @@ using System.Text;
 namespace VoiceTyper.Core;
 
 /// <summary>
-/// 识别文本上屏前的确定性格式化（R8-F2）。位于 <see cref="Asr.TextPostprocessor"/>（识别契约）之后，
+/// 识别文本上屏前的确定性格式化。位于 <see cref="Asr.TextPostprocessor"/>（识别契约）之后，
 /// 不参与金标准比对。C# 直译自 <c>macos/Sources/VoiceTyper/Text/OutputFormatter.swift</c>；
 /// 两平台规则只能一起改，用例共用 <c>macos/Tests/VoiceTyperTests/Fixtures/text_format_cases.json</c>
-/// （见 <c>OutputFormatterTests</c>），规则细节见 <c>dev-docs/specs/001-ux-r8/design.md</c> R8-F2。
+/// （见 <c>OutputFormatterTests</c>）。
 /// </summary>
 internal static class OutputFormatter
 {
@@ -67,12 +67,12 @@ internal static class OutputFormatter
     /// <summary>
     /// 上屏前的完整格式化链（与 macOS 相同）：
     /// <code>
-    /// CTC 解码（VOC-5）→ TextPostprocessor（识别契约，不变）
+    /// CTC 解码 → TextPostprocessor（识别契约，不变）
     ///   → VocabularyReplacer.Apply        —— LocalAsrSession.CompleteWithAsrText，LLM 之前
-    ///   → LLM 纠错（附词表，VOC-8）
+    ///   → LLM 纠错（附词表）
     ///   → FormatForOutput：
     ///         VocabularyReplacer.Apply    —— LLM 可能改回去；幂等，未启用 LLM 时是空操作
-    ///       → ApplyCjkLatinSpacing（R8-F2）
+    ///       → ApplyCjkLatinSpacing
     /// </code>
     /// 替换必须在加空格之前：<c>用克劳德写</c> 先变成 <c>用Claude写</c>，才能再补成 <c>用 Claude 写</c>。
     /// 预览不经过 CompleteWithAsrText，只在这里替换一次。

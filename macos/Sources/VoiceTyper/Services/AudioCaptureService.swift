@@ -59,7 +59,7 @@ struct AudioChunker {
 /// 流式录音服务。
 ///
 /// 录音期间每凑满 `chunkSamples` 个 float32 样本就通过 `onChunk` 发出一帧；
-/// 停止时将剩余不足一帧的尾音通过 `onTailChunk` 发出，随后调用 `onStopped`。
+/// 停止时将剩余不足一帧的尾音通过 `onTailChunk` 发出。
 final class AudioCaptureService: @unchecked Sendable {
     /// 每凑满 `chunkSamples` 个 float32 样本（默认 3200 = 200ms）触发一次
     var onChunk: (@Sendable ([Float]) -> Void)? {
@@ -79,7 +79,7 @@ final class AudioCaptureService: @unchecked Sendable {
     }
     /// 录音期间输入设备变化（拔麦克风、切换音频设备等）导致本次录音被迫结束时触发一次。
     /// 已采到的音频仍会通过 `onTailChunk`（本回调触发前已同步调用）正常交给当前会话
-    /// 完成识别；这里只做"可见告知"，不做自动重建 converter 或自动恢复（F-15）。
+    /// 完成识别；这里只做"可见告知"，不做自动重建 converter 或自动恢复。
     /// 例外：还没收到任何样本时的配置变更（启动阶段）会在内部透明重启，不触发本回调。
     /// 在主线程触发。
     var onDeviceChanged: (() -> Void)?
@@ -89,7 +89,7 @@ final class AudioCaptureService: @unchecked Sendable {
     /// 本次录音实际使用的输入设备；`start` 成功后才有值，只在主线程读写。
     private(set) var activeInputDevice: ActiveInputDevice?
 
-    /// 是否优先使用原生 CoreAudio AUHAL 低延迟无锁采集后端（P2-2）；失败时自动回退到 AVAudioEngine。
+    /// 是否优先使用原生 CoreAudio AUHAL 低延迟无锁采集后端；失败时自动回退到 AVAudioEngine。
     private let preferAUHAL: Bool
     /// 当前活跃的 AUHAL 采集后端；仅在录音期间存在（严格无 Pre-roll），`stop` 时立即释放。
     private var auhalEngine: AUHALCaptureEngine?
@@ -107,7 +107,7 @@ final class AudioCaptureService: @unchecked Sendable {
     )!
 
     /// `lock` 同时保护 `isRunning` 与 `chunker`：`append()`（音频线程）与 `stop()`（主线程）
-    /// 若不在同一把锁下原子地"判断 isRunning + 处理缓冲区"，会出现两类竞态（R3-01）：
+    /// 若不在同一把锁下原子地"判断 isRunning + 处理缓冲区"，会出现两类竞态：
     /// (a) `stop()` 取走尾音之后，一个仍在途的 `append()` 才把新样本写进已被清空、此后
     ///     再也不会被读取的缓冲区——那部分音频（通常是松键前最后几十毫秒）静默丢失；
     /// (b) `onChunk`/`onTailChunk` 分别从音频线程与主线程独立发起，两者各自创建的
@@ -137,9 +137,9 @@ final class AudioCaptureService: @unchecked Sendable {
     private var hasReceivedAudio = false
     /// 转换失败丢帧计数：只用于诊断，日志里只记数量，不记音频内容。
     private var droppedConversionFailedCount = 0
-    /// `stop()` 与音频线程竞态导致的"迟到"丢帧计数：这是 R3-01 场景 (a) 的正常代价
+    /// `stop()` 与音频线程竞态导致的"迟到"丢帧计数：这是上述场景 (a) 的正常代价
     /// （tap 回调与 `isRunning` 置位之间存在窗口），不代表转换出错，日志措辞与
-    /// 严重级别都应与转换失败区分（R4-07）。
+    /// 严重级别都应与转换失败区分。
     private var droppedNotRunningCount = 0
 
     /// 串行投递队列：`onChunk`/`onTailChunk` 统一从这里触发，而不是分别直接从音频线程
@@ -166,7 +166,7 @@ final class AudioCaptureService: @unchecked Sendable {
     func start(inputPolicy: AudioInputPolicy) throws {
         guard !readIsRunning() else { return }
 
-        // isRunning 必须在硬件回调可能触发之前、且在锁内置位（R4-07）。
+        // isRunning 必须在硬件回调可能触发之前、且在锁内置位。
         lock.lock()
         chunker = AudioChunker(chunkSamples: chunkSamples)
         droppedConversionFailedCount = 0
@@ -461,7 +461,7 @@ final class AudioCaptureService: @unchecked Sendable {
 
     /// 只记计数与错误码，不含音频内容（AGENTS.md 日志约束）。分开报告两类丢帧：
     /// 转换失败是真实异常，值得 warning；"迟到"丢帧是 stop() 与音频线程竞态下的
-    /// 正常代价，不代表出错，用 info 即可（R4-07）。
+    /// 正常代价，不代表出错，用 info 即可。
     private func logDroppedBuffersIfAny() {
         lock.lock()
         let conversionFailed = droppedConversionFailedCount
@@ -592,7 +592,7 @@ final class AudioCaptureService: @unchecked Sendable {
         let levelHandler = _onLevel
         guard isRunning else {
             // stop() 已经把 isRunning 置 false 并取走尾音：这批样本必然是"迟到"的，
-            // 若仍写进 chunker 会成为永远不会被 flush 的孤儿数据（R3-01 场景 a）。
+            // 若仍写进 chunker 会成为永远不会被 flush 的孤儿数据。
             droppedNotRunningCount += 1
             lock.unlock()
             return

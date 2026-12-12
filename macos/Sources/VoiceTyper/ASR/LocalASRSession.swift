@@ -1,6 +1,6 @@
 import Foundation
 
-/// 纯算法自适应抗噪语音活动检测器（P1-A2）：
+/// 纯算法自适应抗噪语音活动检测器：
 /// 1. 按 50ms 子窗检测，避免句尾轻声被 200ms 整块稀释；
 /// 2. 追踪稳态低幅背景底噪（空调、风扇、高增益麦克风），自动抬升门限 `max(base, noiseFloor * 2.2)`，
 ///    防止固定 -48 dBFS 阈值在有底噪环境中恒为 true 而架空停口补刷与句间固化；
@@ -102,7 +102,7 @@ struct AdaptiveVoiceDetector: Sendable {
     }
 }
 
-/// 跨线程读写的一次性标志：在 MainActor 上置位，asrQueue 上的推理闭包在跑之前查询（N-01）。
+/// 跨线程读写的一次性标志：在 MainActor 上置位，asrQueue 上的推理闭包在跑之前查询。
 private final class CancelFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var flag = false
@@ -117,7 +117,7 @@ private final class CancelFlag: @unchecked Sendable {
     }
 }
 
-/// 引擎还没加载完时用户正在等待的阶段（R8-A1），用于让浮窗说明「在等模型」。
+/// 引擎还没加载完时用户正在等待的阶段，用于让浮窗说明「在等模型」。
 enum EngineWaitStage: Equatable {
     /// 录音中已攒满约 1s 音频，引擎仍未就绪。
     case recording
@@ -126,7 +126,7 @@ enum EngineWaitStage: Equatable {
 }
 
 /// 单次录音会话的本地识别接缝层：接收流式音频、驱动滑窗预览、录音结束后离线整段
-/// 复识别、可选 LLM 校对，通过四个回调把结果交给 `VoiceTyperController`。
+/// 复识别、可选 LLM 校对，通过回调报告进度与结果交给 `VoiceTyperController`。
 ///
 /// 行为：
 /// - 有预览在跑就跳过（`previewInFlight`），跳过的音频在下次预览一并处理
@@ -138,7 +138,7 @@ enum EngineWaitStage: Equatable {
 @MainActor
 final class LocalASRSession {
     var onPartial: ((String) -> Void)?
-    /// 流式 LLM 校对期间推送的中间预览文本（P2-3）：仅供 HUD 实时展示进度，
+    /// 流式 LLM 校对期间推送的中间预览文本：仅供 HUD 实时展示进度，
     /// 不应覆盖完整 ASR 原文的兜底缓存（取消/失败找回仍保留完整原文）。
     var onCorrectionPartial: ((String) -> Void)?
     var onFinal: ((String) -> Void)?
@@ -147,7 +147,7 @@ final class LocalASRSession {
     /// 达到单段录音上限时触发一次：只发 `onWarning` 无法让用户知道后续说的话已经不会被
     /// 录入（HUD 的警告闪烁只持续 1.2s，随后恢复"录音中"，用户完全无法察觉自己在对着一个
     /// 已停止收音的会话继续说话）。调用方应据此立即结束本次录音、把已录到的内容正常上屏，
-    /// 而不是任由用户继续说下去、内容却被静默丢弃（R3-03）。
+    /// 而不是任由用户继续说下去、内容却被静默丢弃。
     var onSessionCapped: (() -> Void)?
     /// ASR 已出结果、开始等待 LLM 校对时触发一次。
     /// 没有这个信号时 HUD 会一直停在"识别中"，用户不知道自己在等的是本地推理还是网络。
@@ -157,12 +157,12 @@ final class LocalASRSession {
 
     /// 单段录音上限（秒）：桌面听写场景 5 分钟不是合理假设，且更长的会话意味着更大的
     /// finalize 峰值内存与耗时。若要恢复到 300 秒，需先补 60/90/300 秒的峰值 RSS
-    /// 与 finalize 耗时实测（F-07b）。浮窗的上限倒计时也读它（R8-C3）。
+    /// 与 finalize 耗时实测。浮窗的上限倒计时也读它。
     static let maxSessionSeconds = 120
     private static let maxSessionSamples = maxSessionSeconds * 16000
 
     /// 等引擎加载的上限：慢机或磁盘繁忙时加载可能远超 0.85s；真正失败由 `engineUnavailable`
-    /// 立即发现，不必靠等满时间来判断（R8-A1）。
+    /// 立即发现，不必靠等满时间来判断。
     private static let engineWaitMaxAttempts = 600
     private static let engineWaitPollNanos: UInt64 = 100_000_000
     private static let engineWaitNoticeAttempt = 3
@@ -171,11 +171,11 @@ final class LocalASRSession {
     private let asrQueue: DispatchQueue
     private let engineAccessor: () -> (any SenseVoiceRecognizing)?
     private let llmCorrector: LLMCorrector?
-    /// 词汇替换层快照（VOC-7）。听写中不会改配置（`applyConfig` 会拒绝重建控制器），快照即可。
+    /// 词汇替换层快照；听写进行中配置保存会被拦截，单次会话内不可变。
     private let vocabulary: VocabularyReplacer
-    /// 零隐私粗粒度前台应用语境（P2-3），仅在录音开始时从静态 Bundle ID 映射。
+    /// 零隐私粗粒度前台应用语境，仅在录音开始时从静态 Bundle ID 映射。
     private let scene: AppSceneCategory
-    /// 是否采集本机校对效果诊断快照（TRACE-4）；默认 false，关闭时零额外内存拷贝。
+    /// 是否采集本机校对效果诊断快照；默认 false，关闭时零额外内存拷贝。
     private let traceEnabled: Bool
     /// 发起云端 LLM 校对前由控制器执行的二次守卫（例如检查 toggle 中途焦点是否移至密码框），
     /// 返回 false 时直接跳过网络校对、回落本地原文，防止隐私文本外发。
@@ -187,7 +187,7 @@ final class LocalASRSession {
 
     /// 分阶段打点，会话收尾前由控制器读取并入 `DictationMetrics`。
     private(set) var timings = ASRSessionTimings()
-    /// 仅在 `traceEnabled == true` 且进入校对阶段时填充的轻量诊断草稿（TRACE-4）。
+    /// 仅在 `traceEnabled == true` 且进入校对阶段时填充的轻量诊断草稿。
     private(set) var traceDraft: CorrectionTraceDraft?
     private var hasReceivedAudio = false
     private var engineWaitStartedAt: UInt64?
@@ -199,7 +199,7 @@ final class LocalASRSession {
     private var pendingAudio: [Float] = []
 
     private var previewInFlight = false
-    /// 自上一次预览**开始**以来累计的新样本数（R8-D1）。
+    /// 自上一次预览**开始**以来累计的新样本数。
     private var samplesSinceLastPreviewStart = 0
     /// 预览的最早允许开始时刻 = 上次预览结束 + 上次耗时 / 2，使稳态推理占空比不超过 2/3。
     private var previewNotBefore: UInt64 = 0
@@ -239,9 +239,9 @@ final class LocalASRSession {
     private let previewStopFlag = CancelFlag()
     private var capped = false
     private var closed = false
-    /// 与 `closed` 同步置位，供 asrQueue 闭包在跑推理前短路判断（F-07d）：
-    /// `close()` 之后已入队的闭包仍会执行，但不应该真的跑一遍 CTC 解码只为丢弃结果。
-    /// 用锁保护的标志跨线程读写，取代此前的 `nonisolated(unsafe)`（N-01）。
+    /// 与 `closed` 同步置位，供 asrQueue 闭包在跑推理前短路判断：
+    /// `close()` 之后已入队的闭包仍会执行，但不应再跑一遍 CTC 解码只为丢弃结果。
+    /// 使用锁保护标志跨线程安全读写。
     private let cancelFlag = CancelFlag()
     private var lastPreview = ""
     private var finalizeWatchdog: Task<Void, Never>?
@@ -253,9 +253,9 @@ final class LocalASRSession {
     private var correctionDeltaFlushTask: Task<Void, Never>?
     private var pendingCorrectionDelta: String?
     private var lastCorrectionDeltaAt: UInt64 = 0
-    private static let correctionDeltaMinIntervalNanos: UInt64 = 80_000_000 // 80ms 节流（P2-3）
+    private static let correctionDeltaMinIntervalNanos: UInt64 = 80_000_000 // 80ms 节流
     private var correctionOriginalText = ""
-    /// 正在等 LLM 校对。控制器据此决定再按热键是否跳过校对（R8-C2）。
+    /// 正在等 LLM 校对。控制器据此决定再按热键是否跳过校对。
     private(set) var isCorrecting = false
 
     init(
@@ -291,8 +291,8 @@ final class LocalASRSession {
         }
         guard let buffer else {
             // 引擎仍在加载：先攒着，下次 sendAudio（或 finalize）时补上。
-            // pendingAudio 同样严格不超过单段上限——引擎长时间不就绪时不能无限积累
-            // （R3-03 同源）；单个超大 chunk 也只追加剩余容量内的部分。
+            // pendingAudio 同样严格不超过单段上限——引擎长时间不就绪时不能无限积累；
+            // 单个超大 chunk 也只追加剩余容量内的部分。
             let chunkStart = pendingAudio.count
             let (accepted, hitCap) = acceptWithinCap(samples, currentCount: chunkStart)
             if !accepted.isEmpty {
@@ -348,7 +348,7 @@ final class LocalASRSession {
 
     /// - Parameter timeout: 推理开始后等待识别完成的最长时间；本地无网络往返，这里纯粹是防止
     ///   推理卡死的看门狗。传 <= 0 表示不设超时。计时从推理真正派发到 asrQueue 起算，
-    ///   **不含**等待引擎加载的时间（那段另有上限）（R8-A1）。
+    ///   **不含**等待引擎加载的时间（那段另有上限）。
     func finalize(timeout: TimeInterval) {
         guard !closed, !isFinalizing else { return }
         isFinalizing = true
@@ -404,7 +404,7 @@ final class LocalASRSession {
         engine = nil
     }
 
-    /// 校对中用户选择跳过：取消网络请求，立即以识别原文收尾（R8-C2）。
+    /// 校对中用户选择跳过：取消网络请求，立即以识别原文收尾。
     /// 返回是否真的跳过了；不在校对中（或已收尾）返回 false。
     @discardableResult
     func skipCorrection() -> Bool {
@@ -584,7 +584,7 @@ final class LocalASRSession {
 
     private func waitForEngineThenFinalize(attempt: Int = 0) {
         // 引擎加载耗时约 0.85s（慢机更久）；每 100ms 探测一次，最多等 60s。加载已确定失败
-        // （`engineUnavailable`）时立即报错，不再空等（R8-A1）。
+        // （`engineUnavailable`）时立即报错，不再空等。
         if !closed, engineUnavailable() {
             AppLog.asr.error("识别引擎不可用，终稿立即失败")
             isFinalizing = false
@@ -671,12 +671,12 @@ final class LocalASRSession {
         }
     }
 
-    /// 拿到 ASR 原文后：先做词汇替换（VOC-7），若启用了 LLM 校对，再把文本通过 onPartial 顶到 HUD 上
+    /// 拿到 ASR 原文后：先做词汇替换，若启用了 LLM 校对，再把文本通过 onPartial 顶到 HUD 上
     /// （让用户立刻看到结果，校对中不会像"卡住"），再异步校对，最终以校对结果调用 onFinal。
     /// 这一步在跨进程架构下没有意义（要多一次网络往返），进程内是免费的。
     ///
-    /// LLM 收到的是替换后的文本（有意放宽 R8「LLM 输入保持 ASR 原貌」）：替换只改词条，
-    /// few-shot 示例描述的「中英文紧挨着」的形态不受影响。
+    /// LLM 收到的是词汇替换后的文本：替换只修正词条写法，
+    /// 不改变 few-shot 示例描述的「中英文紧挨着」形态。
     private func completeWithASRText(_ asrText: String, hints rawHints: [AcousticHint] = []) {
         let text = vocabulary.apply(asrText)
         guard let llmCorrector,
@@ -746,7 +746,7 @@ final class LocalASRSession {
             }
             if case .fellBack = outcome {
                 self.timings.llmResult = .fellBack
-                // 回落原因交给控制器，在「已输入 · 未校对」里说明（R8-C1）；
+                // 回落原因交给控制器，在「已输入 · 未校对」里说明；
                 // 不再发 onWarning——它会被紧随其后的成功提示盖掉。
                 self.timings.llmFallbackReason = report.fallbackReason
             }

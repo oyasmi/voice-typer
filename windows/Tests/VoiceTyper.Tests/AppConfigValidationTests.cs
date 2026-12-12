@@ -5,7 +5,7 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// W-14（F-13 / R2-12 / R4-05）：手改 YAML 或历史脏数据里越界的值必须在 <see cref="AppConfig.Validated"/>
+/// 手改 YAML 或历史脏数据里越界的值必须在 <see cref="AppConfig.Validated"/>
 /// 里被夹逼回合法范围，不能未经校验就进入运行态。C# 直译自 macos/Tests/VoiceTyperTests/AppConfigTests.swift
 /// 中与本项对应的用例。
 /// </summary>
@@ -39,7 +39,7 @@ public class AppConfigValidationTests
         Assert.True(validated.IsModifierOnly);
     }
 
-    /// <summary>R4-05：不支持的主键必须回落默认热键，而不是原样进入运行态。</summary>
+    /// <summary>不支持的主键必须回落默认热键，而不是原样进入运行态。</summary>
     [Fact]
     public void FallsBackToDefaultHotkey_WhenKeyUnsupported()
     {
@@ -52,7 +52,7 @@ public class AppConfigValidationTests
     }
 
     /// <summary>
-    /// R4-05 核心场景：主键受支持但不带任何修饰键——手改配置文件可达
+    /// 核心场景：主键受支持但不带任何修饰键——手改配置文件可达
     /// （HotkeyService 只检查键名是否支持，不要求修饰键非空），会导致正常打字敲这个字母
     /// 都触发一次录音。必须回落默认热键，不能静默接受。
     /// </summary>
@@ -131,7 +131,7 @@ public class AppConfigValidationTests
         Assert.Equal(ConfigLimits.OpacityMax, hi.UI.Opacity);
     }
 
-    // ─── AS-2：改写配置边界夹逼与双热键冲突兜底 ──────────────────
+    // ─── 改写与回复配置边界夹逼与双热键冲突兜底 ─────────────────────
 
     [Fact]
     public void RewriteConfig_ClampsBoundsAndResolvesHotkeyConflict()

@@ -119,7 +119,7 @@ public class LlmCorrectorTests
         Assert.Equal("原始文本", result.Text);
     }
 
-    /// <summary>W-04（R2-08）：判空必须放在剥标签之后。<c>&lt;asr_text&gt;\n&lt;/asr_text&gt;</c>
+    /// <summary>判空必须放在剥标签之后。<c>&lt;asr_text&gt;\n&lt;/asr_text&gt;</c>
     /// 剥离前非空、剥离后为空，若判空放在剥标签前会漏判，把整段听写文本丢掉。</summary>
     [Fact]
     public async Task Correct_ReturnsOriginalText_WhenResponseIsTagsOnly()
@@ -151,7 +151,7 @@ public class LlmCorrectorTests
         Assert.Equal("原始文本", result.Text);
     }
 
-    /// <summary>W-02：非 2xx 响应体可能回显了送去的识别文本，异常消息绝不能包含它，只暴露状态码。</summary>
+    /// <summary>非 2xx 响应体可能回显了送去的识别文本，异常消息绝不能包含它，只暴露状态码。</summary>
     [Fact]
     public async Task Test_ThrowsWithoutResponseBody_On5xxError()
     {
@@ -166,7 +166,7 @@ public class LlmCorrectorTests
         Assert.Contains("500", ex.Message);
     }
 
-    /// <summary>W-06（R3-13）："测试纠错"必须能看到真实失败原因，而不是像 <see cref="LlmCorrector.CorrectAsync"/>
+    /// <summary>"测试纠错"必须能看到真实失败原因，而不是像 <see cref="LlmCorrector.CorrectAsync"/>
     /// 那样把任何失败都吞成原文回落。</summary>
     [Fact]
     public async Task Test_Throws_OnMalformedJson()
@@ -194,7 +194,7 @@ public class LlmCorrectorTests
         Assert.Equal("原始长文本", result);
     }
 
-    /// <summary>R2-4：会话取消后，CorrectAsync 应抛 OperationCanceledException 向上传播，
+    /// <summary>会话取消后，CorrectAsync 应抛 OperationCanceledException 向上传播，
     /// 而不是回落原文——调用方据此静默丢弃迟到结果，不让取消的会话仍上屏。</summary>
     [Fact]
     public async Task Correct_PropagatesCancellation_InsteadOfFallingBack()

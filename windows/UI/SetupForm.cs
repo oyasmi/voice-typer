@@ -61,11 +61,11 @@ internal sealed partial class SetupForm : Form
 
     /// <summary>统一保存：draft + 新 API Key（null = 密钥未改动）。由协调器作为单一事务处理
     /// —— 先校验、先判断是否允许应用，通过之后再依次写密钥与配置，任一步失败给出分状态提示，
-    /// 不出现"密钥已落盘但提示保存失败"（R2-4）。</summary>
+    /// 不出现"密钥已落盘但提示保存失败"。</summary>
     public Func<AppConfig, string?, Task>? OnSaveRecognition;
-    /// <summary>双密钥槽统一保存（AS-2）：优先于 <see cref="OnSaveRecognition"/>，同时传递校对密钥与改写独立密钥。</summary>
+    /// <summary>双密钥槽统一保存：优先于 <see cref="OnSaveRecognition"/>，同时传递校对密钥与改写与回复独立密钥。</summary>
     public Func<AppConfig, string?, string?, Task>? OnSaveAll;
-    /// <summary>区分"从未保存"与"读取失败"（DPAPI 解密失败等）；后者应向用户展示明确提示（R4-06）。</summary>
+    /// <summary>区分"从未保存"与"读取失败"（DPAPI 解密失败等）；后者应向用户展示明确提示。</summary>
     public Func<(SecretReadStatus Status, string ApiKey)>? OnLoadLlmApiKey;
     /// <summary>读取改写独立密钥槽（<see cref="SecretSlot.LlmAssist"/>）。</summary>
     public Func<(SecretReadStatus Status, string ApiKey)>? OnLoadAssistApiKey;
@@ -74,7 +74,7 @@ internal sealed partial class SetupForm : Form
     /// <summary>请求重新加载模型；返回非 null 表示被拒绝（如正在听写），内容是展示给用户的原因。</summary>
     public Func<string?>? OnReloadModel;
     public Func<LlmConfig, string, Task<LlmTestResult>>? OnTestLlmCorrection;
-    /// <summary>设置页「测试改写」沙盒回调（AS-7 §9.3）。</summary>
+    /// <summary>设置页「改写与回复」并行测试沙盒回调（同时测试 1 条改写样例与 1 条回复样例）。</summary>
     public Func<ResolvedLlmConfig, Task<LlmTestResult>>? OnTestLlmAssist;
     public Action<string?>? OnRevealTraceLog;
     public Action<string?>? OnClearTraceLog;
@@ -112,7 +112,7 @@ internal sealed partial class SetupForm : Form
     private AsrState _lastAsrState = AsrState.Unloaded;
     private bool _lastIsDownloading;
     private MicProbeResult _lastMicProbe = MicProbeResult.Unknown;
-    /// <summary>权限页可见且麦克风未就绪时的自愈轮询（R4-14：只刷新勾选状态，绝不
+    /// <summary>权限页可见且麦克风未就绪时的自愈轮询（只刷新勾选状态，绝不
     /// 在轮询路径里抢焦点）。</summary>
     private readonly System.Windows.Forms.Timer _permissionPollTimer = new() { Interval = 4000 };
 
@@ -121,7 +121,7 @@ internal sealed partial class SetupForm : Form
     private readonly WrapLabel _bannerLabel = new();
     private readonly FluentButton _bannerOpenMicSettings = new();
 
-    // ─ Tab 1：识别 ────────────────────────────────────────────
+    // ─ 语音模型与智能纠错 ──────────────────────────────────────
     private readonly WrapLabel _modelStatusLabel = new();
     private readonly WrapLabel _modelPathLabel = new();
     private readonly WrapLabel _modelErrorLabel = new();
@@ -146,7 +146,7 @@ internal sealed partial class SetupForm : Form
     private readonly WrapLabel _recognitionMessage = new();
     private readonly FluentButton _saveRecognitionButton = new();
 
-    // ─ Tab 2：热键 ────────────────────────────────────────────
+    // ─ 热键 ───────────────────────────────────────────────────
     private readonly CheckBox _modCtrl = new();
     private readonly CheckBox _modAlt = new();
     private readonly CheckBox _modShift = new();
@@ -162,12 +162,12 @@ internal sealed partial class SetupForm : Form
 
     private readonly WrapLabel _hotkeyMessage = new();
 
-    // ─ Tab 3：权限 ────────────────────────────────────────────
+    // ─ 权限 ───────────────────────────────────────────────────
     private readonly WrapLabel _micStatusLabel = new();
     private readonly FluentButton _micRetryButton = new();
     private readonly FluentButton _micOpenSettingsButton = new();
 
-    // ─ Tab 4：通用 ────────────────────────────────────────────
+    // ─ 通用与语音输入 ──────────────────────────────────────────
     private readonly FluentToggleSwitch _startupCheck = new();
     private readonly FluentComboBox _interfaceLanguageCombo = new();
     private readonly FluentSlider _opacityField = new();
@@ -357,10 +357,8 @@ internal sealed partial class SetupForm : Form
     }
 
     /// <summary>
-    /// 权限页可见且权限未齐时启动 2–5s 轮询（对齐 macOS bb25282 权限页轮询、5ac5aab R4-14
-    /// 的抢焦点修复）；离开权限页/窗口隐藏/权限已齐时停掉。真开一次 WASAPI 采集才能探测
-    /// 麦克风可用性，2s 一次会让系统托盘的"麦克风使用中"指示灯反复闪烁，故放宽到 4s
-    /// （Windows 独有的适配，需真机复测）。
+    /// 权限页可见且权限未齐时启动定期轮询（只刷新勾选状态、绝不抢焦点）；离开权限页 / 窗口隐藏 / 权限已齐时停掉。
+    /// 真开一次 WASAPI 采集才能探测麦克风可用性，间隔过短会让系统托盘的"麦克风使用中"指示灯反复闪烁，故取 4s。
     /// </summary>
     private void RefreshPermissionPolling()
     {
@@ -430,7 +428,7 @@ internal sealed partial class SetupForm : Form
             LoadAssistSettings(config.Assist);
             if (refreshDevices)
             {
-                // 先用已有缓存（或静态选项）瞬间填充，再在后台线程异步枚举 WASAPI 设备，避免阻塞打开设置窗口（U-05）。
+                // 先用已有缓存（或静态选项）瞬间填充，再在后台线程异步枚举 WASAPI 设备，避免阻塞打开设置窗口。
                 PopulateMicChoices(config.Audio.InputDevice, _cachedMicDevices);
                 BeginRefreshMicChoices(force: true);
             }
@@ -505,7 +503,7 @@ internal sealed partial class SetupForm : Form
         string? modelDirectory = null, string? micProbeDetail = null, string? downloadStatus = null)
     {
         // 下载态不是 AsrState 的成员——下载是 AppCoordinator 的职责，用 downloadProgress
-        // 是否非空判定，与 macOS syncSetupWindow(downloadProgress:) 结构一致（W-00）。
+        // 是否非空判定，与 macOS syncSetupWindow(downloadProgress:) 结构一致。
         var isDownloading = downloadProgress is not null;
 
         var micBanner = micProbe switch
@@ -854,7 +852,7 @@ internal sealed partial class SetupForm : Form
         }
     }
 
-    /// <summary>后台线程枚举 WASAPI 采集设备并回填下拉框（U-05）；版本号保证乱序结果不覆盖最新刷新。</summary>
+    /// <summary>后台线程枚举 WASAPI 采集设备并回填下拉框；版本号保证乱序结果不覆盖最新刷新。</summary>
     private void BeginRefreshMicChoices(bool force = false)
     {
         if (!force && _lastMicRefreshTick != 0 && Environment.TickCount64 - _lastMicRefreshTick < 2000) return;

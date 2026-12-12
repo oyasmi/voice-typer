@@ -11,7 +11,7 @@ using VoiceTyper.Support;
 namespace VoiceTyper.Asr;
 
 /// <summary>
-/// 纯算法自适应抗噪语音活动检测器（P1-A2，对齐 macOS <c>AdaptiveVoiceDetector</c>）：
+/// 纯算法自适应抗噪语音活动检测器（对齐 macOS <c>AdaptiveVoiceDetector</c>）：
 /// 1. 按 50ms 子窗检测，避免句尾轻声被 200ms 整块稀释；
 /// 2. 追踪稳态低幅背景底噪（空调、风扇、高增益麦克风），自动抬升门限 <c>max(base, noiseFloor * 2.2)</c>；
 /// 3. 通过波峰因数（<c>peak / rms</c>）过滤静默期孤立单发机械键盘敲击/点击瞬态脉冲。
@@ -150,7 +150,7 @@ internal struct AdaptiveVoiceDetector
 internal sealed class LocalAsrSession : IDictationSession
 {
     public Action<string>? OnPartial { get; set; }
-    /// <summary>流式 LLM 校对期间推送的中间预览（P2-3）：仅供 HUD 实时展示进度，不覆盖完整 ASR 原文兜底。</summary>
+    /// <summary>流式 LLM 校对期间推送的中间预览：仅供 HUD 实时展示进度，不覆盖完整 ASR 原文兜底。</summary>
     public Action<string>? OnCorrectionPartial { get; set; }
     public Action<string>? OnFinal { get; set; }
     public Action<string>? OnWarning { get; set; }
@@ -158,7 +158,7 @@ internal sealed class LocalAsrSession : IDictationSession
     /// <summary>
     /// 达到单段录音上限时触发一次：只发 <see cref="OnWarning"/> 无法让用户知道后续说的话已经
     /// 不会被录入（HUD 的警告闪烁只持续 1.2s，随后恢复"录音中"）。调用方应据此立即结束本次
-    /// 录音、把已录到的内容正常上屏，而不是任由用户继续说下去、内容却被静默丢弃（R3-03）。
+    /// 录音、把已录到的内容正常上屏，而不是任由用户继续说下去、内容却被静默丢弃。
     /// </summary>
     public Action? OnSessionCapped { get; set; }
     /// <summary>ASR 已出结果、开始等待 LLM 纠错时触发一次。没有这个信号时 HUD 会一直停在"识别中"，
@@ -169,8 +169,7 @@ internal sealed class LocalAsrSession : IDictationSession
 
     /// <summary>
     /// 单段录音上限：桌面听写场景 5 分钟不是合理假设，且更长的会话意味着更大的
-    /// finalize 峰值内存与耗时。若要恢复到 300 秒，需先补 60/90/300 秒的峰值 RSS
-    /// 与 finalize 耗时实测（F-07b）。
+    /// finalize 峰值内存与耗时。若要调整上限，需先实测长录音的峰值 RSS 与 finalize 耗时。
     /// </summary>
     private const int MaxSessionSamples = AppConstants.MaxSessionSeconds * AppConstants.TargetSampleRate;
 
@@ -190,7 +189,7 @@ internal sealed class LocalAsrSession : IDictationSession
     /// <summary>跳过句前或句间长段死静音时保留的声学前导静音（200ms）。</summary>
     private const int LeadingSilenceKeepSamples = AppConstants.TargetSampleRate * 2 / 10;
 
-    /// <summary>语音能量检测子窗（50ms）：避免 200ms 整块平均把句尾轻声稀释到静音阈值以下。</summary>
+    /// <summary>静态 <see cref="ContainsSpeech"/> 尾音诊断检测子窗（50ms）；实时预览语音检测由 <see cref="AdaptiveVoiceDetector"/> 接管。</summary>
     private const int SpeechSubwindowSamples = AppConstants.TargetSampleRate / 20;
 
     /// <summary>松键前最后这么长一段（100ms）是否仍有语音，只用于耗时日志（<c>tail_speech</c>）。</summary>
@@ -206,12 +205,12 @@ internal sealed class LocalAsrSession : IDictationSession
     private readonly Func<IAsrEngine?> _engineAccessor;
     /// <summary>引擎加载已确定失败时返回原因文本（State==Failed/ModelMissing），否则 null。
     /// 让"等引擎"的轮询在加载失败时立刻带真实原因收尾，而不是空转到超时再报无信息的
-    /// "识别引擎尚未就绪"（R2-2）。</summary>
+    /// "识别引擎尚未就绪"。</summary>
     private readonly Func<string?>? _engineLoadError;
     private readonly LlmCorrector? _llmCorrector;
-    /// <summary>词汇替换层快照（VOC-7）。听写中不会改配置（保存设置会拒绝重建控制器），快照即可。</summary>
+    /// <summary>词汇替换层快照。听写中不会改配置（保存设置会拒绝重建控制器），快照即可。</summary>
     private readonly VocabularyReplacer _vocabulary;
-    /// <summary>零隐私粗粒度前台应用语境（P2-3），仅在录音开始时从静态进程名映射。</summary>
+    /// <summary>零隐私粗粒度前台应用语境，仅在录音开始时从静态进程名映射。</summary>
     private readonly AppSceneCategory _scene;
     private readonly bool _traceEnabled;
     private readonly int _previewWindowSamples;
@@ -226,7 +225,7 @@ internal sealed class LocalAsrSession : IDictationSession
 
     /// <summary>分阶段打点，会话收尾前由控制器读取并入 <see cref="DictationMetrics"/>。</summary>
     public AsrSessionTimings Timings { get; } = new();
-    /// <summary>仅在启用校对诊断记录且进入校对阶段时填充的轻量草稿（TRACE-4）。</summary>
+    /// <summary>仅在启用校对诊断记录且进入校对阶段时填充的轻量草稿。</summary>
     public CorrectionTraceDraft? TraceDraft { get; private set; }
     private bool _hasReceivedAudio;
     private long? _engineWaitStartedAt;
@@ -239,11 +238,11 @@ internal sealed class LocalAsrSession : IDictationSession
     /// <summary>等引擎超过这么多次轮询（每次 100ms）才通知用户；多数冷恢复在几百毫秒内就绪，不值得闪一下提示。</summary>
     private const int EngineWaitNoticeAttempts = 3;
 
-    /// <summary>会话级自适应抗噪语音检测器（追踪环境底噪与过滤瞬态脉冲，P1-A2）。</summary>
+    /// <summary>会话级自适应抗噪语音检测器（追踪环境底噪与过滤瞬态脉冲）。</summary>
     private AdaptiveVoiceDetector _voiceDetector = new(AppConstants.SilenceRmsThreshold);
     /// <summary>
     /// 自上一次预览以来，是否收到过能量高于静音阈值的音频。停口收尾刷新完成后若继续沉默，
-    /// 跳过重跑可把思考停顿期 CPU 降至零；松手后的 finalize 永远对完整音频整段重跑（VW-10，对齐 macOS）。
+    /// 跳过重跑可把思考停顿期 CPU 降至零；松手后的 finalize 永远对完整音频整段重跑（对齐 macOS）。
     /// </summary>
     private bool _hasSpeechSinceLastPreview;
     /// <summary>最近一次收到语音后，是否还欠一次带尾随静音的停口收尾预览。</summary>
@@ -280,7 +279,7 @@ internal sealed class LocalAsrSession : IDictationSession
     private bool _closed;
     /// <summary>
     /// 与 <see cref="_closed"/> 同步置位，供 <see cref="AsrPump"/> 线程上的推理闭包在跑之前
-    /// 短路判断（F-07d）：<see cref="Close"/> 之后已入队的闭包仍会执行，但不应该真的跑一遍
+    /// 短路判断：<see cref="Close"/> 之后已入队的闭包仍会执行，但不应该真的跑一遍
     /// CTC 解码只为丢弃结果。用 <c>volatile</c> 保证跨线程可见性。
     /// </summary>
     private volatile bool _cancelled;
@@ -289,7 +288,7 @@ internal sealed class LocalAsrSession : IDictationSession
     /// <summary>由 <see cref="FinalizeStream"/> 记下、<see cref="RunFinalize"/> 在推理真正开始时才启用的
     /// 看门狗时长；null 表示不设。引擎等待阶段有自己的轮询上限，不该占用这个看门狗的预算。</summary>
     private TimeSpan? _finalizeWatchdog;
-    /// <summary>会话级取消源：Close 时取消，传给 LLM 纠错请求，取消后的迟到结果被静默丢弃（R2-4）。</summary>
+    /// <summary>会话级取消源：Close 时取消，传给 LLM 纠错请求，取消后的迟到结果被静默丢弃。</summary>
     private readonly CancellationTokenSource _sessionCts = new();
     /// <summary>仅覆盖"等 LLM 纠错"这一段，是 <see cref="_sessionCts"/> 的子令牌：<see cref="SkipCorrection"/>
     /// 只取消它，会话本身继续并以识别原文收尾。只在 UI 线程读写。</summary>
@@ -298,7 +297,7 @@ internal sealed class LocalAsrSession : IDictationSession
     private CancellationTokenSource? _correctionDeltaFlushCts;
     private string? _pendingCorrectionDelta;
     private long _lastCorrectionDeltaAt;
-    private static readonly long CorrectionDeltaMinIntervalTicks = Math.Max(1, Stopwatch.Frequency * 80 / 1000); // 80ms 节流（P2-3）
+    private static readonly long CorrectionDeltaMinIntervalTicks = Math.Max(1, Stopwatch.Frequency * 80 / 1000); // 80ms 节流
 
     public LocalAsrSession(AsrPump pump, Func<IAsrEngine?> engineAccessor, LlmCorrector? llmCorrector,
         int previewWindowSamples, Func<string?>? engineLoadError = null, Action? onClosed = null,
@@ -341,8 +340,8 @@ internal sealed class LocalAsrSession : IDictationSession
         if (_buffer is null)
         {
             // 引擎仍在加载：先攒着，下次 SendAudio（或 FinalizeStream）时补上。
-            // _pendingAudio 同样严格不超过单段上限——引擎长时间不就绪时不能无限积累
-            // （R3-03 同源）；单个超大 chunk 也只追加剩余容量内的部分。
+            // _pendingAudio 同样严格不超过单段上限——引擎长时间不就绪时不能无限积累，
+            // 单个超大 chunk 也只追加剩余容量内的部分。
             int pendingStart = _pendingAudio.Count;
             var pending = AcceptWithinCap(samples, pendingStart);
             if (pending.Length > 0)
@@ -397,9 +396,9 @@ internal sealed class LocalAsrSession : IDictationSession
     }
 
     /// <summary>
-    /// 按 50ms 子窗检测这一段音频里是否有可能是语音（任一子窗线性 RMS 超过静音阈值即视为有语音）。
-    /// 分窗而非整块平均，避免 200ms 块内 50ms 的句尾轻声被 150ms 静音摊薄而漏检。
-    /// 判断只用于"要不要跑这次预览与是否进入句间停顿"，最终文本永远由 finalize 整段重跑决定。
+    /// 按 50ms 固定阈值子窗检测音频段是否含语音能量（任一子窗线性 RMS 超过静音阈值即返回 true）。
+    /// 仅用于松键尾音诊断统计（<c>tail_speech</c>）；实时预览调度与句间停顿固化由 <see cref="AdaptiveVoiceDetector"/> 接管，
+    /// 最终文本永远由 finalize 整段重跑决定。
     /// </summary>
     internal static bool ContainsSpeech(ReadOnlySpan<float> samples)
     {
@@ -722,15 +721,15 @@ internal sealed class LocalAsrSession : IDictationSession
         });
     }
 
-    // 冷启动加载真实模型可能耗时十几秒（冷盘 / 慢机上更久）；每 100ms 探测一次，最多等 60s。
-    // 此前是 20s：关闭预加载 + 冷盘首次按键的场景会在这条线上放弃，录音全丢（REVIEW_UX W-01 附带）。
+    // 冷启动加载真实模型可能耗时十几秒（冷盘 / 慢机上更久）；每 100ms 探测一次，最多等 60s，
+    // 避免关闭预加载时冷盘首次按键误判超时导致录音丢失。
     private const int MaxEngineWaitAttempts = 600;
 
     private void WaitForEngineThenFinalize(int attempt = 0)
     {
         if (_closed) return;
 
-        // 加载已确定失败：立刻带真实原因收尾，不再空转（R2-2）。
+        // 加载已确定失败：立刻带真实原因收尾，不再空转。
         var loadError = _engineLoadError?.Invoke();
         if (loadError is not null)
         {
@@ -782,8 +781,7 @@ internal sealed class LocalAsrSession : IDictationSession
 
     private void RunFinalize(RecognitionBuffer buffer)
     {
-        // 看门狗从这里（推理真正开始）才计时：等引擎加载的那段时间不受它管，也就不必为了
-        // 覆盖加载时长而放大推理超时（此前在 FinalizeStream 一进来就计时，两个预算互相挤占）。
+        // 看门狗从推理真正开始时才计时：等引擎加载的时间有独立上限，不与推理超时互相挤占。
         if (_finalizeWatchdog is { } timeout)
         {
             var cts = new CancellationTokenSource();
@@ -835,7 +833,7 @@ internal sealed class LocalAsrSession : IDictationSession
     }
 
     /// <summary>
-    /// 拿到 ASR 原文后：先做词汇替换（VOC-7），若启用了 LLM 纠错，再把文本通过 OnPartial 顶到 HUD 上（让用户立刻看到
+    /// 拿到 ASR 原文后：先做词汇替换，若启用了 LLM 纠错，再把文本通过 OnPartial 顶到 HUD 上（让用户立刻看到
     /// 结果，纠错中不会像"卡住"），再异步纠错，最终以纠错结果调用 OnFinal。这一步在跨进程架构下
     /// 没有意义（要多一次网络往返），进程内是免费的。LLM 收到的是替换后的文本（有意放宽「LLM 输入保持 ASR 原貌」）。
     /// </summary>
@@ -986,7 +984,7 @@ internal sealed class LocalAsrSession : IDictationSession
         {
             Timings.LlmResult = AsrSessionTimings.LlmOutcome.Corrected;
             // 上屏前把纠错后的文本经 OnPartial 顶到 HUD：正常情况下插入很快、一闪而过；插入被推迟
-            // 或降级为复制时，这正是用户校对"纠错改了什么"的唯一窗口（此前只能看到 ASR 原文）。
+            // 或降级为复制时，这正是用户校对"纠错改了什么"的唯一窗口。
             OnPartial?.Invoke(report.Outcome.Text);
         }
         OnFinal?.Invoke(report.Outcome.Text);

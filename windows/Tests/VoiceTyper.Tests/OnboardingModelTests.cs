@@ -149,7 +149,7 @@ public class OnboardingModelTests
         }
     }
 
-    // ─── × 关闭计数：连续关掉三次视为"别再弹"（REVIEW_UX W-02）──
+    // ─── × 关闭计数：连续关掉三次视为"别再弹" ────────────────────
 
     [Fact]
     public void Dismissal_CountsRoundTrips_AndResets()

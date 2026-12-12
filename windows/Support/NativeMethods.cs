@@ -20,7 +20,7 @@ internal static class NativeMethods
     public const int LLKHF_ALTDOWN = 0x20;
     public const int LLKHF_UP = 0x80;
 
-    /// <summary>模拟粘贴（Ctrl+V）与 L2 安全复制（Ctrl+C）的合成事件魔数（AS-6）。</summary>
+    /// <summary>模拟粘贴（Ctrl+V）与 L2 安全复制（Ctrl+C）的合成事件魔数。</summary>
     public static readonly IntPtr SyntheticPasteMagic = new(0x56545041); // "VTPA"
     public static readonly IntPtr SyntheticCopyMagic = new(0x56544350);  // "VTCP"
 
@@ -35,7 +35,7 @@ internal static class NativeMethods
     public const int WM_XBUTTONDOWN = 0x020B;
     public const int WM_MOUSEHWHEEL = 0x020E;
 
-    // ─── 钩子存活性自愈（W-25）────────────────────────────────────
+    // ─── 钩子存活性自愈 ──────────────────────────────────────────
     [StructLayout(LayoutKind.Sequential)]
     public struct LASTINPUTINFO
     {
@@ -119,7 +119,7 @@ internal static class NativeMethods
     // 联合体必须补全 MOUSEINPUT/HARDWAREINPUT：x64/arm64 下 MOUSEINPUT 决定联合体大小
     // （32 字节），原生 INPUT = 4(type)+4(pad)+32 = 40 字节。只声明 KEYBDINPUT 时托管
     // INPUT 只有 32 字节，SendInput 收到 cbSize=32 会以 ERROR_INVALID_PARAMETER 返回 0，
-    // 文本插入在 64 位进程上 100% 失败（R1-2）。
+    // 文本插入在 64 位进程上 100% 失败。
     [StructLayout(LayoutKind.Explicit)]
     public struct InputUnion
     {
@@ -167,7 +167,7 @@ internal static class NativeMethods
     // ─── 窗体样式与扩展样式（HUD 与只读编辑控件轻量识别用） ────────
     public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
-    /// <summary>经典 Win32 Edit / RichEdit 只读样式位（严禁检查 ES_PASSWORD，遵守 windows/DESIGN.md §35）。</summary>
+    /// <summary>经典 Win32 Edit / RichEdit 只读样式位（严禁检查 ES_PASSWORD）。</summary>
     public const int ES_READONLY = 0x0800;
     public const int WS_EX_TRANSPARENT = 0x00000020;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
@@ -272,7 +272,7 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool CloseHandle(IntPtr hObject);
 
-    // ─── 进程令牌提权信息（R3-2：PROCESS_QUERY_LIMITED_INFORMATION 对提权进程通常也会
+    // ─── 进程令牌提权信息（PROCESS_QUERY_LIMITED_INFORMATION 对提权进程通常也会
     //     授予，单靠 OpenProcess 成功与否判断提权几乎恒为 false）────────────────────
     public const uint TOKEN_QUERY = 0x0008;
     /// <summary>TOKEN_INFORMATION_CLASS.TokenElevation。</summary>
@@ -347,7 +347,7 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool KillTimer(IntPtr hWnd, UIntPtr uIDEvent);
 
-    // ─── 只读阅读浮卡：RichEdit 排版、像素滚动与 DPI 滚动条度量 ─────
+    // ─── 结果卡片：RichEdit 排版、像素滚动与 DPI 滚动条度量 ───────
     public const int SM_CXVSCROLL = 2;
     public const int SB_VERT = 1;
     public const uint SIF_RANGE = 0x0001;

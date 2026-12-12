@@ -7,12 +7,12 @@ final class AppCoordinator {
     private let permissionCenter = PermissionCenter()
     private let statusBarController = StatusBarController()
     let asrService = ASRService()
-    /// 全应用唯一的文本插入服务（R8-A2）。`pendingRestore`（待恢复的用户原剪贴板）住在它里面，
+    /// 全应用唯一的文本插入服务。`pendingRestore`（待恢复的用户原剪贴板）住在它里面，
     /// 重建控制器时不能跟着换掉。
     let textInsertionService = TextInsertionService()
-    /// 最近的听写结果，只在内存（R8-D-2）：退出即清，不落盘、不进日志。
+    /// 最近的听写结果，只在内存：退出即清，不落盘、不进日志。
     private let dictationHistory = DictationHistory()
-    /// 独立本机校对效果诊断记录器（TRACE-4）；默认关闭，不创建文件。
+    /// 独立本机校对效果诊断记录器；默认关闭，不创建文件。
     let traceLogger = CorrectionTraceLogger()
 
     var setupWindowController: SetupWindowController?
@@ -39,11 +39,11 @@ final class AppCoordinator {
             }
         }
     }
-    /// 刚结束的那段听写的错误说明，菜单栏短暂显示后回落（R3-04）。只影响显示，不影响就绪度。
+    /// 刚结束的那段听写的错误说明，菜单栏短暂显示后回落。只影响显示，不影响就绪度。
     private var dictationError: String?
     /// 当前控制器里校对器所用的 API Key，用来发现"只改了 Key"的保存。
     var appliedLLMAPIKey: String?
-    /// 当前控制器里改写器独立槽位（`.llmAssist`）所用的 API Key。
+    /// 当前控制器里改写与回复独立槽位（`.llmAssist`）所用的 API Key。
     var appliedAssistAPIKey: String?
     /// 当前活跃听写会话的意图，用于 HUD 主题与收尾文案匹配。
     private var activeDictationIntent: VoiceTyperController.SessionIntent = .dictate
@@ -61,12 +61,12 @@ final class AppCoordinator {
 
     private let modelDownloadCoordinator = ModelDownloadCoordinator()
     /// 听写流程内的一次性错误（识别失败/插入失败/焦点变化）2.5s 后从菜单栏回落，
-    /// 与 HUD 的自动隐藏同步（R3-04）。
+    /// 与 HUD 的自动隐藏同步。
     private var dictationErrorRecoveryWorkItem: DispatchWorkItem?
     /// 单独修饰键热键下延迟出现的录音浮窗；离开录音阶段时取消。
     private var pendingRecordingHUDItem: DispatchWorkItem?
 
-    /// 已经"强制弹窗"过的理由。每个理由在一次未就绪期内只抢一次焦点（B7）：
+    /// 已经"强制弹窗"过的理由。每个理由在一次未就绪期内只抢一次焦点：
     /// 用户刚点完「取消下载」，窗口不该又抢焦点跳到最前面。恢复就绪时清空，
     /// 这样"就绪 → 又不就绪"仍然会再提醒一次。
     private var forcedPresentations: Set<ForcedPresentation> = []
@@ -88,7 +88,7 @@ final class AppCoordinator {
     private var cachedFnConflictWarning: String?
     /// 缓存的安全输入说明（引导窗口用）；菜单头每次打开现算，见 `bindStatusBarActions`。
     private var cachedSecureInputWarning: String?
-    /// 更新后需要重新授权的引导文案（R8-H1）；权限补齐后清空。
+    /// 更新后需要重新授权的引导文案；权限补齐后清空。
     private var reauthorizationNotice: String?
     /// 系统唤醒 / 解锁尾沿防抖任务（0.35s）：避免先到的 `didWake` 吃掉真正有效的 `screenIsUnlocked`。
     private var pendingResumeReinstallWorkItem: DispatchWorkItem?
@@ -185,7 +185,7 @@ final class AppCoordinator {
         )
     }
 
-    // MARK: - 更新后重新授权（R8-H1）
+    // MARK: - 更新后重新授权
 
     private func evaluateReauthorization() {
         let defaults = UserDefaults.standard
@@ -217,7 +217,7 @@ final class AppCoordinator {
         }
     }
 
-    // MARK: - 锁屏 / 睡眠 / 切换用户（R8-B3）
+    // MARK: - 锁屏 / 睡眠 / 切换用户
 
     /// 应用退出前即时恢复尚未到点的剪贴板备份，避免 1 秒恢复窗口内退出丢失用户原剪贴板。
     func handleWillTerminate() {
@@ -286,7 +286,7 @@ final class AppCoordinator {
         }
     }
 
-    // MARK: - 菜单栏快捷切换（R8-G1）
+    // MARK: - 菜单栏快捷切换
 
     private var quickSettingsState: QuickSettingsState {
         QuickSettingsState(
@@ -442,7 +442,7 @@ final class AppCoordinator {
                 guard let self else { return false }
                 if suspend {
                     // 录制热键期间停掉全局监听，避免按 Fn 当场触发录音——但绝不能销毁
-                    // 一段正在进行的听写（R2-04）：那样会在用户毫无察觉的情况下丢内容。
+                    // 一段正在进行的听写：那样会在用户毫无察觉的情况下丢内容。
                     guard !self.isDictating else { return false }
                     self.isHotkeySuspendedByRecorder = true
                     self.voiceTyperController?.suspendHotkeyListening()
@@ -509,7 +509,7 @@ final class AppCoordinator {
         // 引导窗口在前时绝不抢焦点：两个窗口互相往前抢会让用户什么都点不了。
         guard onboardingWindowController?.window?.isVisible != true else { return }
 
-        // 是否抢焦点**只**由 forceShow 决定：顺手同步一下窗口内容的调用不能把窗口抢到最前（B7）。
+        // 是否抢焦点**只**由 forceShow 决定：顺手同步一下窗口内容的调用不能把窗口抢到最前。
         guard forceShow else { return }
 
         if let preferredTab {
@@ -600,7 +600,7 @@ final class AppCoordinator {
         asrService.state == .ready || asrService.state == .suspendedForIdle
     }
 
-    /// 纯函数：只依据已知信息推出就绪度，不产生任何副作用（R3-12）。
+    /// 纯函数：只依据已知信息推出就绪度，不产生任何副作用。
     /// 优先级：暂停 > 权限缺失 > 下载中 > 模型状态。不涉及进行中的听写——那是另一个维度（`DictationPhase`）。
     static func computeReadiness(
         permissions: PermissionSnapshot,
@@ -622,7 +622,7 @@ final class AppCoordinator {
             return .error(LF("模型加载失败: %@", message))
         case .ready, .suspendedForIdle:
             // 空闲卸载后的状态保持"就绪"：热键监听继续运行，真正的重新加载
-            // 由 makeSession() 在下次按热键时按需触发，不在这里主动 preload（F-04）。
+            // 由 makeSession() 在下次按热键时按需触发，不在这里主动 preload。
             return .idle
         }
     }
@@ -653,7 +653,7 @@ final class AppCoordinator {
     /// 权限页轮询、以及页面上的「重新检测」按钮共用的入口：只重新探测权限状态、刷新界面
     /// 上的勾选显示，不触发 `reevaluateReadiness()` 里"权限未齐全就 `NSApp.activate` + 置顶
     /// 设置窗口"的副作用——用在每 2 秒一次的后台轮询上，用户正在系统设置里勾选权限时，
-    /// 本窗口会每 2 秒抢一次焦点（R4-14）。
+    /// 本窗口会每 2 秒抢一次焦点。
     ///
     /// 只有权限已经**全部**授权时才转交给完整的 `reevaluateReadiness()`：那种情况下它会
     /// 正常收起设置窗、把控制器切到就绪态，是用户期望看到的收尾，不属于"抢焦点"。
@@ -703,7 +703,7 @@ final class AppCoordinator {
         case .setupRequired:
             recordingHUDController?.hideHUD()
             // 只要输入监控权限具备就继续监听热键：按下时明确告知还缺什么，
-            // 而不是让用户对着一个毫无反应的热键猜（B3）。
+            // 而不是让用户对着一个毫无反应的热键猜。
             gateHotkeyListening(reason: missingPermissionsReason())
             presentBlockingGuidance(.permissions, preferredTab: .permissions)
         case .modelMissing:
@@ -751,7 +751,7 @@ final class AppCoordinator {
         recordingHUDController?.hideHUD()
     }
 
-    /// 下载完成且模型加载就绪后，引导和设置窗口都不可见、权限已齐全时，浮窗告诉用户可以用了（R8-C5）。
+    /// 下载完成且模型加载就绪后，引导和设置窗口都不可见、权限已齐全时，浮窗告诉用户可以用了。
     /// 权限未齐不提示——引导 / 设置窗口会接手。
     private func showModelReadyNoticeIfNeeded() {
         guard modelDownloadCoordinator.pendingReadyNotice,
@@ -800,7 +800,7 @@ final class AppCoordinator {
         }
     }
 
-    /// 强制把引导/设置窗口摆到用户面前，但同一个理由在一次未就绪期内只做一次（B7）。
+    /// 强制把引导/设置窗口摆到用户面前，但同一个理由在一次未就绪期内只做一次。
     private func presentBlockingGuidance(_ reason: ForcedPresentation, preferredTab: SetupTab) {
         guard !isOnboardingVisible else { return }
         guard !forcedPresentations.contains(reason) else {
@@ -824,7 +824,7 @@ final class AppCoordinator {
                 && AXIsProcessTrusted()
                 && !controller.isUsingActiveTap
             if needsUpgradeToActiveTap {
-                // 权限从「仅输入监控」补齐到「辅助功能」后，必须重建 tap 才能由 `.listenOnly` 升级为 `.defaultTap`（P0-2）。
+                // 权限从「仅输入监控」补齐到「辅助功能」后，必须重建 tap 才能由 `.listenOnly` 升级为 `.defaultTap`。
                 controller.suspendHotkeyListening()
                 do {
                     try controller.resumeHotkeyListening()
@@ -889,7 +889,7 @@ final class AppCoordinator {
         }
     }
 
-    /// 总是注入同一个文本插入服务（R8-A2）；单独成函数以便测试断言。
+    /// 总是注入同一个文本插入服务；单独成函数以便测试断言。
     func makeController(llmAPIKey: String? = nil, assistAPIKey: String? = nil) -> VoiceTyperController {
         VoiceTyperController(
             config: config,
@@ -921,7 +921,7 @@ final class AppCoordinator {
         await traceLogger.clear(configuredPath: configuredPath)
     }
 
-    // MARK: - 模型下载（委托给 ModelDownloadCoordinator，S-6）
+    // MARK: - 模型下载（委托给 ModelDownloadCoordinator）
 
     private func bindModelDownloadCoordinator() {
         modelDownloadCoordinator.isModelStillMissing = { [weak self] in
@@ -941,13 +941,13 @@ final class AppCoordinator {
             self.reevaluateReadiness()
         }
         modelDownloadCoordinator.onCancelled = { [weak self] in
-            // 用户主动取消：回到 .modelMissing 原地重试，而不是显示为红色失败态（F-11）。
+            // 用户主动取消：回到 .modelMissing 原地重试，而不是显示为红色失败态。
             self?.reevaluateReadiness()
         }
         modelDownloadCoordinator.onFailed = { [weak self] reason, retriesExhausted in
             guard let self else { return }
             if retriesExhausted, !self.isOnboardingVisible, self.setupWindowController?.window?.isVisible != true {
-                // 自动重试用尽：窗口都不可见时，浮窗提示一次并指向设置（不受「不显示」影响，R8-C5）。
+                // 自动重试用尽：窗口都不可见时，浮窗提示一次并指向设置（不受「不显示」影响）。
                 self.recordingHUDController?.showError(L("语音模型下载失败，请到「设置 → 识别」查看并重试"))
             }
             let errorReason = LF("模型下载失败: %@", reason)
@@ -958,7 +958,7 @@ final class AppCoordinator {
             }
             if self.permissions.allRequiredGranted {
                 self.gateHotkeyListening(reason: errorReason)
-                // 走统一的 presentBlockingGuidance 去重，避免自动退避重试期间反复抢焦点（B7）。
+                // 走统一的 presentBlockingGuidance 去重，避免自动退避重试期间反复抢焦点。
                 self.presentBlockingGuidance(.model, preferredTab: .recognition)
             }
             self.updateStatusUI()
@@ -975,7 +975,7 @@ final class AppCoordinator {
     }
 
     /// 返回 `.success` 时携带模型的真实校对结果，`.failure` 时携带真实错误描述
-    /// （401 / 超时 / 网络不通…），而不是把"网络不通"与"模型认为无需修改"混为一谈（R3-13）。
+    /// （401 / 超时 / 网络不通…），而不是把"网络不通"与"模型认为无需修改"混为一谈。
     private func testLLMCorrection(llmConfig: LLMConfig, apiKey: String) async -> Result<LLMCorrector.TestResult, SimpleMessageError> {
         guard let chatURL = LLMEndpoint.chatCompletionsURL(from: llmConfig.baseURL) else {
             return .failure(SimpleMessageError(message: L("Base URL 无法解析为合法请求地址")))
@@ -997,7 +997,7 @@ final class AppCoordinator {
         }
     }
 
-    /// 设置页「测试」沙盒：并行发 1 条改写样例 + 1 条回复样例，不接触真实前台选区（AS-7 §8.5）。
+    /// 设置页「测试」沙盒：并行发 1 条改写样例 + 1 条回复样例，不接触真实前台选区。
     private func testLLMAssist(resolvedConfig: ResolvedLLMConfig) async -> Result<String, SimpleMessageError> {
         let assistant = LLMAssistant(config: resolvedConfig)
         let rewriteSelected = "不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。"
@@ -1148,7 +1148,7 @@ final class AppCoordinator {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
     }
 
-    /// 录音状态行右侧的键帽操作提示（R8-C4 / HUD-3）：toggle 模式每次提示 `[X] 结束`；hold 模式只在前 5 次
+    /// 录音状态行右侧的键帽操作提示：toggle 模式每次提示 `[X] 结束`；hold 模式只在前 5 次
     /// 提示 `[Esc] 取消`，计数存 `UserDefaults`。浮窗设为「不显示」时不计数。
     private func nextRecordingHint(for hotkey: HotkeyConfig) -> HUDShortcutBadge? {
         let defaults = UserDefaults.standard
@@ -1255,7 +1255,7 @@ final class AppCoordinator {
             card.show(presentation: presentation)
             voiceTyperController?.setResultCardKeyState(visible: true, enterArmed: presentation.plan.enterArmed)
         case .empty:
-            // 识别跑通但一个字都没有：给一个明确的、指向输入设备的提示（B4）。
+            // 识别跑通但一个字都没有：给一个明确的、指向输入设备的提示。
             clearDictationError()
             recordingHUDController?.showNoSpeech()
             forwardToOnboarding(.emptyResult)
@@ -1296,7 +1296,7 @@ final class AppCoordinator {
     }
 
     /// 与 `RecordingHUDController.showError` 的自动隐藏时长（2.5s）保持一致，让菜单栏
-    /// 状态与 HUD 同步回落（R3-04）。只回落听写错误本身，不碰就绪度。
+    /// 状态与 HUD 同步回落。只回落听写错误本身，不碰就绪度。
     private func scheduleDictationErrorRecovery() {
         dictationErrorRecoveryWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
@@ -1357,7 +1357,7 @@ final class AppCoordinator {
     ///
     /// 必须自己感知下载进度：下载期间 `asrService.state` 仍是 `.modelMissing`，
     /// 而权限没给全时就绪度又是 `.setupRequired`——两者叠加，首次安装的用户在最想知道
-    /// "它在下载吗、还要多久"的时刻，菜单里会完全看不到下载进度（B2）。
+    /// "它在下载吗、还要多久"的时刻，菜单里会完全看不到下载进度。
     private func engineStatusText() -> String {
         if modelDownloadCoordinator.isDownloading {
             return modelDownloadCoordinator.detailText

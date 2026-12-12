@@ -133,7 +133,7 @@ final class AssistConfigTests: XCTestCase {
         return try JSONDecoder().decode(AssistFixture.self, from: data)
     }
 
-    // MARK: - 1. 路由真值表（§3.2 16 行）
+    // MARK: - 路由真值表（16 行）
 
     func testSharedRoutingCasesMatchSpecTruthTable() throws {
         let fixture = try loadFixture()
@@ -186,7 +186,7 @@ final class AssistConfigTests: XCTestCase {
         }
     }
 
-    // MARK: - 2. 三档 LLM 解析（§4.3）
+    // MARK: - 三档 LLM 解析
 
     func testSharedResolverCases() throws {
         let fixture = try loadFixture()
@@ -230,7 +230,7 @@ final class AssistConfigTests: XCTestCase {
         }
     }
 
-    // MARK: - 3. Prompt XML 组装与防逃逸（§6.1）
+    // MARK: - Prompt XML 组装与防逃逸
 
     func testSharedPromptAssemblyCases() throws {
         let fixture = try loadFixture()
@@ -250,7 +250,7 @@ final class AssistConfigTests: XCTestCase {
         }
     }
 
-    // MARK: - 4. 输出安全校验与熔断（§5.3）
+    // MARK: - 输出安全校验与熔断
 
     func testSharedOutputValidationCases() throws {
         let fixture = try loadFixture()
@@ -288,7 +288,7 @@ final class AssistConfigTests: XCTestCase {
         }
     }
 
-    // MARK: - 5. 动态预算（§5.2）
+    // MARK: - 动态预算
 
     func testSharedBudgetCases() throws {
         let fixture = try loadFixture()
@@ -312,7 +312,7 @@ final class AssistConfigTests: XCTestCase {
         }
     }
 
-    // MARK: - 5.5 选区首尾空白/换行信封还原与 CRLF 归一（AS-D19）
+    // MARK: - 选区首尾空白/换行信封还原与 CRLF 归一
 
     func testSharedEnvelopeRestoreCases() throws {
         let fixture = try loadFixture()
@@ -324,7 +324,7 @@ final class AssistConfigTests: XCTestCase {
         }
     }
 
-    // MARK: - 5.6 首行 <mode> 终稿与流式前缀解析（AS-D21）
+    // MARK: - 首行 <mode> 终稿与流式前缀解析
 
     func testSharedAssistModeParseCases() throws {
         let fixture = try loadFixture()
@@ -348,7 +348,7 @@ final class AssistConfigTests: XCTestCase {
         }
     }
 
-    // MARK: - 5.7 结果去向与截断判定表（AS-D23 / INV-6）
+    // MARK: - 结果去向与截断判定表
 
     func testSharedDispositionCases() throws {
         let fixture = try loadFixture()
@@ -388,7 +388,7 @@ final class AssistConfigTests: XCTestCase {
         }
     }
 
-    // MARK: - 5.8 本地保守兜底模式推断（AS-D24）
+    // MARK: - 本地保守兜底模式推断
 
     func testSharedModeFallbackCases() throws {
         let fixture = try loadFixture()
@@ -401,12 +401,12 @@ final class AssistConfigTests: XCTestCase {
         }
     }
 
-    // MARK: - 6. ConfigChangeScope 热更新域隔离（§4.5）
+    // MARK: - ConfigChangeScope 热更新域隔离
 
     func testConfigChangeScopeSeparatesRewriteFromHotkeyRestart() {
         let base = AppConfig()
 
-        // 仅改写模型参数变化：只进 .rewrite，不重启全局热键 tap
+        // 仅改写与回复模型参数变化：只进 .assist，不重启全局热键 tap
         var llmOnly = base
         llmOnly.assist.llm.temperature = 0.7
         let llmScope = ConfigChangeScope.diff(from: base, to: llmOnly, llmAPIKeyChanged: false)
@@ -414,14 +414,14 @@ final class AssistConfigTests: XCTestCase {
         XCTAssertFalse(llmScope.contains(.hotkey))
         XCTAssertFalse(llmScope.requiresHotkeyRestart)
 
-        // 切换 rewrite.enabled 或 trigger：进入 .hotkey 与 .rewrite
+        // 切换 assist.enabled 或 trigger：进入 .hotkey 与 .assist
         var toggled = base
         toggled.assist.enabled = true
         let toggleScope = ConfigChangeScope.diff(from: base, to: toggled, llmAPIKeyChanged: false)
         XCTAssertTrue(toggleScope.contains(.hotkey))
         XCTAssertTrue(toggleScope.contains(.assist))
 
-        // custom 模式下独立密钥变化：进 .rewrite，不进 .llm 或 .hotkey
+        // custom 模式下独立密钥变化：进 .assist，不进 .llm 或 .hotkey
         var customConfig = base
         customConfig.assist.enabled = true
         customConfig.assist.llmSource = .custom
@@ -434,7 +434,7 @@ final class AssistConfigTests: XCTestCase {
         XCTAssertEqual(keyScope, [.assist])
         XCTAssertFalse(keyScope.requiresHotkeyRestart)
 
-        // reuse_correction 模式下开启改写且主密钥变化：同步刷新 .rewrite
+        // reuse_correction 模式下开启改写与回复且主密钥变化：同步刷新 .assist
         var enabledReuse = base
         enabledReuse.assist.enabled = true
         let sharedKeyScope = ConfigChangeScope.diff(

@@ -7,7 +7,7 @@ final class StatusMenuHeaderView: NSView {
     private let dotView = NSView()
     private let titleLabel = NSTextField(labelWithString: AppConstants.appName)
     private let subtitleLabel = NSTextField(wrappingLabelWithString: "")
-    /// 第三行：安全输入等需要用户知道的说明（R8-B2）。无内容时隐藏，高度自动收回到两行。
+    /// 第三行：安全输入等需要用户知道的说明。无内容时隐藏，高度自动收回到两行。
     private let warningLabel = NSTextField(wrappingLabelWithString: "")
     private let textStack = NSStackView()
 
@@ -61,7 +61,7 @@ final class StatusMenuHeaderView: NSView {
             dotView.widthAnchor.constraint(equalToConstant: 8),
             dotView.heightAnchor.constraint(equalToConstant: 8),
             dotView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 15),
-            // 状态点对齐首行标题中线，避免多行副标题/警告展开时圆点悬空在中部（P1-C3）。
+            // 状态点对齐首行标题中线，避免多行副标题/警告展开时圆点悬空在中部。
             dotView.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
             textStack.leadingAnchor.constraint(equalTo: dotView.trailingAnchor, constant: 9),
@@ -71,7 +71,7 @@ final class StatusMenuHeaderView: NSView {
         ])
     }
 
-    /// 设置或清除第三行说明，并动态重算视图高度避免文字被裁切（P1-C3）。
+    /// 设置或清除第三行说明，并动态重算视图高度避免文字被裁切。
     func setWarning(_ text: String?) {
         let hasWarning = !(text ?? "").isEmpty
         warningLabel.stringValue = text ?? ""

@@ -2,7 +2,7 @@ using System;
 
 namespace VoiceTyper.UI;
 
-/// <summary>浮窗语义主题（AS-7 §9.2）：常规听写使用默认色板，选中改写 / 指令生成使用 Fluent 紫光色板。</summary>
+/// <summary>浮窗语义主题：常规听写使用默认色板，选中改写与回复 / 指令生成使用 Fluent 紫光色板。</summary>
 internal enum HudTheme
 {
     Dictation,
@@ -10,7 +10,7 @@ internal enum HudTheme
 }
 
 /// <summary>
-/// 9 柱中心对称滚动波浪的纯逻辑状态模型（WHUD-2，对应 macOS 的 <c>RollingWaveformModel</c>）。
+/// 9 柱中心对称滚动波浪的纯逻辑状态模型（对应 macOS 的 <c>RollingWaveformModel</c>）。
 ///
 /// 不依赖 WinForms / GDI+，可在非 Windows 主机与 CI 中直接单测。
 /// 录音态维护 5 槽历史能量环（对应距中心距离 <c>d = 0…4</c>），按固定步进节拍从中心柱向两侧推进涟漪，

@@ -8,7 +8,7 @@ using Xunit;
 namespace VoiceTyper.Tests;
 
 /// <summary>
-/// VOC-3 / VOC-4 / VOC-5：热词编译、上下文图与带偏置的 CTC 前缀束搜索。规则用例来自与 macOS 共享的
+/// 热词编译、上下文图与带偏置的 CTC 前缀束搜索。规则用例来自与 macOS 共享的
 /// <c>ctc_hotword_cases.json</c>（csproj 里 Link 自 <c>macos/Tests/VoiceTyperTests/Fixtures/</c>）；
 /// 编译与图的用例与 macOS <c>HotwordCompilerTests</c> / <c>ContextGraphTests</c> 一一对应。
 /// </summary>
@@ -144,7 +144,7 @@ public class HotwordDecodingTests
         }
     }
 
-    /// <summary>§5.8：logits 含 NaN 时抛错（由引擎回退贪心），不返回垃圾结果、不崩溃。</summary>
+    /// <summary>logits 含 NaN 时抛错（由引擎回退贪心），不返回垃圾结果、不崩溃。</summary>
     [Fact]
     public void NonFiniteLogitsThrow()
     {
@@ -164,7 +164,7 @@ public class HotwordDecodingTests
         Assert.True(light.AcousticGate < strong.AcousticGate);
     }
 
-    /// <summary>§10.4：2000 帧（≈120s）× 25055、约 75% blank 帧、200 条词汇。只断言宽松上限防数量级退化；
+    /// <summary>2000 帧（≈120s）× 25055、约 75% blank 帧、200 条词汇。只断言宽松上限防数量级退化；
     /// 真实数值看真机度量日志的 <c>decode_ms</c>。</summary>
     [Fact]
     public void DecodeTimeStaysWithinLooseBound()
@@ -349,7 +349,7 @@ public class HotwordDecodingTests
 
     // ─── 真实模型（无模型时跳过）────────────────────────────────
 
-    /// <summary>50 条与音频内容无关的词汇、最强档：输出与同一引擎的贪心结果逐字相同（VOC-D4 / §10.3）。</summary>
+    /// <summary>50 条与音频内容无关的词汇、最强档：输出与同一引擎的贪心结果逐字相同。</summary>
     [Trait("Category", TestRequirements.ModelCategory)]
     [SkippableFact]
     public void IrrelevantVocabularyKeepsOutputIdentical()

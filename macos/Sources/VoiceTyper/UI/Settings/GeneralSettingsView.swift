@@ -28,7 +28,7 @@ struct GeneralSettingsView: View {
                 }
 
                 // 语言切换只重建一部分界面是做不到的：菜单栏、主菜单、已经构造好的窗口
-                // 都带着启动时的文案。与其做半套实时刷新，不如明确要求重启（提供一键重启入口，R8-G3）。
+                // 都带着启动时的文案。与其做半套实时刷新，不如明确要求重启（提供一键重启入口）。
                 Picker(L("界面语言"), selection: Binding(
                     get: { vm.interfaceLanguage },
                     set: { vm.interfaceLanguage = $0; vm.commitInterfaceLanguage() }

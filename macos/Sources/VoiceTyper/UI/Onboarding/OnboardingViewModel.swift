@@ -81,14 +81,14 @@ final class OnboardingViewModel {
     var permissions = PermissionSnapshot(microphone: .notDetermined, accessibility: .denied, inputMonitoring: .denied)
     var asrState: ASRService.State = .unloaded
     var downloadProgress: Double?
-    /// 下载进度详情（R8-C5）。
+    /// 下载进度详情。
     var downloadDetail: String?
     var modelDownloadError: String?
     var hotkeyDisplay = "Fn🌐"
     var hotkeyMode: HotkeyMode = .hold
     /// Fn 与系统「按下🌐键」行为冲突时的提示文案；无冲突为 nil。
     var fnConflictWarning: String?
-    /// 其他应用开启了「安全输入」、组合键热键暂时收不到时的说明（R8-B2）；否则为 nil。
+    /// 其他应用开启了「安全输入」、组合键热键暂时收不到时的说明；否则为 nil。
     var secureInputWarning: String?
 
     // MARK: 试一试
@@ -97,7 +97,7 @@ final class OnboardingViewModel {
     /// 试用输入框的内容。真实听写会通过 AX / 粘贴写进这里——这正是我们要验证的能力，
     /// 所以不能用"把识别结果直接赋值给它"来伪造成功。
     var trialText = ""
-    /// 「试一试」录音期间的归一化实时音量电平（0…1），用于驱动麦克风响应指示条（P1-C3）。
+    /// 「试一试」录音期间的归一化实时音量电平（0…1），用于驱动麦克风响应指示条。
     var trialCurrentLevel: Float = 0
     /// 是否经由底部的「完成」或「先跳过」显式结束引导。
     private(set) var didExplicitlyCompleteOrSkip = false

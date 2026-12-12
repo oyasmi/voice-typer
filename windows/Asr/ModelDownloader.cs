@@ -31,8 +31,7 @@ internal interface IModelDownloading : IDisposable
 }
 
 /// <summary>
-/// 首次启动时从 ModelScope 拉取 SenseVoice-Small 权重。端点与 sha256 已实测验证
-/// （见 windows/DESIGN.md §5.2）：
+/// 首次启动时从 ModelScope 拉取 SenseVoice-Small 权重（端点与 sha256 已实测验证）：
 /// <c>https://www.modelscope.cn/api/v1/models/iic/SenseVoiceSmall-onnx/repo?Revision=master&amp;FilePath=&lt;file&gt;</c>，
 /// 大文件走 302 → OSS，<c>Range</c> 请求返回 206，断点续传可用。<c>HEAD</c> 请求返回 404
 /// （已实测），因此绝不能用 HEAD 探测文件大小，只能从 GET 响应头读。
@@ -75,7 +74,7 @@ internal sealed class ModelDownloader : IModelDownloading
     internal const int SegmentCount = 4;
 
     // 单请求整体超时不设上限——大文件 + Range 续传下"总时长"没有合理常数。
-    // 改用响应头超时 + 正文滑动无进度超时来杀死真正卡死的连接（R3-4）。
+    // 改用响应头超时 + 正文滑动无进度超时来杀死真正卡死的连接。
     private readonly HttpClient _http;
     private readonly CancellationTokenSource _cts = new();
     private readonly FileSpec[] _files;
@@ -119,7 +118,7 @@ internal sealed class ModelDownloader : IModelDownloading
         Directory.CreateDirectory(_destination);
 
         // 把调用方 token 与内部取消源关联：Cancel() 或调用方取消都会立刻中断阻塞中的
-        // SendAsync / ReadAsync / WriteAsync（R3-4）。
+        // SendAsync / ReadAsync / WriteAsync。
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, ct);
         var token = linkedCts.Token;
 
@@ -331,7 +330,7 @@ internal sealed class ModelDownloader : IModelDownloading
         var reporter = new ProgressReporter(onProgress);
         long written = existingLength;
 
-        // 滑动无进度超时：每次成功读到字节就把定时器往后推 StallTimeout（R3-4）。
+        // 滑动无进度超时：每次成功读到字节就把定时器往后推 StallTimeout。
         using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         stallCts.CancelAfter(StallTimeout);
         var buffer = new byte[1 << 16];
@@ -610,7 +609,7 @@ internal sealed class ModelDownloader : IModelDownloading
 
     /// <summary>
     /// 进度回调节流：每读 64KB 就回调一次的话，241MB 的模型文件约 3800 次，每次都触发一次全量 UI 刷新
-    /// （托盘 + 设置窗口）代价过高。节流到"变化 ≥0.5% 或距上次 ≥200ms"，首尾不节流。多段并行时
+    /// （托盘 + 设置窗口）代价过高。仅按 ≥200ms 时间间隔节流，首尾强制上报。多段并行时
     /// 从多个线程调用，内部加锁。
     /// </summary>
     private sealed class ProgressReporter

@@ -44,7 +44,7 @@ internal static class CtcDecoder
     }
 
     /// <summary>
-    /// 贪心解码并同时记录每个非特殊 token 的非 blank 峰值核心帧（HINT-1）。
+    /// 贪心解码并同时记录每个非特殊 token 的非 blank 峰值核心帧。
     /// 开头的 <c>&lt;|…|&gt;</c> 特殊标签仍保留在 <c>Ids</c>（供 <see cref="TextPostprocessor"/> 走统一路径），
     /// 但不进入 <c>Aligned</c>。
     /// </summary>

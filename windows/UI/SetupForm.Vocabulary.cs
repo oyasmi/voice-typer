@@ -9,7 +9,7 @@ using VoiceTyper.Support;
 namespace VoiceTyper.UI;
 
 /// <summary>
-/// 「词汇」页（VOC-9）：识别偏向强度、词汇表、替换试一试、从最近结果添加。与 macOS
+/// 「词汇」页：识别偏向强度、词汇表、替换试一试、从最近结果添加。与 macOS
 /// <c>VocabularySettingsView</c> 同一功能，但沿用本窗口的草稿 + 统一「保存并应用」：表格改动先进草稿，
 /// 保存时与其他页一起走 <c>AppCoordinator.SaveRecognition</c> 的同一事务（听写中保存会被拒绝）。
 /// </summary>

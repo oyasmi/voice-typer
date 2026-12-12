@@ -6,7 +6,7 @@ namespace VoiceTyper.Tests;
 
 /// <summary>
 /// 自写 512 点 radix-2 FFT 与朴素 O(n^2) DFT 的比对——固定尺寸、算法确定，
-/// 这是它在没有金标准模型的情况下唯一需要的正确性验证（见 windows/DESIGN.md §4.3 D6）。
+/// 这是它在没有金标准模型的情况下唯一需要的正确性验证。
 /// </summary>
 public class FftTests
 {

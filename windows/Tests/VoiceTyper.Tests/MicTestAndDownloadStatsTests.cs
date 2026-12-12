@@ -7,7 +7,7 @@ using Xunit;
 
 namespace VoiceTyper.Tests;
 
-/// <summary>2026-10 第三批：下载速度 / 剩余时间的文字，以及「测试麦克风」的会话逻辑（不依赖 WASAPI 与 UI）。</summary>
+/// <summary>下载速度 / 剩余时间的文案格式化，以及「测试麦克风」的会话逻辑（不依赖 WASAPI 与 UI）。</summary>
 public class MicTestAndDownloadStatsTests
 {
     private static long Seconds(double s) => (long)(s * Stopwatch.Frequency);

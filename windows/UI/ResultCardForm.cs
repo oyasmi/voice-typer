@@ -10,14 +10,15 @@ using static VoiceTyper.Support.NativeMethods;
 namespace VoiceTyper.UI;
 
 /// <summary>
-/// 只读选区语音解读结果的 Fluent 2 Dark 阅读浮卡（P0-1 / AS-D15，阅读排版与滚动条重设计）：
+/// 改写与回复结果（回复 / 只读 / 不确定 / 截断改写）的 Fluent 2 Dark 结果卡片：
 /// - 与低调紧凑的过程态预览浮窗 <see cref="RecordingHud"/> 解耦：采用 11pt 高对比柔白正文、1.45× 舒展行距、6pt 段距、
 ///   圆角深炭阅读容器（<see cref="FluentReadingViewport"/>）与无箭头极细覆盖式胶囊滚动条；
 /// - 三档自适应宽（460 / 560 / 640 DIP，NearCursor 放宽至 560 DIP）与屏幕工作区 52% 动态高度上限（最高 560 DIP），
-///   让绝大多数解读一屏完整展示无需滚动；
+///   让绝大多数结果一屏完整展示无需滚动；
 /// - 保持完全不透明（非 <c>WS_EX_LAYERED</c>）以直享 Win11 原生 DWM 平滑圆角与阴影，Win10 自动回退 Region 圆角双层描边；
 /// - 保持 <c>WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE</c> 不抢前台焦点，不加 <c>WS_EX_TRANSPARENT</c> 以支持滚轮、划选与点击关闭；
-/// - 出卡前结果已由控制器自动暂存剪贴板 30 秒，按 <c>Enter</c>、<c>Esc</c> 或点击 <c>×</c> 均只关闭卡片且不影响暂存；
+/// - 出卡前结果已由控制器暂存剪贴板，关窗后才启动 30s 剪贴板自动恢复倒计时；按 <c>Esc</c>、在 <c>enterArmed</c> 时按 <c>Enter</c>、
+///   点击 <c>×</c> 或外部按 <c>Ctrl+V</c> 粘贴均会自动关窗；
 /// - 独立于 <see cref="RecordingHud"/>，零触碰既有点击穿透与 <c>HudCornerStrategyTests</c> 不变量。
 /// 所有方法必须在 UI 线程调用。
 /// </summary>
@@ -141,7 +142,7 @@ internal sealed class ResultCardForm : Form
 
     public void SetEnterArmed(bool armed)
     {
-        // 仅 EnterOrEscClose 变体受外部打字降级，绝不覆盖 PasteAndEscClose / ReplaceAndEscClose（AS-7）。
+        // 仅 EnterOrEscClose 变体受外部打字降级，绝不覆盖 PasteAndEscClose / ReplaceAndEscClose。
         if (!Visible || _keycapKind != ResultCardKeycapKind.EnterOrEscClose) return;
         _enterArmed = armed;
         Invalidate();
@@ -416,7 +417,7 @@ internal sealed class ResultCardForm : Form
         float footerY = _readingViewport.Bottom + S(ResultCardLayout.SectionGapDip);
         float centerY = footerY + footerH / 2f;
 
-        // 左侧 Fluent 键帽提示：按结果去向支持 1–2 组键帽（AS-7 / §6.1）。
+        // 左侧 Fluent 键帽提示：按结果去向支持 1–2 组键帽。
         switch (_keycapKind)
         {
             case ResultCardKeycapKind.PasteAndEscClose:

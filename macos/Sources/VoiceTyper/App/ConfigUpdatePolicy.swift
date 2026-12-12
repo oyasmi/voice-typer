@@ -1,8 +1,8 @@
 import Foundation
 
-/// 配置变更影响的运行时子域集合（P2-1）：
-/// 用细粒度差异取代"非 UI 即整机重建控制器"，使语言、词汇、麦克风、LLM 设置与 API Key 变更
-/// 都能原地热更新，仅热键变更才重启 `HotkeyService`（`CGEventTap`）。
+/// 配置变更影响的运行时子域集合：
+/// 按细粒度差异驱动原地热更新，使语言、词汇、麦克风、LLM 设置与 API Key 变更
+/// 都能就地生效，仅热键变更才重启 `HotkeyService`（`CGEventTap`）。
 struct ConfigChangeScope: OptionSet, Equatable, Sendable {
     let rawValue: UInt32
 
@@ -24,12 +24,12 @@ struct ConfigChangeScope: OptionSet, Equatable, Sendable {
         contains(.hotkey)
     }
 
-    /// 是否需要原地刷新 `VoiceTyperController` 持有的运行时配置快照（音频策略 / 词汇替换 / LLM 校对器 / 改写器 / 热键）。
+    /// 是否需要原地刷新 `VoiceTyperController` 持有的运行时配置快照（音频策略 / 词汇替换 / LLM 校对器 / 改写与回复助手 / 热键）。
     var requiresControllerHotUpdate: Bool {
         !intersection([.audio, .asr, .vocabulary, .llm, .assist, .hotkey]).isEmpty
     }
 
-    /// 纯函数：比对新旧配置与 Keychain API Key 变化，返回最小影响子域集合（P2-1 / AS-2 §4.5）。
+    /// 纯函数：比对新旧配置与 Keychain API Key 变化，返回最小影响子域集合。
     static func diff(
         from old: AppConfig,
         to new: AppConfig,

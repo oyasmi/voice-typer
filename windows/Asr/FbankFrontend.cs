@@ -44,8 +44,7 @@ internal sealed class FbankFrontend
     /// 对齐 <c>kaldi_native_fbank</c> 的 <c>std::numeric_limits&lt;float&gt;::epsilon()</c>
     /// （FLT_EPSILON ≈ 1.1920929e-7），而不是最小正规化 float（FLT_MIN ≈ 1.175e-38，
     /// 差 31 个数量级）——用真实全零输入实测 Python 参考值确认过：全零帧的对数能量应为
-    /// <c>log(FLT_EPSILON) ≈ -15.942385</c>，不是 <c>log(FLT_MIN) ≈ -87.3</c>（对齐 macOS
-    /// bb25282/R4-10）。
+    /// <c>log(FLT_EPSILON) ≈ -15.942385</c>，不是 <c>log(FLT_MIN) ≈ -87.3</c>（与 macOS 一致）。
     /// 注意 C# 的 <see cref="float.Epsilon"/> **不是** FLT_EPSILON，而是最小次正规数
     /// （≈1.4e-45）——那是另一个更容易踩的坑，必须用下面这个显式常量。
     /// 写错不会崩，只会让静音帧的 log 能量偏低几十——这是最难在测试里发现的一类 bug，
@@ -141,7 +140,7 @@ internal sealed class FbankFrontend
         var real = new float[_fftSize];
         var imag = new float[_fftSize];
         int numFFTBins = _fftSize / 2;
-        // 每帧预计算一次功率谱并使用 SIMD 向量化点积，消除 80 个重叠梅尔滤波器间的重复平方和（P2-4）。
+        // 每帧预计算一次功率谱并使用 SIMD 向量化点积，消除 80 个重叠梅尔滤波器间的重复平方和。
         var power = new float[numFFTBins];
 
         for (int f = 0; f < numFrames; f++)

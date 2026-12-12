@@ -28,10 +28,9 @@ internal static class AppConstants
     /// <summary>单段听写的时长上限（秒）。会话与浮窗倒计时共用同一个数。</summary>
     public const int MaxSessionSeconds = 120;
 
-    /// <summary>低于此线性 RMS 视为"基本没有采到声音"（约 -48 dBFS）。两处共用同一个门限，语义才一致：
-    /// <c>LocalAsrSession</c> 用它跳过"这一轮全是静音"的预览（省 CPU）；控制器用它判断"录了一会儿
-    /// 还是一片死寂"，提示用户检查输入设备。判错的代价都只是提示措辞或多跑一次推理，不影响最终识别结果，
-    /// 因此用最简单的能量门限而不是真正的 VAD。</summary>
+    /// <summary>低于此线性 RMS 视为"基本没有采到声音"（约 -48 dBFS）。作为 <c>AdaptiveVoiceDetector</c>
+    /// 的能量基准下限，同时供静音诊断探测、尾音统计与「测试麦克风」判断是否检测到声音；
+    /// 仅影响预览调度与静默提示，不影响终稿整段识别。</summary>
     public const float SilenceRmsThreshold = 0.004f;
 
     public const string RepositoryUrl = "https://github.com/oyasmi/voice-typer";
@@ -62,7 +61,7 @@ internal static class AppConstants
     /// <summary>日志放本机目录而非漫游目录：它只对本机排障有意义，不该随域账户漫游到别的机器。</summary>
     public static string LogDirectory => Path.Combine(LocalDataDirectory, "logs");
     public static string LogFilePath => Path.Combine(LogDirectory, LogFileName);
-    /// <summary>校对效果诊断记录默认路径（TRACE-D3）：本机非漫游临时目录。</summary>
+    /// <summary>校对效果诊断记录默认路径：本机非漫游临时目录。</summary>
     public static string DefaultTraceLogFilePath => Path.Combine(Path.GetTempPath(), TraceLogDirectoryName, TraceLogFileName);
     public static string SecretFilePath => Path.Combine(ConfigDirectory, SecretFileName);
     public static string AssistSecretFilePath => Path.Combine(ConfigDirectory, AssistSecretFileName);

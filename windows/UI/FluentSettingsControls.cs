@@ -20,7 +20,7 @@ internal enum FluentButtonKind
 /// width）精确测量折行高度，不往父容器挂 <c>Layout</c> 闭包。
 /// 可用宽度只取自本次调用参数或宿主显式设置的 <see cref="MaximumSize"/>，自身绝不回写 MaximumSize：
 /// 框架给 MaximumSize 赋值时会用控件的旧边界重入 <c>SetBoundsCore</c>，新宽度被旧宽度覆盖后又被基类
-/// 夹逼回去，标签宽度会冻结在初始值、放不下的文字被截掉（DESIGN §45）。
+/// 夹逼回去，标签宽度会冻结在初始值、放不下的文字被截掉。
 /// </summary>
 internal sealed class WrapLabel : Label
 {

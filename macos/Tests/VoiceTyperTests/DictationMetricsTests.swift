@@ -40,7 +40,7 @@ final class DictationMetricsTests: XCTestCase {
         )
     }
 
-    /// VOC-10 / HINT-7 / AS-8：终稿解码字段与改写扩展字段按顺序追加在末尾；耗时保留一位小数。
+    /// 终稿解码字段与改写与回复扩展字段按顺序追加在末尾；耗时保留一位小数。
     func testDecodeFieldsAppendedAtEnd() {
         var metrics = DictationMetrics(sessionID: 3, mode: .hold, hotkey: .fn, pressedAt: 0)
         metrics.timings.decodeMode = .beam

@@ -11,8 +11,7 @@ import Foundation
 /// mel_opts:   num_bins=80  low_freq=20  high_freq=0(→nyquist)  is_librosa=0
 /// ```
 ///
-/// 已用 `dump_reference_fixtures.py` 生成的金标准逐帧比对：max abs diff ≈ 6e-5
-/// （详见 macos/DESIGN.md §4.2、FbankParityTests）。
+/// 已用 `dump_reference_fixtures.py` 生成的金标准逐帧比对：max abs diff ≈ 6e-5（见 FbankParityTests）。
 struct FbankOptions {
     var sampleRate: Double = 16000
     var frameLengthMs: Double = 25
@@ -35,7 +34,7 @@ final class FbankFrontend {
     let frameShift: Int
     private let fftSize: Int
     private let window: [Float]
-    /// 稠密行主序梅尔滤波器权重矩阵 `[fftSize/2 × numMelBins]`，供 `vDSP_mmul` 批量矩阵乘直调 AMX/NEON（P2-4）。
+    /// 稠密行主序梅尔滤波器权重矩阵 `[fftSize/2 × numMelBins]`，供 `vDSP_mmul` 批量矩阵乘直调 AMX/NEON。
     private let melFilterMatrix: [Float]
     private let log2n: vDSP_Length
     private let fftSetup: FFTSetup
@@ -108,7 +107,7 @@ final class FbankFrontend {
         return result
     }
 
-    /// 扁平化批处理向量化 fbank 计算（S-5 / P2-4）：
+    /// 扁平化批处理向量化 fbank 计算：
     /// - 功率谱采用 `vDSP_zvmags` + `vDSP_vsmul` 向量化计算（消除逐 bin 标量平方和）；
     /// - 按批（最多 1024 帧，L2-cache 友好且无长音频内存尖峰）拼接 `[batch × fftBins]` 功率谱，
     ///   单次 `vDSP_mmul` 矩阵乘 `[batch × numMelBins]`（Apple Silicon 调度 AMX/NEON），
@@ -198,7 +197,7 @@ final class FbankFrontend {
                                             )
                                             let totalElements = batchCount * numMelBins
                                             // 对数下限对齐 kaldi_native_fbank 的 std::numeric_limits<float>::epsilon()
-                                            // （Float.ulpOfOne ≈ 1.19e-7，而非 Float.leastNormalMagnitude，R4-10）。
+                                            // （Float.ulpOfOne ≈ 1.19e-7，而非 Float.leastNormalMagnitude）。
                                             vDSP_vthr(batchOut, 1, &logFloor, batchOut, 1, vDSP_Length(totalElements))
                                             var logCount = Int32(totalElements)
                                             vvlogf(batchOut, batchOut, &logCount)

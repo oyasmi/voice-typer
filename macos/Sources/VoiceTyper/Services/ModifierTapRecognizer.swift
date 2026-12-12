@@ -91,7 +91,7 @@ struct ModifierTapRecognizer {
         self.target = target
     }
 
-    /// 复位为空闲（卡键看门狗确认热键其实已松开时用，R8-B3）。
+    /// 复位为空闲（卡键看门狗确认热键其实已松开时调用）。
     mutating func reset() {
         state = .idle
     }

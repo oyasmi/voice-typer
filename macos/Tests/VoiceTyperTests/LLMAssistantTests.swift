@@ -5,7 +5,7 @@ import XCTest
 /// - `allow_thinking` 开关对 `thinking` 请求字段的影响；
 /// - 400/422 `thinking` 拒绝时的缓存与无感重试；
 /// - SSE 流式预览过滤 `<think>`、忽略 `delta.reasoning_content`、隐藏尾部未闭合标签；
-/// - 非法/截断/泄漏/超时/鉴权失败全部返回 `.failed`（INV-2）。
+/// - 非法/截断/泄漏/超时/鉴权失败全部返回 `.failed`（绝不修改原选区或将口令当成正文）。
 final class LLMAssistantTests: XCTestCase {
     private final class MemoryCapabilityStore: LLMCapabilityStoring, @unchecked Sendable {
         private let lock = NSLock()
@@ -377,7 +377,7 @@ final class LLMAssistantTests: XCTestCase {
         XCTAssertTrue(isTruncated)
         XCTAssertEqual(partialText, "半截" + LLMAssistant.truncatedCardSuffix)
 
-        // finish_reason=length -> 无选区生成严守 INV-2 直接返回 .truncated
+        // finish_reason=length -> 无选区生成严格返回 .truncated
         let truncatedGenerate = await makeAssistant().generate(instruction: "写一篇长文章")
         XCTAssertEqual(truncatedGenerate, .failed(reason: .truncated))
     }

@@ -32,7 +32,7 @@ final class RecognitionBuffer: @unchecked Sendable {
 
     private let engine: any SenseVoiceRecognizing
     private let lock = NSLock()
-    /// 单条持续追加的扁平缓冲，`append` 是 O(chunk 大小) 的均摊操作（R3-08）。
+    /// 单条持续追加的扁平缓冲，`append` 是 O(chunk 大小) 的均摊操作。
     ///
     /// 预览期间不能持有它的整份快照：`append` 跑在主线程，只要快照还活着，下一次追加就会触发
     /// 写时复制，在主线程上把整段音频（120s 时 7.7MB）拷一遍。预览因此只在锁内拷贝尚未固化的
@@ -137,12 +137,12 @@ final class RecognitionBuffer: @unchecked Sendable {
         try engine.recognize(audioSnapshot())
     }
 
-    /// 终稿且启用 LLM 校对时调用：返回 1-best 文本与局部声学备选（HINT-5）。
+    /// 终稿且启用 LLM 校对时调用：返回 1-best 文本与局部声学备选。
     func finalizeWithHints() throws -> RecognitionResult {
         try engine.recognizeWithHints(audioSnapshot())
     }
 
-    /// 最近一次识别的解码统计（VOC-10）。只应在 asrQueue 上、紧跟 `finalize()` 之后读取。
+    /// 最近一次识别的解码统计。只应在 asrQueue 上、紧跟 `finalize()` 之后读取。
     var lastDecodeStats: DecodeStats { engine.lastDecodeStats }
 
     /// 拼接跨滚切或句间停顿固化的两段预览文本：

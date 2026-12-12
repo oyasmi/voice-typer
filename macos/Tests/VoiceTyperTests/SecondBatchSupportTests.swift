@@ -1,9 +1,9 @@
 import XCTest
 @testable import VoiceTyper
 
-/// 第二批的纯逻辑：下载进度详情、录音提示、重新授权引导、卡键物理状态、AX 回读判定。
+/// 辅助纯逻辑测试：下载进度详情、录音提示、重新授权引导、卡键物理状态、AX 回读判定。
 final class SecondBatchSupportTests: XCTestCase {
-    // MARK: - R8-C5 DownloadStats
+    // MARK: - DownloadStats 下载进度详情
 
     func testSpeedIsNilWithoutOneSecondOfDataOrProgress() {
         var stats = DownloadStats(totalBytes: 100_000_000)
@@ -27,7 +27,7 @@ final class SecondBatchSupportTests: XCTestCase {
         XCTAssertEqual(speed ?? 0, 5_000_000, accuracy: 1)
     }
 
-    // MARK: - R8-C4 / HUD-3 RecordingHint
+    // MARK: - RecordingHint 录音操作提示
 
     func testRecordingHintProducesKeycapBadge() {
         XCTAssertEqual(
@@ -49,7 +49,7 @@ final class SecondBatchSupportTests: XCTestCase {
     }
 
     @MainActor
-    // MARK: - R8-H1 ReauthorizationNotice
+    // MARK: - ReauthorizationNotice 重新授权引导
 
     func testReauthorizationShownOnlyWhenVersionChangedPermissionsLostAndAdHoc() {
         func show(
@@ -68,7 +68,7 @@ final class SecondBatchSupportTests: XCTestCase {
         XCTAssertFalse(show(adHoc: false), "Developer ID 签名不显示")
     }
 
-    // MARK: - R8-B3 HotkeyPhysicalState
+    // MARK: - HotkeyPhysicalState 卡键物理状态
 
     func testFnPhysicalState() {
         let fn = HotkeyConfig(modifiers: [], key: "fn", mode: .hold)
@@ -90,6 +90,6 @@ final class SecondBatchSupportTests: XCTestCase {
         XCTAssertFalse(HotkeyPhysicalState.isHeld(combo, flags: 0))
     }
 
-    // MARK: - R8-A3a 回读判定
+    // MARK: - AX 回读判定
 
 }

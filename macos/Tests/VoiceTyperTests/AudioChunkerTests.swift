@@ -1,7 +1,7 @@
 import XCTest
 @testable import VoiceTyper
 
-/// `AudioChunker` 是从 `AudioCaptureService` 拆出的纯逻辑分帧器（R3-01 修复的一部分），
+/// `AudioChunker` 是从 `AudioCaptureService` 拆出的纯逻辑分帧器，
 /// 脱离 AVAudioEngine 即可验证"凑满即吐出 chunk、尾音靠 drain() 取走"这条确定性规则。
 /// 丢一个样本就会让整段识别错位，所以这条规则值得钉死。
 final class AudioChunkerTests: XCTestCase {

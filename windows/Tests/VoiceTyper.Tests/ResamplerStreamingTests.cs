@@ -11,7 +11,7 @@ namespace VoiceTyper.Tests;
 /// 采集链路重采样（BufferedWaveProvider → [ToMono] → WdlResamplingSampleProvider）的流式供给正确性。
 /// 生产里每次 WASAPI 回调只给约 10ms 数据，读取循环必然以"短读"收尾，而 WDL 在拉取模式下遇到短读
 /// 会进入 flush 分支（临时补零并丢弃部分滤波历史）。这组测试把"流式分块"与"一次性整段"的输出
-/// 做对比，量化该分支的实际影响，用来决定是否需要换成输入驱动的重采样（见 TRIAGE T3-1）。
+/// 做对比，量化该分支的实际影响，用来决定是否需要换成输入驱动的重采样。
 ///
 /// 实现用的是生产同一条链（<see cref="AudioCaptureService.BuildResamplingChain"/> 与
 /// <see cref="AudioCaptureService.DrainResampled"/>）。指标总是写入测试输出；
@@ -55,7 +55,7 @@ public class ResamplerStreamingTests
         {
             BufferDuration = TimeSpan.FromSeconds(10),
             DiscardOnBufferOverflow = true,
-            ReadFully = false, // 与生产一致（R1-1）
+            ReadFully = false, // 与生产一致
         };
         var chain = AudioCaptureService.BuildResamplingChain(input, channels);
         var output = new List<float>();
@@ -153,8 +153,7 @@ public class ResamplerStreamingTests
         Assert.All(streamed, v => Assert.Equal(0f, v));
     }
 
-    /// <summary>4 声道按帧平均：此前这类设备直接被 BuildResamplingChain 拒绝（真机上表现为
-    /// 设置页「麦克风设备打开失败」），现在必须能正常下混。</summary>
+    /// <summary>4 声道按帧平均下混，确保多声道麦克风阵列可正常输入。</summary>
     [Fact]
     public void FourChannelInput_IsAveragedToMonoPerFrame()
     {

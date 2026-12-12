@@ -88,7 +88,7 @@ final class LLMCorrectorTests: XCTestCase {
         super.tearDown()
     }
 
-    // MARK: - R8-C1：回落原因分类
+    // MARK: - 回落原因分类
 
     private func fallbackReason(forStatus status: Int, body: String = "oops") async -> LLMCorrector.FallbackReason? {
         StubURLProtocol.handler = { _ in (status, body) }
@@ -114,7 +114,7 @@ final class LLMCorrectorTests: XCTestCase {
             #"{"choices":[{"message":{"content":"半截"},"finish_reason":"length"}]}"#)
         await assertOriginalKept(status: 200, reason: .emptyResult, body:
             #"{"choices":[{"message":{"content":"   "},"finish_reason":"stop"}]}"#)
-        // R2-08：剥标签之后才变空的 tags-only 响应同样要回落，而不是返回空串把原文丢掉。
+        // 剥标签之后才变空的 tags-only 响应同样要回落，而不是返回空串把原文丢掉。
         await assertOriginalKept(status: 200, reason: .emptyResult, body:
             #"{"choices":[{"message":{"content":"<asr_text>\n  \n</asr_text>"},"finish_reason":"stop"}]}"#)
     }
@@ -186,7 +186,7 @@ final class LLMCorrectorTests: XCTestCase {
         }
     }
 
-    // MARK: - A1：关闭深度思考与能力缓存
+    // MARK: - 关闭深度思考与能力缓存
 
     func testDefaultRequestDisablesThinking() async throws {
         let recorder = RequestRecorder()
@@ -334,7 +334,7 @@ final class LLMCorrectorTests: XCTestCase {
         XCTAssertTrue(store.isThinkingParameterUnsupported(fingerprint: "f39"))
     }
 
-    // MARK: - VOC-8：词表提示
+    // MARK: - 词表提示
 
     private var payloadConfig: LLMCorrector.Config {
         LLMCorrector.Config(
@@ -399,7 +399,7 @@ final class LLMCorrectorTests: XCTestCase {
         XCTAssertEqual(result.text, "原始长文本")
     }
 
-    /// M-21：Base URL 含 query 参数且路径以 `/` 结尾时，不拼出双斜杠 `//chat/completions`。
+    /// Base URL 含 query 参数且路径以 `/` 结尾时，不拼出双斜杠 `//chat/completions`。
     func testEndpointResolveWithQueryAndTrailingSlash() throws {
         let resolved = try LLMEndpoint.resolve(
             "https://example.openai.azure.com/openai/deployments/gpt4/?api-version=2024-02-01"
@@ -410,7 +410,7 @@ final class LLMCorrectorTests: XCTestCase {
         )
     }
 
-    /// M-12：取消请求不归类为网络/服务失败（fallbackReason 为 nil）且保留原文。
+    /// 取消请求不归类为网络/服务失败（fallbackReason 为 nil）且保留原文。
     func testCancelledRequestReturnsNilFallbackReason() async {
         StubURLProtocol.failure = URLError(.cancelled)
         let report = await makeCorrector(session: makeSession()).correctWithReport("原文")
@@ -418,7 +418,7 @@ final class LLMCorrectorTests: XCTestCase {
         XCTAssertNil(report.fallbackReason)
     }
 
-    // MARK: - P2-3：零隐私场景提示与 SSE 流式校对
+    // MARK: - 零隐私场景提示与 SSE 流式校对
 
     func testSceneCategoryMapsKnownBundleIDsAndDefaultsToGeneral() {
         XCTAssertEqual(AppSceneCategory.from(bundleIdentifier: "com.apple.dt.Xcode"), .code)
@@ -571,8 +571,8 @@ final class SettingsViewModelTests: XCTestCase {
         XCTAssertTrue(vm.recognitionMessage.contains("耗时 "))
     }
 
-    /// R3-13 回归：失败必须展示真实错误原因，而不是笼统的"未通过"——网络不通与
-    /// "模型认为无需修改"此前会被误判成同一个结果。
+    /// 失败必须展示真实错误原因，而不是笼统的"未通过"，
+    /// 避免把网络不通与"模型认为无需修改"混为一谈。
     func testCorrectionTestFailureShowsRealErrorMessage() async {
         let vm = SettingsViewModel()
         vm.llmEnabled = true
