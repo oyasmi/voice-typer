@@ -158,7 +158,8 @@ public class AssistControllerTests
         public bool ShouldFallbackToClipboardInSharedMode(SelectionCaptureResult l1Result) =>
             SharedModeShouldFallback;
 
-        public bool IsSelectionStillPresent(SelectionContext context) => SelectionStillPresent;
+        public SelectionVerification VerifySelection(SelectionContext context) =>
+            SelectionStillPresent ? SelectionVerification.Match : SelectionVerification.Changed;
 
         public Task<SelectionCaptureResult> CaptureAsync(bool allowClipboardFallback, int maxChars, CancellationToken cancellationToken = default)
         {
@@ -1132,6 +1133,7 @@ public class AssistControllerTests
         Assert.Equal(1, tooShort);
         Assert.Equal(DictationOutcome.NotReady, Assert.Single(h.Metrics).Outcome);
         Assert.Empty(h.Text.Inserted);
+        Assert.Contains("sel_unavailable=1", h.Metrics[0].SummaryLine());
     }
 
     [Fact]
@@ -1193,6 +1195,7 @@ public class AssistControllerTests
         var previews = new List<string>();
         h.Controller.PreviewUpdate = text => { if (text.Length > 0) previews.Add(text); };
         h.Assistant.StreamPreviews = ["新", "新文", "新文本"];
+        h.Assistant.StreamEmitMode = AssistMode.Rewrite;
         h.Text.ReplaceResult = TextInsertionResult.BackupPending;
         h.Selection.SyncL1Result = SelectionCaptureResult.Captured(new SelectionContext("旧文", 2, SelectionSource.UiAutomation, h.Text.CurrentTarget));
         h.Sessions.NextFinalText = "把帮我回复他改得正式些";
@@ -1206,7 +1209,12 @@ public class AssistControllerTests
         Assert.NotNull(retry);
         retry();
         Assert.Empty(h.Text.Replaced);
-        Assert.Equal(DictationOutcome.FocusChanged, Assert.Single(h.Metrics).Outcome);
+        var metrics = Assert.Single(h.Metrics);
+        Assert.Equal(DictationOutcome.FocusChanged, metrics.Outcome);
+        Assert.Equal(SelectionVerification.Changed, metrics.Verification);
+        Assert.NotNull(metrics.Timings.LlmStartedAt);
+        Assert.NotNull(metrics.Timings.LlmCompletedAt);
+        Assert.Contains("as_mode_ms=0 as_text_ms=0 sel_check=changed", metrics.SummaryLine());
     }
 
     [Fact]
@@ -1259,5 +1267,35 @@ public class AssistControllerTests
         Assert.False(h.Controller.HasActiveDictation);
         delayed.TrySetResult(SelectionCaptureResult.None);
         Assert.Equal(0, h.Audio.StartCount);
+    }
+
+    [Fact]
+    public void RepeatedHoldsCancellationsAndInterruptionsDoNotLeakState()
+    {
+        using var h = CreateHarness(c => c.Assist.Enabled = true);
+        int ready = 0;
+        h.Controller.MicrophoneReady = () => ready++;
+        h.Sessions.NextFinalText = "短句";
+        for (int i = 0; i < 1000; i++)
+        {
+            h.Hotkey.Press(HotkeySlot.Dictation);
+            h.Audio.OnLevel!(0.01f);
+            h.Audio.OnLevel!(0.02f);
+            h.Clock.AdvanceMs(400);
+            switch (i % 4)
+            {
+                case 0: h.Hotkey.Release(HotkeySlot.Dictation); break;
+                case 1: h.Hotkey.Cancel(); break;
+                case 2: h.Hotkey.CancelGesture(HotkeySlot.Dictation); break;
+                case 3: h.Controller.HandleSystemInterruption(); break;
+            }
+            h.Audio.OnLevel!(0.8f);
+            Assert.False(h.Controller.HasActiveDictation);
+            Assert.False(h.Hotkey.AcceptsCancelWhenInactive);
+            Assert.Null(h.Audio.OnChunk);
+            Assert.Null(h.Audio.OnTailChunk);
+        }
+        Assert.Equal(1000, ready);
+        Assert.Equal(250, h.Text.Inserted.Count);
     }
 }

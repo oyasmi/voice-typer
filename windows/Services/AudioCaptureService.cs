@@ -306,7 +306,11 @@ internal sealed class AudioCaptureService : IAudioCapturing
         public void OnDeviceStateChanged(string deviceId, DeviceState newState) => _changed();
         public void OnDeviceAdded(string pwstrDeviceId) => _changed();
         public void OnDeviceRemoved(string deviceId) => _changed();
-        public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId) => _changed();
+        public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
+        {
+            // 输入和自动策略的输出端点均只查询 Console。通话角色单独变化无需拆掉热保持流。
+            if (role == Role.Console) _changed();
+        }
         public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) { }
     }
 
@@ -430,6 +434,23 @@ internal sealed class AudioCaptureService : IAudioCapturing
 
     private static long Ms(long ticks) => (long)(ticks * 1000.0 / Stopwatch.Frequency);
 
+    // 热保持与新开流使用同一提交点。撤销启动后的 Stop、Join 和 COM 释放必须留在锁外。
+    private bool TryBeginCapture(CaptureContext ctx, long generation)
+    {
+        lock (_lock)
+        {
+            if (_pendingStart != generation) return false;
+            _captureFormat = ctx.Format;
+            _chunker = new AudioChunker(ChunkSamples);
+            _droppedNotRunningCount = 0;
+            _lastLevelTicks = 0;
+            _current = ctx;
+            _running = true;
+            ctx.Capturing = true;
+            return true;
+        }
+    }
+
     private AudioStartResult StartOnControlThread(AudioInputPolicy policy, long generation, AudioStartTimings timings)
     {
         if (!IsPending(generation)) return new AudioStartResult.Cancelled();
@@ -454,21 +475,11 @@ internal sealed class AudioCaptureService : IAudioCapturing
                 ActiveDevice = warm.DeviceInfo;
                 warm.ResetPipeline();
 
-                lock (_lock)
+                if (!TryBeginCapture(warm, generation))
                 {
-                    if (_pendingStart != generation)
-                    {
-                        warm.Release();
-                        return new AudioStartResult.Cancelled();
-                    }
-                    _captureFormat = warm.Format;
-                    _chunker = new AudioChunker(ChunkSamples);
-                    _droppedNotRunningCount = 0;
-                    _lastLevelTicks = 0;
-                    _current = warm;
-                    _running = true;
+                    warm.Release();
+                    return new AudioStartResult.Cancelled();
                 }
-                warm.Capturing = true;
                 timings.DeviceCached = true;
                 timings.WarmReused = true;
                 return IsPending(generation) ? new AudioStartResult.Started(timings) : new AudioStartResult.Cancelled();
@@ -597,24 +608,12 @@ internal sealed class AudioCaptureService : IAudioCapturing
             captureClient = null;
             audioClient = null;
 
-            lock (_lock)
+            if (!TryBeginCapture(ctx, generation))
             {
-                if (_pendingStart != generation)
-                {
-                    created = null;
-                    ctx.Release();
-                    return new AudioStartResult.Cancelled();
-                }
-                _captureFormat = format;
-                _chunker = new AudioChunker(ChunkSamples);
-                _droppedNotRunningCount = 0;
-                _lastLevelTicks = 0;
-                _current = ctx;
-                // _running 与 Capturing 必须在 AudioClient.Start() 之前置位。
-                _running = true;
+                created = null;
+                ctx.Release();
+                return new AudioStartResult.Cancelled();
             }
-            ctx.Capturing = true;
-
             ctx.AudioClient.Start();
             var thread = new Thread(() => RunCaptureLoop(ctx))
             {
@@ -854,7 +853,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
                     Policy = policy,
                     DeviceId = device.ID,
                     DeviceInfo = info,
-                    TopologyVersion = Volatile.Read(ref _topologyVersion),
+                    TopologyVersion = version,
                     Device = device,
                     AudioClient = audioClient,
                     Format = format,

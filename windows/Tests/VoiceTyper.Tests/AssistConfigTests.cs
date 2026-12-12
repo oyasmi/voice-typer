@@ -383,4 +383,61 @@ public class AssistConfigTests
         "reply" => AssistMode.Reply,
         _ => null,
     };
+
+    [Fact]
+    public void IntentTasksSeparateRoutingFromCommitAndFaultInjection()
+    {
+        using var doc = LoadFixture();
+        var tasks = doc.RootElement.GetProperty("intent_tasks");
+        Assert.Equal(40, tasks.GetArrayLength());
+        var groups = new HashSet<int>();
+        int holdout = 0, protectedDev = 0, protectedHoldout = 0;
+        foreach (var row in tasks.EnumerateArray())
+        {
+            Assert.True(groups.Add(row.GetProperty("group").GetInt32()));
+            var blind = row.GetProperty("split").GetString() == "holdout";
+            if (blind) holdout++;
+            var selection = row.GetProperty("selection").GetString()!;
+            foreach (var intent in new[] { "dictate", "rewrite", "reply" })
+            {
+                var instruction = row.GetProperty(intent).GetString()!;
+                Assert.False(string.IsNullOrWhiteSpace(instruction));
+                var probe = intent == "dictate" ? SelectionProbeOutcome.None : SelectionProbeOutcome.Valid(selection.Length);
+                var route = AssistTriggerRouter.Route(true, AssistTrigger.SharedHotkey, HotkeySlot.Dictation, false, probe, false, true);
+                Assert.Equal(intent == "dictate" ? AssistRouteKind.Dictate : AssistRouteKind.Selection, route.Kind);
+                if (intent == "dictate") continue;
+
+                var tag = ParseAssistMode(intent);
+                foreach (var confidence in Enum.GetValues<EditabilityConfidence>())
+                {
+                    ResultDestination Commit(AssistMode? mode, bool truncated = false) =>
+                        ResultDisposition.DecideForCommit(confidence, mode, instruction, truncated).Destination;
+                    var canReplace = confidence == EditabilityConfidence.Editable && tag == AssistMode.Rewrite;
+                    Assert.Equal(canReplace ? ResultDestination.ReplaceInPlace : ResultDestination.ResultCard, Commit(tag));
+                    Assert.Equal(ResultDestination.ResultCard, Commit(null));
+                    Assert.Equal(ResultDestination.ResultCard, Commit(tag, true));
+                    if (confidence == EditabilityConfidence.Editable && tag == AssistMode.Reply &&
+                        Commit(AssistMode.Rewrite) == ResultDestination.ResultCard)
+                    {
+                        if (blind) protectedHoldout++;
+                        else protectedDev++;
+                    }
+                }
+            }
+        }
+        Assert.Equal(14, holdout);
+        // 错标注入只衡量本地保护覆盖，不能代表模型准确率。
+        Assert.True(protectedDev >= 18 && protectedHoldout >= 6, $"protected: dev={protectedDev}/26 holdout={protectedHoldout}/14");
+    }
+
+    [Theory]
+    [InlineData("请帮我回复他，周五可以", true)]
+    [InlineData("请解释一下这段代码", true)]
+    [InlineData("翻译，不对，替我回她说改天", true)]
+    [InlineData("把帮我回她说改天改得委婉", false)]
+    [InlineData("不要回复他", false)]
+    [InlineData("帮我回复他，不对，翻译成中文", false)]
+    [InlineData("改成「回复他」", false)]
+    public void ReplyGuardRespectsReversalsAndQuotes(string request, bool expected) =>
+        Assert.Equal(expected, ResultDisposition.IsExplicitReply(request));
 }

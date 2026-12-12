@@ -121,8 +121,7 @@ internal interface ISelectionCapturing
     /// <summary>复用主热键模式下 L1 未命中时，判断是否应安全触发条件 L2 剪贴板兜底。</summary>
     bool ShouldFallbackToClipboardInSharedMode(SelectionCaptureResult l1Result) => false;
     Task<SelectionCaptureResult> CaptureAsync(bool allowClipboardFallback, int maxChars, CancellationToken cancellationToken = default);
-    /// <summary>写回前轻量复核 UIA 选区存活与内容一致；不可读或非 UIA 来源保守返回 true。</summary>
-    bool IsSelectionStillPresent(SelectionContext context) => true;
+    SelectionVerification VerifySelection(SelectionContext context);
 }
 
 /// <summary>改写与回复 / 生成执行器抽象，供控制器脱离真实网络单测。</summary>

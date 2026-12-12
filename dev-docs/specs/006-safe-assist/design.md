@@ -1,4 +1,5 @@
 # 共享热键的中断、写回与结果保护
+> 意图回归、语义保护、计时与显示补充见 [007](../007-intent-and-responsiveness/design.md)。
 
 [体验审查](../../reviews/desktop-experience-roadmap.md)指出了中断后迟到启动、缺标签误写、流式缺尾、复制失败误报和右 Ctrl 误取消。本文补充 [005](../005-assist-mode/design.md) 的最终提交条件及 [004](../004-hud-redesign/design.md) 的状态反馈。
 

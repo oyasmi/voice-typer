@@ -14,6 +14,8 @@ using static VoiceTyper.Support.NativeMethods;
 
 namespace VoiceTyper.Services;
 
+internal enum SelectionVerification { Match, Changed, Unknown }
+
 /// <summary>选区捕获来源（度量 <c>sel_src</c>）。</summary>
 internal enum SelectionSource
 {
@@ -142,6 +144,7 @@ internal sealed record SelectionContext
             count++;
         }
 
+        if (sb.Length > 0 && char.IsHighSurrogate(sb[^1])) sb.Length--;
         if (sb.Length == 0) return null;
         var trimmed = sb.ToString().Trim();
         if (trimmed.Length == 0) return null;
@@ -558,8 +561,16 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
     /// <summary>写回前 UIA 选区内容复核纯函数：UIA 读不到时保守放行，明确不一致时返回 false。</summary>
     internal static bool IsVerifiedSelectionMatch(string expectedText, bool probeOk, string? currentText)
     {
-        if (!probeOk) return true;
-        return string.Equals(currentText, expectedText, StringComparison.Ordinal);
+        return VerifyText(expectedText, probeOk, currentText) != SelectionVerification.Changed;
+    }
+
+    internal static SelectionVerification VerifyText(string expectedText, bool probeOk, string? currentText,
+        EditabilityConfidence? currentEditability = null)
+    {
+        if (!probeOk) return SelectionVerification.Unknown;
+        if (currentEditability == EditabilityConfidence.ReadOnly) return SelectionVerification.Changed;
+        return string.Equals(currentText, expectedText, StringComparison.Ordinal)
+            ? SelectionVerification.Match : SelectionVerification.Changed;
     }
 
     /// <summary>通过顶层窗口类名识别任意 Chromium / Electron 窗口（零名单通用惰性激活）。</summary>
@@ -793,16 +804,16 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
 
     /// <summary>
     /// 写回前轻量复核 UIA 选区存活与内容一致（预算 50ms）：
-    /// 仅对 <see cref="SelectionSource.UiAutomation"/> 来源生效；UIA 超时或不可读时保守返回 true。
+    /// 剪贴板来源或 UIA 不可读时明确报告未知，不冒充已核对。
     /// </summary>
-    public bool IsSelectionStillPresent(SelectionContext context)
+    public SelectionVerification VerifySelection(SelectionContext context)
     {
-        if (context.Source != SelectionSource.UiAutomation) return true;
+        if (context.Source != SelectionSource.UiAutomation) return SelectionVerification.Unknown;
         var target = _textInsertion.CaptureForegroundTarget();
         if (context.Target.Window != IntPtr.Zero
             && (target.Window != context.Target.Window || target.ProcessId != context.Target.ProcessId))
         {
-            return false;
+            return SelectionVerification.Changed;
         }
         var procName = NormalizeProcessName(ResolveProcessName(target.ProcessId));
         var probe = _uiaWorker.ReadSelectionAsync(
@@ -811,8 +822,8 @@ internal sealed class SelectionCaptureService : ISelectionCapturing, IDisposable
             Math.Max(1, context.CharCount + 2),
             L1VerifyTimeoutMs,
             activationRetries: 0,
-            win32EditReadOnly: null, CancellationToken.None).GetAwaiter().GetResult();
-        return IsVerifiedSelectionMatch(context.Text, probe.Ok, probe.Text);
+            win32EditReadOnly: TryInspectWin32FocusedEditReadOnly(target.Window), CancellationToken.None).GetAwaiter().GetResult();
+        return VerifyText(context.Text, probe.Ok, probe.Text, probe.Editability);
     }
 
     // ─── L1 → L2 分级捕获（必须在 UI/STA 线程调用，全程 ConfigureAwait(true)） ──

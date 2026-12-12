@@ -675,6 +675,23 @@ internal static class AssistModeFallback
 /// </summary>
 internal static class ResultDisposition
 {
+    private static readonly Regex ReplyRequest = new(
+        @"^(?:(?:嗯|呃)[，, ]*)?(?:麻烦|请)?(?:帮我|替我)?(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方)(?:说.+|[，,：: ].+)?|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请))$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex DirectQuestion = new(
+        @"^(?:(?:请|帮我|给我)?(?:解释|总结)一下(?:这(?:段|句)(?:话|代码)?|我该做什么)?|这(?:段|句)(?:话|代码|报错)?(?:是)?什么意思|什么意思|有没有语病|reply to (?:him|her|this))$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    // 只检查完整指令。引用中的命令与被明确撤回的请求不得触发保护。
+    internal static bool IsExplicitReply(string instruction)
+    {
+        var request = instruction.Trim().TrimEnd('。', '.', '!', '！', '?', '？').ToLowerInvariant();
+        if (request.Length > 512 || request.IndexOfAny(['「', '『', '“', '"', '‘']) >= 0) return false;
+        int correction = request.LastIndexOf("不对", StringComparison.Ordinal);
+        if (correction > 0 && "，,。 ".Contains(request[correction - 1]))
+            request = request[(correction + 2)..].TrimStart('，', ',', '。', ' ');
+        return ReplyRequest.IsMatch(request) || DirectQuestion.IsMatch(request);
+    }
+
     // 先按可编辑性和模式分类，再只向卡片降级。缺少标签不能证明用户授权改写。
     public static DispositionPlan DecideForCommit(
         EditabilityConfidence editability, AssistMode? mode, string instruction, bool isTruncated)
@@ -682,13 +699,7 @@ internal static class ResultDisposition
         var fallback = mode is null ? AssistModeFallback.Infer(instruction) : null;
         var plan = Decide(editability, mode, fallback, isTruncated);
         if (mode == AssistMode.Reply || fallback == AssistMode.Reply) return plan;
-        if (mode == AssistMode.Rewrite)
-        {
-            // 只匹配独立短句，避免误伤“把‘帮我回复他’改得正式些”等引用。
-            var request = instruction.Trim().TrimEnd('。', '.', '!', '！', '?', '？').ToLowerInvariant();
-            if (request is not ("帮我回复他" or "帮我回复她" or "帮我回一下" or "帮我回复一下"
-                or "回复他" or "回复她" or "reply to him" or "reply to her" or "reply to this")) return plan;
-        }
+        if (mode == AssistMode.Rewrite && !IsExplicitReply(instruction)) return plan;
         return new DispositionPlan(ResultDestination.ResultCard,
             isTruncated ? ResultCardTitleKind.ResultIncomplete : ResultCardTitleKind.ResultCopied,
             ResultCardKeycapKind.PasteAndEscClose, false, AssistDispositionReason.Fallback, plan.EffectiveModeForHistory);

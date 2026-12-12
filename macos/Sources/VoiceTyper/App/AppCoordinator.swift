@@ -1123,8 +1123,8 @@ final class AppCoordinator {
             let summary: String
             if let snippet = SelectionContext.hudSnippet(for: ctx.text) {
                 summary = ctx.isReadOnly
-                    ? LF("已选「%@」%d 字 · 只读", snippet, ctx.charCount)
-                    : LF("已选「%@」%d 字", snippet, ctx.charCount)
+                    ? LF("已选 %d 字 · 只读 ·「%@」", ctx.charCount, snippet)
+                    : LF("已选 %d 字 ·「%@」", ctx.charCount, snippet)
             } else {
                 summary = ctx.isReadOnly
                     ? LF("已选 %d 字 · 只读", ctx.charCount)

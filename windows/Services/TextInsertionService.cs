@@ -207,10 +207,23 @@ internal sealed class TextInsertionService : ITextInserting
         }
 
         // 备份先于一切对剪贴板的改动：没读完就原样返回，调用方稍后重试。
+        var sequenceBeforeCheck = GetClipboardSequenceNumber();
         var backup = TryGetBackup();
         if (backup is null) return TextInsertionResult.BackupPending;
         // 修饰键与备份都已就绪才跨进程复核，避免等待期间改选或反复轮询 UIA。
-        if (verifySelection is not null && !verifySelection()) return TextInsertionResult.SelectionChanged;
+        if (verifySelection is not null)
+        {
+            if (!verifySelection()) return TextInsertionResult.SelectionChanged;
+            // 跨进程复核可能等待宿主响应。避免在此期间切窗或重新按住修饰键后仍发送粘贴。
+            if (CaptureForegroundTarget() != new ForegroundTarget(expectedForegroundWindow, expectedForegroundProcessId))
+                return TextInsertionResult.FocusChanged;
+            if (AreNonPasteModifiersHeld()) return TextInsertionResult.ModifiersHeld;
+            if (sequenceBeforeCheck != GetClipboardSequenceNumber())
+            {
+                PrepareForInsert();
+                return TextInsertionResult.BackupPending;
+            }
+        }
 
         // 取消上一轮的剪贴板恢复任务（如果还在等待）
         _pendingRestoreCts?.Cancel();
@@ -275,6 +288,7 @@ internal sealed class TextInsertionService : ITextInserting
 
     public bool CopyTemporarilyToClipboard(string text, TimeSpan restoreAfter, bool deferRestoreUntilDismiss)
     {
+        var prepared = _prefetch is { IsCompletedSuccessfully: true } task ? task.Result : null;
         _prefetch = null;
         _pendingRestoreCts?.Cancel();
         _pendingRestoreCts = null;
@@ -290,6 +304,12 @@ internal sealed class TextInsertionService : ITextInserting
                 existing.WrittenSequence, existing.WrittenText)
                 ? existing.Snapshot
                 : SnapshotClipboard();
+        }
+        else if (prepared is { Snapshot.ReadFailed: false } &&
+                 ShouldUsePrefetchedBackup(hasPendingRestore: false, GetClipboardSequenceNumber(), prepared.Sequence))
+        {
+            // 识别期间的后台备份仍有效，无需再在 UI 线程展开 Excel 等宿主的延迟渲染数据。
+            backup = prepared.Snapshot;
         }
         else
         {

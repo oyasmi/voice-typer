@@ -149,4 +149,13 @@ public class DictationMetricsTests
         Assert.Equal("result_card_dismissed session=00ab reason=paste dwell_ms=3420 as_mode=reply sel_conf=edit trunc=1", line);
     }
 
+
+    [Fact]
+    public void OptionalMilestonesUseIndependentOrigins()
+    {
+        var m = new DictationMetrics { PressedAt = Ms(100), FirstPreviewAt = Ms(505),
+            AssistModeAt = Ms(1100), AssistTextAt = Ms(1320), AudioStart = new AudioStartTimings { WarmReused = true } };
+        m.Timings.LlmStartedAt = Ms(1000);
+        Assert.Contains("first_preview=405 as_mode_ms=100 as_text_ms=320 mic_path=warm", m.SummaryLine());
+    }
 }

@@ -139,6 +139,7 @@ Developer & architecture docs (primarily in Chinese):
 - **Developer Hub**: [dev-docs Overview](dev-docs/README.md) · [Specs](dev-docs/specs/README.md) · [Reviews](dev-docs/reviews/README.md) · [Verification](dev-docs/verification/README.md) · [Research](dev-docs/research/README.md)
 - **macOS**: [User Docs (zh-CN)](macos/docs/README.md) · [Development](macos/DEVELOPMENT.md) · [Architecture & Design](macos/DESIGN.md) · [Changelog](macos/CHANGELOG.md)
 - **Windows**: [User Docs (zh-CN)](windows/docs/README.md) · [Development](windows/DEVELOPMENT.md) · [Architecture & Design](windows/DESIGN.md) · [Changelog](windows/CHANGELOG.md)
+- [Shared hotkey intent and latency evaluation](dev-docs/specs/007-intent-and-responsiveness/acceptance.md)
 - **Model evaluation**: [Fun-ASR-Nano Evaluation & Deferral Notes](dev-docs/research/fun-asr-nano-evaluation.md)
 
 Bug reports and feature ideas are welcome in [GitHub Issues](https://github.com/oyasmi/voice-typer/issues).

@@ -369,4 +369,16 @@ public class SelectionCaptureTests
         Assert.Equal("不好意思，这个需求因为接…", SelectionContext.HudSnippet("不好意思，这个需求因为接口联调卡住了"));
         Assert.Null(SelectionContext.HudSnippet("   \r\n\t  "));
     }
+
+    [Fact]
+    public void VerificationSeparatesUnavailableFromEmptyAndModified()
+    {
+        Assert.Equal(SelectionVerification.Unknown, SelectionCaptureService.VerifyText("旧文", false, null));
+        Assert.Equal(SelectionVerification.Changed, SelectionCaptureService.VerifyText("旧文", true, ""));
+        Assert.Equal(SelectionVerification.Changed, SelectionCaptureService.VerifyText("旧文", true, "新文"));
+        Assert.Equal(SelectionVerification.Match, SelectionCaptureService.VerifyText("旧文", true, "旧文"));
+        Assert.Equal(SelectionVerification.Changed,
+            SelectionCaptureService.VerifyText("旧文", true, "旧文", EditabilityConfidence.ReadOnly));
+        Assert.Equal("文字…", SelectionContext.HudSnippet("文字😀摘要", 3));
+    }
 }

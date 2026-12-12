@@ -618,6 +618,27 @@ enum AssistModeFallback {
 /// 结果去向判定纯函数：
 /// 可编辑性是硬上限；模式只能从原地替换降级为结果卡片，永不反向升级。
 enum ResultDisposition {
+    private static let replyRequest = try! NSRegularExpression(
+        pattern: #"^(?:(?:嗯|呃)[，, ]*)?(?:麻烦|请)?(?:帮我|替我)?(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方)(?:说.+|[，,：: ].+)?|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请))$"#
+    )
+
+    private static let directQuestion = try! NSRegularExpression(
+        pattern: #"^(?:(?:请|帮我|给我)?(?:解释|总结)一下(?:这(?:段|句)(?:话|代码)?|我该做什么)?|这(?:段|句)(?:话|代码|报错)?(?:是)?什么意思|什么意思|有没有语病|reply to (?:him|her|this))$"#
+    )
+
+    static func isExplicitReply(_ instruction: String) -> Bool {
+        var request = instruction.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        while let last = request.last, "。.!！?？".contains(last) { request.removeLast() }
+        guard request.utf16.count <= 512, !request.contains(where: { "「『“\"‘".contains($0) }) else { return false }
+        if let correction = request.range(of: "不对", options: .backwards),
+           correction.lowerBound > request.startIndex, "，,。 ".contains(request[request.index(before: correction.lowerBound)]) {
+            request = String(request[correction.upperBound...].drop(while: { "，,。 ".contains($0) }))
+        }
+        let range = NSRange(request.startIndex..., in: request)
+        return replyRequest.firstMatch(in: request, range: range) != nil
+            || directQuestion.firstMatch(in: request, range: range) != nil
+    }
+
     /// 只允许明确改写自动提交，独立的回复短句不能因模型误标而覆盖原文。
     static func decideForCommit(
         editability: EditabilityConfidence, mode: AssistMode?, instruction: String, isTruncated: Bool
@@ -625,15 +646,7 @@ enum ResultDisposition {
         let fallback = mode == nil ? AssistModeFallback.infer(instruction) : nil
         let plan = decide(editability: editability, mode: mode, fallback: fallback, isTruncated: isTruncated)
         if mode == .reply || fallback == .reply { return plan }
-        if mode == .rewrite {
-            var request = instruction.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            while let last = request.last, "。.!！?？".contains(last) { request.removeLast() }
-            switch request {
-            case "帮我回复他", "帮我回复她", "帮我回一下", "帮我回复一下",
-                 "回复他", "回复她", "reply to him", "reply to her", "reply to this": break
-            default: return plan
-            }
-        }
+        if mode == .rewrite && !isExplicitReply(instruction) { return plan }
         return DispositionPlan(
             destination: .resultCard, cardTitle: isTruncated ? .resultIncomplete : .resultCopied,
             cardKeycap: .pasteAndEscClose, enterArmed: false,

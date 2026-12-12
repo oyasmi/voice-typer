@@ -112,6 +112,8 @@ TrayApplicationContext
 
 ## 6. 近期演进与验证状态摘要
 
+**未发布 · [意图评估与响应体验](../dev-docs/specs/007-intent-and-responsiveness/design.md)**　新增 120 条共享合成任务，区分意图、落地和错标保护。提前登记会话以推迟冷启动校准，开麦取消在锁外释放。复核选区与目标、按序列号复用卡片备份，预览按会话缓存测宽。Windows Release 交叉构建通过，384 项定向纯逻辑测试连续三轮通过，不含原生窗口测试。[实验与限制](../dev-docs/specs/007-intent-and-responsiveness/acceptance.md)。
+
 **未发布 · [共享热键与结果保护](../dev-docs/specs/006-safe-assist/design.md)**　选区读取改为异步等待，中断、松键、Esc 与切窗均可阻止迟到启动。单修饰键组合操作不取消助手，延后写回在备份和修饰键就绪后复核选区。合并流式预览刷新，异常结束或模式不明不自动改写，卡片按实际复制状态提示。Linux 上 .NET 10 交叉构建和 308 项定向逻辑测试通过，原生钩子、设备、剪贴板和混合 DPI 尚待验收。见[验证步骤](../dev-docs/verification/assist-mode.md)。
 
 | 版本 / 批次 | 核心里程碑 | 权威规格 / 追踪 | 代码与自动化 | Windows x64 / arm64 真机 |

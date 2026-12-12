@@ -139,6 +139,7 @@ make help     # 查看全部构建、测试与清理目标
 - **统一开发文档中心**：[dev-docs 总入口](dev-docs/README.md) · [功能规格（Specs）](dev-docs/specs/README.md) · [评审与复盘](dev-docs/reviews/README.md) · [真机验证](dev-docs/verification/README.md) · [技术调研](dev-docs/research/README.md)
 - **macOS**：[开发说明](macos/DEVELOPMENT.md) · [架构设计](macos/DESIGN.md) · [更新日志](macos/CHANGELOG.md)
 - **Windows**：[开发说明](windows/DEVELOPMENT.md) · [架构设计](windows/DESIGN.md) · [变更记录](windows/CHANGELOG.md)
+- [共享热键意图评估与响应耗时复测](dev-docs/specs/007-intent-and-responsiveness/acceptance.md)
 - **模型选型记录**：[Fun-ASR-Nano 调研与暂缓引入决定](dev-docs/research/fun-asr-nano-evaluation.md)
 
 欢迎通过 [GitHub Issues](https://github.com/oyasmi/voice-typer/issues) 报告问题或交流想法。

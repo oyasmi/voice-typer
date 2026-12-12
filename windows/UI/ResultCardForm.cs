@@ -50,6 +50,7 @@ internal sealed class ResultCardForm : Form
     private string _currentText = "";
     private ResultCardKeycapKind _keycapKind = ResultCardKeycapKind.EnterOrEscClose;
     private bool _enterArmed = true;
+    private bool _copied;
     private bool _useDwmRoundCorners;
     private HudPlacement _placement = HudPlacement.BottomCenter;
 
@@ -118,6 +119,7 @@ internal sealed class ResultCardForm : Form
         _currentText = presentation.Text ?? string.Empty;
         _keycapKind = presentation.Keycap;
         _enterArmed = presentation.EnterArmed;
+        _copied = presentation.Copied;
         _activeTelemetry = presentation.Telemetry;
 
         _titleText = presentation.Plan.CardTitle switch
@@ -134,11 +136,15 @@ internal sealed class ResultCardForm : Form
             _titleText = presentation.Telemetry.IsTruncated ? L10n.T("内容不完整 · 未复制") : L10n.T("未复制");
         _countText = presentation.Copied ? L10n.F("{0} 字", _currentText.Length) : L10n.T("可从近期识别历史复制");
         AccessibleName = _titleText;
+        AccessibleDescription = _copied ? L10n.T("粘贴") : _countText;
 
+        int initialDpi = DeviceDpi;
         LayoutAndPosition(_currentText);
         if (!Visible)
         {
             Show();
+            // 初次移到不同缩放的目标屏时，隐藏窗口可能已错过可见态的 DPI 重排。
+            if (DeviceDpi != initialDpi) LayoutAndPosition(_currentText);
         }
         _readingViewport.ScrollToTop();
         Invalidate();
@@ -421,43 +427,40 @@ internal sealed class ResultCardForm : Form
         float footerY = _readingViewport.Bottom + S(ResultCardLayout.SectionGapDip);
         float centerY = footerY + footerH / 2f;
 
-        // 左侧 Fluent 键帽提示：按结果去向支持 1–2 组键帽。
-        switch (_keycapKind)
+        string closeKey = _enterArmed ? "Enter / Esc" : "Esc";
+        string close = L10n.T("关闭");
+        string paste = _keycapKind == ResultCardKeycapKind.ReplaceAndEscClose
+            ? L10n.T("替换原文") : L10n.T("粘贴");
+        float BadgeWidth(string key, string action) =>
+            g.MeasureString(key, _keycapKeyFont, PointF.Empty, _measureFormat).Width + S(18f)
+            + g.MeasureString(action, _keycapActionFont, PointF.Empty, _measureFormat).Width;
+        float dot = g.MeasureString("·", _keycapActionFont, PointF.Empty, _measureFormat).Width + S(12f);
+        float available = Width - 2 * padX;
+        var countSize = g.MeasureString(_countText, _countFont, PointF.Empty, _measureFormat);
+        var fit = ResultCardLayout.FitFooter(available,
+            _copied ? BadgeWidth("Ctrl+V", paste) : BadgeWidth(closeKey, close),
+            _copied ? dot + BadgeWidth(closeKey, close) : 0, countSize.Width, S(8f));
+        float right = padX;
+        if (_copied)
         {
-            case ResultCardKeycapKind.PasteAndEscClose:
-            {
-                float right = DrawKeycapBadge(g, "Ctrl+V", L10n.T("粘贴"), padX, centerY, highContrast);
-                right = DrawFooterDot(g, right, centerY, highContrast);
-                DrawKeycapBadge(g, "Esc", L10n.T("关闭"), right, centerY, highContrast);
-                break;
-            }
-            case ResultCardKeycapKind.ReplaceAndEscClose:
-            {
-                float right = DrawKeycapBadge(g, "Ctrl+V", L10n.T("替换原文"), padX, centerY, highContrast);
-                right = DrawFooterDot(g, right, centerY, highContrast);
-                DrawKeycapBadge(g, "Esc", L10n.T("关闭"), right, centerY, highContrast);
-                break;
-            }
-            default:
-            {
-                string keyText = _enterArmed ? "Enter / Esc" : "Esc";
-                DrawKeycapBadge(g, keyText, L10n.T("关闭"), padX, centerY, highContrast);
-                break;
-            }
+            right = DrawKeycapBadge(g, "Ctrl+V", paste, right, centerY, highContrast);
+            if (fit.ShowClose) right = DrawFooterDot(g, right, centerY, highContrast);
         }
-
-        // 右侧等宽字数统计
-        if (!string.IsNullOrEmpty(_countText))
+        if (fit.ShowClose) right = DrawKeycapBadge(g, closeKey, close, right, centerY, highContrast);
+        if (fit.ShowCount)
         {
-            var countSize = g.MeasureString(_countText, _countFont, PointF.Empty, _measureFormat);
-            using var countBrush = new SolidBrush(highContrast ? SystemColors.GrayText : SecondaryTextColor);
-            g.DrawString(
-                _countText,
-                _countFont,
-                countBrush,
-                Width - padX - countSize.Width,
-                centerY - countSize.Height / 2f,
-                _measureFormat);
+            using var countBrush = new SolidBrush(highContrast ? SystemColors.WindowText : SecondaryTextColor);
+            g.DrawString(_countText, _countFont, countBrush, Width - padX - countSize.Width,
+                centerY - countSize.Height / 2f, _measureFormat);
+        }
+        else if (!_copied)
+        {
+            var hint = Rectangle.FromLTRB((int)Math.Ceiling(right + S(6f)), (int)footerY,
+                Width - (int)padX, (int)(footerY + footerH));
+            TextRenderer.DrawText(g, _countText, _countFont, hint,
+                highContrast ? SystemColors.WindowText : SecondaryTextColor,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         }
     }
 

@@ -1665,8 +1665,8 @@ final class ResultCardController: NSWindowController {
             footerDotLabel.isHidden = false
             dismissHintBadge.setBadge(HUDShortcutBadge(key: "Esc", action: L("关闭")))
         case .enterOrEscClose:
-            primaryActionBadge.setBadge(nil)
-            footerDotLabel.isHidden = true
+            primaryActionBadge.setBadge(presentation.copied ? HUDShortcutBadge(key: "⌘V", action: L("粘贴")) : nil)
+            footerDotLabel.isHidden = !presentation.copied
             dismissHintBadge.setBadge(HUDShortcutBadge(
                 key: presentation.enterArmed ? "Enter / Esc" : "Esc",
                 action: L("关闭")

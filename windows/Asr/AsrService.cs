@@ -297,26 +297,35 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
     public LocalAsrSession MakeSession(LlmCorrector? llmCorrector, VocabularyReplacer? vocabulary = null,
         bool traceEnabled = false, AppSceneCategory scene = AppSceneCategory.General)
     {
-        // SuspendedForIdle 下引擎已被 Dispose 且引用置 null，必须真正发起加载，
-        // 否则空闲卸载后每一次听写都拿不到引擎。
-        if (State is not (AsrState.Ready or AsrState.Loading))
-        {
-            _ = PreloadAsync();
-        }
-        // 租约：会话存活期间不得空闲卸载；由 LocalAsrSession.Close 恰好释放一次。
+        // 先登记会话再发起冷加载。引擎同步就绪时，校准也必须让位给用户的首句。
         CancelIdleTimer();
         Interlocked.Increment(ref _activeSessions);
-        return new LocalAsrSession(_pump, CurrentEngine, llmCorrector, EffectivePreviewWindowSamples,
-            vocabulary: vocabulary ?? VocabularyReplacer.Empty,
-            traceEnabled: traceEnabled,
-            scene: scene,
-            engineLoadError: () => State switch
+        try
+        {
+            // SuspendedForIdle 下引擎已被 Dispose 且引用置 null，必须真正发起加载，
+            // 否则空闲卸载后每一次听写都拿不到引擎。
+            if (State is not (AsrState.Ready or AsrState.Loading))
             {
-                AsrState.Failed => FailureMessage ?? L10n.T("模型加载失败"),
-                AsrState.ModelMissing => L10n.T("识别模型缺失，请在设置中下载模型"),
-                _ => null,
-            },
-            onClosed: () => Interlocked.Decrement(ref _activeSessions));
+                _ = PreloadAsync();
+            }
+            return new LocalAsrSession(_pump, CurrentEngine, llmCorrector, EffectivePreviewWindowSamples,
+                vocabulary: vocabulary ?? VocabularyReplacer.Empty,
+                traceEnabled: traceEnabled,
+                scene: scene,
+                engineLoadError: () => State switch
+                {
+                    AsrState.Failed => FailureMessage ?? L10n.T("模型加载失败"),
+                    AsrState.ModelMissing => L10n.T("识别模型缺失，请在设置中下载模型"),
+                    _ => null,
+                },
+                onClosed: () => Interlocked.Decrement(ref _activeSessions));
+        }
+        catch
+        {
+            Interlocked.Decrement(ref _activeSessions);
+            SessionEnded();
+            throw;
+        }
     }
 
     IDictationSession IDictationSessionFactory.MakeSession(LlmCorrector? corrector, VocabularyReplacer vocabulary) =>
@@ -464,6 +473,13 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
         if (_config.PreviewWindowSeconds > 0) return;
         if (_calibratedWindowSamples is not null && _calibrationKey == key) return;
 
+        // 已在录音时直接挂起，不给推理队列增加探测任务。入队后仍需检查是否新开会话。
+        if (Volatile.Read(ref _activeSessions) > 0)
+        {
+            _pendingCalibration = (engine, key);
+            return;
+        }
+
         // NaN 作为「让位」哨兵：实测 RTF 不可能是 NaN（Elapsed.TotalSeconds ≥ 0）。
         const double deferred = double.NaN;
         double rtf;
@@ -497,6 +513,8 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
         if (double.IsNaN(rtf))
         {
             _pendingCalibration = (engine, key);
+            // 推理线程让位到 UI 续体执行之间，会话可能已经结束。
+            TryRunPendingCalibration();
             return;
         }
 

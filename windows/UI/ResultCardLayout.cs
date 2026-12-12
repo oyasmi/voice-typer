@@ -12,6 +12,14 @@ namespace VoiceTyper.UI;
 /// </summary>
 internal static class ResultCardLayout
 {
+    // 先保留主要操作，再保留关闭提示，最后才显示字数。
+    public static (bool ShowClose, bool ShowCount) FitFooter(
+        float available, float primary, float close, float count, float gap)
+    {
+        bool showClose = primary + close <= available;
+        return (showClose, primary + (showClose ? close : 0) + gap + count <= available);
+    }
+
     public const int MinWidthDip = 440;
     public const int ShortWidthDip = 460;
     public const int MediumWidthDip = 560;

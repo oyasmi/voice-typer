@@ -231,7 +231,7 @@ internal sealed class VoiceTyperController : IDisposable
     private string? _blockedReason;
     private PendingInsert? _pendingInsert;
     private IDisposable? _pendingInsertTimer;
-    /// <summary>异步 L2 捕获代号与槽位：捕获期间松键 / 按 Esc / Stop 递增作废迟到回调。</summary>
+    /// <summary>异步选区捕获代号与槽位：捕获期间松键 / 按 Esc / Stop 递增作废迟到回调。</summary>
     private ulong _pendingCaptureGeneration;
     private CancellationTokenSource? _pendingCaptureCts;
     private HotkeySlot? _pendingCaptureSlot;
@@ -408,7 +408,8 @@ internal sealed class VoiceTyperController : IDisposable
             var receivedAt = _now();
             _post(() =>
             {
-                if (_active is { } utterance && utterance.Metrics.FirstBufferAt is null && receivedAt >= utterance.Metrics.PressedAt)
+                if (_active is not { Phase: Phase.Starting or Phase.Recording } utterance || receivedAt < utterance.StartedAt) return;
+                if (utterance.Metrics.FirstBufferAt is null)
                 {
                     utterance.Metrics.FirstBufferAt = receivedAt;
                     // 先宣布就绪再转发电平：HUD 要先切到"录音中"，第一格波形才画得出来。
@@ -1036,6 +1037,7 @@ internal sealed class VoiceTyperController : IDisposable
             SelectionCharCount = intent is SessionIntent.Selection assistIntent ? assistIntent.Context.CharCount : null,
             SelectionConfidence = intent is SessionIntent.Selection rwConf ? rwConf.Context.Editability : null,
             SelectionProbeTicks = selectionProbeTicks,
+            SelectionUnavailable = intent is SessionIntent.Dictate { SelectionUnavailable: true },
             AssistSource = isRewriteFamily ? _assistant?.SourceTag : null,
         };
         // LastTrigger 在触发本次回调的那次 UI 线程投递里刚赋值，就是触发这次听写的按键；时间顺序不对（理论上不会）就不报。
@@ -1068,6 +1070,7 @@ internal sealed class VoiceTyperController : IDisposable
             if (!IsCurrent()) return;
             // _previewText 保存原始文本（供终稿超时兜底）；浮窗显示的是上屏用的格式化文本。
             _previewText = text;
+            if (utterance.Phase == Phase.Recording && !string.IsNullOrWhiteSpace(text)) utterance.Metrics.FirstPreviewAt ??= _now();
             PreviewUpdate?.Invoke(OutputFormatter.FormatForOutput(_previewText, _vocabulary));
         };
         // 流式校对中间预览只刷新 HUD，不覆盖完整 ASR 原文兜底。
@@ -1292,6 +1295,7 @@ internal sealed class VoiceTyperController : IDisposable
             {
                 if (ReferenceEquals(_active, utterance) && utterance.IsAssisting)
                 {
+                    utterance.Metrics.AssistModeAt ??= _now();
                     AssistModeResolved?.Invoke(resolvedMode);
                 }
             })
@@ -1301,6 +1305,7 @@ internal sealed class VoiceTyperController : IDisposable
             {
                 if (ReferenceEquals(_active, utterance) && utterance.IsAssisting)
                 {
+                    if (!string.IsNullOrWhiteSpace(delta)) utterance.Metrics.AssistTextAt ??= _now();
                     ShowAssistPreview(utterance, delta);
                 }
             })
@@ -1379,7 +1384,14 @@ internal sealed class VoiceTyperController : IDisposable
         var metrics = utterance.Metrics;
         // 只有拿到文本或改写成功才会走到插入；其余收尾不再需要提前备份的剪贴板内容。
         if (outcome is not (Outcome.Text or Outcome.AssistSucceeded)) _text.DiscardPreparedBackup();
-        metrics.Timings = utterance.Session.Timings;
+        var sessionTimings = utterance.Session.Timings;
+        if (utterance.Intent.UsesAssistant)
+        {
+            // 选区和生成请求由控制器执行，ASR 会话中没有这段耗时。
+            sessionTimings.LlmStartedAt = metrics.Timings.LlmStartedAt;
+            sessionTimings.LlmCompletedAt = metrics.Timings.LlmCompletedAt;
+        }
+        metrics.Timings = sessionTimings;
         var traceDraft = utterance.Session.TraceDraft;
         utterance.Session.Close();
         _sessions.SessionEnded();
@@ -1541,7 +1553,6 @@ internal sealed class VoiceTyperController : IDisposable
                 var historySource = plan.EffectiveModeForHistory == AssistMode.Reply
                     ? RecognitionHistory.ResultSource.Reply
                     : RecognitionHistory.ResultSource.Rewrite;
-                _text.DiscardPreparedBackup();
                 var copied = _text.CopyTemporarilyToClipboard(finalText, TextInsertionService.ReadOnlyClipboardRestoreDelay, deferRestoreUntilDismiss: true);
                 _cardCopyPending = copied;
                 HistoryEntryReady?.Invoke(finalText, historySource, RecognitionHistory.ResultKind.ResultCard);
@@ -1674,7 +1685,11 @@ internal sealed class VoiceTyperController : IDisposable
         var (trimmed, target, metrics) = (attempt.Text, attempt.Target, attempt.Metrics);
         var insertStartedAt = _now();
         var result = attempt.RewriteSelection is { } selection
-            ? _text.ReplaceSelection(trimmed, target, () => _selectionCapture?.IsSelectionStillPresent(selection) == true)
+            ? _text.ReplaceSelection(trimmed, target, () =>
+            {
+                metrics.Verification = _selectionCapture?.VerifySelection(selection) ?? SelectionVerification.Unknown;
+                return _selectionCapture is not null && metrics.Verification != SelectionVerification.Changed;
+            })
             : _text.Insert(trimmed, target);
         metrics.InsertTicks = (metrics.InsertTicks ?? 0) + (_now() - insertStartedAt);
 

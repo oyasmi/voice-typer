@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using VoiceTyper.Core;
 using VoiceTyper.Support;
 using VoiceTyper.UI;
@@ -164,4 +165,30 @@ public class HudTextLayoutTests
 
 public class HudTextLayoutPerformanceTests
 {
+
+    [Fact]
+    public void RepeatedPrefixesMeasureEachDistinctCharacterOnceAndRespectDpiReset()
+    {
+        int calls = 0;
+        float Measure(string _) { calls++; return 10; }
+        var cache = new PreviewMeasurements();
+        string input = new string(Enumerable.Range(0x4E00, 1000).Select(n => (char)n).ToArray());
+        for (int i = 20; i <= input.Length; i += 20)
+        {
+            var actual = HudTextLayout.LastLinesWithScroll(input[..i], 3, 300, Measure, cache);
+            Assert.Equal(HudTextLayout.LastLines(input[..i], 3, 300, _ => 10), actual.Lines);
+            Assert.Equal(i > 90, actual.DidScroll);
+        }
+        Assert.Equal(1000, calls);
+        cache.Clear();
+        Assert.Equal(new[] { "改写", "完成" }, HudTextLayout.LastLinesWithScroll("改写完成", 3, 40, _ => 20, cache).Lines);
+        for (int i = 0; i < 5000; i++) cache.Width((char)i, Measure);
+        Assert.InRange(cache.Count, 1, 2048);
+    }
+
+    [Fact]
+    public void VeryNarrowLinesKeepSurrogatePairsIntact()
+    {
+        Assert.Equal(new[] { "😀", "字" }, HudTextLayout.LastLines("😀字", 2, 4, _ => 10));
+    }
 }

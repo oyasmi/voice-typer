@@ -71,6 +71,7 @@ internal sealed class RecordingHud : Form
     private readonly Font _statusFont;
     private readonly Font _timerFont;
     private readonly Font _previewFont;
+    private readonly PreviewMeasurements _previewMeasurements = new();
     private readonly Font _keycapKeyFont;
     private readonly Font _keycapActionFont;
 
@@ -369,6 +370,7 @@ internal sealed class RecordingHud : Form
 
     public void HideHud()
     {
+        _previewMeasurements.Clear();
         ResetTimers();
         _phase = Phase.Hidden;
         _isCorrecting = false;
@@ -582,6 +584,7 @@ internal sealed class RecordingHud : Form
         if (string.IsNullOrEmpty(text))
         {
             _previewLines = Array.Empty<string>();
+            _previewMeasurements.Clear();
             _previewDidScroll = false;
         }
     }
@@ -929,13 +932,16 @@ internal sealed class RecordingHud : Form
                 float previewLineWidth = _widthFloor >= placementCap || string.IsNullOrWhiteSpace(text)
                     ? 0
                     : Dip(Measure(text.Trim())) / 0.97f + 2 * HorizontalInset;
-                _widthFloor = HudTextLayout.ChooseWidth(Dip(StatusRowWidth(g)), previewLineWidth, _widthFloor, placement);
+                float statusWidth = Dip(StatusRowWidth(g));
+                _widthFloor = HudTextLayout.ChooseWidth(statusWidth, previewLineWidth, _widthFloor, placement);
+                if (_phase == Phase.Recording && _recordingStatusText != L10n.T("录音中"))
+                    _widthFloor = Math.Max(_widthFloor, Math.Min(placementCap, (int)Math.Ceiling(statusWidth)));
                 logicalWidth = _widthFloor;
             }
 
             int width = Math.Min(S(logicalWidth), maxWidthPx);
             var (lines, didScroll) = HudTextLayout.LastLinesWithScroll(
-                text, PreviewMaxLines, (width - 2 * S(HorizontalInset)) * 0.97f, Measure);
+                text, PreviewMaxLines, (width - 2 * S(HorizontalInset)) * 0.97f, Measure, _previewMeasurements);
             _previewLines = lines;
             _previewDidScroll = didScroll;
             _currentWidth = width;
@@ -1039,6 +1045,7 @@ internal sealed class RecordingHud : Form
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
+        _previewMeasurements.Clear();
         base.OnDpiChanged(e);
         if (Visible) Relayout(allowMorph: false);
     }

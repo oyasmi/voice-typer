@@ -127,4 +127,13 @@ final class DictationMetricsTests: XCTestCase {
         assertNoStrings(DictationMetrics(sessionID: 1, mode: .hold, hotkey: .fn, pressedAt: 0), path: "metrics")
         assertNoStrings(ASRSessionTimings(), path: "timings")
     }
+
+    func testOptionalMilestonesUseIndependentOrigins() {
+        var m = DictationMetrics(sessionID: 1, mode: .hold, hotkey: .fn, pressedAt: 100_000_000)
+        m.firstPreviewAt = 505_000_000
+        m.timings.llmStartedAt = 1_000_000_000
+        m.assistModeAt = 1_100_000_000
+        m.assistTextAt = 1_320_000_000
+        XCTAssertTrue(m.summaryLine().hasSuffix("first_preview=405 as_mode_ms=100 as_text_ms=320"))
+    }
 }

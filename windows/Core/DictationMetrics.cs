@@ -230,6 +230,11 @@ internal sealed class DictationMetrics
     /// <summary>麦克风启动完成（采集已开始）的时刻；启动在采集服务的控制线程上异步进行。</summary>
     public long? CaptureStartedAt;
     public long? FirstBufferAt;
+    public long? FirstPreviewAt;
+    public long? AssistModeAt;
+    public long? AssistTextAt;
+    public SelectionVerification? Verification;
+    public bool SelectionUnavailable;
     /// <summary>打开麦克风的分段耗时，见 <see cref="AudioStartTimings"/>。</summary>
     public AudioStartTimings? AudioStart;
     /// <summary>HUD 第一次画到屏幕上（"麦克风启动中"或直接"录音中"）的时刻。</summary>
@@ -395,6 +400,18 @@ internal sealed class DictationMetrics
             ("as_disp", AssistDisposition is { } asDisp ? asDisp.ToLogValue() : "-"),
             ("as_disp_by", AssistDispositionBy is { } asDispBy ? asDispBy.ToLogValue() : "-"),
         };
+        if (SelectionUnavailable) fields.Add(("sel_unavailable", "1"));
+        if (FirstPreviewAt.HasValue) fields.Add(("first_preview", Ms(Interval(PressedAt, FirstPreviewAt))));
+        if (AssistModeAt.HasValue) fields.Add(("as_mode_ms", Ms(Interval(Timings.LlmStartedAt, AssistModeAt))));
+        if (AssistTextAt.HasValue) fields.Add(("as_text_ms", Ms(Interval(Timings.LlmStartedAt, AssistTextAt))));
+        if (Verification is { } check) fields.Add(("sel_check", check switch
+        {
+            SelectionVerification.Match => "match",
+            SelectionVerification.Changed => "changed",
+            _ => "unknown",
+        }));
+        if (AudioStart is { } start)
+            fields.Add(("mic_path", start.WarmReused ? "warm" : start.PrewarmedActivated ? "prepared" : "open"));
         return "dictation " + string.Join(" ", fields.ConvertAll(f => f.Key + "=" + f.Value));
     }
 }

@@ -5,6 +5,24 @@ using VoiceTyper.Support;
 
 namespace VoiceTyper.UI;
 
+/// <summary>同一浮窗、字体与 DPI 内复用测宽结果。只缓存单个字符的宽度，不留整句。</summary>
+internal sealed class PreviewMeasurements
+{
+    private const int Capacity = 2048;
+    private readonly Dictionary<char, float> _widths = new();
+
+    public float Width(char ch, Func<string, float> measure)
+    {
+        if (_widths.TryGetValue(ch, out float value)) return value;
+        value = measure(ch.ToString());
+        if (_widths.Count < Capacity) _widths.Add(ch, value);
+        return value;
+    }
+
+    public void Clear() => _widths.Clear();
+    internal int Count => _widths.Count;
+}
+
 /// <summary>HUD 顶部行右侧的 Fluent 键帽提示，例如 <c>[Right Ctrl] 跳过</c>、<c>[Right Ctrl] 结束</c>。</summary>
 internal readonly record struct HudShortcutBadge(string Key, string Action);
 
@@ -102,7 +120,7 @@ internal static class HudTextLayout
     /// 并报告是否发生了顶部滚出（<c>DidScroll</c>，用于启用顶部渐隐）。
     /// </summary>
     public static (string[] Lines, bool DidScroll) LastLinesWithScroll(
-        string text, int maxLines, float maxWidth, Func<string, float> measure)
+        string text, int maxLines, float maxWidth, Func<string, float> measure, PreviewMeasurements? measurements = null)
     {
         if (string.IsNullOrWhiteSpace(text) || maxLines < 1 || maxWidth <= 0)
         {
@@ -111,20 +129,8 @@ internal static class HudTextLayout
 
         text = text.Trim().Replace('\r', ' ').Replace('\n', ' ');
 
-        var widths = new Dictionary<char, float>();
-        float CharWidth(char ch)
-        {
-            if (!widths.TryGetValue(ch, out var w))
-            {
-                w = measure(ch.ToString());
-                widths[ch] = w;
-            }
-            return w;
-        }
-
-        var lines = Wrap(text, maxWidth, CharWidth);
-        if (lines.Count <= maxLines) return (lines.ToArray(), false);
-        return (lines.GetRange(lines.Count - maxLines, maxLines).ToArray(), true);
+        var cache = measurements ?? new PreviewMeasurements();
+        return Wrap(text, maxWidth, Math.Min(maxLines, text.Length), ch => cache.Width(ch, measure));
     }
 
     /// <summary>兼容既有调用与测试：只返回最后 <paramref name="maxLines"/> 行。</summary>
@@ -135,9 +141,20 @@ internal static class HudTextLayout
     /// 贪心折行，与 macOS 标签的按词换行一致：英文单词、数字、网址这类连续的非中日韩字符不从中间断开，
     /// 只在空格之后或中日韩字符两侧断；一个词比整行还宽时才退回逐字符断。
     /// </summary>
-    private static List<string> Wrap(string text, float maxWidth, Func<char, float> charWidth)
+    private static (string[] Lines, bool DidScroll) Wrap(string text, float maxWidth, int maxLines, Func<char, float> charWidth)
     {
-        var lines = new List<string>();
+        // 仅物化可见行，保留从段首确定的换行边界。预览回改时重新分行。
+        var ranges = new Queue<Range>(maxLines);
+        bool didScroll = false;
+        void Push(Range range)
+        {
+            if (ranges.Count == maxLines)
+            {
+                ranges.Dequeue();
+                didScroll = true;
+            }
+            ranges.Enqueue(range);
+        }
         int start = 0;
         int lastBreak = -1;
         float lineWidth = 0;
@@ -149,8 +166,9 @@ internal static class HudTextLayout
             if (i > start && lineWidth > maxWidth)
             {
                 int cut = lastBreak > start ? lastBreak : i;
-                if (cut == i && char.IsLowSurrogate(text[i]) && i - 1 > start) cut = i - 1;
-                lines.Add(text[start..cut]);
+                if (cut == i && char.IsLowSurrogate(text[i]))
+                    cut = i - 1 > start ? i - 1 : i + 1;
+                Push(start..cut);
                 while (cut < text.Length && text[cut] == ' ') cut++;
                 start = cut;
                 lastBreak = -1;
@@ -160,8 +178,10 @@ internal static class HudTextLayout
             }
             i++;
         }
-        if (start < text.Length) lines.Add(text[start..]);
-        return lines;
+        if (start < text.Length) Push(start..text.Length);
+        var lines = new string[ranges.Count];
+        for (int n = 0; n < lines.Length; n++) lines[n] = text[ranges.Dequeue()];
+        return (lines, didScroll);
     }
 
     /// <summary>不出现在行首的句读：中文与英文的点号、闭括号。</summary>

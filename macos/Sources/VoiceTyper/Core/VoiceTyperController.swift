@@ -106,7 +106,6 @@ final class VoiceTyperController {
         let id: UInt64
         let session: LocalASRSession
         let intent: SessionIntent
-        var selectionUnavailable = false
         let slot: HotkeySlot
         let hotkeyConfig: HotkeyConfig
         let scene: AppSceneCategory
@@ -230,7 +229,7 @@ final class VoiceTyperController {
 
     /// 当前活跃会话的意图与对应热键配置，供 `AppCoordinator` 驱动紫光 HUD。
     var activeSessionIntent: SessionIntent { active?.intent ?? .dictate }
-    var activeSelectionUnavailable: Bool { active?.selectionUnavailable ?? false }
+    var activeSelectionUnavailable: Bool { active?.metrics.selectionUnavailable ?? false }
     var activeHotkeyConfig: HotkeyConfig { active?.hotkeyConfig ?? config.hotkey }
     /// 是否存在进行中的会话（听写、改写或生成）。
     var hasActiveSession: Bool { active != nil || isCapturingSelection }
@@ -1155,6 +1154,7 @@ final class VoiceTyperController {
         )
         initialMetrics.intent = intent.metricsIntent
         initialMetrics.selectionProbeNanos = probeNanos
+        initialMetrics.selectionUnavailable = selectionUnavailable
         if case .selection(let ctx) = intent {
             initialMetrics.selectionSource = ctx.source
             initialMetrics.selectionCharCount = ctx.charCount
@@ -1185,6 +1185,10 @@ final class VoiceTyperController {
         session.onPartial = { [weak self] text in
             guard let self, let utterance = self.activeUtterance(id) else { return }
             utterance.previewText = text
+            if utterance.phase == .recording, !utterance.isStoppingCapture,
+               utterance.metrics.firstPreviewAt == nil, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                utterance.metrics.firstPreviewAt = self.now()
+            }
             self.emit(.preview(OutputFormatter.formatForOutput(text, vocabulary: self.vocabularyReplacer)))
         }
         session.onCorrectionPartial = { [weak self] text in
@@ -1255,7 +1259,6 @@ final class VoiceTyperController {
             utterance.metrics.inputTransport = device.transport
             utterance.metrics.inputSwitchedByAuto = device.switchedByAuto
         }
-        utterance.selectionUnavailable = selectionUnavailable
         active = utterance
         scheduleSilenceProbes(for: utterance)
         startStuckKeyWatchdog(for: utterance)
@@ -1369,6 +1372,7 @@ final class VoiceTyperController {
                     DispatchQueue.main.async { [weak self] in
                         MainActor.assumeIsolated {
                             guard let self, let current = self.activeUtterance(id), current.isAssisting else { return }
+                            if current.metrics.assistModeAt == nil { current.metrics.assistModeAt = self.now() }
                             self.emit(.assistModeResolved(resolvedMode))
                         }
                     }
@@ -1380,6 +1384,9 @@ final class VoiceTyperController {
                         MainActor.assumeIsolated {
                             guard let self, let current = self.activeUtterance(id), current.isAssisting else { return }
                             // 改写与回复流式预览原样展示，不经 OutputFormatter 强加空格。
+                            if current.metrics.assistTextAt == nil, !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                current.metrics.assistTextAt = self.now()
+                            }
                             self.emit(.preview(preview))
                         }
                     }

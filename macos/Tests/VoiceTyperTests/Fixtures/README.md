@@ -80,6 +80,8 @@ Windows 侧同规则的 C# 实现已在 `VoiceTyper.Tests.csproj` 中以 `Link` 
 
 ## assist_cases.json
 
+`intent_tasks` 是独立的合成任务分区，40 组共 120 条。每组用 `group` 标识，`split` 区分开发与留出组。`dictate` 无选区，`rewrite` 与 `reply` 使用相同的 `selection`，`check` 提醒人工评审核对事实。其余 136 条规则用例保留原义。见[复测方法](../../../../dev-docs/specs/007-intent-and-responsiveness/acceptance.md)。
+
 改写与回复模式的跨平台共享用例（macOS `AssistConfigTests` /
 `LLMAssistantTests` 与 Windows `AssistConfigTests` / `LlmAssistantTests` 逐组读取），共 9 组用例：
 

@@ -253,3 +253,9 @@ tccutil reset Microphone    com.voicetyper.app
 tccutil reset Accessibility com.voicetyper.app
 tccutil reset ListenEvent   com.voicetyper.app
 ```
+
+## 共享热键与响应耗时复测
+
+在仓库根目录使用 Python 3.10+ 运行 `python3 macos/scripts/eval_desktop.py export` 可导出 120 条合成任务。`score` 评估匿名结果，`timings` 读取本地指标文件。详见[复测步骤与数据格式](../dev-docs/specs/007-intent-and-responsiveness/acceptance.md)。
+
+在原摘要尾部按需增加毫秒字段。`first_preview` 从触发到录音期首段非空 ASR 预览回调，`as_mode_ms` 和 `as_text_ms` 从助手请求开始到流式模式、正文首次到达控制器。缺失表示没有对应事件。`sel_unavailable=1` 表示未确认选区后按听写处理。以上均不含用户文本，也不表示实际屏幕已画出或目标程序已经粘贴。

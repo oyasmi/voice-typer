@@ -929,8 +929,8 @@ internal sealed class AppCoordinator : IDisposable
                 L10n.F("录音中 · 已选 {0} 字 · 保留原文", unsure.Context.CharCount),
             VoiceTyperController.SessionIntent.Selection rw => SelectionContext.HudSnippet(rw.Context.Text) is { } snippet
                 ? (rw.Context.IsReadOnly
-                    ? L10n.F("已选「{0}」{1} 字 · 只读", snippet, rw.Context.CharCount)
-                    : L10n.F("已选「{0}」{1} 字", snippet, rw.Context.CharCount))
+                    ? L10n.F("已选 {0} 字 · 只读 ·「{1}」", rw.Context.CharCount, snippet)
+                    : L10n.F("已选 {0} 字 ·「{1}」", rw.Context.CharCount, snippet))
                 : (rw.Context.IsReadOnly
                     ? L10n.F("已选 {0} 字 · 只读", rw.Context.CharCount)
                     : L10n.F("已选 {0} 字", rw.Context.CharCount)),

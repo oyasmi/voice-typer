@@ -160,4 +160,17 @@ public class ResultCardLayoutTests
             trackInset: 2);
         Assert.Equal(150, midClick);
     }
+
+    [Theory]
+    [InlineData(1.0f)]
+    [InlineData(1.5f)]
+    [InlineData(2.5f)]
+    public void FooterPreservesPrimaryBeforeSecondaryAndCount(float scale)
+    {
+        (bool, bool) Fit(float width) => ResultCardLayout.FitFooter(
+            width * scale, 120 * scale, 102 * scale, 55 * scale, 8 * scale);
+        Assert.Equal((true, true), Fit(285));
+        Assert.Equal((true, false), Fit(270));
+        Assert.Equal((false, false), Fit(160));
+    }
 }

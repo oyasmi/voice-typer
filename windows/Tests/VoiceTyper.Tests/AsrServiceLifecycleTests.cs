@@ -331,4 +331,29 @@ public class AsrServiceLifecycleTests
         Assert.Equal(0, rig.Engines[0].RecognizeCalls);
         Assert.Equal(2, rig.Engines[1].RecognizeCalls);
     }
+
+    [Fact]
+    public async Task ColdActivationHasDeferredCalibrationBeforeReadyNotification()
+    {
+        using var rig = new Rig();
+        var observed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Service.OnStateChange = state =>
+        {
+            if (state == AsrState.Ready) observed.TrySetResult(rig.Service.HasPendingCalibration);
+        };
+        var session = rig.Service.MakeSession(null);
+        try
+        {
+            Assert.True(await observed.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+            await rig.DrainAsync();
+            Assert.Equal(0, rig.Engines[0].RecognizeCalls);
+        }
+        finally
+        {
+            session.Close();
+            rig.Service.SessionEnded();
+        }
+        await rig.DrainAsync();
+        Assert.Equal(2, rig.Engines[0].RecognizeCalls);
+    }
 }

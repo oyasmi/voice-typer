@@ -249,3 +249,11 @@ release_to_finalize=8 asr=310 llm=- llm_result=off insert=24 release_to_done=352
 `WH_KEYBOARD_LL` 回调超时可能被系统静默摘除。钩子回调只做判定与异步投递；另有独立的健康定时器在句柄
 丢失或长时间零回调时按指数退避重装，锁屏 / 睡眠恢复后也会主动重装，持续失败时在托盘与设置页显示
 「热键监听已失效」。真实摘钩场景尚未在真机上验证。
+
+## 共享热键与响应耗时复测
+
+在仓库根目录使用 Python 3.10+ 运行 `python3 macos/scripts/eval_desktop.py export` 可导出 120 条合成任务。`score` 评估匿名结果，`timings` 读取本地指标文件。详见[复测步骤与数据格式](../dev-docs/specs/007-intent-and-responsiveness/acceptance.md)。
+
+在原摘要尾部按需增加毫秒字段。`first_preview` 从触发到录音期首段非空 ASR 预览回调，`as_mode_ms` 和 `as_text_ms` 从助手请求开始到流式模式、正文首次到达控制器。缺失表示没有对应事件。`sel_unavailable=1` 表示未确认选区后按听写处理。以上均不含用户文本，也不表示实际屏幕已画出或目标程序已经粘贴。
+
+`mic_path` 区分热保持复用 `warm`、已预激活 `prepared` 和重新打开 `open`。`sel_check` 区分可复核一致 `match`、目标或选区发生变化 `changed`、不可复核 `unknown`。未知和确认一致分别统计。

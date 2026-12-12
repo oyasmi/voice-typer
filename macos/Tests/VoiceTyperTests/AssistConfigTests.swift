@@ -9,6 +9,7 @@ final class AssistConfigTests: XCTestCase {
 
     private struct AssistFixture: Decodable {
         let version: Int
+        let intent_tasks: [IntentTask]
         let routing_cases: [RoutingCase]
         let resolver_cases: [ResolverCase]
         let prompt_assembly_cases: [PromptAssemblyCase]
@@ -462,5 +463,56 @@ final class AssistConfigTests: XCTestCase {
         XCTAssertEqual(decoded.assist.trigger, .sharedHotkey)
         XCTAssertEqual(decoded.assist.llmSource, .reuseCorrection)
         XCTAssertEqual(decoded.assist.maxSelectionChars, 12000)
+    }
+
+    private struct IntentTask: Decodable {
+        let group: Int
+        let split, selection, dictate, rewrite, reply: String
+    }
+
+    func testSharedIntentTasksAndCommitFaults() throws {
+        let tasks = try loadFixture().intent_tasks
+        XCTAssertEqual(tasks.count, 40)
+        XCTAssertEqual(Set(tasks.map(\.group)).count, 40)
+        XCTAssertEqual(tasks.filter { $0.split == "holdout" }.count, 14)
+        var protectedDev = 0, protectedHoldout = 0
+        for row in tasks {
+            let inputs: [(String, AssistMode?)] = [(row.dictate, nil), (row.rewrite, .rewrite), (row.reply, .reply)]
+            for (instruction, tag) in inputs {
+                XCTAssertFalse(instruction.isEmpty)
+                let route = AssistTriggerRouter.route(
+                    assistEnabled: true, trigger: .sharedHotkey, slot: .dictation, isSecureField: false,
+                    probe: tag == nil ? .none : .valid(charCount: row.selection.count),
+                    generateWithoutSelection: false, llmConfigured: true
+                )
+                XCTAssertEqual(route, tag == nil ? .dictate : .selection)
+                guard let tag else { continue }
+                for confidence in [EditabilityConfidence.editable, .readOnly, .uncertain] {
+                    func commit(_ mode: AssistMode?, truncated: Bool = false) -> DictationMetrics.ResultDestination {
+                        ResultDisposition.decideForCommit(
+                            editability: confidence, mode: mode, instruction: instruction, isTruncated: truncated
+                        ).destination
+                    }
+                    let canReplace = confidence == .editable && tag == .rewrite
+                    XCTAssertEqual(commit(tag), canReplace ? .replaceInPlace : .resultCard)
+                    XCTAssertEqual(commit(nil), .resultCard)
+                    XCTAssertEqual(commit(tag, truncated: true), .resultCard)
+                    if confidence == .editable, tag == .reply, commit(.rewrite) == .resultCard {
+                        if row.split == "holdout" { protectedHoldout += 1 } else { protectedDev += 1 }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(protectedDev, 18)
+        XCTAssertGreaterThanOrEqual(protectedHoldout, 6)
+    }
+
+    func testReplyGuardRespectsReversalsAndQuotedCommands() {
+        for request in ["请帮我回复他，周五可以", "请解释一下这段代码", "翻译，不对，替我回她说改天"] {
+            XCTAssertTrue(ResultDisposition.isExplicitReply(request))
+        }
+        for instruction in ["把帮我回她说改天改得委婉", "不要回复他", "帮我回复他，不对，翻译成中文", "改成「回复他」"] {
+            XCTAssertFalse(ResultDisposition.isExplicitReply(instruction))
+        }
     }
 }

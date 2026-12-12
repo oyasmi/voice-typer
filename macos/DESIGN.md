@@ -110,6 +110,8 @@ VoiceTyper macOS 为**单进程、前后端一体、默认完全离线**的菜�
 
 ## 6. 近期演进与验证状态摘要
 
+**未发布 · [意图评估与响应体验](../dev-docs/specs/007-intent-and-responsiveness/design.md)**　新增 120 条共享合成任务，区分意图、落地和错标保护。继续使用 AX 复核与既有音频参数。已做 Swift 语法和本地化键集静态核对，尚未在 Xcode 编译或运行。[实验与限制](../dev-docs/specs/007-intent-and-responsiveness/acceptance.md)。
+
 **未发布 · [共享热键与结果保护](../dev-docs/specs/006-safe-assist/design.md)**　中断与再次切换会撤销待决选区读取，浮窗区分未确认选区和保留原文。异常结束或模式不明不自动改写，卡片按实际复制状态提示。已做 Swift 语法解析和本地化键集静态核对，尚待 Xcode 编译、单元测试和 Apple Silicon 真机验收。见[验证步骤](../dev-docs/verification/assist-mode.md)。
 
 | 版本 / 批次 | 核心里程碑 | 权威规格 / 依据 | 当前验证口径（区分自动化与真机） |

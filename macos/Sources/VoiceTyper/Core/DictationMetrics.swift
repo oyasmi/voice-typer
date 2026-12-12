@@ -134,6 +134,10 @@ struct DictationMetrics {
     var pressedAt: UInt64
     var captureStartedAt: UInt64?
     var firstBufferAt: UInt64?
+    var firstPreviewAt: UInt64?
+    var selectionUnavailable = false
+    var assistModeAt: UInt64?
+    var assistTextAt: UInt64?
     var releasedAt: UInt64?
     var finalizeCalledAt: UInt64?
     var doneAt: UInt64?
@@ -185,7 +189,7 @@ struct DictationMetrics {
         let llmNanos = Self.interval(timings.llmStartedAt, timings.llmCompletedAt)
         let input = inputTransport.map { $0.rawValue + (inputSwitchedByAuto ? "*" : "") } ?? "-"
 
-        let fields: [(String, String)] = [
+        var fields: [(String, String)] = [
             ("session", String(format: "%04x", sessionID)),
             ("outcome", outcome.rawValue),
             ("mode", mode.rawValue),
@@ -236,6 +240,10 @@ struct DictationMetrics {
             ("as_disp", assistDisposition?.rawValue ?? "-"),
             ("as_disp_by", assistDispositionBy?.rawValue ?? "-"),
         ]
+        if selectionUnavailable { fields.append(("sel_unavailable", "1")) }
+        if let firstPreviewAt { fields.append(("first_preview", Self.ms(Self.interval(pressedAt, firstPreviewAt)))) }
+        if let assistModeAt { fields.append(("as_mode_ms", Self.ms(Self.interval(timings.llmStartedAt, assistModeAt)))) }
+        if let assistTextAt { fields.append(("as_text_ms", Self.ms(Self.interval(timings.llmStartedAt, assistTextAt)))) }
         return "dictation " + fields.map { "\($0.0)=\($0.1)" }.joined(separator: " ")
     }
 

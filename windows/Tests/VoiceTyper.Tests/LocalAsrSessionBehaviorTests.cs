@@ -462,4 +462,36 @@ public class LocalAsrSessionBehaviorTests
         Array.Fill(data, value);
         return data;
     }
+
+    // 只对比首轮调度门槛，不以模拟推理推断真实可读首字或改变采集默认值。
+    [Theory]
+    [InlineData(3200, 2, 6400)]
+    [InlineData(1600, 3, 4800)]
+    public void FirstPreviewChunkExperimentKeepsFullFinal(int chunkSize, int chunks, int expectedFirst)
+    {
+        using var pump = new AsrPump("VoiceTyper.Test.FirstPreview");
+        using var ui = new TestUiQueue();
+        using var first = new ManualResetEventSlim();
+        using var done = new ManualResetEventSlim();
+        var engine = new RecordingAsrEngine();
+        var session = new LocalAsrSession(pump, () => engine, null, RecognitionBuffer.DefaultPreviewWindowSamples, post: ui.Post);
+        session.OnPartial = _ => first.Set();
+        session.OnFinal = _ => done.Set();
+        try
+        {
+            for (int n = 0; n < chunks; n++)
+                ui.Invoke(() => session.SendAudio(ToBytes(Constant(chunkSize, 0.1f))));
+            Assert.True(first.Wait(TimeSpan.FromSeconds(5)));
+            Assert.Equal(expectedFirst, engine.SnapshotCallLengths()[0]);
+            ui.Invoke(() =>
+            {
+                session.StopPreviews();
+                session.SendAudio(ToBytes(Constant(9600 - expectedFirst, 0.1f)));
+                session.FinalizeStream(TimeSpan.FromSeconds(5));
+            });
+            Assert.True(done.Wait(TimeSpan.FromSeconds(5)));
+            Assert.Equal(9600, engine.SnapshotCallLengths()[^1]);
+        }
+        finally { ui.Invoke(session.Close); }
+    }
 }
