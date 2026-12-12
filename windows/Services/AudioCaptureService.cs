@@ -175,7 +175,8 @@ internal sealed class AudioCaptureService : IAudioCapturing
         public required int TopologyVersion { get; init; }
         public required MMDevice Device { get; init; }
         public required AudioClient AudioClient { get; init; }
-        public required WaveFormat Format { get; init; }
+        /// <summary>WASAPI 原始混音格式（多为 <see cref="WaveFormatExtensible"/>），供 <see cref="AudioClient.Initialize"/> 原样传入。</summary>
+        public required WaveFormat MixFormat { get; init; }
         private bool _disposed;
 
         public void Dispose()
@@ -493,7 +494,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
         // ─── 2. 次快路径：复用零指示灯预激活的 MMDevice + AudioClient ───
         MMDevice? device = null;
         AudioClient? audioClient = null;
-        WaveFormat? format = null;
+        WaveFormat? mixFormat = null;
         ActiveInputDevice? deviceInfo = null;
 
         if (_prewarmed is { } pre)
@@ -507,7 +508,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
                     {
                         device = pre.Device;
                         audioClient = pre.AudioClient;
-                        format = pre.Format;
+                        mixFormat = pre.MixFormat;
                         deviceInfo = pre.DeviceInfo;
                         timings.DeviceCached = true;
                         timings.PrewarmedActivated = true;
@@ -529,7 +530,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
         }
 
         // ─── 3. 常规路径：解析输入端点 + 激活 AudioClient ───
-        if (device is null || audioClient is null || format is null || deviceInfo is null)
+        if (device is null || audioClient is null || mixFormat is null || deviceInfo is null)
         {
             var resolveStartedAt = Stopwatch.GetTimestamp();
             try
@@ -550,7 +551,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
             try
             {
                 audioClient = device.AudioClient;
-                format = audioClient.MixFormat;
+                mixFormat = audioClient.MixFormat;
             }
             catch (COMException ex) when ((uint)ex.HResult == 0x80070005u)
             {
@@ -574,19 +575,16 @@ internal sealed class AudioCaptureService : IAudioCapturing
         AudioCaptureClient? captureClient = null;
         try
         {
-            var input = new BufferedWaveProvider(format)
-            {
-                BufferDuration = TimeSpan.FromSeconds(2),
-                DiscardOnBufferOverflow = true,
-                // 关键：ReadFully=false，防止重采样器把短读补零陷入死循环。
-                ReadFully = false,
-            };
-            var resampled = BuildResamplingChain(input, format.Channels);
+            var input = CreateInputBuffer(mixFormat);
+            var sampleFormat = input.WaveFormat;
+            var resampled = BuildResamplingChain(input, sampleFormat.Channels);
 
             var initStartedAt = Stopwatch.GetTimestamp();
             dataEvent = new AutoResetEvent(false);
             stopEvent = new ManualResetEventSlim(false);
-            InitializeSharedEventCapture(audioClient, format, dataEvent);
+            // WASAPI 共享模式初始化必须传入原始 MixFormat（通常为 WaveFormatExtensible），
+            // 采样与重采样链路则使用规整后的标准 WaveFormat（与 WasapiCapture.WaveFormat 一致）。
+            InitializeSharedEventCapture(audioClient, mixFormat, dataEvent);
             captureClient = audioClient.AudioCaptureClient;
 
             var ctx = new CaptureContext(
@@ -596,7 +594,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
                 device,
                 audioClient,
                 captureClient,
-                format,
+                sampleFormat,
                 dataEvent,
                 stopEvent,
                 input,
@@ -846,7 +844,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
             try
             {
                 var audioClient = device.AudioClient;
-                var format = audioClient.MixFormat;
+                var mixFormat = audioClient.MixFormat;
                 _prewarmed?.Dispose();
                 _prewarmed = new PrewarmedHandle
                 {
@@ -856,7 +854,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
                     TopologyVersion = version,
                     Device = device,
                     AudioClient = audioClient,
-                    Format = format,
+                    MixFormat = mixFormat,
                 };
             }
             catch
@@ -1155,6 +1153,22 @@ internal sealed class AudioCaptureService : IAudioCapturing
     }
 
     // ─── 重采样与分帧（测试与生产共用）────────────────────────────
+
+    /// <summary>
+    /// 将 WASAPI <see cref="AudioClient.MixFormat"/> 规整为 NAudio 采样管线可识别的标准格式：
+    /// <see cref="WaveFormatExtensible"/>（Encoding=Extensible）必须原样用于 <see cref="AudioClient.Initialize"/>，
+    /// 而 <see cref="BufferedWaveProvider"/> 经 <c>ToSampleProvider()</c> 仅接受标准 PCM / IEEE Float 编码。
+    /// </summary>
+    internal static WaveFormat NormalizeCaptureFormat(WaveFormat mixFormat) => mixFormat.AsStandardWaveFormat();
+
+    internal static BufferedWaveProvider CreateInputBuffer(WaveFormat mixFormat, TimeSpan? bufferDuration = null) =>
+        new(NormalizeCaptureFormat(mixFormat))
+        {
+            BufferDuration = bufferDuration ?? TimeSpan.FromSeconds(2),
+            DiscardOnBufferOverflow = true,
+            // 关键：ReadFully=false，防止重采样器把短读补零陷入死循环。
+            ReadFully = false,
+        };
 
     internal static ISampleProvider BuildResamplingChain(BufferedWaveProvider input, int channels)
     {

@@ -181,4 +181,90 @@ public class ResamplerStreamingTests
             Assert.All(streamed.GetRange(OutRate / 10, 100), v => Assert.True(Math.Abs(v) > 0.001f));
         }
     }
+
+    [Theory]
+    [InlineData(48_000, 32, 1, WaveFormatEncoding.IeeeFloat)]
+    [InlineData(48_000, 32, 2, WaveFormatEncoding.IeeeFloat)]
+    [InlineData(48_000, 32, 4, WaveFormatEncoding.IeeeFloat)]
+    [InlineData(44_100, 32, 2, WaveFormatEncoding.IeeeFloat)]
+    [InlineData(48_000, 16, 2, WaveFormatEncoding.Pcm)]
+    [InlineData(48_000, 24, 2, WaveFormatEncoding.Pcm)]
+    public void WaveFormatExtensible_FromWasapiMixFormat_NormalizesAndResamplesWithoutError(
+        int sampleRate,
+        int bitsPerSample,
+        int channels,
+        WaveFormatEncoding expectedEncoding)
+    {
+        // WASAPI 共享模式 GetMixFormat() 通常返回 WAVEFORMATEXTENSIBLE（Encoding = Extensible）；
+        // 直接传给 BufferedWaveProvider.ToSampleProvider() 会抛出 ArgumentException("Unsupported source encoding") (0x80070057)。
+        var rawMixFormat = new WaveFormatExtensible(sampleRate, bitsPerSample, channels);
+        Assert.Equal(WaveFormatEncoding.Extensible, rawMixFormat.Encoding);
+        var rawEx = Assert.Throws<ArgumentException>(() => new BufferedWaveProvider(rawMixFormat).ToSampleProvider());
+        Assert.Equal("Unsupported source encoding", rawEx.Message);
+        Assert.Equal(unchecked((int)0x80070057), rawEx.HResult);
+
+        var input = AudioCaptureService.CreateInputBuffer(rawMixFormat, TimeSpan.FromSeconds(2));
+        Assert.Equal(expectedEncoding, input.WaveFormat.Encoding);
+        Assert.Equal(sampleRate, input.WaveFormat.SampleRate);
+        Assert.Equal(bitsPerSample, input.WaveFormat.BitsPerSample);
+        Assert.Equal(channels, input.WaveFormat.Channels);
+        Assert.Equal(rawMixFormat.BlockAlign, input.WaveFormat.BlockAlign);
+
+        var chain = AudioCaptureService.BuildResamplingChain(input, input.WaveFormat.Channels);
+        Assert.Equal(OutRate, chain.WaveFormat.SampleRate);
+        Assert.Equal(1, chain.WaveFormat.Channels);
+
+        // 灌入 200ms 有效音频数据，确认能正常下混并重采样出非零 16kHz 单声道样本。
+        int frames = sampleRate / 5;
+        byte[] bytes;
+        if (expectedEncoding == WaveFormatEncoding.IeeeFloat)
+        {
+            var floats = new float[frames * channels];
+            for (int i = 0; i < frames; i++)
+            {
+                float v = (float)(0.25 * Math.Sin(2 * Math.PI * 440 * i / sampleRate));
+                for (int c = 0; c < channels; c++) floats[i * channels + c] = v;
+            }
+            bytes = ToBytes(floats);
+        }
+        else if (bitsPerSample == 16)
+        {
+            bytes = new byte[frames * channels * 2];
+            for (int i = 0; i < frames; i++)
+            {
+                short v = (short)(8000 * Math.Sin(2 * Math.PI * 440 * i / sampleRate));
+                for (int c = 0; c < channels; c++)
+                {
+                    int off = (i * channels + c) * 2;
+                    bytes[off] = (byte)(v & 0xFF);
+                    bytes[off + 1] = (byte)((v >> 8) & 0xFF);
+                }
+            }
+        }
+        else
+        {
+            bytes = new byte[frames * channels * 3];
+            for (int i = 0; i < frames; i++)
+            {
+                int v = (int)(2_000_000 * Math.Sin(2 * Math.PI * 440 * i / sampleRate));
+                for (int c = 0; c < channels; c++)
+                {
+                    int off = (i * channels + c) * 3;
+                    bytes[off] = (byte)(v & 0xFF);
+                    bytes[off + 1] = (byte)((v >> 8) & 0xFF);
+                    bytes[off + 2] = (byte)((v >> 16) & 0xFF);
+                }
+            }
+        }
+
+        input.AddSamples(bytes, 0, bytes.Length);
+        var output = new List<float>();
+        AudioCaptureService.DrainResampled(chain, (buffer, n) =>
+        {
+            for (int i = 0; i < n; i++) output.Add(buffer[i]);
+        });
+
+        Assert.True(output.Count > OutRate / 10, $"输出样本过短: {output.Count}");
+        Assert.Contains(output, s => Math.Abs(s) > 0.01f);
+    }
 }
