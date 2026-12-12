@@ -3,7 +3,7 @@
 macOS 应用（`macos/`）的版本变更，按版本倒序排列，只记录用户能感知的变化。实施细节、取舍与手工验证步骤见
 [`DESIGN.md`](DESIGN.md)；Windows 版见 [`windows/CHANGELOG.md`](../windows/CHANGELOG.md)。
 
-## Unreleased
+## 3.7.0 — 2026-12-12
 
 ### 改进
 

@@ -5,7 +5,7 @@ Windows 应用（`windows/`）的版本变更，按版本倒序排列，只记�
 真机验证清单见 [`../dev-docs/verification/windows.md`](../dev-docs/verification/windows.md)。macOS 版见
 [`macos/CHANGELOG.md`](../macos/CHANGELOG.md)。
 
-## Unreleased
+## 3.7.0 — 2026-12-12
 
 ### 改进
 

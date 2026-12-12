@@ -1,6 +1,6 @@
 # VoiceTyper macOS 架构总账
 
-> **定位**：本文是 `macos/`（Apple Silicon，macOS 14+，Swift 6）的现行架构权威总账（当前源码版本 **3.6.9**）。具体跨平台功能规格见 [dev-docs/specs/](../dev-docs/specs/README.md)，真机验收清单见 [dev-docs/verification/](../dev-docs/verification/README.md)，构建与配置字段见 [DEVELOPMENT.md](DEVELOPMENT.md)，早期批次逐轮实施明细可从 git 历史查阅。
+> **定位**：本文是 `macos/`（Apple Silicon，macOS 14+，Swift 6）的现行架构权威总账（当前源码版本 **3.7.0**）。具体跨平台功能规格见 [dev-docs/specs/](../dev-docs/specs/README.md)，真机验收清单见 [dev-docs/verification/](../dev-docs/verification/README.md)，构建与配置字段见 [DEVELOPMENT.md](DEVELOPMENT.md)，早期批次逐轮实施明细可从 git 历史查阅。
 
 ---
 
@@ -89,7 +89,7 @@ VoiceTyper macOS 为**单进程、前后端一体、默认完全离线**的菜�
 | D9 | HUD 渲染与「不显示」语义 | **严禁对 `NSVisualEffectView` 做 `layer.transform`**；HUD 保持完全鼠标穿透（`ignoresMouseEvents = true`）；「不显示」仅隐藏过程态，保留错误、无语音与主动复制提示。 |
 | D10 | 版本更新 | 仅菜单手动「检查更新…」，**不引入 Sparkle、不做后台联网轮询**。 |
 | D11 | 改写与回复边界 | 默认关闭（`assist.enabled = false`），遵循 `INV-1`–`INV-6`（零静默读屏、零指令污染、选区可编辑性硬上限、原地替换走 `replaceSelection` 一步撤销、回复与只读/无法确认走不抢焦点 `ResultCardController` + 关卡后 30s 剪贴板恢复）。 |
-| D12 | 版本号口径 | 双端同步发布，当前源码版本号 **3.6.9**（CI `release.yml` 强制校验 `MARKETING_VERSION` 与 Windows `<Version>` 一致）。 |
+| D12 | 版本号口径 | 双端同步发布，当前源码版本号 **3.7.0**（CI `release.yml` 强制校验 `MARKETING_VERSION` 与 Windows `<Version>` 一致）。 |
 
 ---
 
@@ -110,9 +110,9 @@ VoiceTyper macOS 为**单进程、前后端一体、默认完全离线**的菜�
 
 ## 6. 近期演进与验证状态摘要
 
-**未发布 · [意图评估与响应体验](../dev-docs/specs/007-intent-and-responsiveness/design.md)**　新增 120 条共享合成任务，区分意图、落地和错标保护。继续使用 AX 复核与既有音频参数。已做 Swift 语法和本地化键集静态核对，尚未在 Xcode 编译或运行。[实验与限制](../dev-docs/specs/007-intent-and-responsiveness/acceptance.md)。
+**3.7.0 · [意图评估与响应体验](../dev-docs/specs/007-intent-and-responsiveness/design.md)**　新增 120 条共享合成任务，区分意图、落地和错标保护。继续使用 AX 复核与既有音频参数。已做 Swift 语法和本地化键集静态核对，尚未在 Xcode 编译或运行。[实验与限制](../dev-docs/specs/007-intent-and-responsiveness/acceptance.md)。
 
-**未发布 · [共享热键与结果保护](../dev-docs/specs/006-safe-assist/design.md)**　中断与再次切换会撤销待决选区读取，浮窗区分未确认选区和保留原文。异常结束或模式不明不自动改写，卡片按实际复制状态提示。已做 Swift 语法解析和本地化键集静态核对，尚待 Xcode 编译、单元测试和 Apple Silicon 真机验收。见[验证步骤](../dev-docs/verification/assist-mode.md)。
+**3.7.0 · [共享热键与结果保护](../dev-docs/specs/006-safe-assist/design.md)**　中断与再次切换会撤销待决选区读取，浮窗区分未确认选区和保留原文。异常结束或模式不明不自动改写，卡片按实际复制状态提示。已做 Swift 语法解析和本地化键集静态核对，尚待 Xcode 编译、单元测试和 Apple Silicon 真机验收。见[验证步骤](../dev-docs/verification/assist-mode.md)。
 
 | 版本 / 批次 | 核心里程碑 | 权威规格 / 依据 | 当前验证口径（区分自动化与真机） |
 | --- | --- | --- | --- |
