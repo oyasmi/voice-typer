@@ -97,6 +97,7 @@ internal sealed class AppCoordinator : IDisposable
     /// <summary>听写流程内的一次性错误（识别失败/插入失败/焦点变化）超时自愈到 Idle，
     /// 使托盘状态与 HUD（2.5s 自动隐藏）同步回落，避免一直停留在红色错误态直到下一次听写。</summary>
     private System.Windows.Forms.Timer? _dictationErrorRecoveryTimer;
+    private System.Windows.Forms.Timer? _resumeReinstallDebounce;
     private bool _isCheckingForUpdates;
     private bool _pendingSuccessShowsWhenHidden;
     private int _holdEscHintRemaining = 5;
@@ -180,6 +181,7 @@ internal sealed class AppCoordinator : IDisposable
     private void HandleSystemInterruption()
     {
         _isSystemInterrupted = true;
+        CancelResumeDebounce();
         CancelInFlightMicProbe();
         _setupForm?.SetSystemInterrupted(true);
         StopMicTest();
@@ -190,7 +192,25 @@ internal sealed class AppCoordinator : IDisposable
     {
         _isSystemInterrupted = false;
         _setupForm?.SetSystemInterrupted(false);
-        _controller?.HandleSystemResumed();
+        // 唤醒/解锁往往在数十毫秒内连续触发 SessionUnlock + ConsoleConnect + PowerResume；
+        // 350ms 尾沿防抖合并为单次低级钩子重建与设备缓存作废，避免短时抖动。
+        CancelResumeDebounce();
+        var timer = new System.Windows.Forms.Timer { Interval = 350 };
+        timer.Tick += (_, _) =>
+        {
+            CancelResumeDebounce();
+            if (!_isSystemInterrupted) _controller?.HandleSystemResumed();
+        };
+        _resumeReinstallDebounce = timer;
+        timer.Start();
+    }
+
+    private void CancelResumeDebounce()
+    {
+        if (_resumeReinstallDebounce is not { } timer) return;
+        _resumeReinstallDebounce = null;
+        timer.Stop();
+        timer.Dispose();
     }
 
     /// <summary>
@@ -240,6 +260,7 @@ internal sealed class AppCoordinator : IDisposable
     {
         _dictationErrorRecoveryTimer?.Stop();
         _dictationErrorRecoveryTimer?.Dispose();
+        CancelResumeDebounce();
         CancelInFlightMicProbe();
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
@@ -413,10 +434,42 @@ internal sealed class AppCoordinator : IDisposable
         if (assistKeyChanged)
             _cachedAssistApiKey = string.IsNullOrEmpty(newAssistApiKey) ? (SecretReadStatus.NotSaved, "") : (SecretReadStatus.Ok, newAssistApiKey!);
 
+        bool requiresControllerRebuild = !HotkeyConfigEquals(_config.Hotkey, draft.Hotkey)
+            || _config.Assist.Enabled != draft.Assist.Enabled
+            || _config.Assist.TriggerValue != draft.Assist.TriggerValue
+            || !HotkeyConfigEquals(_config.Assist.Hotkey, draft.Assist.Hotkey)
+            || _config.Audio.KeepWarm != draft.Audio.KeepWarm;
+        bool modelDirChanged = !string.Equals(_config.Asr.ModelDir, draft.Asr.ModelDir, StringComparison.Ordinal);
+
         if (keyChanged || assistKeyChanged || sectionsChanged)
         {
-            // 走重建路径：控制器构造时会重新从 SecretStore 读密钥，新密钥立即生效。
-            ReloadAndReevaluate();
+            if (requiresControllerRebuild || _controller is null)
+            {
+                // 热键、改写触发方式或 15s 热保持策略变更需重建控制器。
+                ReloadAndReevaluate();
+            }
+            else
+            {
+                // 非热键 / 非热保持变更走原地热更新，避免撕毁全局键盘钩子与空闲热保持流。
+                _config = draft.Validated();
+                _configGeneration++;
+                _traceLogger.UpdatePath(_config.Llm.TraceLogPath);
+                L10n.Apply(_config.UI.InterfaceLanguageValue);
+                _asrService.UpdateConfig(_config.Asr);
+                _asrService.UpdateVocabulary(_config.Vocabulary);
+                _controller.ApplyConfigInPlace(_config);
+                RefreshAssistConfiguredCache();
+                _hud?.ApplyConfig(_config.UI);
+                _resultCard?.ApplyConfig(_config.UI);
+                if (_setupForm is { IsDisposed: false })
+                {
+                    _setupForm.LoadEditableContent(_config);
+                    _setupFormLoadedGeneration = _configGeneration;
+                }
+                UpdateTray();
+                SyncOnboarding();
+                if (modelDirChanged) ReevaluateReadiness();
+            }
             // 换了输入设备：之前的探测结果测的是旧设备，重新测一次。
             if (audioDeviceChanged) ProbeMicrophone(isFirstProbe: false);
         }

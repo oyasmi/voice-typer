@@ -270,18 +270,18 @@ internal sealed class VoiceTyperController : IDisposable
         _text.ScheduleDeferredClipboardRestore(TextInsertionService.ReadOnlyClipboardRestoreDelay);
     }
 
-    private readonly AppConfig _config;
+    private AppConfig _config;
     private readonly IDictationSessionFactory _sessions;
     private readonly IHotkeyListening _hotkey;
     private readonly IAudioCapturing _audio;
     private readonly ITextInserting _text;
     private readonly ISelectionCapturing? _selectionCapture;
     private readonly bool _ownsSelectionCapture;
-    private readonly LlmCorrector? _llm;
-    private readonly IAssistExecuting? _assistant;
+    private LlmCorrector? _llm;
+    private IAssistExecuting? _assistant;
     private readonly CorrectionTraceLogger? _traceLogger;
-    /// <summary>由 <c>config.Vocabulary</c> 编译；词汇变化会重建控制器（与其余配置段一致）。</summary>
-    private readonly VocabularyReplacer _vocabulary;
+    /// <summary>由 <c>config.Vocabulary</c> 编译；支持非热键变更时原地热更新。</summary>
+    private VocabularyReplacer _vocabulary;
     private readonly Func<long> _now;
     private readonly Action<Action> _post;
     private readonly Func<TimeSpan, Action, IDisposable> _schedule;
@@ -603,6 +603,28 @@ internal sealed class VoiceTyperController : IDisposable
             _isRunning = false;
             throw;
         }
+    }
+
+    /// <summary>原地热更新非热键配置（语言、词汇、输入设备、LLM/改写参数与密钥、校对日志），
+    /// 避免重建控制器导致卸载键盘钩子、释放 15s 热保持流与重建 UIA 工作线程。</summary>
+    public void ApplyConfigInPlace(AppConfig newConfig)
+    {
+        if (HasActiveDictation) return;
+        var validated = newConfig.Validated();
+        var oldDevice = _config.Audio.InputDevice;
+        _config = validated;
+        _vocabulary = new VocabularyReplacer(validated.Vocabulary);
+        if (!string.Equals(oldDevice, validated.Audio.InputDevice, StringComparison.Ordinal))
+        {
+            _audio.InvalidateInput();
+            _audio.PrepareInput(AudioInputPolicy.FromConfigValue(validated.Audio.InputDevice));
+        }
+        var oldLlm = _llm;
+        _llm = CreateLlmCorrector(validated);
+        oldLlm?.Dispose();
+        var oldAssistant = _assistant;
+        _assistant = CreateLlmAssistant(validated);
+        (oldAssistant as IDisposable)?.Dispose();
     }
 
     /// <summary>立即释放 15 秒连续听写热保持中的空闲麦克风流（例如开始麦克风电平测试前）。</summary>
@@ -1597,6 +1619,7 @@ internal sealed class VoiceTyperController : IDisposable
                 if (outcome.Succeeded) FlushAssistPreview(utterance);
                 utterance.IsAssisting = false;
                 utterance.Metrics.Timings.LlmCompletedAt = completedAt;
+                utterance.Metrics.Timings.LlmRetriedWithoutThinking = outcome.RetriedWithoutThinking;
                 if (outcome.Succeeded && !string.IsNullOrEmpty(outcome.Text))
                 {
                     Finish(new Outcome.AssistSucceeded(outcome.Text, mode, outcome.Mode, outcome.IsTruncated, instruction));
@@ -1651,6 +1674,7 @@ internal sealed class VoiceTyperController : IDisposable
             // 选区和生成请求由控制器执行，ASR 会话中没有这段耗时。
             sessionTimings.LlmStartedAt = metrics.Timings.LlmStartedAt;
             sessionTimings.LlmCompletedAt = metrics.Timings.LlmCompletedAt;
+            sessionTimings.LlmRetriedWithoutThinking = metrics.Timings.LlmRetriedWithoutThinking;
         }
         if (utterance.TailSpeechFrozen)
         {

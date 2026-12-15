@@ -237,8 +237,14 @@ internal static class CtcPrefixBeamSearch
                     if (k == last)
                     {
                         // 停留在同一个 token；重复 token 之间必须隔 blank 才算新发射。
-                        Accumulate(hypothesis.Prefix, double.NegativeInfinity, hypothesis.Pnb + delta);
-                        Accumulate(Child(hypothesis.Prefix, k), double.NegativeInfinity, hypothesis.Pb + delta);
+                        if (hypothesis.Pnb > double.NegativeInfinity)
+                        {
+                            Accumulate(hypothesis.Prefix, double.NegativeInfinity, hypothesis.Pnb + delta);
+                        }
+                        if (hypothesis.Pb > double.NegativeInfinity)
+                        {
+                            Accumulate(Child(hypothesis.Prefix, k), double.NegativeInfinity, hypothesis.Pb + delta);
+                        }
                     }
                     else
                     {

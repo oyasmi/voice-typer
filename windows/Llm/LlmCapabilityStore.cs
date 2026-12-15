@@ -70,7 +70,19 @@ internal sealed class FileLlmCapabilityStore : ILlmCapabilityStore
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-                File.WriteAllLines(_path, entries);
+                var tmp = $"{_path}.{Guid.NewGuid():N}.tmp";
+                try
+                {
+                    File.WriteAllLines(tmp, entries);
+                    if (File.Exists(_path))
+                        File.Replace(tmp, _path, destinationBackupFileName: null, ignoreMetadataErrors: true);
+                    else
+                        File.Move(tmp, _path);
+                }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                }
             }
             catch (Exception ex)
             {

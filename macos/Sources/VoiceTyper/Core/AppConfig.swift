@@ -552,15 +552,19 @@ struct UIConfig: Codable, Equatable {
     var hudPosition: HUDPosition
     /// 界面语言。默认中文；改动需要重启应用才全面生效（设置页已明示）。
     var interfaceLanguage: AppLanguage
+    /// 麦克风真正开始收音时播放一声轻提示音（默认关闭，与 Windows `ui.ready_sound` 对齐）。
+    var readySound: Bool
 
     init(
         opacity: Double = 0.85,
         hudPosition: HUDPosition = .bottomCenter,
-        interfaceLanguage: AppLanguage = .zh
+        interfaceLanguage: AppLanguage = .zh,
+        readySound: Bool = false
     ) {
         self.opacity = opacity
         self.hudPosition = hudPosition
         self.interfaceLanguage = interfaceLanguage
+        self.readySound = readySound
     }
 
     init(from decoder: Decoder) throws {
@@ -577,12 +581,14 @@ struct UIConfig: Codable, Equatable {
             default: AppLanguage.zh.rawValue, field: "ui.interface_language"
         )
         self.interfaceLanguage = AppLanguage(rawValue: rawLanguage) ?? .zh
+        self.readySound = decodeLossy(container, Bool.self, forKey: .readySound, default: false, field: "ui.ready_sound")
     }
 
     enum CodingKeys: String, CodingKey {
         case opacity
         case hudPosition = "hud_position"
         case interfaceLanguage = "interface_language"
+        case readySound = "ready_sound"
     }
 }
 

@@ -69,7 +69,12 @@ internal sealed class VocabularyReplacer
             current = next;
         }
         var builder = new StringBuilder(text.Length);
-        foreach (var scalar in current) builder.Append(new Rune(scalar).ToString());
+        Span<char> utf16 = stackalloc char[2];
+        foreach (var scalar in current)
+        {
+            int written = new Rune(scalar).EncodeToUtf16(utf16);
+            builder.Append(utf16[..written]);
+        }
         return builder.ToString();
     }
 
@@ -117,8 +122,10 @@ internal sealed class VocabularyReplacer
         return (active, droppedByVocab);
     }
 
+    private static readonly char[] UnsafeTagChars = { '<', '>', '\n', '\r' };
+
     private static bool ContainsUnsafeTagChars(string value) =>
-        value.IndexOfAny(new[] { '<', '>', '\n', '\r' }) >= 0;
+        value.IndexOfAny(UnsafeTagChars) >= 0;
 
     private int[] ApplyOnce(int[] text)
     {

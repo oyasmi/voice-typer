@@ -131,6 +131,9 @@ internal sealed class ModelDownloader : IModelDownloading
             var destPath = Path.Combine(_destination, spec.Name);
             if (File.Exists(destPath) && Sha256Matches(destPath, spec.Sha256))
             {
+                // 目标文件已完整校验通过：顺带清理历史中断残留的 .part 与 .seg* 碎片（对齐 macOS）。
+                TryDelete(Path.Combine(_destination, spec.Name + ".part"));
+                RemoveSegmentFiles(spec);
                 completedBytes += spec.SizeHint;
                 onProgress(Math.Min(1.0, (double)completedBytes / totalBytes));
                 continue;
@@ -267,8 +270,7 @@ internal sealed class ModelDownloader : IModelDownloading
 
     private void InstallPart(FileSpec spec, string partPath, string destPath)
     {
-        TryDelete(destPath);
-        File.Move(partPath, destPath);
+        File.Move(partPath, destPath, overwrite: true);
         RemoveSegmentFiles(spec); // 该文件的分段残留（若有）一并清掉
     }
 
@@ -490,9 +492,8 @@ internal sealed class ModelDownloader : IModelDownloading
         }
 
         await using var httpStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        // bufferSize=1：不做 FileStream 内部缓冲，写入后长度即真实进度，续传只需看文件长度。
         await using var fileStream = new FileStream(SegmentPath(spec, index),
-            resumed > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 1, useAsync: true);
+            resumed > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 64 * 1024, useAsync: true);
 
         using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         stallCts.CancelAfter(StallTimeout);

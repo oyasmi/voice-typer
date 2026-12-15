@@ -37,6 +37,7 @@ enum AppSceneCategory: String, Sendable, Equatable {
         "com.exafunction.windsurf",
         "com.panic.nova",
         "com.trae.app",
+        "com.google.android.studio",
     ]
 
     private static let chatBundleIDs: Set<String> = [
@@ -68,6 +69,8 @@ enum AppSceneCategory: String, Sendable, Equatable {
         "com.lukilabs.lukiapp", // Craft
         "abnerworks.typora",
         "com.microsoft.word",
+        "com.microsoft.outlook",
+        "com.microsoft.onenote.mac",
         "com.kingsoft.wpsoffice.mac",
         "com.ulyssesapp.mac",
         "pro.writer.mac",

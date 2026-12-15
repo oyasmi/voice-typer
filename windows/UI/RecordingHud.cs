@@ -151,7 +151,7 @@ internal sealed class RecordingHud : Form
         ShowInTaskbar = false;
         TopMost = true;
         _userOpacity = Math.Clamp(uiConfig.Opacity, ConfigLimits.OpacityMin, ConfigLimits.OpacityMax);
-        Opacity = _userOpacity;
+        Opacity = EffectiveOpacity;
         _placement = uiConfig.HudPositionValue;
         BackColor = SurfaceBottom;
         DoubleBuffered = true;
@@ -166,9 +166,38 @@ internal sealed class RecordingHud : Form
 
         HandleCreated += (_, _) => RefreshCornerStrategy();
         Resize += (_, _) => ApplyRoundedRegionIfNeeded();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnSystemDisplayOrPreferenceChanged;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnSystemDisplayOrPreferenceChanged;
 
         _animationTimer = new System.Windows.Forms.Timer { Interval = 16 };
         _animationTimer.Tick += (_, _) => AnimationTick();
+    }
+
+    private double EffectiveOpacity => SystemInformation.HighContrast ? 1.0 : _userOpacity;
+
+    private void OnSystemDisplayOrPreferenceChanged(object? sender, EventArgs e)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                _targetScreen = null;
+                if (!_isFading)
+                {
+                    Opacity = EffectiveOpacity;
+                    RefreshCornerStrategy();
+                }
+                if (Visible)
+                {
+                    _targetScreen = ResolveTargetScreen();
+                    ComputeAnchor(_targetScreen);
+                    Relayout(allowMorph: false);
+                }
+            });
+        }
+        catch { /* 窗体关闭竞态忽略 */ }
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -561,7 +590,7 @@ internal sealed class RecordingHud : Form
     {
         _isFading = false;
         _userOpacity = Math.Clamp(opacity, ConfigLimits.OpacityMin, ConfigLimits.OpacityMax);
-        Opacity = _userOpacity;
+        Opacity = EffectiveOpacity;
         RefreshCornerStrategy();
         if (_hideAfterFade) HideNow();
     }
@@ -1627,6 +1656,8 @@ internal sealed class RecordingHud : Form
     {
         if (disposing)
         {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnSystemDisplayOrPreferenceChanged;
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemDisplayOrPreferenceChanged;
             _animationTimer.Dispose();
             _transientHideTimer?.Dispose();
             _warningRestoreTimer?.Dispose();

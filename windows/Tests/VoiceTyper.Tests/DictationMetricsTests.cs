@@ -158,4 +158,18 @@ public class DictationMetricsTests
         m.Timings.LlmStartedAt = Ms(1000);
         Assert.Contains("first_preview=405 as_mode_ms=100 as_text_ms=320 mic_path=warm", m.SummaryLine());
     }
+
+    [Fact]
+    public void SummaryLine_IncludesFinalizeTimeoutAndLlmFailWhenPresent()
+    {
+        var m = new DictationMetrics();
+        Assert.DoesNotContain("finalize_timeout=", m.SummaryLine());
+        Assert.DoesNotContain("llm_fail=", m.SummaryLine());
+
+        m.Timings.FinalizeTimedOut = true;
+        m.Timings.LlmFallback = AsrSessionTimings.LlmFallbackKind.Timeout;
+        var line = m.SummaryLine();
+        Assert.Contains("finalize_timeout=1", line);
+        Assert.Contains("llm_fail=timeout", line);
+    }
 }

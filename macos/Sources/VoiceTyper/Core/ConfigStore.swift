@@ -191,6 +191,7 @@ final class ConfigStore {
           opacity: \(yamlNumber(config.ui.opacity))
           hud_position: \(yamlString(config.ui.hudPosition.rawValue))
           interface_language: \(yamlString(config.ui.interfaceLanguage.rawValue))
+          ready_sound: \(config.ui.readySound ? "true" : "false")
         vocabulary:
           bias: \(yamlString(config.vocabulary.bias.rawValue))
         \(vocabularyEntriesBlock)

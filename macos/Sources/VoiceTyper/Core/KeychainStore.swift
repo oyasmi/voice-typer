@@ -15,6 +15,33 @@ enum KeychainStore {
     private static let legacyAssistAccount = "rewrite_llm_api_key"
     private static let service = AppConstants.bundleIdentifier
 
+    /// 进程内只读缓存：仅缓存 `.success` 结果（失败不缓存，便于 ACL 恢复后立即生效），
+    /// 写入或删除成功时同步刷新，避免每次展开菜单栏或保存非 LLM 设置都在主线程同步 IPC 访问钥匙串。
+    private final class MemoryCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [SecretSlot: String] = [:]
+
+        func get(_ slot: SecretSlot) -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            return values[slot]
+        }
+
+        func set(_ value: String, for slot: SecretSlot) {
+            lock.lock()
+            values[slot] = value
+            lock.unlock()
+        }
+
+        func remove(_ slot: SecretSlot) {
+            lock.lock()
+            values.removeValue(forKey: slot)
+            lock.unlock()
+        }
+    }
+
+    private static let cache = MemoryCache()
+
     /// 构造禁止交互弹窗的认证上下文（替代在 macOS 11 废弃的 `kSecUseAuthenticationUIFail`）。
     private static func nonInteractiveAuthContext() -> LAContext {
         let context = LAContext()
@@ -92,15 +119,24 @@ enum KeychainStore {
     }
 
     static func loadAPIKeyResult(slot: SecretSlot) -> Result<String, KeychainReadError> {
-        guard slot == .llmAssist else {
-            return loadAccountResult(account: slot.rawValue)
+        if let cached = cache.get(slot) {
+            return .success(cached)
         }
-        return migrateSecret(
-            readNew: { loadAccountResult(account: SecretSlot.llmAssist.rawValue) },
-            readLegacy: { loadAccountResult(account: legacyAssistAccount) },
-            writeNew: { saveAccountResult($0, account: SecretSlot.llmAssist.rawValue) },
-            deleteLegacy: { deleteAccountBestEffort(account: legacyAssistAccount) }
-        )
+        let result: Result<String, KeychainReadError>
+        if slot == .llmAssist {
+            result = migrateSecret(
+                readNew: { loadAccountResult(account: SecretSlot.llmAssist.rawValue) },
+                readLegacy: { loadAccountResult(account: legacyAssistAccount) },
+                writeNew: { saveAccountResult($0, account: SecretSlot.llmAssist.rawValue) },
+                deleteLegacy: { deleteAccountBestEffort(account: legacyAssistAccount) }
+            )
+        } else {
+            result = loadAccountResult(account: slot.rawValue)
+        }
+        if case .success(let value) = result {
+            cache.set(value, for: slot)
+        }
+        return result
     }
 
     static func loadLLMAPIKeyResult() -> Result<String, KeychainReadError> {
@@ -206,8 +242,13 @@ enum KeychainStore {
     /// 传入空字符串会删除已保存的密钥；对于 `.llmAssist`，保存新密钥与清除密钥成功后均同步清理旧槽。
     static func saveAPIKeyResult(_ key: String, slot: SecretSlot) -> Result<Void, KeychainSaveError> {
         let result = saveAccountResult(key, account: slot.rawValue)
-        if case .success = result, slot == .llmAssist {
-            deleteAccountBestEffort(account: legacyAssistAccount)
+        if case .success = result {
+            if slot == .llmAssist {
+                deleteAccountBestEffort(account: legacyAssistAccount)
+            }
+            cache.set(key.trimmingCharacters(in: .whitespacesAndNewlines), for: slot)
+        } else {
+            cache.remove(slot)
         }
         return result
     }

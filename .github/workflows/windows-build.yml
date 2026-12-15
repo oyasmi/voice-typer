@@ -23,6 +23,10 @@ on:
       - ".github/workflows/windows-build.yml"
   workflow_dispatch:
 
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: windows-latest

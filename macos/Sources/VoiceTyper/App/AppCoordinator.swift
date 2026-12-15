@@ -40,6 +40,8 @@ final class AppCoordinator {
             }
         }
     }
+    /// 当前听写会话是否已播放过就绪轻提示音，确保每次听写至多响一次。
+    private var hasPlayedReadyCueForCurrentSession = false
     /// 刚结束的那段听写的错误说明，菜单栏短暂显示后回落。只影响显示，不影响就绪度。
     private var dictationError: String?
     /// 当前控制器里校对器所用的 API Key，用来发现"只改了 Key"的保存。
@@ -1238,6 +1240,7 @@ final class AppCoordinator {
             pendingRecordingHUDItem = nil
             switch phase {
             case .recording:
+                hasPlayedReadyCueForCurrentSession = false
                 dismissResultCardIfVisible()
                 activeDictationIntent = voiceTyperController?.activeSessionIntent ?? .dictate
                 clearDictationError()
@@ -1256,6 +1259,12 @@ final class AppCoordinator {
         case .warning(let message):
             recordingHUDController?.flashWarning(message)
         case .audioLevel(let level):
+            if !hasPlayedReadyCueForCurrentSession {
+                hasPlayedReadyCueForCurrentSession = true
+                if config.ui.readySound {
+                    ReadyCuePlayer.play()
+                }
+            }
             recordingHUDController?.updateLevel(level)
             forwardToOnboarding(.level(level))
         case .correctionStarted:

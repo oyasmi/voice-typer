@@ -1768,4 +1768,23 @@ public class VoiceTyperControllerTests
         Assert.Contains("asr_ui=5", line);
     }
 
+    [Fact]
+    public void ApplyConfigInPlace_UpdatesVocabularyAndAudioWithoutRestartingHotkey()
+    {
+        var h = Started();
+        var updated = new AppConfig();
+        updated.Audio.InputDevice = AudioConfig.System;
+        updated.Vocabulary.Entries.Add(new VocabularyEntry { Term = "VoiceTyper", Aliases = new() { "语音打字" } });
+
+        var prepareBefore = h.Audio.PrepareCount;
+        h.Controller.ApplyConfigInPlace(updated);
+
+        Assert.Equal(prepareBefore + 1, h.Audio.PrepareCount);
+        Assert.IsType<AudioInputPolicy.SystemDefault>(h.Audio.PreparedPolicy);
+
+        h.HoldFor(600);
+        h.Session.OnFinal!("我喜欢语音打字");
+        Assert.Equal(new[] { "我喜欢 VoiceTyper" }, h.Text.Inserted);
+    }
+
 }

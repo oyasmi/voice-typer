@@ -12,6 +12,9 @@ final class HotkeyRecorderView: NSView {
     /// 录制期间出现较长校验说明时回调给外侧提示区，避免挤在 240pt 录制框内被截断。
     var onValidationMessage: ((String) -> Void)?
 
+    /// 自定义无障碍朗读名称；未指定时默认使用「听写热键录制器」。
+    var accessibilityLabelText: String?
+
     var config = HotkeyConfig() {
         didSet { updateAppearance() }
     }
@@ -50,7 +53,7 @@ final class HotkeyRecorderView: NSView {
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
 
     override func accessibilityLabel() -> String? {
-        L("听写热键录制器")
+        accessibilityLabelText ?? L("听写热键录制器")
     }
 
     override func accessibilityValue() -> Any? {
@@ -318,6 +321,7 @@ final class HotkeyRecorderView: NSView {
 struct HotkeyRecorder: NSViewRepresentable {
     let config: HotkeyConfig
     var cancelNonce: Int = 0
+    var accessibilityLabel: String? = nil
     let onBegin: () -> Bool
     let onCapture: (HotkeyConfig) -> Void
     let onCancel: () -> Void
@@ -332,6 +336,7 @@ struct HotkeyRecorder: NSViewRepresentable {
     func makeNSView(context: Context) -> HotkeyRecorderView {
         context.coordinator.lastCancelNonce = cancelNonce
         let view = HotkeyRecorderView()
+        view.accessibilityLabelText = accessibilityLabel
         view.onBeginRecording = onBegin
         view.onCapture = onCapture
         view.onCancelRecording = onCancel
@@ -341,6 +346,7 @@ struct HotkeyRecorder: NSViewRepresentable {
     }
 
     func updateNSView(_ view: HotkeyRecorderView, context: Context) {
+        view.accessibilityLabelText = accessibilityLabel
         view.onBeginRecording = onBegin
         view.onCapture = onCapture
         view.onCancelRecording = onCancel

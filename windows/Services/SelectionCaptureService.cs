@@ -313,7 +313,7 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         "weixin", "wechat", "wxwork", "qq", "tim", "dingtalk", "feishu", "lark", "telegram",
         "wps", "et", "wpp", "wpspdf",
         "acrobat", "acrord32", "foxitpdfreader", "foxitreader", "sumatrapdf",
-        "notion", "slack", "discord", "teams", "ms-teams",
+        "notion", "slack", "discord", "teams", "ms-teams", "claude", "linear", "figma",
     };
 
     /// <summary>

@@ -34,6 +34,7 @@ struct AssistSettingsView: View {
                             HotkeyRecorder(
                                 config: vm.assistHotkeyConfig,
                                 cancelNonce: vm.assistHotkeyRecordingCancelNonce,
+                                accessibilityLabel: L("改写与回复独立热键录制器"),
                                 onBegin: { vm.beginAssistHotkeyRecording() },
                                 onCapture: { vm.setDraftAssistRecordedHotkey($0) },
                                 onCancel: { vm.cancelAssistHotkeyRecording() },

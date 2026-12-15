@@ -611,6 +611,24 @@ internal sealed class FluentSlider : Control
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Func<decimal, string>? FormatValue { get; set; }
 
+    protected override AccessibleObject CreateAccessibilityInstance() => new FluentSliderAccessibleObject(this);
+
+    private sealed class FluentSliderAccessibleObject : ControlAccessibleObject
+    {
+        private readonly FluentSlider _owner;
+        public FluentSliderAccessibleObject(FluentSlider owner) : base(owner) => _owner = owner;
+        public override AccessibleRole Role => AccessibleRole.Slider;
+        public override string Value
+        {
+            get
+            {
+                var current = _owner.Value;
+                return _owner.FormatValue?.Invoke(current)
+                    ?? current.ToString($"F{_owner._decimalPlaces}", System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+    }
+
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public decimal Minimum
     {

@@ -286,6 +286,16 @@ final class ASRService {
             }
             state = .ready
             scheduleIdleUnloadIfNeeded()
+            // 模型首次加载完后在空闲 asrQueue 上用 0.5s 静音轻量预热 ORT 算子与内存分配器，
+            // 消除首次听写时的惰性初始化毛刺；若此时已有活跃会话则直接跳过。
+            if built is SenseVoiceEngine, !hasActiveSessions() {
+                asrQueue.async { [weak self] in
+                    guard let self, !self.hasActiveSessions(),
+                          let engine = self.currentEngine() as? SenseVoiceEngine else { return }
+                    engine.resetAbort()
+                    _ = try? engine.recognize([Float](repeating: 0, count: 8000))
+                }
+            }
         case .failure(let error):
             AppLog.asr.error("模型加载失败: \(String(describing: error), privacy: .public)")
             state = .failed(error.localizedDescription)

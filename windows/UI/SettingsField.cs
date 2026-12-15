@@ -51,6 +51,10 @@ internal sealed class SettingsField : Panel
         title.AutoSize = description.AutoSize = false;
         title.TabStop = description.TabStop = false;
         title.UseMnemonic = description.UseMnemonic = false;
+        if (string.IsNullOrEmpty(editor.AccessibleName) && !string.IsNullOrWhiteSpace(title.Text))
+        {
+            editor.AccessibleName = title.Text;
+        }
         Controls.AddRange(new Control[] { title, description, editor });
         editor.TabIndex = 0;
     }

@@ -135,45 +135,67 @@ enum FocusGeometry {
     }
 
     /// 焦点元素的插入点矩形（Cocoa 坐标）：`kAXSelectedTextRange` → `kAXBoundsForRange`，
-    /// 长度 0 取不到时依次试选区后一个字符、前一个字符（取其后沿）。取不到或超时预算用尽返回 nil。
+    /// 长度 0 取不到时依次试选区后一个字符、前一个字符（取其后沿）；网页容器（WebKit / Chromium）
+    /// 回退读取 `AXSelectedTextMarkerRange` → `AXBoundsForTextMarkerRange`。取不到或超时预算用尽返回 nil。
     @MainActor
     static func caretRect() -> CGRect? {
         guard AXIsProcessTrusted(), let primaryHeight = primaryScreenHeight(),
               let element = AXMessaging.focusedElement(timeout: AXMessaging.probeTimeout) else { return nil }
         let deadline = DispatchTime.now().uptimeNanoseconds &+ totalProbeBudgetNanos
+        let frames = NSScreen.screens.map(\.frame)
 
         var rangeObject: CFTypeRef?
-        guard DispatchTime.now().uptimeNanoseconds < deadline,
-              AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeObject) == .success,
-              let rangeObject, CFGetTypeID(rangeObject) == AXValueGetTypeID() else { return nil }
-        var selection = CFRange()
-        guard AXValueGetValue(rangeObject as! AXValue, .cfRange, &selection), selection.location >= 0 else { return nil }
+        if DispatchTime.now().uptimeNanoseconds < deadline,
+           AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeObject) == .success,
+           let rangeObject, CFGetTypeID(rangeObject) == AXValueGetTypeID() {
+            var selection = CFRange()
+            if AXValueGetValue(rangeObject as! AXValue, .cfRange, &selection), selection.location >= 0 {
+                func bounds(location: Int, length: Int) -> CGRect? {
+                    guard DispatchTime.now().uptimeNanoseconds < deadline else { return nil }
+                    var range = CFRange(location: location, length: length)
+                    guard let rangeValue = AXValueCreate(.cfRange, &range) else { return nil }
+                    var boundsObject: CFTypeRef?
+                    guard AXUIElementCopyParameterizedAttributeValue(
+                        element, kAXBoundsForRangeParameterizedAttribute as CFString, rangeValue, &boundsObject
+                    ) == .success, let boundsObject, CFGetTypeID(boundsObject) == AXValueGetTypeID() else { return nil }
+                    var rect = CGRect.zero
+                    guard AXValueGetValue(boundsObject as! AXValue, .cgRect, &rect) else { return nil }
+                    return cocoaRect(fromAX: rect, primaryScreenHeight: primaryHeight)
+                }
 
-        let frames = NSScreen.screens.map(\.frame)
-        func bounds(location: Int, length: Int) -> CGRect? {
-            guard DispatchTime.now().uptimeNanoseconds < deadline else { return nil }
-            var range = CFRange(location: location, length: length)
-            guard let rangeValue = AXValueCreate(.cfRange, &range) else { return nil }
+                if let rect = bounds(location: selection.location, length: 0), isPlausibleCaret(rect, screenFrames: frames) {
+                    return rect
+                }
+                if let rect = bounds(location: selection.location, length: 1), isPlausibleCaret(rect, screenFrames: frames) {
+                    return rect
+                }
+                if selection.location > 0, let previous = bounds(location: selection.location - 1, length: 1) {
+                    // 前一个字符的后沿就是插入点。
+                    let rect = CGRect(x: previous.maxX, y: previous.minY, width: 0, height: previous.height)
+                    if isPlausibleCaret(rect, screenFrames: frames) {
+                        return rect
+                    }
+                }
+            }
+        }
+
+        // 网页内容区（Safari / WebKit / Chromium contenteditable）回退 TextMarkerRange 几何探测。
+        guard DispatchTime.now().uptimeNanoseconds < deadline else { return nil }
+        var markerRange: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, "AXSelectedTextMarkerRange" as CFString, &markerRange) == .success,
+           let markerRange,
+           DispatchTime.now().uptimeNanoseconds < deadline {
             var boundsObject: CFTypeRef?
-            guard AXUIElementCopyParameterizedAttributeValue(
-                element, kAXBoundsForRangeParameterizedAttribute as CFString, rangeValue, &boundsObject
-            ) == .success, let boundsObject, CFGetTypeID(boundsObject) == AXValueGetTypeID() else { return nil }
-            var rect = CGRect.zero
-            guard AXValueGetValue(boundsObject as! AXValue, .cgRect, &rect) else { return nil }
-            return cocoaRect(fromAX: rect, primaryScreenHeight: primaryHeight)
-        }
-
-        if let rect = bounds(location: selection.location, length: 0), isPlausibleCaret(rect, screenFrames: frames) {
-            return rect
-        }
-        if let rect = bounds(location: selection.location, length: 1), isPlausibleCaret(rect, screenFrames: frames) {
-            return rect
-        }
-        if selection.location > 0, let previous = bounds(location: selection.location - 1, length: 1) {
-            // 前一个字符的后沿就是插入点。
-            let rect = CGRect(x: previous.maxX, y: previous.minY, width: 0, height: previous.height)
-            if isPlausibleCaret(rect, screenFrames: frames) {
-                return rect
+            if AXUIElementCopyParameterizedAttributeValue(
+                element, "AXBoundsForTextMarkerRange" as CFString, markerRange, &boundsObject
+            ) == .success, let boundsObject, CFGetTypeID(boundsObject) == AXValueGetTypeID() {
+                var rect = CGRect.zero
+                if AXValueGetValue(boundsObject as! AXValue, .cgRect, &rect) {
+                    let cocoa = cocoaRect(fromAX: rect, primaryScreenHeight: primaryHeight)
+                    if isPlausibleCaret(cocoa, screenFrames: frames) {
+                        return cocoa
+                    }
+                }
             }
         }
         return nil

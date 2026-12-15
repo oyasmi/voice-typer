@@ -861,10 +861,18 @@ final class SelectionCaptureService {
     /// - 可读到当前选区文本（含网页 TextMarker 路径）时要求与捕获时逐字一致；
     /// - AX 不可读或超时时保守返回 true，绝不误拦截正常改写。
     func isSelectionStillPresent(for context: SelectionContext) -> Bool {
+        if let expectedPID = context.frontmostPID,
+           let currentPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+           currentPID != expectedPID {
+            return false
+        }
         guard AXIsProcessTrusted(),
               let element = AXMessaging.focusedElement(timeout: Self.verifyAliveTimeout)
                 ?? context.frontmostPID.flatMap({ Self.focusedElementOfApplication(pid: $0, timeout: Self.verifyAliveTimeout) }) else {
             return true
+        }
+        if Self.inspectReadOnlySignal(of: element) == .readOnly {
+            return false
         }
 
         // 复制来源也可能在等待期间恢复 AX 能力，已知选区消失时不可追加到光标。
@@ -1062,6 +1070,20 @@ final class SelectionCaptureService {
         let focusedSignal = inspectReadOnlySignal(of: element)
 
         // 1) 标准路径：`kAXSelectedTextAttribute`
+        // 先读选区长度拦截超大选区（保留 4× UTF-16 代理对/组合字符余量），避免通过 AX IPC 序列化数 MB 文本。
+        let preRange = selectedRange(of: element)
+        if let preRange, maxChars > 0, preRange.length > maxChars * 4 {
+            return L1ElementProbe(
+                result: .oversized(charCount: preRange.length),
+                role: focusedRole,
+                hasFocusedElement: true,
+                confirmedEmptyByAX: false,
+                elementSignal: focusedSignal,
+                usedTextMarker: false,
+                menuState: nil,
+                editabilityBasis: .unknown
+            )
+        }
         var selectedObject: CFTypeRef?
         let textStatus = AXUIElementCopyAttributeValue(
             element,
@@ -1069,7 +1091,7 @@ final class SelectionCaptureService {
             &selectedObject
         )
         if textStatus == .success, let selectedText = selectedObject as? String, !selectedText.isEmpty {
-            let range = selectedRange(of: element)
+            let range = preRange ?? selectedRange(of: element)
             let ancestorEditable = focusedSignal == .editable
                 ? false
                 : hasEditableAncestor(

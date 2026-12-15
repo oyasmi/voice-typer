@@ -31,6 +31,8 @@ struct ASRSessionTimings: Equatable {
     var previewRuns = 0
     var previewSkipped = 0
     var previewMaxNanos: UInt64 = 0
+    /// 松键或取消时是否中止过仍在执行的预览推理。
+    var previewAborted = false
     /// 终稿看门狗是否触发过。
     var finalizeTimedOut = false
     /// 校对回落原文的原因；仅 `llmResult == .fellBack` 时有值。
@@ -217,7 +219,7 @@ struct DictationMetrics {
             ("llm_fail", timings.llmFallbackReason?.rawValue ?? "-"),
             ("preview_avg", timings.previewDeliveredCount == 0
                 ? "-" : Self.ms(timings.previewDeliveredNanos / UInt64(timings.previewDeliveredCount))),
-            ("final_wait", Self.ms(Self.interval(timings.finalizeDispatchedAt, timings.finalizeInferenceStartedAt))),
+            ("final_wait", Self.ms(Self.interval(timings.finalizeStartedAt, timings.finalizeInferenceStartedAt))),
             ("tail_speech", tailSpeech.map { $0 ? "1" : "0" } ?? "-"),
             ("insert_verify", insertVerify?.rawValue ?? "-"),
             ("clip_backup", Self.ms(clipBackupNanos)),
@@ -253,6 +255,9 @@ struct DictationMetrics {
         }
         if let asrUi = Self.interval(timings.finalizeInferenceCompletedAt, timings.asrCompletedAt) {
             fields.append(("asr_ui", Self.ms(asrUi)))
+        }
+        if timings.previewAborted {
+            fields.append(("preview_abort", "1"))
         }
         return "dictation " + fields.map { "\($0.0)=\($0.1)" }.joined(separator: " ")
     }

@@ -110,6 +110,9 @@ internal sealed class ResultCardForm : Form
         }
     }
 
+    private const int WM_SETTINGCHANGE = 0x001A;
+    private const int WM_THEMECHANGED = 0x031A;
+
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == WM_MOUSEACTIVATE)
@@ -118,6 +121,12 @@ internal sealed class ResultCardForm : Form
             return;
         }
         base.WndProc(ref m);
+        if (m.Msg is WM_SETTINGCHANGE or WM_THEMECHANGED)
+        {
+            BackColor = SystemInformation.HighContrast ? SystemColors.Window : SurfaceBottom;
+            ForeColor = SystemInformation.HighContrast ? SystemColors.WindowText : TitleTextColor;
+            Invalidate(true);
+        }
     }
 
     protected override void OnMouseDown(MouseEventArgs e)

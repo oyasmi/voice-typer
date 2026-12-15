@@ -119,6 +119,12 @@ struct GeneralSettingsView: View {
                             EmptyView()
                         }
                     }
+
+                    Toggle(L("麦克风就绪时播放轻提示音"), isOn: Binding(
+                        get: { vm.readySound },
+                        set: { vm.readySound = $0; vm.commitReadySound() }
+                    ))
+                    .help(L("麦克风开始收音时播放一声 48ms 轻提示音（默认关闭）。"))
                 }
             } header: {
                 Text(L("麦克风"))

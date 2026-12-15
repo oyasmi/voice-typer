@@ -1,7 +1,70 @@
 import Accelerate
+import AppKit
 @preconcurrency import AVFoundation
 import CoreAudio
 import Foundation
+
+/// 极轻的麦克风就绪提示音播放器（与 Windows `ReadyCuePlayer` 同源参数）：
+/// 首次播放时在内存生成 48ms、汉宁包络 784Hz→1046.5Hz 柔和正弦 WAV（16kHz 16-bit 单声道，约 1.5KB），
+/// 经 `NSSound(data:)` 异步播放，零临时文件、零外部依赖。
+enum ReadyCuePlayer {
+    private static let sampleRate = 16_000
+    private static let durationMs = 48
+    private static let amplitude = 0.16
+    private static let cachedWavData: Data = buildCueWav()
+    @MainActor private static var activeSound: NSSound?
+
+    @MainActor
+    static func play() {
+        guard let sound = NSSound(data: cachedWavData) else { return }
+        activeSound?.stop()
+        activeSound = sound
+        sound.play()
+    }
+
+    static func buildCueWav(sampleRate: Int = sampleRate, durationMs: Int = durationMs) -> Data {
+        let sampleCount = max(1, sampleRate * durationMs / 1000)
+        let dataBytes = sampleCount * 2
+        var wav = Data(capacity: 44 + dataBytes)
+
+        func appendLE32(_ value: UInt32) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { wav.append(contentsOf: $0) }
+        }
+        func appendLE16(_ value: UInt16) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { wav.append(contentsOf: $0) }
+        }
+
+        wav.append(contentsOf: [0x52, 0x49, 0x46, 0x46]) // "RIFF"
+        appendLE32(UInt32(36 + dataBytes))
+        wav.append(contentsOf: [0x57, 0x41, 0x56, 0x45]) // "WAVE"
+        wav.append(contentsOf: [0x66, 0x6D, 0x74, 0x20]) // "fmt "
+        appendLE32(16)
+        appendLE16(1) // PCM
+        appendLE16(1) // Mono
+        appendLE32(UInt32(sampleRate))
+        appendLE32(UInt32(sampleRate * 2))
+        appendLE16(2) // BlockAlign
+        appendLE16(16) // BitsPerSample
+        wav.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // "data"
+        appendLE32(UInt32(dataBytes))
+
+        let denom = Double(max(1, sampleCount - 1))
+        for i in 0..<sampleCount {
+            let t = Double(i) / Double(sampleRate)
+            let progress = Double(i) / denom
+            let sinEnv = sin(.pi * progress)
+            let envelope = sinEnv * sinEnv
+            let freq = 784.0 + 262.5 * progress
+            let sample = sin(2.0 * .pi * freq * t) * amplitude * envelope
+            let scaled = (sample * Double(Int16.max)).rounded()
+            let clamped = max(Double(Int16.min), min(Double(Int16.max), scaled))
+            appendLE16(UInt16(bitPattern: Int16(clamped)))
+        }
+        return wav
+    }
+}
 
 private final class AudioConverterInputState: @unchecked Sendable {
     var hasProvidedInput = false
@@ -247,6 +310,10 @@ final class AudioCaptureService: @unchecked Sendable {
     /// （tap 回调与 `isRunning` 置位之间存在窗口），不代表转换出错，日志措辞与
     /// 严重级别都应与转换失败区分。
     private var droppedNotRunningCount = 0
+    /// 电平回调节流（≥30ms）并在跳过帧之间保留峰值，对齐 Windows 侧降低主线程唤醒频率同时保留波形动态。
+    private static let levelMinIntervalNanos: UInt64 = 30_000_000
+    private var lastLevelDispatchNanos: UInt64 = 0
+    private var pendingPeakLevel: Float = 0
 
     /// 串行投递队列：`onChunk`/`onTailChunk` 统一从这里触发，而不是分别直接从音频线程
     /// 和主线程调用，从而保证两者之间的相对顺序与 `lock` 临界区顺序一致（见上方注释）。
@@ -278,6 +345,8 @@ final class AudioCaptureService: @unchecked Sendable {
         droppedConversionFailedCount = 0
         droppedNotRunningCount = 0
         hasReceivedAudio = false
+        lastLevelDispatchNanos = 0
+        pendingPeakLevel = 0
         reusableConvertedBuffer = nil
         isRunning = true
         lock.unlock()
@@ -722,10 +791,24 @@ final class AudioCaptureService: @unchecked Sendable {
                 deliveryQueue.async { handler?(chunk) }
             }
         }
+        var levelToEmit: Float?
+        if levelHandler != nil {
+            let peak = max(pendingPeakLevel, rms)
+            let nowNanos = DispatchTime.now().uptimeNanoseconds
+            if lastLevelDispatchNanos == 0 || nowNanos &- lastLevelDispatchNanos >= Self.levelMinIntervalNanos {
+                lastLevelDispatchNanos = nowNanos
+                pendingPeakLevel = 0
+                levelToEmit = peak
+            } else {
+                pendingPeakLevel = peak
+            }
+        }
         lock.unlock()
 
         // 电平回调在锁外触发，避免持有音频锁期间执行外部闭包。
-        levelHandler?(rms)
+        if let levelToEmit {
+            levelHandler?(levelToEmit)
+        }
     }
 
     private func removeConfigurationChangeObserver() {

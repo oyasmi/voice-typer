@@ -62,7 +62,16 @@ internal static class ModelLocator
         return null;
     }
 
-    private static ModelBundle? Validate(string dir)
+    /// <summary>模型权重最小合理体积（1 MB，对齐 macOS `ModelLocator`），拦截 0 字节或半截损坏文件。</summary>
+    private const long MinOnnxFileBytes = 1024 * 1024;
+
+    private static bool FileHasAtLeastBytes(string path, long minBytes)
+    {
+        try { return File.Exists(path) && new FileInfo(path).Length >= minBytes; }
+        catch { return false; }
+    }
+
+    internal static ModelBundle? Validate(string dir)
     {
         if (!Directory.Exists(dir)) return null;
 
@@ -70,12 +79,12 @@ internal static class ModelLocator
         var fullPath = Path.Combine(dir, "model.onnx");
         string onnxPath;
         bool quantized;
-        if (File.Exists(quantPath))
+        if (FileHasAtLeastBytes(quantPath, MinOnnxFileBytes))
         {
             onnxPath = quantPath;
             quantized = true;
         }
-        else if (File.Exists(fullPath))
+        else if (FileHasAtLeastBytes(fullPath, MinOnnxFileBytes))
         {
             onnxPath = fullPath;
             quantized = false;
@@ -89,11 +98,11 @@ internal static class ModelLocator
         var tokensJsonPath = Path.Combine(dir, "tokens.json");
         var tokensTxtPath = Path.Combine(dir, "tokens.txt");
         string tokensPath;
-        if (File.Exists(tokensJsonPath)) tokensPath = tokensJsonPath;
-        else if (File.Exists(tokensTxtPath)) tokensPath = tokensTxtPath;
+        if (FileHasAtLeastBytes(tokensJsonPath, 1)) tokensPath = tokensJsonPath;
+        else if (FileHasAtLeastBytes(tokensTxtPath, 1)) tokensPath = tokensTxtPath;
         else return null;
 
-        if (!File.Exists(cmvnPath)) return null;
+        if (!FileHasAtLeastBytes(cmvnPath, 1)) return null;
 
         var (fbankOptions, lfrM, lfrN) = ParseFrontendConf(Path.Combine(dir, "config.yaml"));
         return new ModelBundle

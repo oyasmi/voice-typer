@@ -20,7 +20,11 @@ internal static class StartupRegistration
             {
                 using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
                 var value = key?.GetValue(ValueName) as string;
-                return !string.IsNullOrEmpty(value);
+                if (string.IsNullOrWhiteSpace(value)) return false;
+                var currentExe = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(currentExe)) return true;
+                var registeredPath = value.Trim().Trim('"');
+                return string.Equals(registeredPath, currentExe, StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception ex)
             {

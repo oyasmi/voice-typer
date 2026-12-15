@@ -378,6 +378,7 @@ final class LocalASRSession {
         previewRetryTask?.cancel()
         previewRetryTask = nil
         if previewInFlight {
+            timings.previewAborted = true
             engine?.abort()
         }
     }
@@ -389,6 +390,9 @@ final class LocalASRSession {
         previewStopFlag.set()
         previewRetryTask?.cancel()
         previewRetryTask = nil
+        if previewInFlight {
+            timings.previewAborted = true
+        }
         if previewInFlight || isFinalizing {
             engine?.abort()
         }

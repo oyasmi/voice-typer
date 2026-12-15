@@ -426,6 +426,19 @@ internal sealed class DictationMetrics
             fields.Add(("asr_infer", Ms(asrInfer)));
         if (Interval(Timings.FinalizeRunCompletedAt, Timings.AsrCompletedAt) is { } asrUi)
             fields.Add(("asr_ui", Ms(asrUi)));
+        if (Timings.FinalizeTimedOut) fields.Add(("finalize_timeout", "1"));
+        if (Timings.LlmFallback != AsrSessionTimings.LlmFallbackKind.None)
+        {
+            fields.Add(("llm_fail", Timings.LlmFallback switch
+            {
+                AsrSessionTimings.LlmFallbackKind.Auth => "auth",
+                AsrSessionTimings.LlmFallbackKind.Timeout => "timeout",
+                AsrSessionTimings.LlmFallbackKind.RateLimited => "rate_limited",
+                AsrSessionTimings.LlmFallbackKind.Network => "network",
+                AsrSessionTimings.LlmFallbackKind.Server => "server",
+                _ => "other",
+            }));
+        }
         return "dictation " + string.Join(" ", fields.ConvertAll(f => f.Key + "=" + f.Value));
     }
 }

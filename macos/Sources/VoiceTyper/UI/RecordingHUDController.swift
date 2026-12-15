@@ -1626,6 +1626,19 @@ final class ResultCardController: NSWindowController {
     private var hudPosition: HUDPosition = .bottomCenter
     private var hasBuiltUI = false
 
+    private final class ObserverBag: @unchecked Sendable {
+        private let center: NotificationCenter
+        private let token: any NSObjectProtocol
+        init(center: NotificationCenter, token: any NSObjectProtocol) {
+            self.center = center
+            self.token = token
+        }
+        deinit {
+            center.removeObserver(token)
+        }
+    }
+    private var observerBags: [ObserverBag] = []
+
     convenience init(config: UIConfig) {
         let initialCard = NSRect(x: 0, y: 0, width: Self.shortWidth, height: 160)
         let panel = HUDPanel(
@@ -1650,6 +1663,35 @@ final class ResultCardController: NSWindowController {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.appearance = NSAppearance(named: .vibrantDark)
         ensureUIBuilt()
+        observeSystemNotifications()
+    }
+
+    private func observeSystemNotifications() {
+        let screenToken = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isCardVisible else { return }
+                let effectivePosition: HUDPosition = self.hudPosition == .hidden ? .bottomCenter : self.hudPosition
+                self.anchorResolver.refresh(for: effectivePosition)
+                self.applyAppearance()
+            }
+        }
+        observerBags.append(ObserverBag(center: .default, token: screenToken))
+
+        let a11yCenter = NSWorkspace.shared.notificationCenter
+        let a11yToken = a11yCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.applyAppearance()
+            }
+        }
+        observerBags.append(ObserverBag(center: a11yCenter, token: a11yToken))
     }
 
     func updateConfig(_ config: UIConfig) {

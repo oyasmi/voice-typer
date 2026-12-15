@@ -32,6 +32,19 @@ jobs:
           xcodebuild -version
           swift --version
 
+      - name: Verify Xcode project Swift file sync
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+          pbx = pathlib.Path("macos/VoiceTyper.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+          disk = sorted(p.name for p in pathlib.Path("macos/Sources").rglob("*.swift")) \
+               + sorted(p.name for p in pathlib.Path("macos/Tests").rglob("*.swift"))
+          missing = [name for name in disk if name not in pbx]
+          if missing:
+              sys.exit(f"project.pbxproj 缺少以下 Swift 文件（请先运行 ruby macos/scripts/generate_xcodeproj.rb）: {missing}")
+          print(f"Verified {len(disk)} Swift files referenced in project.pbxproj")
+          PY
+
       - name: Fetch ONNX Runtime 1.24.2 (osx-arm64)
         working-directory: macos
         run: ./scripts/fetch_onnxruntime.sh
@@ -44,3 +57,7 @@ jobs:
             -scheme VoiceTyper \
             -destination 'platform=macOS,arch=arm64' \
             test
+
+      - name: Build Release & package verification
+        working-directory: macos
+        run: ./build_xcode.sh

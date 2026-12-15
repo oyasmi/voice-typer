@@ -54,7 +54,7 @@ jobs:
           import sys
           import xml.etree.ElementTree as ET
 
-          # 1. 读取 macOS MARKETING_VERSION（来自 project.pbxproj）
+          # 1. 读取 macOS MARKETING_VERSION（来自 project.pbxproj 与 generate_xcodeproj.rb）
           with open("macos/VoiceTyper.xcodeproj/project.pbxproj", "r", encoding="utf-8") as f:
               pbxproj = f.read()
           mac_versions = sorted(set(re.findall(r"MARKETING_VERSION\s*=\s*([^;]+);", pbxproj)))
@@ -62,7 +62,13 @@ jobs:
               sys.exit(f"macOS MARKETING_VERSION 不唯一或未找到: {mac_versions}")
           mac_version = mac_versions[0].strip().strip('"')
 
-          # 2. 读取 Windows <Version>（来自 VoiceTyper.csproj）
+          with open("macos/scripts/generate_xcodeproj.rb", "r", encoding="utf-8") as f:
+              gen_rb = f.read()
+          rb_versions = sorted(set(re.findall(r"MARKETING_VERSION['\"]\s*(?:,|\s*\]\s*=)\s*['\"]([^'\"]+)['\"]", gen_rb)))
+          if rb_versions != [mac_version]:
+              sys.exit(f"macos/scripts/generate_xcodeproj.rb 版本 ({rb_versions}) 与 project.pbxproj ({mac_version}) 不一致")
+
+          # 2. 读取 Windows 四处版本号（VoiceTyper.csproj / app.manifest / build.bat / VoiceTyper.iss）
           tree = ET.parse("windows/VoiceTyper.csproj")
           win_ver_el = tree.getroot().find(".//Version")
           if win_ver_el is None or not (win_ver_el.text and win_ver_el.text.strip()):
@@ -71,6 +77,24 @@ jobs:
 
           if mac_version != win_version:
               sys.exit(f"两端版本号不一致: macOS={mac_version}, Windows={win_version}")
+
+          with open("windows/app.manifest", "r", encoding="utf-8") as f:
+              manifest_text = f.read()
+          m_manifest = re.search(r'<assemblyIdentity\b[^>]*\bversion="([0-9]+\.[0-9]+\.[0-9]+)(?:\.[0-9]+)?"', manifest_text)
+          if not m_manifest or m_manifest.group(1) != win_version:
+              sys.exit(f"windows/app.manifest 版本 ({m_manifest.group(1) if m_manifest else None}) 与 {win_version} 不一致")
+
+          with open("windows/build.bat", "r", encoding="utf-8") as f:
+              bat_text = f.read()
+          m_bat = re.search(r'set\s+VERSION=([0-9]+\.[0-9]+\.[0-9]+)', bat_text)
+          if not m_bat or m_bat.group(1) != win_version:
+              sys.exit(f"windows/build.bat 版本 ({m_bat.group(1) if m_bat else None}) 与 {win_version} 不一致")
+
+          with open("windows/installer/VoiceTyper.iss", "r", encoding="utf-8") as f:
+              iss_text = f.read()
+          m_iss = re.search(r'#define\s+AppVersion\s+"([^"]+)"', iss_text)
+          if not m_iss or m_iss.group(1) != win_version:
+              sys.exit(f"windows/installer/VoiceTyper.iss 版本 ({m_iss.group(1) if m_iss else None}) 与 {win_version} 不一致")
 
           version = mac_version
           event_name = os.environ["EVENT_NAME"]

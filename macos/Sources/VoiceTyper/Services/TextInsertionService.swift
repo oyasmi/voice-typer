@@ -104,25 +104,42 @@ final class TextInsertionService {
     /// 模拟粘贴合成事件的 `eventSourceUserData` 魔数（"VTPA"），供 `HotkeyService` 识别并放行自身发出的 `⌘V`。
     nonisolated static let syntheticPasteEventUserData: Int64 = 0x5654_5041
 
-    /// 已知网页外壳 / Electron / JetBrains / 聊天工具 Bundle ID：直接跳过昂贵的 AX 爬树与写入，
+    /// 已知网页外壳 / Electron / JetBrains / 聊天工具 Bundle ID（统一小写匹配）：直接跳过昂贵的 AX 爬树与写入，
     /// 零跨进程 IPC 延迟直走剪贴板粘贴，消除静默吞字并保护富文本与原生 Undo 栈。
     nonisolated private static let pastePreferredBundleIDs: Set<String> = [
-        "com.google.Chrome",
-        "com.google.Chrome.canary",
+        "com.google.chrome",
+        "com.google.chrome.canary",
+        "com.google.chrome.beta",
+        "com.google.chrome.dev",
         "com.microsoft.edgemac",
-        "company.thebrowser.Browser",
-        "com.brave.Browser",
+        "com.microsoft.edgemac.beta",
+        "com.microsoft.edgemac.dev",
+        "com.microsoft.edgemac.canary",
+        "company.thebrowser.browser",
+        "company.thebrowser.dia",
+        "com.brave.browser",
+        "com.vivaldi.vivaldi",
+        "com.operasoftware.opera",
         "org.mozilla.firefox",
-        "com.microsoft.VSCode",
-        "com.microsoft.VSCodeInsiders",
+        "com.microsoft.vscode",
+        "com.microsoft.vscodeinsiders",
         "com.todesktop.230313mzl4w4u92", // Cursor
+        "com.exafunction.windsurf",
         "com.tinyspeck.slackmacgap",
         "notion.id",
         "md.obsidian",
         "com.electron.lark",
         "com.bytedance.feishu",
-        "com.hnc.Discord",
-        "com.tencent.xinWeChat",
+        "com.hnc.discord",
+        "com.linear",
+        "com.figma.desktop",
+        "com.anthropic.claudefordesktop",
+        "com.tencent.xinwechat",
+        "com.tencent.weworkmac",
+        "com.tencent.qq",
+        "com.alibaba.dingtalkmac",
+        "ru.keepcoder.telegram",
+        "com.kingsoft.wpsoffice.mac",
     ]
     nonisolated private static let pastePreferredBundlePrefixes: [String] = [
         "com.jetbrains.",
@@ -279,8 +296,9 @@ final class TextInsertionService {
     /// 当前前台应用是否属于已知应直接走粘贴兜底的应用（浏览器 / Electron / JetBrains / 微信等）。
     nonisolated static func isPastePreferredBundleID(_ bundleID: String?) -> Bool {
         guard let bundleID, !bundleID.isEmpty else { return false }
-        if pastePreferredBundleIDs.contains(bundleID) { return true }
-        return pastePreferredBundlePrefixes.contains { bundleID.hasPrefix($0) }
+        let lowered = bundleID.lowercased()
+        if pastePreferredBundleIDs.contains(lowered) { return true }
+        return pastePreferredBundlePrefixes.contains { lowered.hasPrefix($0) }
     }
 
     /// 判断 `kAXErrorCannotComplete` 是否属于真正超时：部分自绘/Qt 控件会毫秒级立即返回 `.cannotComplete`

@@ -271,6 +271,8 @@ public class ModelDownloaderTests : IDisposable
     {
         var data = MakeData(1_000);
         await File.WriteAllBytesAsync(Path.Combine(_dir, "model.bin"), data);
+        await File.WriteAllBytesAsync(Path.Combine(_dir, "model.bin.part"), new byte[] { 1, 2, 3 });
+        await File.WriteAllBytesAsync(Path.Combine(_dir, "model.bin.seg0"), new byte[] { 4, 5 });
         var server = new RangeServer(data);
         using var downloader = Make(server, data, segmentedMinimum: 1_000_000);
         var progress = Track(out var report);
@@ -279,6 +281,28 @@ public class ModelDownloaderTests : IDisposable
 
         Assert.Empty(server.Requests);
         Assert.Equal(1.0, progress.Last(), 6);
+        Assert.False(File.Exists(Path.Combine(_dir, "model.bin.part")));
+        Assert.False(File.Exists(Path.Combine(_dir, "model.bin.seg0")));
+    }
+
+    [Fact]
+    public void ModelLocator_RejectsTruncatedOrEmptyModelFiles()
+    {
+        var tempDir = Path.Combine(_dir, "tiny-model");
+        Directory.CreateDirectory(tempDir);
+        File.WriteAllBytes(Path.Combine(tempDir, "model_quant.onnx"), new byte[128]);
+        File.WriteAllText(Path.Combine(tempDir, "am.mvn"), "mvn");
+        File.WriteAllText(Path.Combine(tempDir, "tokens.json"), "[]");
+
+        Assert.Null(ModelLocator.Validate(tempDir));
+
+        // 写满最小阈值 1MB 后即被认可。
+        File.WriteAllBytes(Path.Combine(tempDir, "model_quant.onnx"), new byte[1024 * 1024]);
+        Assert.NotNull(ModelLocator.Validate(tempDir));
+
+        // 空 tokens.json 仍被拒绝。
+        File.WriteAllText(Path.Combine(tempDir, "tokens.json"), "");
+        Assert.Null(ModelLocator.Validate(tempDir));
     }
 
     [Fact]
@@ -385,7 +409,9 @@ public class ModelDownloaderTests : IDisposable
     [Fact]
     public void ModelLocator_ParsesFrontendNumbers_IndependentOfSystemCulture()
     {
-        foreach (var name in new[] { "model_quant.onnx", "tokens.json", "am.mvn" }) File.WriteAllText(Path.Combine(_dir, name), "");
+        File.WriteAllBytes(Path.Combine(_dir, "model_quant.onnx"), new byte[1024 * 1024]);
+        File.WriteAllText(Path.Combine(_dir, "tokens.json"), "[]");
+        File.WriteAllText(Path.Combine(_dir, "am.mvn"), "mvn");
         File.WriteAllText(Path.Combine(_dir, "config.yaml"),
             "frontend_conf:\n  fs: 16000\n  frame_length: 25.0\n  frame_shift: 10\n  n_mels: 80\n  lfr_m: 7\n  lfr_n: 6\n");
         var previous = CultureInfo.CurrentCulture;

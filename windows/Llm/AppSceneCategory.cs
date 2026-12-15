@@ -34,6 +34,9 @@ internal static class AppSceneCategoryClassifier
         "datagrip64",
         "phpstorm64",
         "rubymine64",
+        "rustrover64",
+        "fleet",
+        "studio64",
         "windowsterminal",
         "wt",
         "powershell",
@@ -42,6 +45,9 @@ internal static class AppSceneCategoryClassifier
         "mintty",
         "wezterm-gui",
         "alacritty",
+        "warp",
+        "tabby",
+        "notepad++",
         "zed",
         "sublime_text",
         "windsurf",
@@ -62,6 +68,7 @@ internal static class AppSceneCategoryClassifier
         "telegram",
         "ms-teams",
         "teams",
+        "whatsapp",
     };
 
     private static readonly HashSet<string> DocumentProcesses = new(StringComparer.OrdinalIgnoreCase)

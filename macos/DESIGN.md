@@ -135,4 +135,8 @@ VoiceTyper macOS 为**单进程、前后端一体、默认完全离线**的菜�
 
 ## 常驻稳定性与响应加固补充（2026-12-15）
 
-对照 [常驻稳定性与响应性能审查](../dev-docs/reviews/desktop-stability-performance.md) 完成可验证的稳定性与性能加固：系统锁屏/睡眠与正式开麦前自动停止设置页麦克风测试（不触发窗口创建，并增设 20s 忘关自动停表）；松键补录窗口遇系统中断立即取消补录定时器并停麦，保留松键前已完成音频；新增首包未到（6s）、收音断流（6s，持续零值 PCM 不误判；残缺改写指令不自动替换）、单调时钟 122s 兜底与尾包 4,800 样本门槛；修复冷启动/回暖时跨语音扩张静音裁剪区间导致的预览漏句；将异步选区探测纳入运行态忙闲判断（`isDictating` / `onSessionActivityChanged`），保护配置重载与热键录制；补齐终稿分段打点（`final_queue` / `asr_infer` / `asr_ui`）与流式助手主队列投递合并（`StreamPreviewCoalescer`）。已在 Linux 完成 Swift 括号配平与 563/563 双语本地化键集静态核验，Xcode 原生编译、单元测试与 Apple Silicon 真机复测待执行。
+对照 [常驻稳定性与响应性能审查](../dev-docs/reviews/desktop-stability-performance.md) 完成可验证的稳定性与性能加固：系统锁屏/睡眠与正式开麦前自动停止设置页麦克风测试（不触发窗口创建，并增设 20s 忘关自动停表）；松键补录窗口遇系统中断立即取消补录定时器并停麦，保留松键前已完成音频；新增首包未到（6s）、收音断流（6s，持续零值 PCM 不误判；残缺改写指令不自动替换）、单调时钟 122s 兜底与尾包 4,800 样本门槛；修复冷启动/回暖时跨语音扩张静音裁剪区间导致的预览漏句；将异步选区探测纳入运行态忙闲判断（`isDictating` / `onSessionActivityChanged`），保护配置重载与热键录制；补齐终稿分段打点（`final_queue` / `asr_infer` / `asr_ui`）与流式助手主队列投递合并（`StreamPreviewCoalescer`）。已在 Linux 完成 Swift 括号配平与双语本地化键集静态核验，Xcode 原生编译、单元测试与 Apple Silicon 真机复测待执行。
+
+## 双端对齐与体验优化补充（2026-12-15）
+
+完成跨平台功能对齐与加固（批次 1–3）：剪贴板默认恢复延迟双端统一至 2 秒；AUHAL 与 AVAudioEngine 双路径升级为与 Windows 同算法的自适应多声道下混（`AdaptiveMultichannelDownmixer`）；菜单栏「开机自启」补齐 SF Symbol 图标；`OpenAIChatClient` 补齐结构化墙钟总超时，`HotkeyService` 将 `.scrollWheel` 纳入单修饰键取消事件；`ModelDownloader` 接入 ModelScope / HuggingFace / hf-mirror 多镜像自动回退与 HTTP 200 Content-Range 校验；历史容量扩容至 20 条并新增独立历史窗口；设置页补齐「诊断与最近耗时」、API Key 显示切换、`llmMaxTokens`、麦克风测试 3s 无声提示、HUD 位置预览与可选 `ui.ready_sound` 就绪提示音；`KeychainStore` 引入进程内只读缓存、`AudioCaptureService` 补齐 30ms 峰值保留电平节流、`ASRService` 加载后空闲预热、`SelectionCaptureService` 写前 PID/只读复核与超大选区预检、`FocusGeometry` 网页 TextMarkerRange 光标回退、`ResultCardController` 系统显示/无障碍变化监听，以及 CI 工程文件同步与六处版本号门禁。受限于 Linux 环境无 Swift/Xcode，macOS 侧仅完成了静态语法/括号配平与 100% 双语本地化键集检查，原生 Xcode 编译、单元测试与 Apple Silicon 真机验收仍待执行。

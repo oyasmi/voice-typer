@@ -209,6 +209,7 @@ final class SettingsViewModel {
     var launchAtLoginStatus: LaunchAtLogin.Status = .disabled
     var hudOpacity = 0.85
     var hudPosition: HUDPosition = .bottomCenter
+    var readySound = false
     var idleUnloadMinutes = 0
     var preloadOnLaunch = true
     var interfaceLanguage: AppLanguage = .zh
@@ -813,6 +814,7 @@ final class SettingsViewModel {
         refreshFnConflictWarning()
         hudOpacity = config.ui.opacity
         hudPosition = config.ui.hudPosition
+        readySound = config.ui.readySound
         audioInputPolicy = AudioInputPolicy(configValue: config.audio.inputDevice)
         interfaceLanguage = config.ui.interfaceLanguage
         idleUnloadMinutes = config.asr.idleUnloadMinutes
@@ -872,6 +874,7 @@ final class SettingsViewModel {
         }
         hudOpacity = config.ui.opacity
         hudPosition = config.ui.hudPosition
+        readySound = config.ui.readySound
         audioInputPolicy = AudioInputPolicy(configValue: config.audio.inputDevice)
         interfaceLanguage = config.ui.interfaceLanguage
         syncVocabularyRows(with: config.vocabulary)
@@ -1236,6 +1239,22 @@ final class SettingsViewModel {
             return LF("注意：%@ 是系统或通用编辑的常用快捷键，设为听写热键后它在其他应用里将被拦截。建议换一个不常用的组合。", config.displayString)
         }
         return nil
+    }
+
+    func commitReadySound() {
+        let target = readySound
+        enqueueConfigSave(
+            mutate: { $0.ui.readySound = target },
+            onSuccess: { [weak self] _ in
+                self?.generalMessage = ""
+            },
+            onFailure: { [weak self] baseline, error in
+                guard let self else { return }
+                self.readySound = baseline.ui.readySound
+                self.generalMessage = LF("就绪提示音保存失败：%@", error.localizedDescription)
+                self.generalMessageKind = .error
+            }
+        )
     }
 
     func commitHUDPosition() {
