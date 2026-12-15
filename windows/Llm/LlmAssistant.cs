@@ -450,11 +450,15 @@ internal sealed class LlmAssistant : IAssistExecuting
         }
         if (ex is LlmException llmEx)
         {
+            if (llmEx.Kind == LlmErrorKind.Timeout) return AssistFailureReason.Timeout;
             if (llmEx.Kind == LlmErrorKind.HttpStatus)
             {
-                if (llmEx.Message.Contains("(401)", StringComparison.Ordinal) || llmEx.Message.Contains("(403)", StringComparison.Ordinal))
+                if (llmEx.StatusCode is 401 or 403
+                    || llmEx.Message.Contains("(401)", StringComparison.Ordinal)
+                    || llmEx.Message.Contains("(403)", StringComparison.Ordinal))
                     return AssistFailureReason.Auth;
-                if (llmEx.Message.Contains("(429)", StringComparison.Ordinal))
+                if (llmEx.StatusCode == 429
+                    || llmEx.Message.Contains("(429)", StringComparison.Ordinal))
                     return AssistFailureReason.RateLimited;
                 return AssistFailureReason.HttpError;
             }
@@ -466,6 +470,7 @@ internal sealed class LlmAssistant : IAssistExecuting
             {
                 return llmEx.Message.Contains("超时", StringComparison.Ordinal)
                     || llmEx.Message.Contains("timeout", StringComparison.OrdinalIgnoreCase)
+                    || llmEx.Message.Contains("timed out", StringComparison.OrdinalIgnoreCase)
                     ? AssistFailureReason.Timeout
                     : AssistFailureReason.Network;
             }

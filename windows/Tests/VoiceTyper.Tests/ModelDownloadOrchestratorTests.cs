@@ -225,4 +225,18 @@ public class ModelDownloadOrchestratorTests
         Assert.Equal(0, rig.Completed);
         Assert.False(rig.Download.IsDownloading);
     }
+
+    [Fact]
+    public async Task Cancel_DuringRetryBackoff_ClearsErrorAndRaisesCancelled()
+    {
+        using var rig = new Rig();
+        rig.Download.Start();
+        await rig.FailAsync();
+        Assert.NotNull(rig.Download.Error);
+
+        rig.Download.Cancel();
+        Assert.Null(rig.Download.Error);
+        Assert.Null(rig.Download.Details);
+        Assert.Equal(1, rig.Cancelled);
+    }
 }

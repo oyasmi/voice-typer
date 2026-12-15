@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -37,8 +38,8 @@ internal enum ForegroundElevation { NotElevated, Elevated, Unknown }
 /// </summary>
 internal sealed class TextInsertionService : ITextInserting
 {
-    /// <summary>恢复原剪贴板内容前的等待时长；500ms 对部分慢应用偏短（对齐 macOS）。</summary>
-    private static readonly TimeSpan RestoreDelay = TimeSpan.FromSeconds(1);
+    /// <summary>恢复原剪贴板内容前的等待时长；延长至 2s 缓解极慢目标应用读取剪贴板的竞态（双端同步）。</summary>
+    private static readonly TimeSpan RestoreDelay = TimeSpan.FromSeconds(2);
     /// <summary>结果卡片内容在剪贴板中的默认暂存时长（关窗后开始倒计时）：方便用户切窗粘贴，到期自动无损恢复原剪贴板。</summary>
     internal static readonly TimeSpan ReadOnlyClipboardRestoreDelay = TimeSpan.FromSeconds(30);
 
@@ -127,7 +128,14 @@ internal sealed class TextInsertionService : ITextInserting
         /// <summary>true = 读取原剪贴板本身失败（区别于"原剪贴板为空"）。恢复阶段绝不
         /// <see cref="Clipboard.Clear"/>，优先保留识别结果、让用户自行复制。</summary>
         public bool ReadFailed { get; set; }
+        /// <summary>true = 原剪贴板带有第三方密码管理器的敏感/排除标记，严禁明文写回破坏自动清空契约；
+        /// 恢复阶段仅清空本应用写入的临时听写文本。</summary>
+        public bool SkipRestore { get; set; }
     }
+
+    /// <summary>单次剪贴板快照总字节预算（16 MB，对齐 macOS），避免超大图片/表格快照耗尽内存或卡顿。</summary>
+    internal const long MaxSnapshotTotalBytes = 16L * 1024 * 1024;
+    private static readonly Lazy<bool> CachedSelfElevated = new(QuerySelfElevated);
 
     /// <inheritdoc/>
     public void PrepareForInsert()
@@ -146,13 +154,16 @@ internal sealed class TextInsertionService : ITextInserting
         {
             return running;
         }
-        var started = (PrefetchStarterForTest ?? SnapshotOnStaThreadAsync)();
+        var selfExcludedSeq = _lastSelfExcludedSequence;
+        var started = PrefetchStarterForTest is { } custom
+            ? custom()
+            : SnapshotOnStaThreadAsync(selfExcludedSeq);
         _inFlightPrefetch = started;
         return started;
     }
 
     /// <summary>剪贴板 API 要求 STA 线程；起一条一次性的后台 STA 线程读取。失败 / 读取期间剪贴板被改动都返回 null。</summary>
-    private static Task<PrefetchedBackup?> SnapshotOnStaThreadAsync()
+    private static Task<PrefetchedBackup?> SnapshotOnStaThreadAsync(uint selfExcludedSequence)
     {
         var done = new TaskCompletionSource<PrefetchedBackup?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -160,7 +171,8 @@ internal sealed class TextInsertionService : ITextInserting
             try
             {
                 var before = GetClipboardSequenceNumber();
-                var snapshot = SnapshotClipboard();
+                bool treatExclusionAsSensitive = !(selfExcludedSequence != 0 && before == selfExcludedSequence);
+                var snapshot = SnapshotClipboard(treatExclusionAsSensitive);
                 // 读取期间剪贴板又变了：快照是新旧内容拼出来的，不可信。
                 done.SetResult(GetClipboardSequenceNumber() == before ? new PrefetchedBackup(snapshot, before) : null);
             }
@@ -216,6 +228,14 @@ internal sealed class TextInsertionService : ITextInserting
             return TextInsertionResult.ModifiersHeld;
         }
 
+        // 前置拦截 UIPI 提权目标：Windows 下 SendInput 发往管理员窗口常返回成功计数却被系统静默丢弃，
+        // 提前判定可避免误报"已输入"且 2s 后冲掉剪贴板，直接走复制兜底与管理员说明。
+        if (CheckForegroundWindowElevation() == ForegroundElevation.Elevated)
+        {
+            AppLog.Warn("input", "目标窗口已以管理员身份运行，UIPI 会拦截输入注入，提前转走剪贴板兜底");
+            return TextInsertionResult.Failed;
+        }
+
         // 备份先于一切对剪贴板的改动：没读完就原样返回，调用方稍后重试。
         var sequenceBeforeCheck = GetClipboardSequenceNumber();
         var backup = TryGetBackup();
@@ -252,7 +272,10 @@ internal sealed class TextInsertionService : ITextInserting
         if (!SendCtrlV())
         {
             AppLog.Error("input", "SendInput 模拟 Ctrl+V 失败");
-            RestoreClipboardSnapshotUnconditionally(backup);
+            if (RestoreClipboardSnapshotUnconditionally(backup, applyExclusionFormats: true))
+            {
+                MarkSelfExcludedClipboardSequence(GetClipboardSequenceNumber());
+            }
             _pendingRestore = null;
             return TextInsertionResult.Failed;
         }
@@ -313,7 +336,7 @@ internal sealed class TextInsertionService : ITextInserting
                 GetClipboardSequenceNumber(), current,
                 existing.WrittenSequence, existing.WrittenText)
                 ? existing.Snapshot
-                : SnapshotClipboard();
+                : SnapshotClipboard(treatExclusionAsSensitive: !IsSelfExcludedClipboardSequence(GetClipboardSequenceNumber()));
         }
         else if (prepared is { Snapshot.ReadFailed: false } &&
                  ShouldUsePrefetchedBackup(hasPendingRestore: false, GetClipboardSequenceNumber(), prepared.Sequence))
@@ -323,13 +346,16 @@ internal sealed class TextInsertionService : ITextInserting
         }
         else
         {
-            backup = SnapshotClipboard();
+            backup = SnapshotClipboard(treatExclusionAsSensitive: !IsSelfExcludedClipboardSequence(GetClipboardSequenceNumber()));
         }
 
         if (!TryWriteConcealedText(text))
         {
             AppLog.Error("input", "浮卡结果暂存剪贴板失败");
-            RestoreClipboardSnapshotUnconditionally(backup);
+            if (RestoreClipboardSnapshotUnconditionally(backup, applyExclusionFormats: true))
+            {
+                MarkSelfExcludedClipboardSequence(GetClipboardSequenceNumber());
+            }
             _pendingRestore = null;
             return false;
         }
@@ -354,18 +380,16 @@ internal sealed class TextInsertionService : ITextInserting
         ScheduleRestore(pending.Snapshot, pending.WrittenText, pending.WrittenSequence, delay);
     }
 
-    /// <summary>插入失败/焦点已变化时的兜底：把识别结果写入剪贴板，避免长听写内容彻底丢失。
-    /// 取消待恢复任务，防止把这次的文本又还原掉。返回是否真正写入成功——调用方不应在
-    /// 写失败时仍告诉用户"结果已复制到剪贴板"。</summary>
+    /// <summary>插入失败/焦点已变化或用户主动从历史复制的永久写入：不附加剪贴板历史排除标记，
+    /// 让 Win+V 与第三方剪贴板工具正常收录（对齐 macOS <c>copyToClipboard</c>）。</summary>
     public bool CopyToClipboard(string text)
     {
         _prefetch = null;
         _pendingRestoreCts?.Cancel();
         _pendingRestoreCts = null;
         _pendingRestore = null;
-        if (TryWriteConcealedText(text))
+        if (TryWritePlainText(text))
         {
-            MarkSelfExcludedClipboardSequence(GetClipboardSequenceNumber());
             return true;
         }
         AppLog.Error("input", "兜底写入剪贴板失败");
@@ -423,6 +447,22 @@ internal sealed class TextInsertionService : ITextInserting
         return null;
     }
 
+    private static bool TryWritePlainText(string text)
+    {
+        try
+        {
+            var dataObject = new DataObject();
+            dataObject.SetData(DataFormats.UnicodeText, true, text);
+            Clipboard.SetDataObject(dataObject, copy: true, retryTimes: 5, retryDelay: 20);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Debug("input", $"写入剪贴板失败: {ex.Message}");
+            return false;
+        }
+    }
+
     private static bool TryWriteConcealedText(string text)
     {
         try
@@ -454,9 +494,70 @@ internal sealed class TextInsertionService : ITextInserting
         }
     }
 
+    /// <summary>判断某格式是否属于系统剪贴板历史/监控排除标记。</summary>
+    internal static bool IsExclusionMarkerFormat(string format) =>
+        string.Equals(format, "ExcludeClipboardContentFromMonitorProcessing", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(format, "CanIncludeInClipboardHistory", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(format, "CanUploadToCloudClipboard", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool HasSensitiveExclusionMarker(IDataObject dataObject)
+    {
+        try
+        {
+            if (dataObject.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing", false)) return true;
+            foreach (var fmt in new[] { "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" })
+            {
+                if (!dataObject.GetDataPresent(fmt, false)) continue;
+                var raw = dataObject.GetData(fmt, false);
+                if (IsZeroDword(raw)) return true;
+            }
+        }
+        catch { /* 忽略探测异常 */ }
+        return false;
+    }
+
+    private static bool IsZeroDword(object? data) => data switch
+    {
+        int i => i == 0,
+        uint u => u == 0,
+        byte[] b when b.Length >= 4 => BitConverter.ToInt32(b, 0) == 0,
+        MemoryStream ms when ms.Length >= 4 => ReadFirstInt32(ms) == 0,
+        _ => false,
+    };
+
+    private static int ReadFirstInt32(MemoryStream ms)
+    {
+        var pos = ms.Position;
+        try
+        {
+            ms.Position = 0;
+            Span<byte> buf = stackalloc byte[4];
+            return ms.Read(buf) == 4 ? BitConverter.ToInt32(buf) : 1;
+        }
+        finally { ms.Position = pos; }
+    }
+
+    private static int FormatPriority(string format)
+    {
+        if (format == DataFormats.UnicodeText || format == DataFormats.Text || format == DataFormats.OemText) return 0;
+        if (format == DataFormats.FileDrop) return 1;
+        if (format == DataFormats.Rtf || format == DataFormats.Html) return 2;
+        return 3;
+    }
+
+    private static long EstimateEntryBytes(object data) => data switch
+    {
+        string s => (long)s.Length * 2,
+        byte[] b => b.Length,
+        MemoryStream ms => ms.Length,
+        string[] arr => arr.Sum(x => (long)(x?.Length ?? 0) * 2),
+        System.Drawing.Bitmap bmp => (long)bmp.Width * bmp.Height * 4,
+        _ => 4096,
+    };
+
     /// <summary>遍历原剪贴板每个原生格式立即取走数据，构成一份不依赖原剪贴板所有者存活的快照。
     /// 单个格式读取失败会被跳过并只计数，不记内容（AGENTS.md 日志约束）。</summary>
-    internal static ClipboardSnapshot SnapshotClipboard()
+    internal static ClipboardSnapshot SnapshotClipboard(bool treatExclusionAsSensitive = true)
     {
         var snapshot = new ClipboardSnapshot();
         IDataObject? original;
@@ -469,14 +570,33 @@ internal sealed class TextInsertionService : ITextInserting
         }
         if (original is null) return snapshot; // 原剪贴板确实为空（非读取失败）。
 
-        int failedFormats = 0;
-        foreach (var format in original.GetFormats(false))
+        if (treatExclusionAsSensitive && HasSensitiveExclusionMarker(original))
         {
+            snapshot.SkipRestore = true;
+            return snapshot;
+        }
+
+        var formats = original.GetFormats(false);
+        Array.Sort(formats, (a, b) => FormatPriority(a).CompareTo(FormatPriority(b)));
+
+        int failedFormats = 0;
+        long totalBytes = 0;
+        int skippedOversized = 0;
+        foreach (var format in formats)
+        {
+            if (IsExclusionMarkerFormat(format)) continue;
             try
             {
                 var data = original.GetData(format, false);
                 if (data is not null)
                 {
+                    var est = EstimateEntryBytes(data);
+                    if (totalBytes + est > MaxSnapshotTotalBytes && snapshot.Entries.Count > 0)
+                    {
+                        skippedOversized++;
+                        continue;
+                    }
+                    totalBytes += est;
                     snapshot.Entries.Add((format, data));
                 }
             }
@@ -485,9 +605,9 @@ internal sealed class TextInsertionService : ITextInserting
                 failedFormats++;
             }
         }
-        if (failedFormats > 0)
+        if (failedFormats > 0 || skippedOversized > 0)
         {
-            AppLog.Debug("input", $"剪贴板快照跳过了 {failedFormats} 个无法读取的格式");
+            AppLog.Debug("input", $"剪贴板快照跳过 {failedFormats} 个不可读格式、{skippedOversized} 个超限格式");
         }
         if (failedFormats > 0 && snapshot.Entries.Count == 0) snapshot.ReadFailed = true;
         return snapshot;
@@ -502,6 +622,12 @@ internal sealed class TextInsertionService : ITextInserting
                 // 读取原剪贴板失败时：不清空、不覆盖，保留识别结果让用户自行复制。
                 AppLog.Debug("input", "原剪贴板此前读取失败，保留识别结果不做清空");
                 return false;
+            }
+            if (snapshot.SkipRestore)
+            {
+                // 原剪贴板来自密码管理器敏感内容：仅清掉我们写入的临时听写文本，绝不把明文密码重新写回剪贴板。
+                Clipboard.Clear();
+                return true;
             }
             if (snapshot.Entries.Count == 0)
             {
@@ -529,12 +655,11 @@ internal sealed class TextInsertionService : ITextInserting
         }
     }
 
-    private static void RestoreClipboardSnapshotIfUnchanged(ClipboardSnapshot snapshot, string expectedText, uint expectedSequence)
+    private void RestoreClipboardSnapshotIfUnchanged(ClipboardSnapshot snapshot, string expectedText, uint expectedSequence)
     {
         try
         {
-            // 序列号 + 内容双重守卫：确保不会覆盖用户在等待期间新复制的内容，
-            // 延长到 1s 只是给慢应用更多时间读取剪贴板。
+            // 序列号 + 内容双重守卫：确保不会覆盖用户在等待期间新复制的内容。
             if (GetClipboardSequenceNumber() != expectedSequence) return;
 
             string? current = null;
@@ -542,7 +667,13 @@ internal sealed class TextInsertionService : ITextInserting
             catch { /* swallow */ }
             if (current != expectedText) return;
 
-            RestoreClipboardSnapshotUnconditionally(snapshot);
+            // 恢复用户原剪贴板时带排除标记，避免 Win+V / 云剪贴板在每次听写后重复收录旧条目，
+            // 并登记本进程自排除序列号以免后续 L2 或预取误判为第三方敏感剪贴板。
+            if (RestoreClipboardSnapshotUnconditionally(snapshot, applyExclusionFormats: true)
+                && !snapshot.SkipRestore && snapshot.Entries.Count > 0)
+            {
+                MarkSelfExcludedClipboardSequence(GetClipboardSequenceNumber());
+            }
         }
         catch (Exception ex)
         {
@@ -594,7 +725,9 @@ internal sealed class TextInsertionService : ITextInserting
         finally { CloseHandle(hProcess); }
     }
 
-    private static bool IsSelfElevated()
+    private static bool IsSelfElevated() => CachedSelfElevated.Value;
+
+    private static bool QuerySelfElevated()
     {
         try
         {

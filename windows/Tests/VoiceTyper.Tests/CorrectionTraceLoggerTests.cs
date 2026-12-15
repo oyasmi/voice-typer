@@ -152,5 +152,11 @@ public class CorrectionTraceLoggerTests : IDisposable
         Assert.False(File.Exists(logPath + ".1"));
         Assert.False(File.Exists(logPath + ".2"));
         Assert.True(File.Exists(altPath) || File.Exists(altPath + ".1"));
+
+        // 无状态清理不改变当前生效路径
+        logger.Clear(altPath);
+        Assert.Equal(logPath, logger.TargetPath);
+        Assert.False(File.Exists(altPath));
+        Assert.False(File.Exists(altPath + ".1"));
     }
 }

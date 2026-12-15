@@ -285,10 +285,11 @@ final class HotkeyService: @unchecked Sendable {
             (1 << CGEventType.keyDown.rawValue) |
             (1 << CGEventType.keyUp.rawValue) |
             (1 << CGEventType.flagsChanged.rawValue) |
-            // 鼠标按下只用于让"单独修饰键/Fn + 点击"作废本次手势；永不吞鼠标事件。
+            // 鼠标按下与滚轮只用于让"单独修饰键/Fn + 点击或滚轮缩放"作废本次手势；永不吞鼠标/滚轮事件。
             (1 << CGEventType.leftMouseDown.rawValue) |
             (1 << CGEventType.rightMouseDown.rawValue) |
-            (1 << CGEventType.otherMouseDown.rawValue)
+            (1 << CGEventType.otherMouseDown.rawValue) |
+            (1 << CGEventType.scrollWheel.rawValue)
 
         // 使用 passRetained 确保 context 在事件 tap 存活期间不会被释放
         let contextPtr = Unmanaged.passRetained(context).toOpaque()
@@ -442,7 +443,7 @@ final class HotkeyService: @unchecked Sendable {
                 keyCode: event.getIntegerValueField(.keyboardEventKeycode),
                 flags: event.flags.rawValue
             )
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
             input = .mouseDown
         default:
             return false

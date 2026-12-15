@@ -1174,16 +1174,9 @@ internal sealed class AudioCaptureService : IAudioCapturing
     internal static ISampleProvider BuildResamplingChain(BufferedWaveProvider input, int channels)
     {
         var sampleProvider = input.ToSampleProvider();
-        switch (channels)
+        if (channels >= 2)
         {
-            case 1:
-                break;
-            case 2:
-                sampleProvider = sampleProvider.ToMono();
-                break;
-            default:
-                sampleProvider = new MultichannelToMonoSampleProvider(sampleProvider);
-                break;
+            sampleProvider = new MultichannelToMonoSampleProvider(sampleProvider);
         }
         return new WdlResamplingSampleProvider(sampleProvider, AppConstants.TargetSampleRate);
     }

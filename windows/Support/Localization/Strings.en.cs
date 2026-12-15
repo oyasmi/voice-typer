@@ -396,6 +396,8 @@ internal static partial class L10n
         ["{0}\n可以稍后重试，或直接到 GitHub 发布页查看。"] =
             "{0}\nTry again later, or check the GitHub releases page directly.",
         ["GitHub 返回 HTTP {0}"] = "GitHub returned HTTP {0}",
+        ["GitHub 接口访问过于频繁（已触发速率限制），请稍后再试或直接访问发布页。"] =
+            "GitHub API rate limit exceeded. Please try again later or open the releases page directly.",
         ["无法解析 GitHub 的响应"] = "Could not parse GitHub's response",
 
         // ── HUD 新增状态 ────────────────────────────────────

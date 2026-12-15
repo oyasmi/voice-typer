@@ -97,6 +97,7 @@ internal sealed class AppCoordinator : IDisposable
     /// <summary>听写流程内的一次性错误（识别失败/插入失败/焦点变化）超时自愈到 Idle，
     /// 使托盘状态与 HUD（2.5s 自动隐藏）同步回落，避免一直停留在红色错误态直到下一次听写。</summary>
     private System.Windows.Forms.Timer? _dictationErrorRecoveryTimer;
+    private bool _isCheckingForUpdates;
 
     public AppCoordinator()
     {
@@ -1353,9 +1354,7 @@ internal sealed class AppCoordinator : IDisposable
 
     private void ClearTraceLog(string? draftPath)
     {
-        _traceLogger.UpdatePath(draftPath);
-        _traceLogger.Clear();
-        _traceLogger.UpdatePath(_config.Llm.TraceLogPath);
+        _traceLogger.Clear(draftPath);
     }
 
     /// <summary>
@@ -1581,6 +1580,8 @@ internal sealed class AppCoordinator : IDisposable
     /// <summary>只在用户主动点托盘菜单时跑一次，不做后台自动检查（见 <see cref="Services.UpdateChecker"/> 的注释）。</summary>
     private async Task CheckForUpdatesAsync()
     {
+        if (_isCheckingForUpdates) return;
+        _isCheckingForUpdates = true;
         try
         {
             var outcome = await UpdateChecker.CheckForUpdateAsync().ConfigureAwait(true);
@@ -1614,6 +1615,10 @@ internal sealed class AppCoordinator : IDisposable
             {
                 OpenUrl(AppConstants.RepositoryUrl + "/releases");
             }
+        }
+        finally
+        {
+            _isCheckingForUpdates = false;
         }
     }
 

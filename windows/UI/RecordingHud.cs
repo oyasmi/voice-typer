@@ -842,6 +842,7 @@ internal sealed class RecordingHud : Form
 
         if (!wasVisible)
         {
+            var initialDpi = DeviceDpi;
             if (CanFade)
             {
                 Opacity = 0;
@@ -851,6 +852,13 @@ internal sealed class RecordingHud : Form
             else
             {
                 Show();
+            }
+            // 隐藏态跨 DPI 显示器首次显示时，Show() 期间可能触发 WM_DPICHANGED 且当时 Visible 尚未生效：
+            // 立即按新 DPI 重算锚点与尺寸，避免首帧沿用旧屏缩放。
+            if (DeviceDpi != initialDpi)
+            {
+                if (_targetScreen is not null) ComputeAnchor(_targetScreen);
+                Relayout(allowMorph: false);
             }
         }
         else if (_hideAfterFade)

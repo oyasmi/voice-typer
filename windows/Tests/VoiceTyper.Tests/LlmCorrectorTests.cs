@@ -380,4 +380,45 @@ public class LlmCorrectorTests
         Assert.False(fallbackReport.Outcome.DidFallBack);
         Assert.Equal("普通回复", fallbackReport.Outcome.Text);
     }
+
+    [Fact]
+    public async Task Timeout_UnderEnglishLocalization_ClassifiesAsTimeoutNotNetwork()
+    {
+        var previous = VoiceTyper.Support.L10n.Current;
+        try
+        {
+            VoiceTyper.Support.L10n.Apply(VoiceTyper.Support.AppLanguage.En);
+            var corrector = MakeCorrector(_ => throw new TaskCanceledException("simulated timeout"));
+            var report = await corrector.CorrectWithReportAsync("hello world");
+            Assert.True(report.Outcome.DidFallBack);
+            Assert.Equal("timeout", report.FallbackReason);
+
+            var assistTimeoutEx = new LlmException(LlmErrorKind.Timeout, VoiceTyper.Support.L10n.T("LLM 请求超时"));
+            Assert.Equal(AssistFailureReason.Timeout, LlmAssistant.ClassifyFailure(assistTimeoutEx));
+        }
+        finally
+        {
+            VoiceTyper.Support.L10n.Apply(previous);
+        }
+    }
+
+    [Fact]
+    public async Task StreamingSse_RejectsOversizedSingleLineAndJsonFallback()
+    {
+        var hugeLine = "data: " + new string('a', 600 * 1024);
+        var sseCorrector = MakeCorrector(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(hugeLine, System.Text.Encoding.UTF8, "text/event-stream"),
+        }, stream: true);
+        var sseReport = await sseCorrector.CorrectWithReportAsync("原文");
+        Assert.True(sseReport.Outcome.DidFallBack);
+
+        var hugeJson = "{\"choices\":[{\"message\":{\"content\":\"" + new string('b', 600 * 1024) + "\"},\"finish_reason\":\"stop\"}]}";
+        var jsonCorrector = MakeCorrector(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(hugeJson, System.Text.Encoding.UTF8, "application/json"),
+        }, stream: true);
+        var jsonReport = await jsonCorrector.CorrectWithReportAsync("原文");
+        Assert.True(jsonReport.Outcome.DidFallBack);
+    }
 }

@@ -65,9 +65,10 @@ actor LLMCorrector {
     /// 动态放宽长口述校对超时上限：短句沿用 `configuredTimeout`（默认 5s），长听写按字数放宽至多 25s
     /// （若用户显式设置了更大的 `configuredTimeout`，则尊重用户配置）。
     static func effectiveTimeout(for text: String, configuredTimeout: TimeInterval) -> TimeInterval {
+        let floor = max(1.0, configuredTimeout)
         let scaled = 4.0 + Double(text.count) / 20.0
-        let ceiling = max(configuredTimeout, 25.0)
-        return min(ceiling, max(configuredTimeout, scaled))
+        let ceiling = max(floor, 25.0)
+        return min(ceiling, max(floor, scaled))
     }
 
     /// few-shot 示例：对小模型而言，比 system prompt 里的文字禁令更能约束模型行为。

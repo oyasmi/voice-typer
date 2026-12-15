@@ -83,10 +83,10 @@ internal static class LlmEndpoint
         }
 
         var builder = new UriBuilder(uri);
-        if (!builder.Path.EndsWith("/chat/completions", StringComparison.Ordinal))
-        {
-            builder.Path = builder.Path.TrimEnd('/') + "/chat/completions";
-        }
+        var normalizedPath = builder.Path.TrimEnd('/');
+        builder.Path = normalizedPath.EndsWith("/chat/completions", StringComparison.Ordinal)
+            ? normalizedPath
+            : normalizedPath + "/chat/completions";
         return new ResolveResult(builder.Uri, ErrorKind.None, null);
     }
 

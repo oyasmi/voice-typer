@@ -190,4 +190,12 @@ public class MicTestAndDownloadStatsTests
         }
         Assert.InRange(peak, 1000, 10000);
     }
+
+    [Fact]
+    public void FormatRemaining_HandlesInfinityAndHugeValuesWithoutOverflow()
+    {
+        Assert.Equal(VoiceTyper.Support.L10n.T("超过 1 小时"), VoiceTyper.Core.DownloadStatusText.FormatRemaining(double.PositiveInfinity));
+        Assert.Equal(VoiceTyper.Support.L10n.T("超过 1 小时"), VoiceTyper.Core.DownloadStatusText.FormatRemaining(double.NaN));
+        Assert.Equal(VoiceTyper.Support.L10n.T("超过 1 小时"), VoiceTyper.Core.DownloadStatusText.FormatRemaining(1e15));
+    }
 }

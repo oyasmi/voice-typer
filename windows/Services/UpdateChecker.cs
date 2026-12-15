@@ -46,7 +46,15 @@ internal static class UpdateChecker
             using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                throw new InvalidOperationException(L10n.F("GitHub 返回 HTTP {0}", (int)response.StatusCode));
+                var statusCode = (int)response.StatusCode;
+                var rateLimitZero = statusCode == 403
+                    && response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining)
+                    && string.Equals(System.Linq.Enumerable.FirstOrDefault(remaining), "0", StringComparison.Ordinal);
+                if (statusCode == 429 || rateLimitZero)
+                {
+                    throw new InvalidOperationException(L10n.T("GitHub 接口访问过于频繁（已触发速率限制），请稍后再试或直接访问发布页。"));
+                }
+                throw new InvalidOperationException(L10n.F("GitHub 返回 HTTP {0}", statusCode));
             }
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             return ParseRelease(body, currentVersion);
@@ -55,6 +63,20 @@ internal static class UpdateChecker
         {
             if (ownsClient) http.Dispose();
         }
+    }
+
+    /// <summary>校验发布页链接仅指向 https://github.com（防止响应被篡改导向非官方站点）。</summary>
+    internal static string? ValidatedReleaseUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || !Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri))
+            return null;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return null;
+        var host = uri.Host;
+        if (!string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(host, "www.github.com", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return uri.AbsoluteUri;
     }
 
     /// <summary>解析 latest 接口的响应体（纯逻辑，可单测）。</summary>
@@ -77,26 +99,87 @@ internal static class UpdateChecker
                 throw new InvalidOperationException(L10n.T("无法解析 GitHub 的响应"));
             }
             var root = doc.RootElement;
-            var pageUrl = root.TryGetProperty("html_url", out var htmlUrl) && htmlUrl.ValueKind == JsonValueKind.String
-                ? htmlUrl.GetString()!
-                : AppConstants.RepositoryUrl + "/releases";
+            var rawUrl = root.TryGetProperty("html_url", out var htmlUrl) && htmlUrl.ValueKind == JsonValueKind.String
+                ? htmlUrl.GetString()
+                : null;
+            var pageUrl = ValidatedReleaseUrl(rawUrl) ?? (AppConstants.RepositoryUrl + "/releases");
 
             var tag = root.TryGetProperty("tag_name", out var tagEl) && tagEl.ValueKind == JsonValueKind.String
                 ? tagEl.GetString()
                 : null;
-            var latest = tag is null ? null : VersionComponents(tag);
-            var current = VersionComponents(currentVersion);
-            if (tag is null || latest is null || current is null) return new Outcome.Indeterminate(pageUrl);
+            var comparison = tag is null ? null : CompareVersionStrings(tag, currentVersion);
+            if (tag is null || comparison is null) return new Outcome.Indeterminate(pageUrl);
 
-            return Compare(latest, current) > 0
+            return comparison.Value > 0
                 ? new Outcome.UpdateAvailable(new Release(tag, pageUrl))
                 : new Outcome.UpToDate(currentVersion);
         }
     }
 
+    /// <summary>完整版本字符串比较（遵循 SemVer 2.0）：主版本相同时，正式版 &gt; 预发布版。</summary>
+    internal static int? CompareVersionStrings(string lhs, string rhs)
+    {
+        var leftParts = VersionComponents(lhs);
+        var rightParts = VersionComponents(rhs);
+        if (leftParts is null || rightParts is null) return null;
+        int numeric = Compare(leftParts, rightParts);
+        if (numeric != 0) return numeric;
+
+        var leftPre = PrereleaseComponents(lhs);
+        var rightPre = PrereleaseComponents(rhs);
+        if (leftPre is null && rightPre is null) return 0;
+        if (leftPre is null) return 1;
+        if (rightPre is null) return -1;
+
+        int maxCount = Math.Max(leftPre.Count, rightPre.Count);
+        for (int i = 0; i < maxCount; i++)
+        {
+            if (i >= leftPre.Count) return -1;
+            if (i >= rightPre.Count) return 1;
+            var a = leftPre[i];
+            var b = rightPre[i];
+            bool aNum = int.TryParse(a, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int ai);
+            bool bNum = int.TryParse(b, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int bi);
+            if (aNum && bNum)
+            {
+                if (ai != bi) return ai < bi ? -1 : 1;
+            }
+            else
+            {
+                int cmp = string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+                if (cmp != 0) return cmp < 0 ? -1 : 1;
+            }
+        }
+        return 0;
+    }
+
+    private static List<string>? PrereleaseComponents(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return null;
+        int digitStart = -1;
+        for (int i = 0; i < raw.Length; i++)
+        {
+            if (raw[i] is >= '0' and <= '9') { digitStart = i; break; }
+        }
+        if (digitStart < 0) return null;
+        int cursor = digitStart;
+        while (cursor < raw.Length && ((raw[cursor] is >= '0' and <= '9') || raw[cursor] == '.'))
+        {
+            cursor++;
+        }
+        if (cursor >= raw.Length || raw[cursor] != '-') return null;
+        int start = cursor + 1;
+        if (start >= raw.Length) return null;
+        var rest = raw[start..];
+        int plus = rest.IndexOf('+');
+        if (plus >= 0) rest = rest[..plus];
+        var parts = rest.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 0 ? null : new List<string>(parts);
+    }
+
     /// <summary>
     /// 从任意 tag 文本里取出第一串点分十进制数（<c>v3.2.1</c> / <c>3.2.1</c> / <c>windows-3.2.1-beta</c>
-    /// 都能命中）。取不到就返回 null，由调用方回落到"直接给发布页链接"，不做猜测性比较。
+    /// 都能命中）。取不到或整数溢出就返回 null，由调用方回落到"直接给发布页链接"，不做猜测性比较。
     /// </summary>
     internal static List<int>? VersionComponents(string raw)
     {
@@ -108,7 +191,10 @@ internal static class UpdateChecker
         {
             if (ch is >= '0' and <= '9')
             {
-                current = (current ?? 0) * 10 + (ch - '0');
+                int digit = ch - '0';
+                int prev = current ?? 0;
+                if (prev > (int.MaxValue - digit) / 10) return null;
+                current = prev * 10 + digit;
                 started = true;
             }
             else if (ch == '.')

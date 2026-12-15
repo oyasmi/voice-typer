@@ -126,9 +126,9 @@ internal sealed class ConfigStore
             return migrated;
         }
 
-        var content = File.ReadAllText(ConfigPath);
         try
         {
+            var content = File.ReadAllText(ConfigPath);
             var validated = DeserializeWithMigration(content, out var needsMigrationRewrite);
             if (needsMigrationRewrite)
             {
@@ -180,16 +180,23 @@ internal sealed class ConfigStore
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, content, new System.Text.UTF8Encoding(false));
+        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temp, content, new System.Text.UTF8Encoding(false));
 
-        if (File.Exists(path))
-        {
-            File.Replace(temp, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
+            if (File.Exists(path))
+            {
+                File.Replace(temp, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
+            }
+            else
+            {
+                File.Move(temp, path);
+            }
         }
-        else
+        finally
         {
-            File.Move(temp, path);
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { /* 清理失败忽略 */ }
         }
     }
 
@@ -267,8 +274,33 @@ internal sealed class ConfigStore
 
     private static string YamlString(string value)
     {
-        var escaped = (value ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
-        return $"\"{escaped}\"";
+        var raw = value ?? "";
+        var sb = new System.Text.StringBuilder(raw.Length + 2);
+        sb.Append('"');
+        foreach (var ch in raw)
+        {
+            switch (ch)
+            {
+                case '\\': sb.Append("\\\\"); break;
+                case '"': sb.Append("\\\""); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\t': sb.Append("\\t"); break;
+                case '\0': sb.Append("\\0"); break;
+                default:
+                    if (ch < 0x20 || ch == 0x7F || ch == 0x85 || ch == '\u2028' || ch == '\u2029')
+                    {
+                        sb.Append("\\u").Append(((int)ch).ToString("x4", CultureInfo.InvariantCulture));
+                    }
+                    else
+                    {
+                        sb.Append(ch);
+                    }
+                    break;
+            }
+        }
+        sb.Append('"');
+        return sb.ToString();
     }
 
     private static string YamlBool(bool value) => value ? "true" : "false";

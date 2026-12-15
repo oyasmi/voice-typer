@@ -225,4 +225,25 @@ public class ConfigStoreTests
         Assert.Equal((SecretReadStatus.Ok, "sk-keep"), res4);
         Assert.False(deletedOnVerifyFail);
     }
+
+    [Fact]
+    public void SaveAndLoad_RoundTripsControlCharsAndNewlinesInStrings()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "vt-cfg-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new ConfigStore(dir, Path.Combine(dir, "config.yaml"));
+            var cfg = new AppConfig();
+            cfg.Llm.Model = "model-\t\"quoted\"\nline2";
+            store.Save(cfg);
+
+            var loaded = store.LoadOrCreate(out var broken);
+            Assert.Null(broken);
+            Assert.Equal("model-\t\"quoted\"\nline2", loaded.Llm.Model);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
 }

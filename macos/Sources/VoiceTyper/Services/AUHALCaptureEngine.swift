@@ -14,6 +14,13 @@ private final class AUHALRenderContext: @unchecked Sendable {
     let maxFrames: Int
     let channelBuffers: [UnsafeMutablePointer<Float>]
     let channel0Ptr: UnsafeMutablePointer<Float>
+    /// 多声道自适应下混输出与状态缓冲（全部在启动时预分配，实时回调零堆分配、零锁、零 ARC）。
+    let monoMixPtr: UnsafeMutablePointer<Float>
+    private let emaRmsPtr: UnsafeMutablePointer<Float>
+    private let weightsPtr: UnsafeMutablePointer<Float>
+    private let targetWeightsPtr: UnsafeMutablePointer<Float>
+    private let prevWeightsPtr: UnsafeMutablePointer<Float>
+    private var hasDetectedActive = false
     private let rawBufferListMemory: UnsafeMutableRawPointer
     let bufferListPtr: UnsafeMutablePointer<AudioBufferList>
     /// 渲染帧数超过预分配上限或 `AudioUnitRender` 失败的计数（无锁写入，供停止后诊断）。
@@ -46,6 +53,27 @@ private final class AUHALRenderContext: @unchecked Sendable {
         self.channelBuffers = buffers
         self.channel0Ptr = buffers[0]
 
+        let mixPtr = UnsafeMutablePointer<Float>.allocate(capacity: self.maxFrames)
+        mixPtr.initialize(repeating: 0, count: self.maxFrames)
+        self.monoMixPtr = mixPtr
+
+        let uniform = 1.0 / Float(self.channelCount)
+        let emaPtr = UnsafeMutablePointer<Float>.allocate(capacity: self.channelCount)
+        emaPtr.initialize(repeating: 0, count: self.channelCount)
+        self.emaRmsPtr = emaPtr
+
+        let wPtr = UnsafeMutablePointer<Float>.allocate(capacity: self.channelCount)
+        wPtr.initialize(repeating: uniform, count: self.channelCount)
+        self.weightsPtr = wPtr
+
+        let twPtr = UnsafeMutablePointer<Float>.allocate(capacity: self.channelCount)
+        twPtr.initialize(repeating: uniform, count: self.channelCount)
+        self.targetWeightsPtr = twPtr
+
+        let pwPtr = UnsafeMutablePointer<Float>.allocate(capacity: self.channelCount)
+        pwPtr.initialize(repeating: uniform, count: self.channelCount)
+        self.prevWeightsPtr = pwPtr
+
         let headerOffset = MemoryLayout<AudioBufferList>.offset(of: \.mBuffers) ?? MemoryLayout<UInt32>.stride
         let byteCount = headerOffset + self.channelCount * MemoryLayout<AudioBuffer>.stride
         let alignment = MemoryLayout<AudioBufferList>.alignment
@@ -75,6 +103,16 @@ private final class AUHALRenderContext: @unchecked Sendable {
             ptr.deinitialize(count: maxFrames)
             ptr.deallocate()
         }
+        monoMixPtr.deinitialize(count: maxFrames)
+        monoMixPtr.deallocate()
+        emaRmsPtr.deinitialize(count: channelCount)
+        emaRmsPtr.deallocate()
+        weightsPtr.deinitialize(count: channelCount)
+        weightsPtr.deallocate()
+        targetWeightsPtr.deinitialize(count: channelCount)
+        targetWeightsPtr.deallocate()
+        prevWeightsPtr.deinitialize(count: channelCount)
+        prevWeightsPtr.deallocate()
         rawBufferListMemory.deallocate()
         renderErrorCountPtr.deinitialize(count: 1)
         renderErrorCountPtr.deallocate()
@@ -83,6 +121,84 @@ private final class AUHALRenderContext: @unchecked Sendable {
     func incrementRenderError() {
         let current = vt_atomic_load_relaxed_u64(renderErrorCountPtr)
         vt_atomic_store_relaxed_u64(renderErrorCountPtr, current &+ 1)
+    }
+
+    /// 实时安全的多声道自适应下混（零分配、零锁、零 ARC）：
+    /// 与 Windows `MultichannelToMonoSampleProvider` / macOS `AdaptiveMultichannelDownmixer` 保持相同算法与参数。
+    func mixToMono(frameCount: Int) -> UnsafePointer<Float> {
+        guard channelCount >= 2, frameCount > 0 else {
+            return UnsafePointer(channel0Ptr)
+        }
+        let activeFloor: Float = AdaptiveMultichannelDownmixer.activeFloor
+        let activeRatio: Float = AdaptiveMultichannelDownmixer.activeRelativeRatio
+        let emaAttack: Float = AdaptiveMultichannelDownmixer.emaAttack
+        let emaRelease: Float = AdaptiveMultichannelDownmixer.emaRelease
+        let smoothAlpha: Float = AdaptiveMultichannelDownmixer.weightSmoothAlpha
+        let rampLimit = min(frameCount, AdaptiveMultichannelDownmixer.rampFrames)
+
+        var peakEma: Float = 0
+        for c in 0..<channelCount {
+            var blockRms: Float = 0
+            vDSP_rmsqv(channelBuffers[c], 1, &blockRms, vDSP_Length(frameCount))
+            let prev = emaRmsPtr[c]
+            let alpha = blockRms >= prev ? emaAttack : emaRelease
+            let next = prev + alpha * (blockRms - prev)
+            emaRmsPtr[c] = next
+            if next > peakEma { peakEma = next }
+        }
+
+        if peakEma >= activeFloor {
+            let cutoff = peakEma * activeRatio
+            var activeCount = 0
+            for c in 0..<channelCount where emaRmsPtr[c] >= cutoff {
+                activeCount += 1
+            }
+            if activeCount > 0 {
+                let w = 1.0 / Float(activeCount)
+                for c in 0..<channelCount {
+                    targetWeightsPtr[c] = emaRmsPtr[c] >= cutoff ? w : 0
+                }
+                hasDetectedActive = true
+            }
+        } else if !hasDetectedActive {
+            let uniform = 1.0 / Float(channelCount)
+            for c in 0..<channelCount {
+                targetWeightsPtr[c] = uniform
+            }
+        }
+
+        var weightSum: Float = 0
+        for c in 0..<channelCount {
+            prevWeightsPtr[c] = weightsPtr[c]
+            let updated = weightsPtr[c] + smoothAlpha * (targetWeightsPtr[c] - weightsPtr[c])
+            weightsPtr[c] = updated
+            weightSum += updated
+        }
+        if weightSum > 1e-6 {
+            let inv = 1.0 / weightSum
+            for c in 0..<channelCount {
+                weightsPtr[c] *= inv
+            }
+        }
+
+        for f in 0..<rampLimit {
+            let t = Float(f + 1) / Float(rampLimit)
+            let invT = 1.0 - t
+            var acc: Float = 0
+            for c in 0..<channelCount {
+                let w = prevWeightsPtr[c] * invT + weightsPtr[c] * t
+                acc += channelBuffers[c][f] * w
+            }
+            monoMixPtr[f] = acc
+        }
+        for f in rampLimit..<frameCount {
+            var acc: Float = 0
+            for c in 0..<channelCount {
+                acc += channelBuffers[c][f] * weightsPtr[c]
+            }
+            monoMixPtr[f] = acc
+        }
+        return UnsafePointer(monoMixPtr)
     }
 }
 
@@ -116,7 +232,8 @@ private let auhalInputRenderCallback: AURenderCallback = {
         return status
     }
 
-    ctx.ringBuffer.write(from: ctx.channel0Ptr, count: frameCount)
+    let monoSource = ctx.mixToMono(frameCount: frameCount)
+    ctx.ringBuffer.write(from: monoSource, count: frameCount)
     ctx.wakeSource.add(data: 1)
     return noErr
 }

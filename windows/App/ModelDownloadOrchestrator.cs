@@ -77,8 +77,20 @@ internal sealed class ModelDownloadOrchestrator : IDisposable
     /// <summary>用户主动取消：同时取消尚未触发的自动重试——他刚刚表达了"先不下"。</summary>
     public void Cancel()
     {
+        var hadRetry = _retryTimer is not null;
         CancelRetry();
-        _downloader?.Cancel();
+        if (_downloader is not null)
+        {
+            _downloader.Cancel();
+            return;
+        }
+        if (hadRetry)
+        {
+            Error = null;
+            Details = null;
+            Changed?.Invoke();
+            Cancelled?.Invoke();
+        }
     }
 
     private void Start(bool isAutomaticRetry)

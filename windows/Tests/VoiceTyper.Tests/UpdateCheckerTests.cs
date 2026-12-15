@@ -70,4 +70,25 @@ public class UpdateCheckerTests
     {
         Assert.Throws<InvalidOperationException>(() => UpdateChecker.ParseRelease(body, "3.5.0"));
     }
+
+    [Fact]
+    public void CompareVersionStrings_RespectsSemVerPrereleaseAndOverflow()
+    {
+        Assert.True(UpdateChecker.CompareVersionStrings("3.7.0", "3.7.0-beta.1") > 0);
+        Assert.True(UpdateChecker.CompareVersionStrings("3.7.0-beta.1", "3.7.0") < 0);
+        Assert.True(UpdateChecker.CompareVersionStrings("3.7.0-rc.1", "3.7.0-beta.2") > 0);
+        Assert.Equal(0, UpdateChecker.CompareVersionStrings("3.7.0-beta.1+build42", "3.7.0-beta.1"));
+        Assert.Null(UpdateChecker.VersionComponents("99999999999999999999.0.0"));
+    }
+
+    [Fact]
+    public void ParseRelease_RejectsNonGithubReleaseUrlAndFallsBack()
+    {
+        var outcome = UpdateChecker.ParseRelease(
+            """{"tag_name":"v3.8.0","html_url":"https://evil.example.com/payload"}""", "3.7.0");
+        var available = Assert.IsType<UpdateChecker.Outcome.UpdateAvailable>(outcome);
+        Assert.Equal("https://github.com/oyasmi/voice-typer/releases", available.Release.PageUrl);
+        Assert.Null(UpdateChecker.ValidatedReleaseUrl("http://github.com/oyasmi/voice-typer"));
+        Assert.NotNull(UpdateChecker.ValidatedReleaseUrl("https://www.github.com/oyasmi/voice-typer/releases/tag/v3.8.0"));
+    }
 }

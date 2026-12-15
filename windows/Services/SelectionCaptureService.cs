@@ -1050,7 +1050,8 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
             return SelectionCaptureResult.BlockedSensitiveClipboard;
         }
 
-        var snapshot = TextInsertionService.SnapshotClipboard();
+        // 前一行已校验过第三方敏感剪贴板，这里传 false 以允许本进程自排除序列号对应的已恢复剪贴板正常快照。
+        var snapshot = TextInsertionService.SnapshotClipboard(treatExclusionAsSensitive: false);
         cancellationToken.ThrowIfCancellationRequested();
         if (snapshot.ReadFailed || baselineSeq != GetClipboardSequenceNumber()
             || target != l1Snapshot.Target || target != _textInsertion.CaptureForegroundTarget())

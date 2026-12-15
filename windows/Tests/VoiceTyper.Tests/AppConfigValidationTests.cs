@@ -23,11 +23,14 @@ public class AppConfigValidationTests
     }
 
     [Fact]
-    public void ResetsNonFiniteOpacity_ToLowerBound()
+    public void ResetsNonFiniteOpacityAndTimeout_ToSafeDefaults()
     {
         var config = new AppConfig();
         config.UI.Opacity = double.NaN;
-        Assert.Equal(0.1, config.Validated().UI.Opacity);
+        config.Llm.Timeout = double.PositiveInfinity;
+        var validated = config.Validated();
+        Assert.Equal(0.85, validated.UI.Opacity);
+        Assert.Equal(5.0, validated.Llm.Timeout);
     }
 
     [Fact]

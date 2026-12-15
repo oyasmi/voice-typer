@@ -220,7 +220,7 @@ internal sealed class LocalAsrSession : IDictationSession
             // _pendingAudio 同样严格不超过单段上限——引擎长时间不就绪时不能无限积累，
             // 单个超大 chunk 也只追加剩余容量内的部分。
             int pendingStart = _pendingAudio.Count;
-            var pending = AcceptWithinCap(samples, pendingStart);
+            var pending = AcceptWithinCap(samples, pendingStart, out var pendingHitCap);
             if (!pending.IsEmpty)
             {
                 CollectionsMarshal.SetCount(_pendingAudio, pendingStart + pending.Length);
@@ -228,6 +228,11 @@ internal sealed class LocalAsrSession : IDictationSession
                 Timings.ReceivedSamples += pending.Length;
                 // 冷启动阶段同步检测语音活动：引擎在停顿期就绪后，首轮预览与前导静音裁剪都能衔接上。
                 RecordVoiceActivity(pending, pendingStart);
+            }
+            if (pendingHitCap)
+            {
+                TriggerCapOnce();
+                return;
             }
             // 攒了超过 1 秒还没有引擎可用：告诉用户在等模型而不是识别坏了（对齐松键后
             // WaitForEngineThenFinalize 的提示；HUD 在录音阶段会显示"录音中 · 模型加载中…"）。
@@ -240,12 +245,19 @@ internal sealed class LocalAsrSession : IDictationSession
         }
 
         int chunkStart = _buffer.SampleCount;
-        var accepted = AcceptWithinCap(samples, chunkStart);
+        var accepted = AcceptWithinCap(samples, chunkStart, out var hitCap);
+        if (!accepted.IsEmpty)
+        {
+            Timings.ReceivedSamples += accepted.Length;
+            _buffer.Append(accepted);
+            RecordVoiceActivity(accepted, chunkStart);
+        }
+        if (hitCap)
+        {
+            TriggerCapOnce();
+            return;
+        }
         if (accepted.IsEmpty) return;
-        Timings.ReceivedSamples += accepted.Length;
-
-        _buffer.Append(accepted);
-        RecordVoiceActivity(accepted, chunkStart);
         CommitPausedPreviewIfReady(_buffer);
         SchedulePreview();
     }
@@ -257,11 +269,15 @@ internal sealed class LocalAsrSession : IDictationSession
     /// <see cref="OnWarning"/> + <see cref="OnSessionCapped"/>（控制器据此走与松键相同的收尾
     /// 路径）；恰好填满不触发，保留"下一入口才触发"的既有兼容语义。
     /// </summary>
-    private ReadOnlySpan<float> AcceptWithinCap(ReadOnlySpan<float> samples, int currentCount)
+    private ReadOnlySpan<float> AcceptWithinCap(ReadOnlySpan<float> samples, int currentCount, out bool hitCap)
     {
         var remaining = Math.Max(0, MaxSessionSamples - currentCount);
-        if (samples.Length <= remaining) return samples;
-        TriggerCapOnce();
+        if (samples.Length <= remaining)
+        {
+            hitCap = false;
+            return samples;
+        }
+        hitCap = true;
         return samples[..remaining];
     }
 
@@ -351,7 +367,7 @@ internal sealed class LocalAsrSession : IDictationSession
         _previewsStopped = true;
         CancelPreviewRetry();
         CancelCorrectionDeltaFlush();
-        if (_previewInFlight)
+        if (_previewInFlight || _isFinalizing)
         {
             _engine?.Abort();
         }

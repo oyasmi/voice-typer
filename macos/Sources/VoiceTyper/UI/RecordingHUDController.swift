@@ -186,6 +186,7 @@ final class RecordingHUDController: NSWindowController {
         phase = .recording
         currentTheme = theme
         waveformView.theme = theme
+        previewCaretLayer.backgroundColor = (theme == .assist ? HUDMotion.assistPeakColor : HUDMotion.recordingPeakColor).cgColor
         startDate = Date()
         isExpanded = false
         previewDidScroll = false
@@ -323,6 +324,7 @@ final class RecordingHUDController: NSWindowController {
         cancelWarningRestore()
         currentTheme = .assist
         waveformView.theme = .assist
+        previewCaretLayer.backgroundColor = HUDMotion.assistPeakColor.cgColor
         recognizingStatusText = mode == .generate ? L("生成中…") : L("处理中…")
         setStatus(recognizingStatusText)
         setShortcutBadge(HUDShortcutBadge(key: "Esc", action: L("取消")))
@@ -958,7 +960,12 @@ final class RecordingHUDController: NSWindowController {
 
     /// 计算可见卡片的最终宽度与左下角原点，确保卡片不越出可见屏幕。
     private func layoutMetrics(for requestedWidth: CGFloat, height: CGFloat) -> (origin: CGPoint, width: CGFloat) {
-        anchorResolver.layoutMetrics(for: requestedWidth, height: height, position: hudPosition)
+        anchorResolver.layoutMetrics(
+            for: requestedWidth,
+            height: height,
+            position: hudPosition,
+            flipMouseWhenCramped: true
+        )
     }
 
     /// 头部状态文案或键帽变长时按需加宽（只增不减）。

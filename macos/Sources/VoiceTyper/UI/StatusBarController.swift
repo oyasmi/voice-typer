@@ -136,6 +136,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         microphoneMenuItem.image = NSImage(systemSymbolName: "mic", accessibilityDescription: nil)
         llmMenuItem.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
         assistMenuItem.image = NSImage(systemSymbolName: "wand.and.stars", accessibilityDescription: nil)
+        launchAtLoginMenuItem.image = NSImage(systemSymbolName: "arrow.up.forward.app", accessibilityDescription: nil)
 
         copyLastMenuItem.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
         recentMenuItem.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
@@ -302,8 +303,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     // MARK: - 开机自启
 
     private func refreshLaunchAtLoginItem() {
-        // 遵守 macOS HIG：可勾选菜单项只用 `state` 左侧系统对勾，不叠加右侧圆形对勾图标。
-        launchAtLoginMenuItem.image = nil
         switch LaunchAtLogin.status {
         case .enabled:
             launchAtLoginMenuItem.title = L("开机自启")

@@ -18,15 +18,17 @@ namespace VoiceTyper.Llm;
 /// 送去的识别文本，落日志等于把用户听写内容留档（见 AGENTS.md 日志约束）。
 /// C# 直译自 macOS <c>LLMCorrector.LLMError</c>。
 /// </summary>
-internal enum LlmErrorKind { RequestFailed, HttpStatus, MalformedResponse }
+internal enum LlmErrorKind { RequestFailed, Timeout, HttpStatus, MalformedResponse }
 
 internal sealed class LlmException : Exception
 {
     public LlmErrorKind Kind { get; }
+    public int? StatusCode { get; }
 
-    public LlmException(LlmErrorKind kind, string message) : base(message)
+    public LlmException(LlmErrorKind kind, string message, int? statusCode = null) : base(message)
     {
         Kind = kind;
+        StatusCode = statusCode;
     }
 }
 
@@ -261,11 +263,15 @@ internal sealed class LlmCorrector : IDisposable
     {
         if (ex is LlmException llmEx)
         {
+            if (llmEx.Kind == LlmErrorKind.Timeout) return "timeout";
             if (llmEx.Kind == LlmErrorKind.HttpStatus)
             {
-                if (llmEx.Message.Contains("(401)", StringComparison.Ordinal) || llmEx.Message.Contains("(403)", StringComparison.Ordinal))
+                if (llmEx.StatusCode is 401 or 403
+                    || llmEx.Message.Contains("(401)", StringComparison.Ordinal)
+                    || llmEx.Message.Contains("(403)", StringComparison.Ordinal))
                     return "auth";
-                if (llmEx.Message.Contains("(429)", StringComparison.Ordinal))
+                if (llmEx.StatusCode == 429
+                    || llmEx.Message.Contains("(429)", StringComparison.Ordinal))
                     return "rate_limited";
                 return "server";
             }
@@ -273,6 +279,7 @@ internal sealed class LlmCorrector : IDisposable
             {
                 return llmEx.Message.Contains("超时", StringComparison.Ordinal)
                     || llmEx.Message.Contains("timeout", StringComparison.OrdinalIgnoreCase)
+                    || llmEx.Message.Contains("timed out", StringComparison.OrdinalIgnoreCase)
                     ? "timeout" : "network";
             }
         }

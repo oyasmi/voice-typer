@@ -254,7 +254,7 @@ actor OpenAIChatClient {
 
     // MARK: - 内部传输细节
 
-    private struct RawCompletion {
+    private struct RawCompletion: Sendable {
         let content: String
         let finishReason: String?
         let usage: LLMCorrector.TokenUsage?
@@ -324,6 +324,44 @@ actor OpenAIChatClient {
         onPreview: (@Sendable (String) -> Void)?
     ) async throws -> RawCompletion {
         let urlRequest = try buildURLRequest(request, includeThinking: includeThinking, timeout: timeout)
+        let session = self.session
+        let maxBytes = self.maxStreamingResponseBytes
+        let boundedTimeout = max(0.5, timeout)
+        // 使用结构化任务组强兜底总墙钟超时：即使服务端流式中途卡死不再吐字节，也能按时取消 URLSession 并抛出超时。
+        return try await withThrowingTaskGroup(of: RawCompletion.self) { group in
+            group.addTask {
+                try await Self.runStreamingRequest(
+                    session: session,
+                    urlRequest: urlRequest,
+                    includeThinking: includeThinking,
+                    timeout: boundedTimeout,
+                    maxStreamingResponseBytes: maxBytes,
+                    previewSanitizer: previewSanitizer,
+                    onPreview: onPreview
+                )
+            }
+            group.addTask {
+                let nanos = UInt64(boundedTimeout * 1_000_000_000)
+                try await Task.sleep(nanoseconds: nanos)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else {
+                throw LLMCorrector.LLMError.malformedResponse
+            }
+            return result
+        }
+    }
+
+    private static func runStreamingRequest(
+        session: URLSession,
+        urlRequest: URLRequest,
+        includeThinking: Bool,
+        timeout: TimeInterval,
+        maxStreamingResponseBytes: Int,
+        previewSanitizer: (@Sendable (String) -> String?)?,
+        onPreview: (@Sendable (String) -> Void)?
+    ) async throws -> RawCompletion {
         let deadline = Date().addingTimeInterval(timeout)
         let (asyncBytes, response) = try await session.bytes(for: urlRequest)
         guard let http = response as? HTTPURLResponse else {
@@ -347,12 +385,18 @@ actor OpenAIChatClient {
         let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
         if contentType.contains("application/json") {
             var body = Data()
+            var sinceCheck = 0
             for try await byte in asyncBytes {
-                try Task.checkCancellation()
-                if Date() > deadline { throw URLError(.timedOut) }
                 body.append(byte)
                 if body.count > maxStreamingResponseBytes { throw LLMCorrector.LLMError.malformedResponse }
+                sinceCheck += 1
+                if sinceCheck >= 256 {
+                    sinceCheck = 0
+                    try Task.checkCancellation()
+                    if Date() > deadline { throw URLError(.timedOut) }
+                }
             }
+            try Task.checkCancellation()
             return try Self.parseNonStreamingJSON(body)
         }
 
@@ -366,6 +410,7 @@ actor OpenAIChatClient {
         var lineBytes: [UInt8] = []
         lineBytes.reserveCapacity(512)
         var totalBytesRead = 0
+        var sinceCheck = 0
 
         func streamString(_ value: Any?) throws -> String? {
             guard let value, !(value is NSNull) else { return nil }
@@ -426,8 +471,6 @@ actor OpenAIChatClient {
 
         var done = false
         for try await byte in asyncBytes {
-            try Task.checkCancellation()
-            if Date() > deadline { throw URLError(.timedOut) }
             totalBytesRead += 1
             if totalBytesRead > maxStreamingResponseBytes {
                 throw LLMCorrector.LLMError.malformedResponse
@@ -436,6 +479,9 @@ actor OpenAIChatClient {
                 rawFallbackBytes.append(byte)
             }
             if byte == 0x0A { // '\n'
+                sinceCheck = 0
+                try Task.checkCancellation()
+                if Date() > deadline { throw URLError(.timedOut) }
                 let line = String(decoding: lineBytes, as: UTF8.self)
                 lineBytes.removeAll(keepingCapacity: true)
                 if try processSSELine(line) {
@@ -444,6 +490,12 @@ actor OpenAIChatClient {
                 }
             } else {
                 lineBytes.append(byte)
+                sinceCheck += 1
+                if sinceCheck >= 256 {
+                    sinceCheck = 0
+                    try Task.checkCancellation()
+                    if Date() > deadline { throw URLError(.timedOut) }
+                }
             }
         }
         if !done, !lineBytes.isEmpty {

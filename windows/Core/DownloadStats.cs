@@ -65,7 +65,8 @@ internal static class DownloadStatusText
 
     internal static string FormatRemaining(double seconds)
     {
-        var total = (int)Math.Ceiling(Math.Max(0, seconds));
+        if (!double.IsFinite(seconds) || seconds >= 3600) return L10n.T("超过 1 小时");
+        var total = (int)Math.Ceiling(Math.Clamp(seconds, 0, 86_400));
         if (total >= 3600) return L10n.T("超过 1 小时");
         if (total < 60) return L10n.F("{0} 秒", total);
         return L10n.F("{0} 分 {1} 秒", total / 60, total % 60);

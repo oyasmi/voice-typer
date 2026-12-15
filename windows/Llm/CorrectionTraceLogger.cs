@@ -194,7 +194,18 @@ internal sealed class CorrectionTraceLogger
             {
                 var line = JsonSerializer.Serialize(record, JsonOptions) + "\n";
                 var dir = Path.GetDirectoryName(_currentFilePath);
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    if (IsReparsePoint(dir))
+                    {
+                        throw new IOException("Refusing to write trace log into a symlink/reparse directory");
+                    }
+                    Directory.CreateDirectory(dir);
+                }
+                if (IsReparsePoint(_currentFilePath))
+                {
+                    throw new IOException("Refusing to write trace log to a symlink/reparse file");
+                }
 
                 if (File.Exists(_currentFilePath) && new FileInfo(_currentFilePath).Length >= _maxBytes)
                 {
@@ -222,11 +233,43 @@ internal sealed class CorrectionTraceLogger
         lock (_lock)
         {
             _retryAfter = null;
-            DeleteIfExists(_currentFilePath);
-            for (int i = 1; i <= Math.Max(1, _backupCount); i++)
+            ClearPathLocked(_currentFilePath);
+        }
+    }
+
+    /// <summary>无状态清理指定配置路径（用于设置页未保存草稿清理），不修改 <see cref="_currentFilePath"/> 避免与后台写入竞态。</summary>
+    public void Clear(string? configuredPath)
+    {
+        var resolved = ResolvePath(configuredPath, _defaultFilePath);
+        lock (_lock)
+        {
+            if (string.Equals(_currentFilePath, resolved, StringComparison.OrdinalIgnoreCase))
             {
-                DeleteIfExists(_currentFilePath + "." + i);
+                _retryAfter = null;
             }
+            ClearPathLocked(resolved);
+        }
+    }
+
+    private void ClearPathLocked(string targetPath)
+    {
+        DeleteIfExists(targetPath);
+        for (int i = 1; i <= Math.Max(1, _backupCount); i++)
+        {
+            DeleteIfExists(targetPath + "." + i);
+        }
+    }
+
+    private static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            if (!File.Exists(path) && !Directory.Exists(path)) return false;
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            return false;
         }
     }
 

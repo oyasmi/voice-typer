@@ -7,6 +7,110 @@ private final class AudioConverterInputState: @unchecked Sendable {
     var hasProvidedInput = false
 }
 
+/// 纯逻辑自适应多声道（≥2）→ 单声道下混器（与 Windows `MultichannelToMonoSampleProvider` 算法与参数一致）：
+/// - 专业多路 USB 声卡只在单通道（如 Input 1 或 Input 2）接麦时，自动只对活跃通道混音，避免等权平均衰减或写死 Ch0 导致无声；
+/// - 立体声麦 / 笔记本多麦阵列同时拾音（各通道平滑能量在最强通道 -12 dB 以内）时等权平均保留阵列增益；
+/// - 权重按块平滑并在块首 64 帧线性斜坡过渡，停顿期保持已识别的活跃通道掩码，消除切通道爆音。
+struct AdaptiveMultichannelDownmixer {
+    static let activeFloor: Float = 1e-4
+    static let activeRelativeRatio: Float = 0.25 // -12 dB
+    static let emaAttack: Float = 0.5
+    static let emaRelease: Float = 0.08
+    static let weightSmoothAlpha: Float = 0.35
+    static let rampFrames: Int = 64
+
+    let channelCount: Int
+    private var emaRms: [Float]
+    private var weights: [Float]
+    private var targetWeights: [Float]
+    private var prevWeights: [Float]
+    private var hasDetectedActive = false
+
+    init(channelCount: Int) {
+        let count = max(1, channelCount)
+        self.channelCount = count
+        let uniform = 1.0 / Float(count)
+        self.emaRms = [Float](repeating: 0, count: count)
+        self.weights = [Float](repeating: uniform, count: count)
+        self.targetWeights = [Float](repeating: uniform, count: count)
+        self.prevWeights = [Float](repeating: uniform, count: count)
+    }
+
+    /// 对非交错多声道指针进行自适应下混，结果写入 `destination`。
+    mutating func mixNonInterleaved(
+        channels: UnsafePointer<UnsafeMutablePointer<Float>>,
+        frameCount: Int,
+        into destination: UnsafeMutablePointer<Float>
+    ) {
+        guard frameCount > 0 else { return }
+        guard channelCount >= 2 else {
+            destination.update(from: channels[0], count: frameCount)
+            return
+        }
+
+        var peakEma: Float = 0
+        for c in 0..<channelCount {
+            var blockRms: Float = 0
+            vDSP_rmsqv(channels[c], 1, &blockRms, vDSP_Length(frameCount))
+            let alpha = blockRms >= emaRms[c] ? Self.emaAttack : Self.emaRelease
+            emaRms[c] += alpha * (blockRms - emaRms[c])
+            if emaRms[c] > peakEma { peakEma = emaRms[c] }
+        }
+
+        if peakEma >= Self.activeFloor {
+            let cutoff = peakEma * Self.activeRelativeRatio
+            var activeCount = 0
+            for c in 0..<channelCount where emaRms[c] >= cutoff {
+                activeCount += 1
+            }
+            if activeCount > 0 {
+                let w = 1.0 / Float(activeCount)
+                for c in 0..<channelCount {
+                    targetWeights[c] = emaRms[c] >= cutoff ? w : 0
+                }
+                hasDetectedActive = true
+            }
+        } else if !hasDetectedActive {
+            let uniform = 1.0 / Float(channelCount)
+            for c in 0..<channelCount {
+                targetWeights[c] = uniform
+            }
+        }
+
+        var weightSum: Float = 0
+        for c in 0..<channelCount {
+            prevWeights[c] = weights[c]
+            weights[c] += Self.weightSmoothAlpha * (targetWeights[c] - weights[c])
+            weightSum += weights[c]
+        }
+        if weightSum > 1e-6 {
+            let inv = 1.0 / weightSum
+            for c in 0..<channelCount {
+                weights[c] *= inv
+            }
+        }
+
+        let ramp = min(frameCount, Self.rampFrames)
+        for f in 0..<ramp {
+            let t = Float(f + 1) / Float(ramp)
+            let invT = 1.0 - t
+            var acc: Float = 0
+            for c in 0..<channelCount {
+                let w = prevWeights[c] * invT + weights[c] * t
+                acc += channels[c][f] * w
+            }
+            destination[f] = acc
+        }
+        for f in ramp..<frameCount {
+            var acc: Float = 0
+            for c in 0..<channelCount {
+                acc += channels[c][f] * weights[c]
+            }
+            destination[f] = acc
+        }
+    }
+}
+
 /// 纯逻辑分帧器：累积样本 → 吐出定长 chunk，`drain()` 吐出剩余尾音。
 /// 采用游标消费 + 延迟压缩，均摊 O(1)，消除每次 `removeFirst(chunkSamples)` 的 O(N) 搬移。
 struct AudioChunker {
@@ -93,6 +197,8 @@ final class AudioCaptureService: @unchecked Sendable {
     private let preferAUHAL: Bool
     /// 当前活跃的 AUHAL 采集后端；仅在录音期间存在（严格无 Pre-roll），`stop` 时立即释放。
     private var auhalEngine: AUHALCaptureEngine?
+    /// AVAudioEngine 回退路径使用的多声道自适应下混器（只在音频 tap 串行回调内读写）。
+    private var fallbackDownmixer: AdaptiveMultichannelDownmixer?
 
     /// 跨会话复用（仅作为 AUHAL 回退路径）；只在"上次钉过设备、这次要回到跟随系统默认"时整体重建（见 `bindInputDevice`）。
     /// 只在主线程替换，且只在未录音时替换。
@@ -242,11 +348,11 @@ final class AudioCaptureService: @unchecked Sendable {
                 userInfo: [NSLocalizedDescriptionKey: L("没有可用的音频输入设备，请检查麦克风连接")]
             )
         }
-        // 多声道专业 USB 声卡（>2 通道）常无标准 channelLayout 或其余通道全静音：
-        // 优先用显式单声道输入格式抽取 Ch0，避免构造 converter 失败或等权混音导致人声衰减 -12~-18 dB。
+        // 多声道输入（≥2 通道，含 2ch/4ch/8ch USB 声卡或阵列麦）：优先建单声道 converter 并经
+        // `AdaptiveMultichannelDownmixer` 自适应选活下混，避免写死 Ch0 导致接在 Input 2 无声或等权混音衰减。
         let tapFormat: AVAudioFormat
         let converter: AVAudioConverter
-        if inputFormat.channelCount > 2,
+        if inputFormat.channelCount >= 2,
            let monoSourceFormat = AVAudioFormat(
                commonFormat: .pcmFormatFloat32,
                sampleRate: inputFormat.sampleRate,
@@ -256,12 +362,14 @@ final class AudioCaptureService: @unchecked Sendable {
            let monoConverter = AVAudioConverter(from: monoSourceFormat, to: targetFormat) {
             tapFormat = inputFormat
             converter = monoConverter
+            fallbackDownmixer = AdaptiveMultichannelDownmixer(channelCount: Int(inputFormat.channelCount))
         } else if let directConverter = AVAudioConverter(from: inputFormat, to: targetFormat) {
             if inputFormat.channelCount > 1 {
                 directConverter.channelMap = [0]
             }
             tapFormat = inputFormat
             converter = directConverter
+            fallbackDownmixer = nil
         } else {
             throw NSError(
                 domain: AppConstants.bundleIdentifier,
@@ -270,7 +378,7 @@ final class AudioCaptureService: @unchecked Sendable {
             )
         }
         activeConverter = converter
-        let extractFirstChannel = inputFormat.channelCount > 2 && converter.inputFormat.channelCount == 1
+        let useAdaptiveDownmix = inputFormat.channelCount >= 2 && converter.inputFormat.channelCount == 1
 
         // 先注册配置变更监听再启动引擎：钉住非默认设备时，AUHAL 可能在 prepare()/start() 期间就发出
         // 配置变更并自动停机；若晚于 start() 注册会漏接通知导致录音全程静音。
@@ -292,7 +400,7 @@ final class AudioCaptureService: @unchecked Sendable {
         inputNode.removeTap(onBus: 0)
         // converter 以不可变局部引用捕获进 tap 闭包，避免重启引擎时主线程写 / 音频线程读的竞态。
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [weak self] buffer, _ in
-            self?.append(buffer: buffer, converter: converter, extractFirstChannel: extractFirstChannel)
+            self?.append(buffer: buffer, converter: converter, useAdaptiveDownmix: useAdaptiveDownmix)
         }
 
         engine.prepare()
@@ -514,19 +622,27 @@ final class AudioCaptureService: @unchecked Sendable {
         return created
     }
 
-    private func append(buffer: AVAudioPCMBuffer, converter: AVAudioConverter, extractFirstChannel: Bool) {
+    private func append(buffer: AVAudioPCMBuffer, converter: AVAudioConverter, useAdaptiveDownmix: Bool) {
         guard buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return }
 
         let sourceBuffer: AVAudioPCMBuffer
-        if extractFirstChannel {
-            guard let ch0 = buffer.floatChannelData?.pointee,
+        if useAdaptiveDownmix {
+            guard let channels = buffer.floatChannelData,
                   let monoBuf = AVAudioPCMBuffer(pcmFormat: converter.inputFormat, frameCapacity: buffer.frameLength),
                   let dst = monoBuf.floatChannelData?.pointee else {
                 lock.lock(); droppedConversionFailedCount += 1; lock.unlock()
                 return
             }
             monoBuf.frameLength = buffer.frameLength
-            dst.update(from: ch0, count: Int(buffer.frameLength))
+            if fallbackDownmixer != nil {
+                fallbackDownmixer?.mixNonInterleaved(
+                    channels: channels,
+                    frameCount: Int(buffer.frameLength),
+                    into: dst
+                )
+            } else {
+                dst.update(from: channels[0], count: Int(buffer.frameLength))
+            }
             sourceBuffer = monoBuf
         } else {
             sourceBuffer = buffer

@@ -71,4 +71,46 @@ public class LocalAsrSessionCapTests
         }
         finally { pump.Dispose(); }
     }
+
+    /// <summary>触发上限前，当前块里尚未越界的有效前缀必须已经追加进缓冲，供同步触发的 Finalize 读取。</summary>
+    [Fact]
+    public void CapCallback_RunsAfterAcceptedTailSamplesAreAppended()
+    {
+        using var pump = new AsrPump("VoiceTyper.Test.AsrPump");
+        var engine = new FakeAsrEngine { Result = "ok" };
+        var session = new LocalAsrSession(pump, engineAccessor: () => engine, llmCorrector: null, previewWindowSamples: 16_000);
+        int samplesAtCapCallback = 0;
+        session.OnSessionCapped = () => samplesAtCapCallback = session.Timings.ReceivedSamples;
+
+        session.SendAudio(Silence(Max - 2_000));
+        session.SendAudio(Silence(5_000));
+
+        Assert.Equal(Max, samplesAtCapCallback);
+        session.Close();
+    }
+
+    /// <summary>取消正在进行中的终稿推理时，Close() 必须主动调用 engine.Abort() 释放推理线程。</summary>
+    [Fact]
+    public void Close_DuringInFlightFinalize_AbortsEngine()
+    {
+        using var pump = new AsrPump("VoiceTyper.Test.AsrPump");
+        using var gate = new System.Threading.ManualResetEventSlim(false);
+        var engine = new FakeAsrEngine { Result = "late", Gate = gate, HonorAbort = true };
+        var session = new LocalAsrSession(pump, engineAccessor: () => engine, llmCorrector: null, previewWindowSamples: 16_000);
+        session.SendAudio(Silence(16_000));
+        session.FinalizeStream(TimeSpan.FromSeconds(10));
+
+        // 等待泵线程进入 Recognize
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (engine.RecognizeCalls == 0 && sw.ElapsedMilliseconds < 2000)
+        {
+            System.Threading.Thread.Sleep(5);
+        }
+        Assert.True(engine.RecognizeCalls >= 1);
+
+        session.Close();
+        gate.Set();
+
+        Assert.True(engine.AbortCalls >= 1);
+    }
 }

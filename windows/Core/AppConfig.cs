@@ -57,9 +57,9 @@ internal sealed class AppConfig
         config.Asr.PreviewWindowSeconds = ClampInt(config.Asr.PreviewWindowSeconds, ConfigLimits.PreviewWindowSecondsMin, ConfigLimits.PreviewWindowSecondsMax, "asr.preview_window");
         config.Llm.Temperature = ClampDouble(config.Llm.Temperature, ConfigLimits.TemperatureMin, ConfigLimits.TemperatureMax, "llm.temperature");
         config.Llm.MaxTokens = ClampInt(config.Llm.MaxTokens, ConfigLimits.MaxTokensMin, ConfigLimits.MaxTokensMax, "llm.max_tokens");
-        config.Llm.Timeout = ClampDouble(config.Llm.Timeout, ConfigLimits.TimeoutSecondsMin, ConfigLimits.TimeoutSecondsMax, "llm.timeout");
+        config.Llm.Timeout = ClampDouble(config.Llm.Timeout, ConfigLimits.TimeoutSecondsMin, ConfigLimits.TimeoutSecondsMax, "llm.timeout", nonFiniteFallback: 5.0);
         config.Llm.TraceLogPath = ValidatedTraceLogPath(config.Llm.TraceLogPath);
-        config.UI.Opacity = ClampDouble(config.UI.Opacity, ConfigLimits.OpacityMin, ConfigLimits.OpacityMax, "ui.opacity");
+        config.UI.Opacity = ClampDouble(config.UI.Opacity, ConfigLimits.OpacityMin, ConfigLimits.OpacityMax, "ui.opacity", nonFiniteFallback: 0.85);
         config.Hotkey = ValidatedHotkey(config.Hotkey);
         config.Assist = ValidatedAssist(config.Assist ?? new AssistConfig(), config.Hotkey);
         config.Audio ??= new AudioConfig();

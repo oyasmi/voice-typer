@@ -2020,7 +2020,7 @@ internal sealed class VoiceTyperController : IDisposable
                 // 录音开始到插入之间前台窗口已切换：不写入用户未预期的窗口，只复制到剪贴板。
                 HistoryEntryReady?.Invoke(historyText, attempt.HistorySource, RecognitionHistory.ResultKind.CopiedFallback);
                 AppLog.Warn("controller", "目标窗口已变化，插入已取消，改为复制到剪贴板");
-                StateChanged?.Invoke(AppStateInfo.ErrorWith(_text.CopyToClipboard(trimmed)
+                StateChanged?.Invoke(AppStateInfo.ErrorWith(_text.CopyToClipboard(historyText)
                     ? L10n.T("目标窗口已切换，结果已复制到剪贴板")
                     : L10n.T("目标窗口已变化，且复制到剪贴板也失败了，请重新听写")));
                 return DictationOutcome.FocusChanged;
@@ -2028,7 +2028,7 @@ internal sealed class VoiceTyperController : IDisposable
             case TextInsertionResult.ModifiersHeld:
                 HistoryEntryReady?.Invoke(historyText, attempt.HistorySource, RecognitionHistory.ResultKind.CopiedFallback);
                 AppLog.Warn("controller", "检测到修饰键被按住，未自动粘贴，改为复制到剪贴板");
-                StateChanged?.Invoke(AppStateInfo.ErrorWith(_text.CopyToClipboard(trimmed)
+                StateChanged?.Invoke(AppStateInfo.ErrorWith(_text.CopyToClipboard(historyText)
                     ? L10n.T("检测到有修饰键按住，未自动粘贴，结果已复制到剪贴板")
                     : L10n.T("检测到有修饰键按住，且复制到剪贴板失败，请重新听写")));
                 return DictationOutcome.ModifiersHeld;
@@ -2036,7 +2036,7 @@ internal sealed class VoiceTyperController : IDisposable
             default:
                 // 插入失败兜底：把结果写入剪贴板，避免长听写内容彻底丢失。
                 HistoryEntryReady?.Invoke(historyText, attempt.HistorySource, RecognitionHistory.ResultKind.CopiedFallback);
-                var copied = _text.CopyToClipboard(trimmed);
+                var copied = _text.CopyToClipboard(historyText);
                 string reason;
                 if (!copied)
                 {
@@ -2090,8 +2090,9 @@ internal sealed class VoiceTyperController : IDisposable
 
     private void FinishPendingByClipboard(PendingInsert pending)
     {
-        HistoryEntryReady?.Invoke(pending.HistoryText ?? pending.Text, pending.HistorySource, RecognitionHistory.ResultKind.CopiedFallback);
-        var copied = _text.CopyToClipboard(pending.Text);
+        var copyText = pending.HistoryText ?? pending.Text;
+        HistoryEntryReady?.Invoke(copyText, pending.HistorySource, RecognitionHistory.ResultKind.CopiedFallback);
+        var copied = _text.CopyToClipboard(copyText);
         AppLog.Warn("controller", copied ? "推迟的插入被打断，结果已复制到剪贴板" : "推迟的插入被打断，且复制到剪贴板失败");
         if (pending.WaitingForBackup)
         {

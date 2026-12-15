@@ -37,14 +37,14 @@ final class HUDAnchorResolver {
                 )
                 return
             }
-            // 取不到插入点时一次性快照当前鼠标坐标，并回退聚焦窗口锁屏，避免录音途中误碰触控板导致 HUD 跳动。
+            // 取不到插入点时一次性快照当前鼠标坐标，优先落到鼠标所在屏（多屏时避免误夹逼到焦点窗所在旧屏）。
             let mouse = NSEvent.mouseLocation
             mouseAnchor = mouse
-            if let window = FocusGeometry.focusedWindowFrame(),
-               let index = FocusGeometry.screenIndex(for: window, screenFrames: frames) {
-                anchorScreen = screens[index]
-            } else if let screen = screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
+            if let screen = screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
                 anchorScreen = screen
+            } else if let window = FocusGeometry.focusedWindowFrame(),
+                      let index = FocusGeometry.screenIndex(for: window, screenFrames: frames) {
+                anchorScreen = screens[index]
             }
             return
         }

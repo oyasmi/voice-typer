@@ -124,16 +124,23 @@ internal static class SecretStore
 
             var plain = Encoding.UTF8.GetBytes(trimmed);
             var protectedBytes = ProtectedData.Protect(plain, entropy, DataProtectionScope.CurrentUser);
-            // 原子替换：先写临时文件再 File.Replace/Move，避免写一半崩溃留下截断的密钥文件。
-            var tmp = filePath + ".tmp";
-            File.WriteAllBytes(tmp, protectedBytes);
-            if (File.Exists(filePath))
+            // 原子替换：先写唯一临时文件再 File.Replace/Move，避免写一半崩溃留下截断的密钥文件。
+            var tmp = $"{filePath}.{Guid.NewGuid():N}.tmp";
+            try
             {
-                File.Replace(tmp, filePath, destinationBackupFileName: null);
+                File.WriteAllBytes(tmp, protectedBytes);
+                if (File.Exists(filePath))
+                {
+                    File.Replace(tmp, filePath, destinationBackupFileName: null, ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    File.Move(tmp, filePath);
+                }
             }
-            else
+            finally
             {
-                File.Move(tmp, filePath);
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* 清理失败忽略 */ }
             }
             return true;
         }

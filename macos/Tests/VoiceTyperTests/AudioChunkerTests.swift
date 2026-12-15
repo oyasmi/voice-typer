@@ -19,4 +19,71 @@ final class AudioChunkerTests: XCTestCase {
         XCTAssertEqual(chunker.drain(), [1, 2, 3])
         XCTAssertEqual(chunker.drain(), [], "重复调用不能吐出同一批样本")
     }
+
+    func testAdaptiveDownmixerPreservesSingleActiveInput2WithoutAttenuation() {
+        var downmixer = AdaptiveMultichannelDownmixer(channelCount: 4)
+        let frames = 480
+        var ch0 = [Float](repeating: 0, count: frames)
+        var ch1 = [Float](repeating: 0, count: frames)
+        var ch2 = [Float](repeating: 0, count: frames)
+        var ch3 = [Float](repeating: 0, count: frames)
+        var out = [Float](repeating: 0, count: frames)
+
+        for block in 0..<12 {
+            for f in 0..<frames {
+                ch1[f] = 0.5 * sin(2 * .pi * 440 * Float(block * frames + f) / 48_000)
+            }
+            ch0.withUnsafeMutableBufferPointer { p0 in
+                ch1.withUnsafeMutableBufferPointer { p1 in
+                    ch2.withUnsafeMutableBufferPointer { p2 in
+                        ch3.withUnsafeMutableBufferPointer { p3 in
+                            var ptrs = [p0.baseAddress!, p1.baseAddress!, p2.baseAddress!, p3.baseAddress!]
+                            ptrs.withUnsafeMutableBufferPointer { arr in
+                                out.withUnsafeMutableBufferPointer { dst in
+                                    downmixer.mixNonInterleaved(channels: arr.baseAddress!, frameCount: frames, into: dst.baseAddress!)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let rms = sqrt(out.reduce(0.0) { $0 + Double($1 * $1) } / Double(frames))
+        let expected = 0.5 / sqrt(2.0)
+        XCTAssertEqual(rms, expected, accuracy: expected * 0.05)
+    }
+
+    func testAdaptiveDownmixerAveragesAllActiveChannelsInMicArray() {
+        var downmixer = AdaptiveMultichannelDownmixer(channelCount: 4)
+        let frames = 480
+        var ch0 = [Float](repeating: 0, count: frames)
+        var ch1 = [Float](repeating: 0, count: frames)
+        var ch2 = [Float](repeating: 0, count: frames)
+        var ch3 = [Float](repeating: 0, count: frames)
+        var out = [Float](repeating: 0, count: frames)
+
+        for block in 0..<10 {
+            for f in 0..<frames {
+                let v = 0.4 * sin(2 * .pi * 300 * Float(block * frames + f) / 48_000)
+                ch0[f] = v; ch1[f] = v; ch2[f] = v; ch3[f] = v
+            }
+            ch0.withUnsafeMutableBufferPointer { p0 in
+                ch1.withUnsafeMutableBufferPointer { p1 in
+                    ch2.withUnsafeMutableBufferPointer { p2 in
+                        ch3.withUnsafeMutableBufferPointer { p3 in
+                            var ptrs = [p0.baseAddress!, p1.baseAddress!, p2.baseAddress!, p3.baseAddress!]
+                            ptrs.withUnsafeMutableBufferPointer { arr in
+                                out.withUnsafeMutableBufferPointer { dst in
+                                    downmixer.mixNonInterleaved(channels: arr.baseAddress!, frameCount: frames, into: dst.baseAddress!)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let rms = sqrt(out.reduce(0.0) { $0 + Double($1 * $1) } / Double(frames))
+        let expected = 0.4 / sqrt(2.0)
+        XCTAssertEqual(rms, expected, accuracy: expected * 0.02)
+    }
 }

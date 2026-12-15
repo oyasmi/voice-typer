@@ -41,7 +41,7 @@
 | 项 | 说明 |
 | --- | --- |
 | **macOS R10 同步（`S-3`）** | `S-2`（`Core/VocabularyReplacer.cs` 连字符交替词条的确定性线性 NFA 匹配）已于 2026-12-15 同步落地并附 k=20 回归测试；仍待同步：`Asr/ModelDownloader.cs` 分段回落单连接后的 `.seg*` 残留清理与 `.segmeta` ETag 续传校验（`S-3`） |
-| **UX 尾项（`W-03` / `W-05`）** | `W-03`：120s 上限在引擎未就绪阶段收尾（窗口极窄）；`W-05`：评估剪贴板恢复延迟 `1s → 2s` 缓解极慢应用竞态 |
+| **UX 尾项（`W-03`）** | `W-03`：120s 上限在引擎未就绪阶段收尾（窗口极窄）；~~`W-05`~~ 剪贴板恢复延迟已双端同步延长至 `2s` |
 | **交互与多屏边角** | Alt/Win 组合键孤立松开可能弹菜单（复用哑键掩码，待真机确认）；只动鼠标时钩子自检每 ~2.5 分钟误重装（用 Raw Input 区分键盘）；混合 DPI 多屏浮窗字体缩放一致性；`VW-21` 托盘静态图标预渲染缓存；退出或移除模型时兜底复制预览文本 |
 | **工程与测试欠账** | 在带 SDK 环境跑 `dotnet restore --lock-mode` 生成 `packages.lock.json`；`AppCoordinator` 界面接线覆盖测试；高对比度/读屏/纯键盘全栈无障碍审计 |
 
@@ -59,7 +59,7 @@
 | **HUD 使用 `UpdateLayeredWindow` / C5 逐像素 alpha** | 破坏现有双圆角互斥策略与维护边界；现行分层走 Region + 禁 DWM、不透明走 Win11 DWM 已由 `HudCornerStrategyTests` 锁定 | [windows/DESIGN.md §3](../../windows/DESIGN.md#3-已知限制与红线不变量) |
 | **`WrapLabel` 在 `SetBoundsCore` 回写 `MaximumSize`** | 赋值 `MaximumSize` 会用旧边界重入 `SetBoundsCore`，导致 200% DPI 宽度冻结与文字截断（3.6.8 回归）；宽度只取调用参数或宿主显式限宽 | [windows/DESIGN.md §3](../../windows/DESIGN.md#3-已知限制与红线不变量) |
 | **常驻麦克风预录（2D Pre-roll）** | 与隐私定位冲突；改用薄封装 `AudioClient` + 选区并行零指示灯预激活 + 可关的 15s 热保持（待命期零缓存丢包） | [windows/DESIGN.md §3](../../windows/DESIGN.md#3-已知限制与红线不变量) |
-| **UI Automation 逐控件写入 / 完整输入法** | 跨生态覆盖远低于剪贴板 + `SendInput`；`SendInput` 成功≠已粘贴与 1s 恢复窗作为固有限制接受 | [windows/DESIGN.md §3](../../windows/DESIGN.md#3-已知限制与红线不变量) |
+| **UI Automation 逐控件写入 / 完整输入法** | 跨生态覆盖远低于剪贴板 + `SendInput`；`SendInput` 成功≠已粘贴与 2s 恢复窗作为固有限制接受 | [windows/DESIGN.md §3](../../windows/DESIGN.md#3-已知限制与红线不变量) |
 | **WinForms IL 裁剪 / `PublishSingleFile` / `PublishTrimmed` / 更换 UI 栈** | WinForms 不支持裁剪，自解压有启动与 AV 误报风险；框架依赖发布已减重 88.54% | [windows-packaging.md](../research/windows-packaging.md) |
 | **自定义编译裁剪算子的 ORT** | 维护与跨平台金标准复测成本过高；保持官方同源 ORT 1.24.2 | [windows-packaging.md](../research/windows-packaging.md) |
 | **`RegisterHotKey` 冲突检测 / 短按长按自动判别** | `RegisterHotKey` 无释放语义；自动判别会把误触升级为无察觉持续录音（双端共同否决） | 一轮 / 二轮评审 |
@@ -67,7 +67,7 @@
 | **二次启动经 IPC 激活已有实例 / 判 `UninstallDelete` 为缺陷** | 需命名管道+ACL 安全评审且现状非故障；私有安装目录递归清理是 Inno Setup 常规做法 | 一轮评审 |
 | **活跃听写对象全量重构（`WR-008` 原案） / 设置变动改长生命周期服务** | 现有 `ReferenceEquals` + `Utterance` 收口已足够，全量重构风险收益不成比例 | 一轮 / 体验批次 |
 | **界面语言热切换 / 切换模式改在停止时记录目标窗口** | 控件构造期取值重绘风险高；行为分叉需双端共评 | 体验批次 |
-| **`WT-05` 应用级 Closing 门禁 / 机械补 CTS Dispose / Esc 中止终稿推理** | 消息泵退出后迟到投递不执行；无计时器 CTS 不漏原生句柄；`Terminate` 已用于中止在飞预览，终稿推理不中断 | 三轮 / 五轮评审 |
+| **`WT-05` 应用级 Closing 门禁 / 机械补 CTS Dispose** | 消息泵退出后迟到投递不执行；无计时器 CTS 不漏原生句柄（注：取消中止在飞终稿推理已于 2026-12-15 对齐 macOS 开启） | 三轮 / 五轮评审 |
 | **`WT-09` 异步日志队列 / `WT-12` 加载热身三态 / `WT-17` 探测 Unknown / 终稿作废未开跑预览** | 日志非热路径；首会话用默认窗口无害；可取消窗口极窄 | 三轮评审 |
 | **无真机数据前调整 ORT 自旋/线程数/无条件工作集修剪** | `SetProcessWorkingSetSize` ≠ 释放托管/原生分配，须先测基线 | 三轮评审 |
 | **引导页加选热键步骤（`E1`）与引导/设置共用控件大重构** | 引导页已有欢迎卡「一键三用」与直达设置入口，不增加首启步骤负担 | 体验批次 |

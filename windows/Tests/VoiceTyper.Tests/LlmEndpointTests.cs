@@ -13,9 +13,18 @@ public class LlmEndpointTests
     [InlineData("https://api.openai.com/v1")]
     [InlineData("https://api.openai.com/v1///")]                 // 尾部斜杠
     [InlineData("https://api.openai.com/v1/chat/completions")]   // 不重复追加后缀
+    [InlineData("https://api.openai.com/v1/chat/completions/")]  // 带尾斜杠不重复追加
     public void NormalizesToChatCompletionsUrl(string input)
     {
         Assert.Equal("https://api.openai.com/v1/chat/completions", Resolved(input));
+    }
+
+    [Fact]
+    public void NormalizesChatCompletionsWithTrailingSlashAndQuery()
+    {
+        Assert.Equal(
+            "https://api.openai.com/v1/chat/completions?api-version=2024",
+            Resolved("https://api.openai.com/v1/chat/completions/?api-version=2024"));
     }
 
     [Theory]
