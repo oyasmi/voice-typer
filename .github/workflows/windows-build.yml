@@ -35,10 +35,10 @@ jobs:
         working-directory: windows
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
           # 本仓库锁定 .NET 10 正式通道（ga），与 VoiceTyper.csproj 的 net10.0-windows 保持一致。
@@ -57,7 +57,7 @@ jobs:
 
       - name: Upload UI previews and test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: voicetyper-windows-ui-check
           path: |
@@ -89,7 +89,7 @@ jobs:
           }
 
       - name: Upload publish artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: voicetyper-windows-dist
           path: windows/dist
