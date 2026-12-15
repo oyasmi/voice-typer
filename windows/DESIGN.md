@@ -1,6 +1,6 @@
 # VoiceTyper Windows 架构总账
 
-> **定位**：本文是 `windows/`（.NET 10 + WinForms，Windows 10 1809+ / 11，x64 & arm64）的现行架构权威总账（当前版本 **3.7.0**）。跨平台规格见 [dev-docs/specs/](../dev-docs/specs/README.md)，遗留项与已否决方案见 [windows-review-history.md](../dev-docs/reviews/windows-review-history.md)，真机验收清单见 [verification/windows.md](../dev-docs/verification/windows.md) 与 [verification/assist-mode.md](../dev-docs/verification/assist-mode.md)。
+> **定位**：本文是 `windows/`（.NET 10 + WinForms，Windows 10 1809+ / 11，x64 & arm64）的现行架构权威总账（当前版本 **3.7.1**）。跨平台规格见 [dev-docs/specs/](../dev-docs/specs/README.md)，遗留项与已否决方案见 [windows-review-history.md](../dev-docs/reviews/windows-review-history.md)，真机验收清单见 [verification/windows.md](../dev-docs/verification/windows.md) 与 [verification/assist-mode.md](../dev-docs/verification/assist-mode.md)。
 
 ---
 
@@ -88,7 +88,7 @@ TrayApplicationContext
 | --- | --- | --- |
 | D1 | UI 栈与主题 | **WinForms + 轻量自绘 Win11 Fluent 2 控件集**（`SystemColorMode.System` 浅/深/高对比度 + DWM 标题栏融色），不引入 WPF/WinUI 3，不搞 IL 裁剪。 |
 | D2 | 运行时与 ORT | **`net10.0-windows` 框架依赖 + ReadyToRun**；钉死 **ORT 1.24.2（CPU EP）** 与 macOS 同源，避免 argmax 差异；自写 512 点 radix-2 FFT + `Vector<float>` SIMD。 |
-| D3 | 版本号 | 与 macOS 严格同步，当前版本 **3.7.0**（`VoiceTyper.csproj`、`app.manifest`、`build.bat`、`VoiceTyper.iss` 四处一致）。 |
+| D3 | 版本号 | 与 macOS 严格同步，当前版本 **3.7.1**（`VoiceTyper.csproj`、`app.manifest`、`build.bat`、`VoiceTyper.iss` 四处一致）。 |
 | D4 | 目录与密钥 | 配置 `%APPDATA%\VoiceTyper\`、模型 `%LOCALAPPDATA%\VoiceTyper\models\`（防 240MB 漫游）；DPAPI 独立文件槽（主槽 + 改写独立槽）。 |
 | D5 | 文本插入与热键 | 维持**剪贴板 + `SendInput`**（UIA 跨生态写入不可靠）；默认热键为单独的**右 Ctrl**（Windows 拿不到 Fn 扫描码）；单钩子线程驱动双槽互斥与卡片热键。 |
 | D6 | 空闲卸载与预加载 | 与 macOS 统一：**`preload_on_launch = true`**、**`idleUnloadMinutes = 0`（从不）**；卸载后可选 `SetProcessWorkingSetSize` 归还工作集；预览窗口首次按 RTF 自校准 6–9s。 |
@@ -125,7 +125,8 @@ TrayApplicationContext
 | **3.6.3–3.6.6**（Hints / HUD / 预览） | `<asr_hints>`（`τ = 1.15`）与 `CorrectionTraceLogger`；Fluent 9 柱 HUD；50ms 子窗、停口补刷、句间固化与 9s 滚窗 | [003-asr-hints](../dev-docs/specs/003-asr-hints/design.md) · [004-hud-redesign](../dev-docs/specs/004-hud-redesign/design.md) | 交叉编译与非 STA 测试通过 | 未验证（含 Win11 双圆角与多 DPI 观感） |
 | **3.6.7–3.6.8**（R12 / P2 / Assist / Fluent 2） | 抗噪 VAD、LLM 鲁棒/流式/`<scene>`、Fbank SIMD；「听写 · 改写 · 回复」全套（`assist_cases.json` 136 条）、无白条 `ResultCardForm`；Win11 Fluent 2 深浅色设置窗与 5 预设 | [005-assist-mode](../dev-docs/specs/005-assist-mode/design.md) | Linux 交叉编译 0 错 0 警；纯逻辑测试全过；STA 靠 Windows CI | 未验证（12 项流 + 15 类应用矩阵见 [verification/assist-mode.md](../dev-docs/verification/assist-mode.md)） |
 | **3.6.9**（`1fb3fb1` / `0dc339a`） | 修复 200% DPI `WrapLabel` 折行截断（§3 红线 4）、数字框编辑中途防重置、`ListCaptureDeviceNames` 后台设备枚举（U-05）与打开延迟优化 | 本总账 §3 | Linux 交叉编译 0 错 0 警；非 STA 609/609 通过；STA 含新增回归待 CI | 未验证 |
-| **3.7.0** | 设置页 `WM_SETREDRAW` 单帧切页与不透明纯色标签；薄封装 `AudioClient` 20ms 低延迟、选区并行预激活、15s 热保持（A7 `audio.keep_warm`）与就绪提示音（`ui.ready_sound`）；006/007 意图与结果保护、微信输入框原地改写 | 本总账 §1 / §3 | Linux 交叉编译 0 错 0 警；纯逻辑测试通过；STA 与真机待验证 | 待真机实测（切页流畅度、`warm=1 init=0ms`、15s/锁屏/取消后麦标熄灭与提示音、微信原地改写） |
+| **3.7.0** | 设置页 `WM_SETREDRAW` 单帧切页与不透明纯色标签；薄封装 `AudioClient` 20ms 低延迟、选区并行预激活、15s 热保持（A7 `audio.keep_warm`）与就绪提示音（`ui.ready_sound`）；006/007/008 意图与选区结果保护、微信输入框原地改写 | 本总账 §1 / §3 · [008](../dev-docs/specs/008-assist-reliability/design.md) | Linux 交叉编译 0 错 0 警；纯逻辑测试通过；STA 与真机待验证 | 待真机实测（切页流畅度、`warm=1 init=0ms`、15s/锁屏/取消后麦标熄灭与提示音、微信原地改写） |
+| **3.7.1** | 常驻稳定性与低负载加固（取消即释放热保持、启动/首包/断流超时、线性 NFA 词表替换、零分配送音）与双端三批对齐（Esc 中止终稿、2s 剪贴板恢复与安全防回写、自适应多声道下混、词库搜索导入导出、历史深色与高对比度、非热键原地热更新、无障碍与 CI 门禁） | [常驻稳定性审查](../dev-docs/reviews/desktop-stability-performance.md) · 本总账下方补充 | Linux 交叉编译 0 错 0 警；非 STA 纯逻辑单测全过；STA 靠 Windows CI | 待真机实测（含 WinForms STA、多 DPI、钩子/硬件与 24h/72h 常驻） |
 
 ## 选区与结果保护补充
 

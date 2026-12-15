@@ -1,6 +1,6 @@
 # VoiceTyper macOS 架构总账
 
-> **定位**：本文是 `macos/`（Apple Silicon，macOS 14+，Swift 6）的现行架构权威总账（当前源码版本 **3.7.0**）。具体跨平台功能规格见 [dev-docs/specs/](../dev-docs/specs/README.md)，真机验收清单见 [dev-docs/verification/](../dev-docs/verification/README.md)，构建与配置字段见 [DEVELOPMENT.md](DEVELOPMENT.md)，早期批次逐轮实施明细可从 git 历史查阅。
+> **定位**：本文是 `macos/`（Apple Silicon，macOS 14+，Swift 6）的现行架构权威总账（当前源码版本 **3.7.1**）。具体跨平台功能规格见 [dev-docs/specs/](../dev-docs/specs/README.md)，真机验收清单见 [dev-docs/verification/](../dev-docs/verification/README.md)，构建与配置字段见 [DEVELOPMENT.md](DEVELOPMENT.md)，早期批次逐轮实施明细可从 git 历史查阅。
 
 ---
 
@@ -89,7 +89,7 @@ VoiceTyper macOS 为**单进程、前后端一体、默认完全离线**的菜�
 | D9 | HUD 渲染与「不显示」语义 | **严禁对 `NSVisualEffectView` 做 `layer.transform`**；HUD 保持完全鼠标穿透（`ignoresMouseEvents = true`）；「不显示」仅隐藏过程态，保留错误、无语音与主动复制提示。 |
 | D10 | 版本更新 | 仅菜单手动「检查更新…」，**不引入 Sparkle、不做后台联网轮询**。 |
 | D11 | 改写与回复边界 | 默认关闭（`assist.enabled = false`），遵循 `INV-1`–`INV-6`（零静默读屏、零指令污染、选区可编辑性硬上限、原地替换走 `replaceSelection` 一步撤销、回复与只读/无法确认走不抢焦点 `ResultCardController` + 关卡后 30s 剪贴板恢复）。 |
-| D12 | 版本号口径 | 双端同步发布，当前源码版本号 **3.7.0**（CI `release.yml` 强制校验 `MARKETING_VERSION` 与 Windows `<Version>` 一致）。 |
+| D12 | 版本号口径 | 双端同步发布，当前源码版本号 **3.7.1**（CI `release.yml` 强制校验 `MARKETING_VERSION` 与 Windows `<Version>` 一致）。 |
 
 ---
 
@@ -124,6 +124,8 @@ VoiceTyper macOS 为**单进程、前后端一体、默认完全离线**的菜�
 | **3.6.7**（R12） | P0/P1 深度加固：尾音竞态、权限升级重装 tap、`AdaptiveVoiceDetector` 抗噪 VAD、120Hz `CADisplayLink`、无障碍全栈与 PR CI | 本总账 §1–§5 | macOS Apple Silicon 原生 397 项单测 + `VOICETYPER_REQUIRE_MODEL=1` 6/6 全过、0 警告；真机硬件清单按需复核 |
 | **3.6.8**（P2 + Assist） | Fbank AMX 批处理、LLM 流式开关与 `<scene>`、`AUHALCaptureEngine` + `SPSCAudioRingBuffer`、热更新免重启 tap、Liquid Glass 抽象层；「听写 · 改写 · 回复」全套落地与术语统一 | [005-assist-mode](../dev-docs/specs/005-assist-mode/design.md) | P2 与早期改写已在 Apple Silicon 跑通 460 项单测 + 模型 6/6；3.6.8 合流收口（`assist_cases.json` 136 条）已完成 Linux 静态核验与 Windows 对等单测，macOS 原生测试依赖 CI/真机，双端真机验收见 [verification/assist-mode.md](../dev-docs/verification/assist-mode.md) |
 | **3.6.9** | 双端版本号同步至 `3.6.9`（对齐 Windows 设置窗口修复与低延迟开麦批次） | `release.yml` 版本一致门禁 | 源码无 macOS 逻辑改动，版本号对齐校验就绪 |
+| **3.7.0** | 共享热键与结果保护、意图评估与选区可靠性加固（异常响应拦截、多段选区与占位符守卫、可取消慢选区探测） | [006](../dev-docs/specs/006-safe-assist/design.md) · [007](../dev-docs/specs/007-intent-and-responsiveness/design.md) · [008](../dev-docs/specs/008-assist-reliability/design.md) | 已随 `v3.7.0` 发布；原生宿主与真机行为按清单持续验收 |
+| **3.7.1** | 常驻稳定性与响应加固（首包/断流保护、麦测自动停表、冷启动静音裁剪修复）与双端三批对齐（多镜像下载、20 条独立历史窗、诊断面板、自适应多声道下混、2s 剪贴板恢复、就绪提示音与 CI 门禁） | [常驻稳定性审查](../dev-docs/reviews/desktop-stability-performance.md) · 本总账下方补充 | Linux 静态语法与双语本地化键集检查通过；macOS 原生编译、单元测试与 Apple Silicon 真机待 CI/真机验证 |
 
 ## 选区与结果保护补充
 
