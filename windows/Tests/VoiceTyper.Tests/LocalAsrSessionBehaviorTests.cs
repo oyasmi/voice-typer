@@ -494,4 +494,109 @@ public class LocalAsrSessionBehaviorTests
         }
         finally { ui.Invoke(session.Close); }
     }
+
+    [Fact]
+    public void ColdStartTwoDisjointSilences_PreservesFirstSentenceInPreviewAndFullFinal_AndRecordsBreakdown()
+    {
+        using var pump = new AsrPump("VoiceTyper.Test.ColdTwoSilences");
+        using var ui = new TestUiQueue();
+        using var first = new ManualResetEventSlim();
+        using var done = new ManualResetEventSlim();
+        var engine = new RecordingAsrEngine();
+        bool ready = false;
+        var session = new LocalAsrSession(pump, () => ready ? engine : null, null,
+            RecognitionBuffer.DefaultPreviewWindowSamples, post: ui.Post);
+        session.OnPartial = _ => first.Set();
+        session.OnFinal = _ => done.Set();
+        try
+        {
+            var silence = ToBytes(Constant(3200, 0f));
+            var speech = ToBytes(Constant(3200, 0.1f));
+            ui.Invoke(() =>
+            {
+                for (int i = 0; i < 3; i++) session.SendAudio(silence);
+                for (int i = 0; i < 2; i++) session.SendAudio(speech);
+                for (int i = 0; i < 3; i++) session.SendAudio(silence);
+                for (int i = 0; i < 2; i++) session.SendAudio(speech);
+                ready = true;
+                session.SendAudio(speech);
+            });
+            Assert.True(first.Wait(TimeSpan.FromSeconds(5)));
+            var firstLen = engine.SnapshotCallLengths()[0];
+            Assert.InRange(firstLen, 25_600, 28_800);
+
+            ui.Invoke(() =>
+            {
+                session.StopPreviews();
+                session.FinalizeStream(TimeSpan.FromSeconds(5));
+            });
+            Assert.True(done.Wait(TimeSpan.FromSeconds(5)));
+            Assert.Equal(35_200, engine.SnapshotCallLengths()[^1]);
+            Assert.NotNull(session.Timings.FinalizeDispatchedAt);
+            Assert.NotNull(session.Timings.FinalizeRunStartedAt);
+            Assert.NotNull(session.Timings.FinalizeRunCompletedAt);
+            Assert.NotNull(session.Timings.AsrCompletedAt);
+        }
+        finally { ui.Invoke(session.Close); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SendAudio_ZeroCopyView_PreservesBitExactSamplesEvenWhenCallerOverwritesBuffer(bool coldStart)
+    {
+        using var pump = new AsrPump("VoiceTyper.Test.ZeroCopy");
+        using var ui = new TestUiQueue();
+        using var done = new ManualResetEventSlim();
+        float[]? capturedFinal = null;
+        var engine = new SampleCapturingEngine(samples => capturedFinal = samples.ToArray());
+        bool ready = !coldStart;
+        var session = new LocalAsrSession(pump, () => ready ? engine : null, null,
+            RecognitionBuffer.DefaultPreviewWindowSamples, post: ui.Post);
+        session.OnFinal = _ => done.Set();
+        try
+        {
+            const int totalSamples = 80_839;
+            var expected = new float[totalSamples];
+            for (int i = 0; i < totalSamples; i++) expected[i] = (i % 111 - 55) / 128f;
+
+            int offset = 0;
+            int chunkIndex = 0;
+            while (offset < totalSamples)
+            {
+                int count = Math.Min(3200, totalSamples - offset);
+                var bytes = ToBytes(expected.AsSpan(offset, count).ToArray());
+                int idx = chunkIndex;
+                ui.Invoke(() =>
+                {
+                    if (coldStart && idx == 10) ready = true;
+                    session.SendAudio(bytes);
+                    // 立即覆写调用方缓冲区：证明会话已将数据拷入独立样本数组，不悬垂引用外部字节数组。
+                    Array.Fill(bytes, (byte)0xFF);
+                });
+                offset += count;
+                chunkIndex++;
+            }
+
+            ui.Invoke(() =>
+            {
+                session.StopPreviews();
+                session.FinalizeStream(TimeSpan.FromSeconds(5));
+            });
+            Assert.True(done.Wait(TimeSpan.FromSeconds(5)));
+            Assert.NotNull(capturedFinal);
+            Assert.Equal(expected.Length, capturedFinal!.Length);
+            Assert.Equal(expected, capturedFinal);
+        }
+        finally { ui.Invoke(session.Close); }
+    }
+
+    private sealed class SampleCapturingEngine : IAsrEngine
+    {
+        private readonly Action<ReadOnlySpan<float>> _onCall;
+        public SampleCapturingEngine(Action<ReadOnlySpan<float>> onCall) => _onCall = onCall;
+        public string Recognize(ReadOnlySpan<float> samples) { _onCall(samples); return "ok"; }
+        public void SetLanguage(AsrLanguage language) { }
+        public void Dispose() { }
+    }
 }

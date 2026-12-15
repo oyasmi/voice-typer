@@ -206,4 +206,25 @@ public class VocabularyTests
         var legacy = JsonSerializer.Serialize(LlmCorrector.BuildPayload(PayloadConfig(), "SYS", "原文", false));
         Assert.Equal(legacy, empty);
     }
+
+    [Fact]
+    public void VocabularyReplacer_AlternatingHyphens_LinearTimeWithoutExponentialBacktracking()
+    {
+        // 对齐 macOS S-2：20 个空格分隔连字符紧接 X 在 40 个连续连字符上的失配过去会指数回溯（~2.8×10^7 次递归），
+        // 改为确定性 NFA 位置集合后须在毫秒级完成。
+        var alias = string.Join(" ", Enumerable.Repeat("-", 20)) + "X";
+        var config = new VocabularyConfig
+        {
+            Entries = { new VocabularyEntry("TargetTerm", alias) },
+        }.Validated();
+        var replacer = new VocabularyReplacer(config);
+        var input = new string('-', 40);
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var output = replacer.Apply(input);
+        sw.Stop();
+
+        Assert.Equal(input, output);
+        Assert.True(sw.ElapsedMilliseconds < 200, $"线性 NFA 匹配超时: {sw.ElapsedMilliseconds}ms");
+    }
 }

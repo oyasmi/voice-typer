@@ -278,6 +278,9 @@ final class SettingsViewModel {
     private var lastConfigSaveTask: Task<Void, Never>?
     /// 设置页轻量麦克风电平试音实例，离开页面或关窗时立即销毁。
     private var micTestService: AudioCaptureService?
+    private var micTestAutoStopWorkItem: DispatchWorkItem?
+    /// 忘关保护：避免麦克风测试长时间占用设备与系统麦标。
+    private static let micTestAutoStopSeconds: TimeInterval = 20
 
     /// 智能校对区是否存在尚未点击「保存并应用」的修改。
     var isLLMDraftDirty: Bool {
@@ -666,6 +669,15 @@ final class SettingsViewModel {
             microphoneTestLevel = 0
             isTestingMicrophone = true
             generalMessage = ""
+            micTestAutoStopWorkItem?.cancel()
+            let autoStop = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.isTestingMicrophone else { return }
+                    self.stopMicrophoneTest()
+                }
+            }
+            micTestAutoStopWorkItem = autoStop
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.micTestAutoStopSeconds, execute: autoStop)
         } catch {
             service.stop()
             generalMessage = LF("无法启动麦克风测试：%@", error.localizedDescription)
@@ -674,6 +686,8 @@ final class SettingsViewModel {
     }
 
     func stopMicrophoneTest() {
+        micTestAutoStopWorkItem?.cancel()
+        micTestAutoStopWorkItem = nil
         micTestService?.onLevel = nil
         micTestService?.onDeviceChanged = nil
         micTestService?.stop()

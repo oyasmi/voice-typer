@@ -83,15 +83,17 @@ internal sealed class TextInsertionService : ITextInserting
         => !cancellationRequested && ReferenceEquals(currentPending, scheduledPending);
 
     /// <summary>识别阶段提前备份好的剪贴板：快照，以及读取完成时的剪贴板序列号。</summary>
-    private sealed record PrefetchedBackup(ClipboardSnapshot Snapshot, uint Sequence);
+    internal sealed record PrefetchedBackup(ClipboardSnapshot Snapshot, uint Sequence);
 
     /// <summary>
-    /// 后台正在做（或已做完、尚未取用）的备份；只在 UI 线程读写。备份要逐个格式取走剪贴板数据，
+    /// 本轮会话可用的后台备份句柄；只在 UI 线程读写。备份要逐个格式取走剪贴板数据，
     /// 来源应用做延迟渲染（Excel / Word 的大块选区）时可能要数百毫秒，不能放在 UI 线程上做。
-    /// 所以在识别阶段（本来就要等推理）先在后台线程备份好，
-    /// 插入时只做一次序列号核对。
+    /// 所以在识别阶段（本来就要等推理）先在后台线程备份好，插入时只做一次序列号核对；取消或收尾时清空。
     /// </summary>
     private Task<PrefetchedBackup?>? _prefetch;
+    /// <summary>仍在执行中的后台 STA 备份任务；独立于 <see cref="_prefetch"/>，防止取消或超时后叠起多条 STA 读取线程。</summary>
+    private Task<PrefetchedBackup?>? _inFlightPrefetch;
+    internal Func<Task<PrefetchedBackup?>>? PrefetchStarterForTest;
 
     /// <summary>
     /// 纯函数：提前备份的快照是否仍可作为"用户原剪贴板"使用。
@@ -130,16 +132,24 @@ internal sealed class TextInsertionService : ITextInserting
     /// <inheritdoc/>
     public void PrepareForInsert()
     {
-        // 上一次的后台备份还没读完就不再叠加：两个线程同时读剪贴板只会互相拖慢。
-        if (_prefetch is { IsCompleted: false }) return;
-        _prefetch = null;
         // 上一次插入的临时文本还在剪贴板里：这时备份到的是我们自己写的内容，由 Insert 的继承逻辑处理。
         if (_pendingRestore is not null) return;
-        _prefetch = SnapshotOnStaThreadAsync();
+        _prefetch = StartOrReuseInFlightPrefetch();
     }
 
     /// <inheritdoc/>
     public void DiscardPreparedBackup() => _prefetch = null;
+
+    private Task<PrefetchedBackup?> StartOrReuseInFlightPrefetch()
+    {
+        if (_inFlightPrefetch is { IsCompleted: false } running)
+        {
+            return running;
+        }
+        var started = (PrefetchStarterForTest ?? SnapshotOnStaThreadAsync)();
+        _inFlightPrefetch = started;
+        return started;
+    }
 
     /// <summary>剪贴板 API 要求 STA 线程；起一条一次性的后台 STA 线程读取。失败 / 读取期间剪贴板被改动都返回 null。</summary>
     private static Task<PrefetchedBackup?> SnapshotOnStaThreadAsync()
@@ -156,7 +166,7 @@ internal sealed class TextInsertionService : ITextInserting
             }
             catch (Exception ex)
             {
-                AppLog.Debug("input", $"后台备份剪贴板失败，插入时改为同步备份: {ex.Message}");
+                AppLog.Debug("input", $"后台备份剪贴板失败，插入时将重新在后台尝试读取: {ex.Message}");
                 done.SetResult(null);
             }
         })
@@ -396,7 +406,7 @@ internal sealed class TextInsertionService : ITextInserting
         var task = _prefetch;
         if (task is null)
         {
-            _prefetch = SnapshotOnStaThreadAsync();
+            _prefetch = StartOrReuseInFlightPrefetch();
             return null;
         }
         if (!task.IsCompleted) return null;
@@ -409,7 +419,7 @@ internal sealed class TextInsertionService : ITextInserting
             return prefetched.Snapshot;
         }
         AppLog.Debug("input", "后台备份作废（读取失败或识别期间剪贴板已变化），重新在后台备份");
-        _prefetch = SnapshotOnStaThreadAsync();
+        _prefetch = StartOrReuseInFlightPrefetch();
         return null;
     }
 

@@ -163,11 +163,19 @@ internal sealed class AppCoordinator : IDisposable
 
     private void HandleSystemInterruption()
     {
+        _isSystemInterrupted = true;
+        CancelInFlightMicProbe();
+        _setupForm?.SetSystemInterrupted(true);
         StopMicTest();
         _controller?.HandleSystemInterruption();
     }
 
-    private void HandleSystemResumed() => _controller?.HandleSystemResumed();
+    private void HandleSystemResumed()
+    {
+        _isSystemInterrupted = false;
+        _setupForm?.SetSystemInterrupted(false);
+        _controller?.HandleSystemResumed();
+    }
 
     /// <summary>
     /// ASR 状态变化的统一入口。<see cref="AsrService"/> 在自己的方法中途同步触发状态变化，而重评估本身又会调用
@@ -216,6 +224,7 @@ internal sealed class AppCoordinator : IDisposable
     {
         _dictationErrorRecoveryTimer?.Stop();
         _dictationErrorRecoveryTimer?.Dispose();
+        CancelInFlightMicProbe();
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _micTest?.Dispose();
@@ -465,11 +474,26 @@ internal sealed class AppCoordinator : IDisposable
     /// <summary>探测期间又收到请求：当前探测结束后补跑一次（多次请求合并成一次）。</summary>
     private bool _probeRequestedAgain;
     private bool _probeAgainIsFirst;
+    /// <summary>系统锁屏 / 睡眠 / 会话断开期间置位：禁止新开探测并撤销在飞探测，恢复后再按页面需要重试。</summary>
+    private bool _isSystemInterrupted;
+    private CancellationTokenSource? _probeCts;
+
+    private void CancelInFlightMicProbe()
+    {
+        _probeRequestedAgain = false;
+        _probeAgainIsFirst = false;
+        if (_probeCts is { } cts)
+        {
+            // 仅取消不在此处 Dispose：后台线程可能仍在读取 token.WaitHandle，交由探测任务结束后的回调释放。
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+    }
 
     /// <param name="isFirstProbe">启动后的首次探测：被拒绝时会弹出权限引导。</param>
     /// <param name="automatic">设置页轮询触发的自动探测：听写中跳过，避免再开一个采集器。人工点击照常执行。</param>
     private void ProbeMicrophone(bool isFirstProbe, bool automatic = false)
     {
+        if (_isSystemInterrupted) return;
         if (automatic && IsDictating) return;
         // 单个在飞：探测要真开一次 WASAPI 采集，重叠执行既浪费又会让结果按完成顺序乱序覆盖。
         if (_probeInFlight)
@@ -479,26 +503,34 @@ internal sealed class AppCoordinator : IDisposable
             return;
         }
         _probeInFlight = true;
+        var probeCts = new CancellationTokenSource();
+        _probeCts = probeCts;
+        var token = probeCts.Token;
 
         // 按当前配置的输入设备探测，与真实录音所用的设备一致；补跑的探测会重新读取配置。
         var policy = AudioInputPolicy.FromConfigValue(_config.Audio.InputDevice);
-        _ = Task.Run(() => MicPermissionProbe.Probe(policy)).ContinueWith(t =>
+        _ = Task.Run(() => MicPermissionProbe.Probe(policy, token)).ContinueWith(t =>
         {
             UiDispatcher.Post(() =>
             {
                 _probeInFlight = false;
+                if (ReferenceEquals(_probeCts, probeCts)) _probeCts = null;
+                var cancelled = token.IsCancellationRequested;
+                probeCts.Dispose();
+
                 var rerun = _probeRequestedAgain;
                 var rerunIsFirst = _probeAgainIsFirst;
                 _probeRequestedAgain = false;
                 _probeAgainIsFirst = false;
 
-                if (t.IsFaulted) AppLog.Warn("coordinator", $"麦克风探测异常: {t.Exception?.GetBaseException().Message}");
-                // 已排了补跑：这次结果即将过期，直接丢弃，只展示补跑的最新结果。
+                if (_isSystemInterrupted) return;
                 if (rerun)
                 {
                     ProbeMicrophone(rerunIsFirst || isFirstProbe); // 被丢弃的首次探测的"弹引导"职责并入补跑
                     return;
                 }
+                if (cancelled) return;
+                if (t.IsFaulted) AppLog.Warn("coordinator", $"麦克风探测异常: {t.Exception?.GetBaseException().Message}");
 
                 if (t.IsCompletedSuccessfully)
                 {
@@ -867,9 +899,15 @@ internal sealed class AppCoordinator : IDisposable
         {
             AppLog.Info("metrics", metrics.SummaryLine());
             _history.Add(DateTime.Now, metrics);
-            _setupForm?.UpdateRecentDictations(_history.NewestFirst());
-            // 每段听写恰好上报一次且是收尾的最后一步；投递出去，不在控制器的收尾流程里停掉它。
-            if (_pauseRequested) UiDispatcher.PostAsync(ApplyRequestedPause);
+            if (_setupForm is { IsDisposed: false, Visible: true })
+            {
+                _setupForm.UpdateRecentDictations(_history.NewestFirst());
+            }
+        };
+        // 业务忙闲变化驱动推迟暂停：覆盖选区探测取消/拒止、正常收尾与推迟插入完成，不再仅依赖 MetricsReported。
+        controller.BusyChanged = busy =>
+        {
+            if (!busy && _pauseRequested) UiDispatcher.PostAsync(ApplyRequestedPause);
         };
     }
 
@@ -1205,7 +1243,8 @@ internal sealed class AppCoordinator : IDisposable
             _setupForm!.RefreshLightweightOnReopen();
         }
         var t2 = System.Diagnostics.Stopwatch.GetTimestamp();
-        // 先于 Present() 同步状态横幅与标签，避免窗口刚 Show() 完立刻触发额外一次全窗重排。
+        // 先于 Present() 同步状态横幅、最近耗时与标签，避免隐藏期重复刷新与窗口刚 Show() 后二次重排。
+        _setupForm.UpdateRecentDictations(_history.NewestFirst());
         SyncSetupWindow(forceSetupForm: true);
         ProbeMicrophoneIfUnknown();
         if (preferredTab is { } tab) _setupForm.SelectTab(tab);

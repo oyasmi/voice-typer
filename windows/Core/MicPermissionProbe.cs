@@ -39,8 +39,10 @@ internal static class MicPermissionProbe
         callbackCount >= MinimumCallbacks && peakLevel <= 0f ? MicProbeResult.Silent : MicProbeResult.Available;
 
     /// <param name="policy">与真实录音相同的输入设备策略：探测测的必须是用户实际会用的那台设备。</param>
-    public static MicProbeOutcome Probe(AudioInputPolicy policy)
+    /// <param name="cancellationToken">系统锁屏、睡眠或应用退出时提前撤销探测，尽快停止采集并释放设备。</param>
+    public static MicProbeOutcome Probe(AudioInputPolicy policy, CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested) return new MicProbeOutcome(MicProbeResult.Unknown);
         var capture = new AudioCaptureService();
         try
         {
@@ -56,8 +58,9 @@ internal static class MicPermissionProbe
                 }
             };
             capture.Start(policy);
-            Thread.Sleep(ListenMilliseconds);
+            cancellationToken.WaitHandle.WaitOne(ListenMilliseconds);
             capture.StopWithoutResult();
+            if (cancellationToken.IsCancellationRequested) return new MicProbeOutcome(MicProbeResult.Unknown);
             lock (gate) return new MicProbeOutcome(Classify(callbacks, peak));
         }
         catch (AudioStartException ex)

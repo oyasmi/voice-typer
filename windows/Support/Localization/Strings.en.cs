@@ -404,6 +404,9 @@ internal static partial class L10n
         ["没听到说话内容，请确认麦克风未静音、输入设备选择正确。"] =
             "No speech was heard. Make sure the microphone is not muted and the right input device is selected.",
         ["没有检测到声音，请检查麦克风与输入设备"] = "No sound detected — check the microphone and input device",
+        ["未采集到麦克风音频，请检查输入设备"] = "No audio was captured from the microphone — check the input device",
+        ["麦克风音频中断，已结束本次录音"] = "Microphone audio stopped — recording ended",
+        ["麦克风音频中断，原文未修改"] = "Microphone audio stopped — original text was not changed",
         ["麦克风启动中…"] = "Starting microphone…",
         ["本次录音太短"] = "Recording too short",
         ["没有录到足够的声音。请看到「录音中」再开口。"] =

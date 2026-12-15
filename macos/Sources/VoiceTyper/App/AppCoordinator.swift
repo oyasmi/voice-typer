@@ -34,8 +34,9 @@ final class AppCoordinator {
     /// 与就绪度分开存放：就绪度的变化不会把它覆盖掉，反之亦然。
     private var dictationPhase: DictationPhase? {
         didSet {
-            if (oldValue == nil) != (dictationPhase == nil) {
-                setupWindowController?.setDictationActive(dictationPhase != nil)
+            let active = isDictating
+            if (oldValue != nil) != (dictationPhase != nil) {
+                setupWindowController?.setDictationActive(active)
             }
         }
     }
@@ -52,7 +53,10 @@ final class AppCoordinator {
     /// 用户是否主动打开了设置窗口。为 true 时保存设置不会自动关闭窗口。
     private var userOpenedSetup = false
 
-    var isDictating: Bool { dictationPhase != nil }
+    /// 运行态忙闲判断：覆盖界面听写阶段及异步选区探测期（不因探测提前点亮录音态显示）。
+    var isDictating: Bool {
+        dictationPhase != nil || (voiceTyperController?.hasActiveSession ?? false)
+    }
 
     /// 菜单栏、设置窗口展示的合成状态。
     private var displayState: AppState {
@@ -249,10 +253,12 @@ final class AppCoordinator {
         systemObserverBags.append(NotificationObserverBag(center: distributed, token: unlockToken))
     }
 
-    /// 录音阶段静默丢弃（没有人在听，也不弹「已取消」）；识别阶段不动。
+    /// 录音阶段静默丢弃（没有人在听，也不弹「已取消」）；同步停止设置页麦克风测试（不触发窗口创建）；
+    /// 补录期立即停麦并保留已完成音频；识别阶段不动。
     private func systemWillInterrupt() {
         pendingResumeReinstallWorkItem?.cancel()
         pendingResumeReinstallWorkItem = nil
+        setupWindowController?.stopMicrophoneTestIfRunning()
         voiceTyperController?.interruptRecording()
     }
 
@@ -862,6 +868,17 @@ final class AppCoordinator {
         voiceTyperController?.onEvent = { [weak self] event in
             self?.handleControllerEvent(event)
         }
+        voiceTyperController?.onWillStartAudioCapture = { [weak self] in
+            self?.setupWindowController?.stopMicrophoneTestIfRunning()
+        }
+        voiceTyperController?.onSessionActivityChanged = { [weak self] _ in
+            guard let self else { return }
+            let busy = self.isDictating
+            self.setupWindowController?.setDictationActive(busy)
+            if !busy, self.needsHotkeyReinstallAfterDictation {
+                self.performHotkeyReinstallAfterResume()
+            }
+        }
         voiceTyperController?.onResultCardDismissRequested = { [weak self] reason in
             self?.resultCardController?.dismissCard(reason: reason)
         }
@@ -900,7 +917,8 @@ final class AppCoordinator {
             textInsertionService: textInsertionService,
             llmAPIKey: llmAPIKey,
             assistAPIKey: assistAPIKey,
-            traceLogger: traceLogger
+            traceLogger: traceLogger,
+            captureWatchdogs: .production
         )
     }
 

@@ -138,4 +138,47 @@ public class MultiHotkeyTests
         Assert.True(filter.IsVisible);
         Assert.Equal((ResultCardKeyAction.DismissEsc, true), filter.OnKey(0x1B, true, false));
     }
+
+    [Fact]
+    public void ResultCardKeyFilter_DefersModifierQueries_UntilVisibleActionKeyDown()
+    {
+        var filter = new ResultCardKeyFilter();
+        int queries = 0;
+        (bool, bool) Query()
+        {
+            queries++;
+            return (false, false);
+        }
+
+        // 1. 卡片不可见时：常规打字、Esc、Enter、V 的按下与松开一律 0 次修饰键查询
+        foreach (var vk in new[] { (int)'A', (int)'Z', 0x1B, 0x0D, 0x56 })
+        {
+            Assert.Equal((ResultCardKeyAction.None, false), filter.OnKey(vk, isDown: true, Query));
+            Assert.Equal((ResultCardKeyAction.None, false), filter.OnKey(vk, isDown: false, Query));
+        }
+        Assert.Equal(0, queries);
+
+        // 2. 卡片可见且武装 Enter：敲无关字母键不查修饰键，同时照常解除 Enter 拦截
+        filter.SetState(visible: true, enterArmed: true);
+        Assert.Equal((ResultCardKeyAction.EnterDisarmed, false), filter.OnKey('A', isDown: true, Query));
+        Assert.Equal(0, queries);
+        Assert.False(filter.IsEnterArmed);
+
+        // Enter 已解除武装：按下也不必查修饰键
+        Assert.Equal((ResultCardKeyAction.None, false), filter.OnKey(0x0D, isDown: true, Query));
+        Assert.Equal(0, queries);
+
+        // Esc 按下才查 1 次修饰键，松开配对吞键且不查修饰键
+        Assert.Equal((ResultCardKeyAction.DismissEsc, true), filter.OnKey(0x1B, isDown: true, Query));
+        Assert.Equal(1, queries);
+        Assert.Equal((ResultCardKeyAction.None, true), filter.OnKey(0x1B, isDown: false, Query));
+        Assert.Equal(1, queries);
+
+        // 卡片可见且粘贴关闭开启：按 V 查 1 次修饰键（返回纯 Ctrl）关闭卡片
+        filter.SetState(visible: true, enterArmed: false, dismissOnPaste: true);
+        Assert.Equal(
+            (ResultCardKeyAction.DismissPaste, false),
+            filter.OnKey(0x56, isDown: true, () => { queries++; return (true, true); }));
+        Assert.Equal(2, queries);
+    }
 }

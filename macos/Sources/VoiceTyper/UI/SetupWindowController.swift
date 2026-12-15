@@ -107,6 +107,12 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         hasBuiltUI && (viewModel.isLLMDraftDirty || viewModel.isAssistDraftDirty)
     }
 
+    /// 停止设置页麦克风测试而不触发窗口或视图创建（用于系统锁屏/睡眠及正式开麦前）。
+    func stopMicrophoneTestIfRunning() {
+        guard hasBuiltUI, viewModel.isTestingMicrophone else { return }
+        viewModel.stopMicrophoneTest()
+    }
+
     func updateStatus(
         permissions: PermissionSnapshot,
         asrState: ASRService.State,

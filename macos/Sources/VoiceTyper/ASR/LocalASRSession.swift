@@ -447,10 +447,8 @@ final class LocalASRSession {
             if let silenceStart = contiguousSilenceStartSample {
                 let trimEnd = chunkStart - Self.leadingSilenceKeepSamples
                 if trimEnd > silenceStart {
-                    // 保留最早尚未消费的前导静音起点，避免短暂开口/停顿在预览未触发前覆写掉句首长静音裁剪区间。
-                    if let existing = pendingLeadingSilenceTrim {
-                        pendingLeadingSilenceTrim = existing.lowerBound..<max(existing.upperBound, trimEnd)
-                    } else {
+                    // 仅保留第一段尚未被预览消费的前导静音，绝不跨语音段向后扩张（防止冷启动/回暖时把第一句裁掉）。
+                    if pendingLeadingSilenceTrim == nil {
                         pendingLeadingSilenceTrim = silenceStart..<trimEnd
                     }
                 }
@@ -635,11 +633,13 @@ final class LocalASRSession {
                 }
                 return RecognitionResult(text: try buffer.finalize(), hints: [])
             }
+            let inferenceCompletedAt = clock()
             // 同在 asrQueue 上、紧跟终稿推理之后读取，不会被预览覆盖（预览已在松键时停止）。
             let decodeStats = buffer.lastDecodeStats
             Task { @MainActor [weak self] in
                 guard let self, !self.closed else { return }
                 self.timings.finalizeInferenceStartedAt = inferenceStartedAt
+                self.timings.finalizeInferenceCompletedAt = inferenceCompletedAt
                 self.timings.decodeMode = decodeStats.mode
                 self.timings.hotwordHits = decodeStats.hotwordHits
                 self.timings.decodeNanos = decodeStats.decodeNanos

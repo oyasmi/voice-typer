@@ -75,10 +75,12 @@ public class VoiceTyperControllerTests
             completed(result ?? new AudioStartResult.Started(Timings));
         }
 
+        public byte[] TailBytes = new byte[16];
+
         public void Stop()
         {
             StopCount++;
-            OnTailChunk?.Invoke(new byte[16]);
+            OnTailChunk?.Invoke(TailBytes);
         }
 
         public void StopWithoutResult() => StopWithoutResultCount++;
@@ -158,6 +160,7 @@ public class VoiceTyperControllerTests
 
     private sealed class Probe : IDisposable
     {
+        public TimeSpan Delay;
         public Action Action = () => { };
         public bool Disposed;
         public void Dispose() => Disposed = true;
@@ -181,7 +184,10 @@ public class VoiceTyperControllerTests
         public readonly VoiceTyperController Controller;
         private long _ticks = 1_000;
 
-        public Harness(Action<AppConfig>? configure = null, TimeSpan? tail = null)
+        public Harness(
+            Action<AppConfig>? configure = null,
+            TimeSpan? tail = null,
+            VoiceTyperController.CaptureWatchdogOptions? watchdogs = null)
         {
             // 基线用组合键热键（Ctrl+F2）；默认的单独右 Ctrl 语义由 UseModifierOnly 显式选用。
             var config = new AppConfig { Hotkey = new HotkeyConfig { Modifiers = new() { "ctrl" }, Key = "f2" } };
@@ -189,12 +195,12 @@ public class VoiceTyperControllerTests
             Config = config;
             Controller = new VoiceTyperController(config, Factory, Hotkey, Audio, Text, llmCorrector: null,
                 now: () => _ticks, post: action => action(),
-                schedule: (_, action) =>
+                schedule: (delay, action) =>
                 {
-                    var probe = new Probe { Action = action };
+                    var probe = new Probe { Delay = delay, Action = action };
                     Probes.Add(probe);
                     return probe;
-                }, releaseTailCapture: tail);
+                }, releaseTailCapture: tail, watchdogs: watchdogs);
             Controller.StateChanged = s => States.Add(s);
             Controller.PreviewWarning = m => Warnings.Add(m);
             Controller.BlockedAttempt = r => Blocked.Add(r);
@@ -1484,6 +1490,282 @@ public class VoiceTyperControllerTests
         // 暂停/停止控制器时同样释放热保持流
         h.Controller.Stop();
         Assert.Equal(3, h.Audio.ReleaseWarmCount);
+    }
+
+    [Fact]
+    public void CancelDuringRecognizingAndStarting_ReleasesWarmSession_WhileNormalAndSkipCorrectionKeepIt()
+    {
+        var h = Started();
+
+        // 1. 正常完成听写：进入 15 秒热保持，不调用 ReleaseWarmSession
+        h.HoldFor(600);
+        h.Session.OnFinal!("第一句");
+        Assert.Equal(1, h.Audio.StopCount);
+        Assert.Equal(0, h.Audio.ReleaseWarmCount);
+
+        // 2. 松键进入终稿识别后按 Esc 取消：必须立即释放热保持流
+        h.HoldFor(600);
+        Assert.Equal(2, h.Audio.StopCount);
+        Assert.Equal(0, h.Audio.ReleaseWarmCount);
+        var cancelledSession = h.Session;
+        h.Hotkey.OnCancel!();
+        Assert.Equal(1, h.Audio.ReleaseWarmCount);
+        Assert.False(h.Controller.HasActiveDictation);
+
+        // 迟到终稿回调绝不能影响随后开启的新会话
+        h.Hotkey.OnPress!();
+        h.Advance(400);
+        cancelledSession.OnFinal!("旧会话迟到文本");
+        Assert.True(h.Controller.HasActiveDictation);
+
+        // 3. 校对期间再按热键跳过校对（采用原文），不是取消整次输入，应保留热保持
+        h.Hotkey.OnRelease!();
+        h.Session.OnCorrectionStarted!();
+        h.Hotkey.OnPress!();
+        Assert.Equal(1, h.Audio.ReleaseWarmCount);
+        Assert.Equal(1, h.Session.SkipCount);
+        h.Session.OnFinal!("原文");
+        Assert.Equal(1, h.Audio.ReleaseWarmCount);
+
+        // 4. 启动尚未完成时按 Esc 取消：同时撤销启动并释放上一轮热保持流
+        h.Audio.DeferStart = true;
+        h.Hotkey.OnPress!();
+        h.Hotkey.OnCancel!();
+        Assert.Equal(1, h.Audio.StopWithoutResultCount);
+        Assert.Equal(2, h.Audio.ReleaseWarmCount);
+        Assert.False(h.Controller.HasActiveDictation);
+    }
+
+    [Fact]
+    public void MicPermissionProbe_PreCancelledToken_ReturnsUnknownWithoutOpeningAudio()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var outcome = MicPermissionProbe.Probe(new AudioInputPolicy.Automatic(), cts.Token);
+        Assert.Equal(MicProbeResult.Unknown, outcome.Result);
+    }
+
+    [Fact]
+    public void CaptureStartTimeout_RevokesStartIgnoresLateCompletionAndAllowsNextDictation()
+    {
+        var h = new Harness(
+            configure: c => c.Hotkey.Mode = "toggle",
+            watchdogs: VoiceTyperController.CaptureWatchdogOptions.Production);
+        h.Audio.DeferStart = true;
+        h.Controller.Start();
+
+        h.Hotkey.OnPress!();
+        var startTimer = Assert.Single(h.Probes, p => p.Delay == VoiceTyperController.CaptureWatchdogOptions.Production.StartTimeout);
+        h.Advance(10_000);
+        startTimer.Action();
+
+        Assert.False(h.Controller.HasActiveDictation);
+        Assert.Equal(1, h.Audio.StopWithoutResultCount);
+        Assert.Equal(1, h.Audio.ReleaseWarmCount);
+        Assert.Equal(DictationOutcome.StartFailed, Assert.Single(h.Metrics).Outcome);
+
+        // 迟到的启动成功不得让已超时会话重入。
+        h.Audio.CompleteStart();
+        Assert.False(h.Controller.HasActiveDictation);
+
+        // 下一次听写仍可正常启动与收尾。
+        h.Audio.DeferStart = false;
+        h.Audio.TailBytes = new byte[4800 * 4];
+        h.Hotkey.OnPress!();
+        h.Advance(500);
+        h.Hotkey.OnPress!();
+        h.Session.OnFinal!("恢复成功");
+        Assert.Equal("恢复成功", Assert.Single(h.Text.Inserted));
+    }
+
+    [Fact]
+    public void FirstAudioTimeout_StopsWithoutFinalizeOrPrefetchAndAllowsNextDictation()
+    {
+        var h = new Harness(
+            configure: c => c.Hotkey.Mode = "toggle",
+            watchdogs: VoiceTyperController.CaptureWatchdogOptions.Production);
+        h.Controller.Start();
+
+        h.Hotkey.OnPress!();
+        var firstAudioTimer = Assert.Single(h.Probes, p => p.Delay == VoiceTyperController.CaptureWatchdogOptions.Production.FirstAudioTimeout);
+        h.Advance(6_000);
+        firstAudioTimer.Action();
+
+        Assert.False(h.Controller.HasActiveDictation);
+        Assert.Equal(1, h.Audio.StopWithoutResultCount);
+        Assert.Equal(1, h.Audio.ReleaseWarmCount);
+        Assert.Equal(0, h.Session.FinalizeCount);
+        Assert.Equal(0, h.Text.PrepareCount);
+        Assert.Equal(DictationOutcome.Failed, Assert.Single(h.Metrics).Outcome);
+    }
+
+    [Fact]
+    public void ContinuousZeroPcmSilence_DoesNotTriggerStallTimeout_WhileTrueStallRecoversPartialDictation()
+    {
+        var watchdogs = new VoiceTyperController.CaptureWatchdogOptions(
+            StartTimeout: TimeSpan.FromSeconds(10),
+            FirstAudioTimeout: TimeSpan.FromSeconds(6),
+            StallTimeout: TimeSpan.FromSeconds(6),
+            MaxRecordingDuration: TimeSpan.FromSeconds(122),
+            MinFinalizeSamples: 4800);
+        var h = new Harness(configure: c => c.Hotkey.Mode = "toggle", watchdogs: watchdogs);
+        h.Audio.TailBytes = Array.Empty<byte>();
+        h.Controller.Start();
+
+        h.Hotkey.OnPress!();
+        // 持续送全零 PCM 静音包：电平虽为 0，但回调持续推进，绝不能误判成收音断流。
+        var silentChunk = new byte[3200 * 4];
+        for (int i = 0; i < 4; i++)
+        {
+            h.Advance(2_000);
+            h.Audio.OnLevel!(0f);
+            h.Audio.OnChunk!(silentChunk);
+            var activeProgressTimer = h.Probes.Last(p => !p.Disposed && p.Delay <= TimeSpan.FromSeconds(6) && p.Delay != TimeSpan.FromSeconds(1.5) && p.Delay != TimeSpan.FromSeconds(4.5));
+            activeProgressTimer.Action();
+            Assert.True(h.Controller.HasActiveDictation);
+        }
+
+        // 停止一切回调并推进超过 StallTimeout：触发断流收尾，普通听写应走终稿以允许找回。
+        h.Advance(6_100);
+        var stallTimer = h.Probes.Last(p => !p.Disposed && p.Delay <= TimeSpan.FromSeconds(6) && p.Delay != TimeSpan.FromSeconds(1.5) && p.Delay != TimeSpan.FromSeconds(4.5));
+        stallTimer.Action();
+
+        Assert.Equal(1, h.Audio.StopCount);
+        Assert.Equal(1, h.Session.FinalizeCount);
+        Assert.Contains(h.Warnings, w => w.Contains("中断"));
+        h.Session.OnFinal!("前半句");
+        Assert.Equal("前半句", Assert.Single(h.Text.Inserted));
+        Assert.Single(h.Metrics); // 只收尾一次
+    }
+
+    [Fact]
+    public void WallClockMaxDuration_TerminatesOnceEvenWithoutFurtherSamples()
+    {
+        var h = new Harness(
+            configure: c => c.Hotkey.Mode = "toggle",
+            watchdogs: VoiceTyperController.CaptureWatchdogOptions.Production);
+        h.Audio.TailBytes = new byte[4800 * 4];
+        h.Controller.Start();
+
+        h.Hotkey.OnPress!();
+        h.Audio.OnLevel!(0.1f);
+        h.Audio.OnChunk!(new byte[4800 * 4]);
+        var maxTimer = Assert.Single(h.Probes, p => p.Delay == VoiceTyperController.CaptureWatchdogOptions.Production.MaxRecordingDuration);
+        h.Advance(122_000);
+        maxTimer.Action();
+        maxTimer.Action(); // 重复触发仍幂等
+
+        Assert.Equal(1, h.Audio.StopCount);
+        Assert.Equal(1, h.Session.FinalizeCount);
+        h.Session.OnFinal!("上限内容");
+        Assert.Single(h.Metrics);
+    }
+
+    [Theory]
+    [InlineData(4, false)]
+    [InlineData(4799, false)]
+    [InlineData(4800, true)]
+    [InlineData(4801, true)]
+    public void ShortAudioSampleBoundary_Enforces4800SampleGateAfterTail(int sampleCount, bool shouldFinalize)
+    {
+        var h = new Harness(watchdogs: VoiceTyperController.CaptureWatchdogOptions.Production);
+        h.Audio.DeferStart = true;
+        h.Audio.TailBytes = new byte[sampleCount * 4];
+        h.Controller.Start();
+
+        h.Hotkey.OnPress!();
+        h.Advance(420);
+        h.Audio.CompleteStart();
+        h.Advance(10); // 按下总计 430ms，但启动极慢
+        h.Hotkey.OnRelease!();
+
+        if (shouldFinalize)
+        {
+            Assert.Equal(1, h.Session.FinalizeCount);
+            Assert.Equal(1, h.Text.PrepareCount);
+            h.Session.OnFinal!("好");
+            Assert.Equal(DictationOutcome.Inserted, Assert.Single(h.Metrics).Outcome);
+        }
+        else
+        {
+            Assert.Equal(0, h.Session.FinalizeCount);
+            Assert.Equal(0, h.Text.PrepareCount);
+            Assert.Equal(1, h.NotReadyCount);
+            Assert.Equal(DictationOutcome.NotReady, Assert.Single(h.Metrics).Outcome);
+        }
+    }
+
+    [Fact]
+    public void TailSpeech_UsesFrozenPreRelease100msLevelWindow_AndExcludesPostReleaseTail()
+    {
+        // 1. 仅在松键前 50ms 有声（远少于 200ms 分帧块，此前会被分帧器漏掉）：必须报 tail_speech=1
+        var h1 = new Harness(tail: TimeSpan.FromMilliseconds(150));
+        h1.Controller.Start();
+        h1.Hotkey.OnPress!();
+        h1.Advance(450);
+        h1.Audio.OnLevel!(0.001f);
+        h1.Advance(90);
+        h1.Audio.OnLevel!(0.08f);
+        h1.Advance(50);
+        h1.Hotkey.OnRelease!();
+        // 松键后补录静音不影响松键时刻冻结的结果
+        h1.Advance(150);
+        h1.Probes.Last().Action();
+        h1.Session.OnFinal!("尾音");
+        Assert.True(Assert.Single(h1.Metrics).Timings.TailSpeech);
+
+        // 2. 300ms 前有声、松键前 100ms 均为静音：必须报 tail_speech=0
+        var h2 = Started();
+        h2.Hotkey.OnPress!();
+        h2.Advance(200);
+        h2.Audio.OnLevel!(0.1f);
+        h2.Advance(250);
+        h2.Audio.OnLevel!(0.001f);
+        h2.Advance(50);
+        h2.Hotkey.OnRelease!();
+        h2.Session.OnFinal!("安静收尾");
+        Assert.False(Assert.Single(h2.Metrics).Timings.TailSpeech);
+
+        // 3. 松键前 100ms 窗口内无电平样本：报未知 null（日志输出 tail_speech=-）
+        var h3 = Started();
+        h3.Hotkey.OnPress!();
+        h3.Advance(100);
+        h3.Audio.OnLevel!(0.1f);
+        h3.Advance(300); // 最近样本距松键超过 100ms
+        h3.Hotkey.OnRelease!();
+        h3.Session.OnFinal!("无窗口样本");
+        Assert.Null(Assert.Single(h3.Metrics).Timings.TailSpeech);
+        Assert.Contains("tail_speech=-", Assert.Single(h3.Metrics).SummaryLine());
+    }
+
+    [Fact]
+    public void DictationMetrics_SummaryLine_IncludesQueueInferAndUiBreakdown()
+    {
+        var t0 = 1_000_000L;
+        var ms = Stopwatch.Frequency / 1000;
+        var metrics = new DictationMetrics
+        {
+            SessionId = 0x1234,
+            Outcome = DictationOutcome.Inserted,
+            PressedAt = t0,
+            ReleasedAt = t0 + 1000 * ms,
+            DoneAt = t0 + 1200 * ms,
+            Timings = new AsrSessionTimings
+            {
+                ReceivedSamples = 16_000,
+                FinalizeStartedAt = t0 + 1005 * ms,
+                EngineWaitTicks = 50 * ms,
+                FinalizeDispatchedAt = t0 + 1055 * ms,
+                FinalizeRunStartedAt = t0 + 1065 * ms,
+                FinalizeRunCompletedAt = t0 + 1145 * ms,
+                AsrCompletedAt = t0 + 1150 * ms,
+            },
+        };
+        var line = metrics.SummaryLine();
+        Assert.Contains("engine_wait=50", line);
+        Assert.Contains("final_queue=10", line);
+        Assert.Contains("asr_infer=80", line);
+        Assert.Contains("asr_ui=5", line);
     }
 
 }

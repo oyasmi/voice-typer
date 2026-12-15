@@ -80,8 +80,47 @@ internal sealed class VoiceTyperController : IDisposable
         public CancellationTokenSource? AssistCts { get; set; }
         public IDisposable? TailTimer { get; set; }
         public IDisposable? PreviewTimer { get; set; }
+        public IDisposable? StartTimeoutTimer { get; set; }
+        public IDisposable? AudioProgressTimer { get; set; }
+        public IDisposable? MaxDurationTimer { get; set; }
+        public long? LastAudioProgressAt { get; set; }
+        public int DeliveredSamples { get; set; }
+        /// <summary>松键前最近 200ms 的重采样电平样本（零原音留存），供 <c>tail_speech</c> 精确冻结松键前 100ms 是否有语音。</summary>
+        public List<(long At, float Level)> RecentLevels { get; } = new();
+        public bool HasObservedLevels { get; set; }
+        public bool TailSpeechFrozen { get; set; }
+        public bool? TailSpeechAtRelease { get; set; }
         public string? PendingPreview { get; set; }
         public long? LastPreviewAt { get; set; }
+
+        public void DisposeCaptureTimers()
+        {
+            StartTimeoutTimer?.Dispose();
+            StartTimeoutTimer = null;
+            AudioProgressTimer?.Dispose();
+            AudioProgressTimer = null;
+            MaxDurationTimer?.Dispose();
+            MaxDurationTimer = null;
+        }
+    }
+
+    /// <summary>采集生命周期看门狗与尾包样本门槛；生产默认开启，纯逻辑单测可按需注入或关闭。</summary>
+    public sealed record CaptureWatchdogOptions(
+        TimeSpan StartTimeout,
+        TimeSpan FirstAudioTimeout,
+        TimeSpan StallTimeout,
+        TimeSpan MaxRecordingDuration,
+        int MinFinalizeSamples)
+    {
+        public static readonly CaptureWatchdogOptions Production = new(
+            StartTimeout: TimeSpan.FromSeconds(10),
+            FirstAudioTimeout: TimeSpan.FromSeconds(6),
+            StallTimeout: TimeSpan.FromSeconds(6),
+            MaxRecordingDuration: TimeSpan.FromSeconds(122),
+            MinFinalizeSamples: DefaultMinFinalizeSamples);
+
+        public static readonly CaptureWatchdogOptions Disabled = new(
+            TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, 0);
     }
 
     /// <summary>
@@ -114,6 +153,27 @@ internal sealed class VoiceTyperController : IDisposable
 
     /// <summary>录音时长低于此阈值的会话直接丢弃，用于防误触。</summary>
     private static readonly TimeSpan MinimumRecordingDuration = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>尾包汇齐后进入终稿识别的最小实际样本数（300ms @ 16kHz），防止慢开麦但几乎无音频时误走终稿与剪贴板预取。</summary>
+    internal const int DefaultMinFinalizeSamples = 4800;
+
+    private static readonly TimeSpan TailSpeechWindow = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan RecentLevelRetentionWindow = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>松键前 100ms 窗口内是否检测到语音能量；窗口内无电平样本时返回 null（统计记为未知，不误报 0）。</summary>
+    internal static bool? TailSpeechDetected(IReadOnlyList<(long At, float Level)> levels, long releasedAt, float threshold)
+    {
+        bool hasSampleInWindow = false;
+        for (int i = levels.Count - 1; i >= 0; i--)
+        {
+            var (at, level) = levels[i];
+            if (at > releasedAt) continue;
+            if (Stopwatch.GetElapsedTime(at, releasedAt) > TailSpeechWindow) break;
+            hasSampleInWindow = true;
+            if (level >= threshold) return true;
+        }
+        return hasSampleInWindow ? false : null;
+    }
 
     /// <summary>修饰键未松开时重试插入的间隔与最大次数（合计约 0.4s）。</summary>
     internal static readonly TimeSpan ModifierReleasePollInterval = TimeSpan.FromMilliseconds(50);
@@ -187,6 +247,8 @@ internal sealed class VoiceTyperController : IDisposable
     public Action<string, RecognitionHistory.ResultSource, RecognitionHistory.ResultKind>? HistoryEntryReady;
     /// <summary>每次听写收尾时恰好触发一次（<see cref="Stop"/> 除外），内容只含数字与枚举。</summary>
     public Action<DictationMetrics>? MetricsReported;
+    /// <summary>业务忙闲状态变化（含选区探测、正式会话与推迟插入），用于在真正空闲时兑现推迟的暂停等操作。</summary>
+    public Action<bool>? BusyChanged;
     /// <summary>结果需由结果卡片展示时触发：已暂存剪贴板 30 秒，交由结果卡片呈现。</summary>
     public Action<ResultCardPresentation>? ResultCardReady;
     public Action<ResultCardDismissReason>? ResultCardDismissRequested;
@@ -222,6 +284,7 @@ internal sealed class VoiceTyperController : IDisposable
     private readonly Action<Action> _post;
     private readonly Func<TimeSpan, Action, IDisposable> _schedule;
     private readonly TimeSpan _releaseTailCapture;
+    private readonly CaptureWatchdogOptions _watchdogs;
 
     private Utterance? _active;
     private bool _isRunning;
@@ -240,7 +303,16 @@ internal sealed class VoiceTyperController : IDisposable
     private long _probePressedAt;
     private IDisposable? _selectionNotice;
     private bool _selectionNoticeVisible;
+    private bool _wasBusy;
     public Action<bool>? SelectionWaiting;
+
+    private void NotifyBusyIfChanged()
+    {
+        var busy = HasActiveDictation;
+        if (busy == _wasBusy) return;
+        _wasBusy = busy;
+        BusyChanged?.Invoke(busy);
+    }
     public int HudDelayMs => _active is { HotkeyConfig.IsModifierOnly: true } active
         ? Math.Clamp(150 - (int)Stopwatch.GetElapsedTime(active.Metrics.PressedAt, _now()).TotalMilliseconds, 0, 150)
         : 0;
@@ -308,7 +380,7 @@ internal sealed class VoiceTyperController : IDisposable
         : this(config, asrService, new HotkeyService(), new AudioCaptureService(keepWarm: config.Audio.KeepWarm), textInsertion,
             CreateLlmCorrector(config), releaseTailCapture: TimeSpan.FromMilliseconds(150), traceLogger: traceLogger,
             selectionCapture: new SelectionCaptureService(textInsertion), ownsSelectionCapture: true,
-            llmAssistant: CreateLlmAssistant(config))
+            llmAssistant: CreateLlmAssistant(config), watchdogs: CaptureWatchdogOptions.Production)
     {
     }
 
@@ -328,7 +400,8 @@ internal sealed class VoiceTyperController : IDisposable
         CorrectionTraceLogger? traceLogger = null,
         ISelectionCapturing? selectionCapture = null,
         IAssistExecuting? llmAssistant = null,
-        bool ownsSelectionCapture = false)
+        bool ownsSelectionCapture = false,
+        CaptureWatchdogOptions? watchdogs = null)
     {
         _config = config;
         _sessions = sessions;
@@ -345,6 +418,7 @@ internal sealed class VoiceTyperController : IDisposable
         _post = post ?? UiDispatcher.Post;
         _schedule = schedule ?? DefaultSchedule;
         _releaseTailCapture = releaseTailCapture ?? TimeSpan.Zero;
+        _watchdogs = watchdogs ?? CaptureWatchdogOptions.Disabled;
     }
 
     private IDisposable DefaultSchedule(TimeSpan delay, Action action)
@@ -415,6 +489,18 @@ internal sealed class VoiceTyperController : IDisposable
                     // 先宣布就绪再转发电平：HUD 要先切到"录音中"，第一格波形才画得出来。
                     AnnounceReadyIfPossible(utterance);
                 }
+                // 持续全零 PCM 同样会推进最后音频活动时间，避免把安静环境误判成收音断流。
+                utterance.LastAudioProgressAt = receivedAt;
+                utterance.HasObservedLevels = true;
+                utterance.RecentLevels.Add((receivedAt, level));
+                int prune = 0;
+                while (prune < utterance.RecentLevels.Count
+                    && receivedAt >= utterance.RecentLevels[prune].At
+                    && Stopwatch.GetElapsedTime(utterance.RecentLevels[prune].At, receivedAt) > RecentLevelRetentionWindow)
+                {
+                    prune++;
+                }
+                if (prune > 0) utterance.RecentLevels.RemoveRange(0, prune);
                 _recordingPeakLevel = Math.Max(_recordingPeakLevel, level);
                 AudioLevel?.Invoke(level);
             });
@@ -482,6 +568,7 @@ internal sealed class VoiceTyperController : IDisposable
         if (_active is not null) Finish(new Outcome.Shutdown());
         AbandonPendingInsert();
         _isRunning = false;
+        NotifyBusyIfChanged();
         AppLog.Info("controller", "Controller stopped");
     }
 
@@ -573,7 +660,7 @@ internal sealed class VoiceTyperController : IDisposable
         SelectionWaiting?.Invoke(false);
     }
 
-    private void CancelPendingSelectionCapture()
+    private void CancelPendingSelectionCapture(bool notifyBusy = true)
     {
         _pendingCaptureGeneration++;
         _pendingCaptureSlot = null;
@@ -585,6 +672,7 @@ internal sealed class VoiceTyperController : IDisposable
             catch (AggregateException ex) { AppLog.Warn("selection", $"取消选区探测时回调异常: {ex.GetType().Name}"); }
             finally { cts.Dispose(); }
         }
+        if (notifyBusy) NotifyBusyIfChanged();
     }
 
     // ─── 热键分发 ─────────────────────────────────────────────────
@@ -732,6 +820,7 @@ internal sealed class VoiceTyperController : IDisposable
         {
             CancelPendingSelectionCapture();
             _hotkey.AcceptsCancelWhenInactive = false;
+            _audio.ReleaseWarmSession();
             Cancelled?.Invoke();
             return;
         }
@@ -742,10 +831,13 @@ internal sealed class VoiceTyperController : IDisposable
         }
         if (utterance.Phase is Phase.Starting or Phase.Recording or Phase.TailCapturing)
         {
-            // 麦克风仍在打开时，这一步撤销启动。
+            // 麦克风仍在打开时，这一步撤销启动或终止采集。
             _audio.StopWithoutResult();
         }
-        // 识别阶段采集早已在松键时停止；这里只需走收尾，让 Session.Close() 抑制迟到回调。
+        // 识别、校对、改写等待或启动撤销期间，前一轮留下的 15 秒热保持流可能仍在待命；
+        // 主动取消整次输入必须立刻释放麦克风，绝不延续热保持。
+        _audio.ReleaseWarmSession();
+        // Session.Close() 在 Finish 中抑制迟到回调。
         Finish(new Outcome.Cancelled());
     }
 
@@ -802,12 +894,13 @@ internal sealed class VoiceTyperController : IDisposable
             HandleSelectionCaptureOutcome(pressedAt, slot, SelectionCaptureResult.None, probeTicks: 0);
             return;
         }
-        CancelPendingSelectionCapture();
+        CancelPendingSelectionCapture(notifyBusy: false);
         var generation = ++_pendingCaptureGeneration;
         var cts = new CancellationTokenSource();
         _pendingCaptureCts = cts;
         _pendingCaptureSlot = slot;
         _probePressedAt = pressedAt;
+        NotifyBusyIfChanged();
         _selectionNotice = _schedule(TimeSpan.FromMilliseconds(HotkeyConfigFor(slot).IsModifierOnly ? 150 : 80), () =>
         {
             if (!ReferenceEquals(_pendingCaptureCts, cts)) return;
@@ -867,9 +960,11 @@ internal sealed class VoiceTyperController : IDisposable
             if (target != _text.CaptureForegroundTarget())
             {
                 Cancelled?.Invoke();
+                NotifyBusyIfChanged();
                 return;
             }
             HandleSelectionCaptureOutcome(pressedAt, slot, result, probeTicks);
+            NotifyBusyIfChanged();
         });
     }
 
@@ -949,9 +1044,15 @@ internal sealed class VoiceTyperController : IDisposable
     private void FinishRecording(bool captureTail = true)
     {
         if (_active is not { Phase: Phase.Starting or Phase.Recording } utterance) return;
-        utterance.Metrics.ReleasedAt = _now();
-        var heldLongEnough = Stopwatch.GetElapsedTime(utterance.StartedAt, _now()) >= MinimumRecordingDuration;
-        var longPress = Stopwatch.GetElapsedTime(utterance.Metrics.PressedAt, _now()) >= MinimumRecordingDuration;
+        var releasedAt = _now();
+        utterance.Metrics.ReleasedAt = releasedAt;
+        if (utterance.HasObservedLevels)
+        {
+            utterance.TailSpeechFrozen = true;
+            utterance.TailSpeechAtRelease = TailSpeechDetected(utterance.RecentLevels, releasedAt, AppConstants.SilenceRmsThreshold);
+        }
+        var heldLongEnough = Stopwatch.GetElapsedTime(utterance.StartedAt, releasedAt) >= MinimumRecordingDuration;
+        var longPress = Stopwatch.GetElapsedTime(utterance.Metrics.PressedAt, releasedAt) >= MinimumRecordingDuration;
 
         if (utterance.Phase == Phase.Starting)
         {
@@ -973,6 +1074,7 @@ internal sealed class VoiceTyperController : IDisposable
         }
 
         utterance.Session.StopPreviews();
+        utterance.DisposeCaptureTimers();
         CancelSilenceProbes();
         if (captureTail && _releaseTailCapture > TimeSpan.Zero)
         {
@@ -1118,22 +1220,51 @@ internal sealed class VoiceTyperController : IDisposable
             if (IsCurrent()) EngineWait?.Invoke(waiting);
         };
 
-        _audio.OnChunk = data => _post(() =>
+        _audio.OnChunk = data =>
         {
-            if (IsCurrent()) session.SendAudio(data);
-        });
+            var chunkAt = _now();
+            _post(() =>
+            {
+                if (!IsCurrent()) return;
+                if (data.Length > 0)
+                {
+                    if (utterance.Metrics.FirstBufferAt is null)
+                    {
+                        utterance.Metrics.FirstBufferAt = chunkAt;
+                        AnnounceReadyIfPossible(utterance);
+                    }
+                    utterance.LastAudioProgressAt = chunkAt;
+                    utterance.DeliveredSamples += data.Length / 4;
+                }
+                session.SendAudio(data);
+            });
+        };
         _audio.OnTailChunk = data => _post(() =>
         {
             if (!IsCurrent()) return;
             session.StopPreviews();
-            if (data.Length > 0) session.SendAudio(data);
+            utterance.DisposeCaptureTimers();
+            if (data.Length > 0)
+            {
+                utterance.DeliveredSamples += data.Length / 4;
+                session.SendAudio(data);
+            }
             var announced = utterance.Phase == Phase.TailCapturing;
             utterance.TailTimer?.Dispose();
-            utterance.Phase = Phase.Recognizing;
             CancelSilenceProbes(); // 录音已结束，不再需要"没采到声音"的提示
             // 设备变化 / 达到会话上限时没有"松手"，以尾音到达的时刻作为收音结束点。
             var tailAt = _now();
             utterance.Metrics.ReleasedAt ??= tailAt;
+            // 尾包汇齐后复核实际样本数：慢开麦或无首帧时含补录仍不足 300ms（4,800 样本），不发起终稿识别或剪贴板预取。
+            if (_watchdogs.MinFinalizeSamples > 0 && utterance.DeliveredSamples < _watchdogs.MinFinalizeSamples)
+            {
+                AppLog.Info("controller", $"尾包汇齐后实际样本不足（{utterance.DeliveredSamples} < {_watchdogs.MinFinalizeSamples}），跳过终稿识别");
+                if (utterance.DeliveredSamples == 0) _audio.ReleaseWarmSession();
+                var longPress = Stopwatch.GetElapsedTime(utterance.Metrics.PressedAt, utterance.Metrics.ReleasedAt.Value) >= MinimumRecordingDuration;
+                Finish(longPress ? new Outcome.NotReady() : new Outcome.Discarded());
+                return;
+            }
+            utterance.Phase = Phase.Recognizing;
             utterance.Metrics.FinalizeCalledAt = tailAt;
             // 松手之后到结果上屏之前，Esc 仍可取消。收尾时由 Finish 统一关闭这个窗口。
             _hotkey.AcceptsCancelWhenInactive = true;
@@ -1148,6 +1279,7 @@ internal sealed class VoiceTyperController : IDisposable
         });
 
         _active = utterance;
+        NotifyBusyIfChanged();
         _previewText = "";
         _recordingPeakLevel = 0;
         // 切换模式下录音阶段没有"按住的主键"，Esc 必须在整个听写期间都能取消（含麦克风仍在打开时）。
@@ -1155,6 +1287,10 @@ internal sealed class VoiceTyperController : IDisposable
         // 先进入 Recording 再打开麦克风：HUD 立即出现（"麦克风启动中"），不再等设备打开。
         StateChanged?.Invoke(AppStateInfo.Recording);
         if (!IsCurrent()) return;
+        if (_watchdogs.StartTimeout > TimeSpan.Zero)
+        {
+            utterance.StartTimeoutTimer = _schedule(_watchdogs.StartTimeout, () => OnCaptureStartTimeout(utterance));
+        }
 
         _audio.BeginStart(AudioInputPolicy.FromConfigValue(_config.Audio.InputDevice),
             result => _post(() => OnAudioStartCompleted(utterance, result)));
@@ -1163,8 +1299,10 @@ internal sealed class VoiceTyperController : IDisposable
     /// <summary>麦克风启动完成（UI 线程）。</summary>
     private void OnAudioStartCompleted(Utterance utterance, AudioStartResult result)
     {
-        // 启动期间本次听写已经结束（松键、Esc、组合手势、Stop）：收尾时已撤销启动，结果作废。
+        // 启动期间本次听写已经结束（松键、Esc、组合手势、Stop、启动超时）：收尾时已撤销启动，结果作废。
         if (!ReferenceEquals(_active, utterance) || utterance.Phase != Phase.Starting) return;
+        utterance.StartTimeoutTimer?.Dispose();
+        utterance.StartTimeoutTimer = null;
 
         switch (result)
         {
@@ -1179,6 +1317,7 @@ internal sealed class VoiceTyperController : IDisposable
                 }
                 utterance.Phase = Phase.Recording;
                 ScheduleSilenceProbes();
+                StartRecordingWatchdogs(utterance);
                 // 第一段音频可能先于本回调到达（两者从不同线程投递到 UI 线程）。
                 AnnounceReadyIfPossible(utterance);
                 break;
@@ -1235,6 +1374,103 @@ internal sealed class VoiceTyperController : IDisposable
     {
         foreach (var probe in _silenceProbes) probe.Dispose();
         _silenceProbes.Clear();
+    }
+
+    private void OnCaptureStartTimeout(Utterance utterance)
+    {
+        if (!ReferenceEquals(_active, utterance) || utterance.Phase != Phase.Starting) return;
+        AppLog.Error("controller", "麦克风启动超时，已撤销本次启动");
+        _audio.StopWithoutResult();
+        _audio.ReleaseWarmSession();
+        Finish(new Outcome.StartFailed(AccessDenied: false));
+    }
+
+    private void StartRecordingWatchdogs(Utterance utterance)
+    {
+        if (_watchdogs.MaxRecordingDuration > TimeSpan.Zero)
+        {
+            utterance.MaxDurationTimer = _schedule(_watchdogs.MaxRecordingDuration, () => OnMaxRecordingDurationTimeout(utterance));
+        }
+        var initialCheck = utterance.Metrics.FirstBufferAt is null && _watchdogs.FirstAudioTimeout > TimeSpan.Zero
+            ? _watchdogs.FirstAudioTimeout
+            : _watchdogs.StallTimeout;
+        if (initialCheck > TimeSpan.Zero)
+        {
+            utterance.AudioProgressTimer = _schedule(initialCheck, () => OnAudioProgressCheck(utterance));
+        }
+    }
+
+    private void OnAudioProgressCheck(Utterance utterance)
+    {
+        if (!ReferenceEquals(_active, utterance) || utterance.Phase != Phase.Recording) return;
+        utterance.AudioProgressTimer?.Dispose();
+        utterance.AudioProgressTimer = null;
+
+        if (utterance.Metrics.FirstBufferAt is null)
+        {
+            AppLog.Warn("audio", "麦克风启动后迟迟未收到音频数据，已停止本次录音");
+            _audio.StopWithoutResult();
+            _audio.ReleaseWarmSession();
+            Finish(new Outcome.Failed(L10n.T("未采集到麦克风音频，请检查输入设备")));
+            return;
+        }
+
+        if (_watchdogs.StallTimeout <= TimeSpan.Zero) return;
+        var last = utterance.LastAudioProgressAt ?? utterance.Metrics.FirstBufferAt.Value;
+        var idle = Stopwatch.GetElapsedTime(last, _now());
+        if (idle < _watchdogs.StallTimeout)
+        {
+            var remaining = _watchdogs.StallTimeout - idle;
+            if (remaining < TimeSpan.FromMilliseconds(50)) remaining = TimeSpan.FromMilliseconds(50);
+            utterance.AudioProgressTimer = _schedule(remaining, () => OnAudioProgressCheck(utterance));
+            return;
+        }
+
+        HandleAudioStreamStalled(utterance);
+    }
+
+    private void HandleAudioStreamStalled(Utterance utterance)
+    {
+        AppLog.Warn("audio", $"麦克风音频流长时间无新数据，已结束本次录音 samples={utterance.DeliveredSamples}");
+        if (utterance.DeliveredSamples == 0)
+        {
+            _audio.StopWithoutResult();
+            _audio.ReleaseWarmSession();
+            Finish(new Outcome.Failed(L10n.T("未采集到麦克风音频，请检查输入设备")));
+            return;
+        }
+        if (utterance.Intent.UsesAssistant)
+        {
+            // 残缺的改写/回复/生成口令绝不能自动替换选区或触发云端请求。
+            _audio.StopWithoutResult();
+            _audio.ReleaseWarmSession();
+            Finish(new Outcome.Failed(L10n.T("麦克风音频中断，原文未修改")));
+            return;
+        }
+        if (_watchdogs.MinFinalizeSamples > 0 && utterance.DeliveredSamples < _watchdogs.MinFinalizeSamples)
+        {
+            _audio.StopWithoutResult();
+            _audio.ReleaseWarmSession();
+            Finish(new Outcome.Failed(L10n.T("麦克风音频中断，已结束本次录音")));
+            return;
+        }
+        PreviewWarning?.Invoke(L10n.T("麦克风音频中断，已结束本次录音"));
+        _audio.Stop();
+    }
+
+    private void OnMaxRecordingDurationTimeout(Utterance utterance)
+    {
+        if (!ReferenceEquals(_active, utterance) || utterance.Phase != Phase.Recording) return;
+        if (utterance.Metrics.FirstBufferAt is null || utterance.DeliveredSamples == 0)
+        {
+            AppLog.Warn("audio", "录音达到时钟上限但未收到有效音频，已结束本次录音");
+            _audio.StopWithoutResult();
+            _audio.ReleaseWarmSession();
+            Finish(new Outcome.Failed(L10n.T("未采集到麦克风音频，请检查输入设备")));
+            return;
+        }
+        AppLog.Warn("audio", "录音达到单调时钟兜底上限，主动结束本次听写");
+        HandleSessionCapped();
     }
 
     // ─── 改写与回复 / 生成 LLM 阶段 ───────────────────────────────
@@ -1301,15 +1537,36 @@ internal sealed class VoiceTyperController : IDisposable
                 }
             })
             : null;
-        Action<string>? onDelta = _config.Assist.Llm.Stream
-            ? delta => _post(() =>
+        string? latestStreamDelta = null;
+        int deltaPostScheduled = 0;
+        Action? drainStreamDelta = null;
+        drainStreamDelta = () =>
+        {
+            var latest = Interlocked.Exchange(ref latestStreamDelta, null);
+            Interlocked.Exchange(ref deltaPostScheduled, 0);
+            if (latest is not null && ReferenceEquals(_active, utterance) && utterance.IsAssisting)
             {
-                if (ReferenceEquals(_active, utterance) && utterance.IsAssisting)
+                if (!string.IsNullOrWhiteSpace(latest)) utterance.Metrics.AssistTextAt ??= _now();
+                ShowAssistPreview(utterance, latest);
+            }
+            // 双重检查：避免在读取最新快照与清除调度标记之间的极窄窗口丢失最后一片增量。
+            if (Volatile.Read(ref latestStreamDelta) is not null
+                && ReferenceEquals(_active, utterance)
+                && utterance.IsAssisting
+                && Interlocked.Exchange(ref deltaPostScheduled, 1) == 0)
+            {
+                _post(drainStreamDelta!);
+            }
+        };
+        Action<string>? onDelta = _config.Assist.Llm.Stream
+            ? delta =>
+            {
+                Volatile.Write(ref latestStreamDelta, delta);
+                if (Interlocked.Exchange(ref deltaPostScheduled, 1) == 0)
                 {
-                    if (!string.IsNullOrWhiteSpace(delta)) utterance.Metrics.AssistTextAt ??= _now();
-                    ShowAssistPreview(utterance, delta);
+                    _post(drainStreamDelta);
                 }
-            })
+            }
             : null;
 
         _ = Task.Run(async () =>
@@ -1371,6 +1628,7 @@ internal sealed class VoiceTyperController : IDisposable
         _active = null;
         utterance.TailTimer?.Dispose();
         utterance.PreviewTimer?.Dispose();
+        utterance.DisposeCaptureTimers();
         utterance.PendingPreview = null;
         if (utterance.AssistCts is { } rwCts)
         {
@@ -1391,6 +1649,11 @@ internal sealed class VoiceTyperController : IDisposable
             // 选区和生成请求由控制器执行，ASR 会话中没有这段耗时。
             sessionTimings.LlmStartedAt = metrics.Timings.LlmStartedAt;
             sessionTimings.LlmCompletedAt = metrics.Timings.LlmCompletedAt;
+        }
+        if (utterance.TailSpeechFrozen)
+        {
+            // 以松键时刻在采集重采样流上冻结的 100ms 窗口为准，排除分帧器缓冲滞后与松键补录。
+            sessionTimings.TailSpeech = utterance.TailSpeechAtRelease;
         }
         metrics.Timings = sessionTimings;
         var traceDraft = utterance.Session.TraceDraft;
@@ -1473,10 +1736,12 @@ internal sealed class VoiceTyperController : IDisposable
                 result = DictationOutcome.StartFailed;
                 break;
             default: // Shutdown：Stop() 不是一次完整听写，不上报。
+                NotifyBusyIfChanged();
                 return;
         }
 
         CompleteMetrics(metrics, result);
+        NotifyBusyIfChanged();
     }
 
     private void RetainPartial(string text, RecognitionHistory.ResultKind kind)
@@ -1805,9 +2070,11 @@ internal sealed class VoiceTyperController : IDisposable
         {
             // 继续等下去会和新的听写抢状态与剪贴板：改为只复制，结果不丢。
             FinishPendingByClipboard(pending);
+            NotifyBusyIfChanged();
             return;
         }
         if (TryInsertFinalText(pending) is { } outcome) CompleteMetrics(pending.Metrics, outcome);
+        NotifyBusyIfChanged();
     }
 
     /// <summary>停止控制器时仍有推迟的插入：把识别结果复制到剪贴板，不让已经说出口的内容凭空消失。</summary>
@@ -1818,6 +2085,7 @@ internal sealed class VoiceTyperController : IDisposable
         _pendingInsertTimer = null;
         _pendingInsert = null;
         FinishPendingByClipboard(pending);
+        NotifyBusyIfChanged();
     }
 
     private void FinishPendingByClipboard(PendingInsert pending)

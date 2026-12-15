@@ -11,128 +11,6 @@ using VoiceTyper.Support;
 namespace VoiceTyper.Asr;
 
 /// <summary>
-/// 纯算法自适应抗噪语音活动检测器（对齐 macOS <c>AdaptiveVoiceDetector</c>）：
-/// 1. 按 50ms 子窗检测，避免句尾轻声被 200ms 整块稀释；
-/// 2. 追踪稳态低幅背景底噪（空调、风扇、高增益麦克风），自动抬升门限 <c>max(base, noiseFloor * 2.2)</c>；
-/// 3. 通过波峰因数（<c>peak / rms</c>）过滤静默期孤立单发机械键盘敲击/点击瞬态脉冲。
-/// 仅驱动预览调度与句间停顿固化，终稿仍由 <c>Finalize</c> 对完整音频识别。
-/// </summary>
-internal struct AdaptiveVoiceDetector
-{
-    public const int SubwindowSamples = 800; // 50ms @ 16kHz
-    public const float DefaultBaseThreshold = AppConstants.SilenceRmsThreshold;
-    public const float MaxTrackableNoiseFloor = 0.025f;
-    public const float NoiseMultiplier = 2.2f;
-    public const float MaxAdaptiveThreshold = 0.045f;
-    public const float ImpulsiveCrestFactor = 6.5f;
-    public const int SteadyConfirmSubwindows = 4;
-
-    private readonly float _baseThreshold;
-    private float _noiseFloor;
-    private float? _lastSubwindowRms;
-    private int _steadyLowSubwindows;
-
-    public AdaptiveVoiceDetector(float baseThreshold = DefaultBaseThreshold)
-    {
-        _baseThreshold = baseThreshold;
-        _noiseFloor = 0f;
-        _lastSubwindowRms = null;
-        _steadyLowSubwindows = 0;
-    }
-
-    public float BaseThreshold => _baseThreshold > 0f ? _baseThreshold : DefaultBaseThreshold;
-
-    public float NoiseFloor => _noiseFloor;
-
-    public float EffectiveThreshold =>
-        Math.Min(MaxAdaptiveThreshold, Math.Max(BaseThreshold, _noiseFloor * NoiseMultiplier));
-
-    public bool ContainsSpeech(ReadOnlySpan<float> samples)
-    {
-        if (samples.IsEmpty) return false;
-        int activeNonImpulsiveCount = 0;
-        int activeImpulsiveCount = 0;
-
-        for (int offset = 0; offset < samples.Length; offset += SubwindowSamples)
-        {
-            int count = Math.Min(SubwindowSamples, samples.Length - offset);
-            var slice = samples.Slice(offset, count);
-            double sumSquares = 0;
-            float peak = 0f;
-            foreach (var sample in slice)
-            {
-                float absVal = Math.Abs(sample);
-                if (absVal > peak) peak = absVal;
-                sumSquares += sample * (double)sample;
-            }
-            float rms = (float)Math.Sqrt(sumSquares / count);
-            float threshold = EffectiveThreshold;
-
-            if (rms >= threshold)
-            {
-                float crestFactor = rms > 1e-6f ? peak / rms : 0f;
-                bool isImpulsive = crestFactor >= ImpulsiveCrestFactor && count >= SubwindowSamples / 2;
-                if (isImpulsive)
-                {
-                    activeImpulsiveCount++;
-                }
-                else
-                {
-                    activeNonImpulsiveCount++;
-                }
-            }
-
-            UpdateNoiseFloor(rms);
-        }
-
-        return activeNonImpulsiveCount > 0 || activeImpulsiveCount >= 2;
-    }
-
-    private void UpdateNoiseFloor(float rms)
-    {
-        float baseThreshold = BaseThreshold;
-        try
-        {
-            if (rms <= baseThreshold)
-            {
-                _steadyLowSubwindows = Math.Min(SteadyConfirmSubwindows, _steadyLowSubwindows + 1);
-                _noiseFloor = _noiseFloor == 0f ? rms : (_noiseFloor * 0.8f + rms * 0.2f);
-                return;
-            }
-            if (rms < _noiseFloor)
-            {
-                _noiseFloor = _noiseFloor * 0.7f + rms * 0.3f;
-                _steadyLowSubwindows = Math.Min(SteadyConfirmSubwindows, _steadyLowSubwindows + 1);
-                return;
-            }
-            if (rms > MaxTrackableNoiseFloor)
-            {
-                _steadyLowSubwindows = 0;
-                return;
-            }
-            if (_lastSubwindowRms is { } prev && Math.Abs(rms - prev) <= Math.Max(0.001f, prev * 0.25f))
-            {
-                _steadyLowSubwindows++;
-                if (_steadyLowSubwindows >= SteadyConfirmSubwindows)
-                {
-                    _noiseFloor = _noiseFloor < rms * 0.5f
-                        ? (_noiseFloor * 0.4f + rms * 0.6f)
-                        : (_noiseFloor * 0.8f + rms * 0.2f);
-                }
-            }
-            else
-            {
-                _steadyLowSubwindows = 0;
-            }
-        }
-        finally
-        {
-            _lastSubwindowRms = rms;
-        }
-    }
-}
-
-/// <summary>
 /// 单次录音会话的本地识别接缝层，实现 <see cref="IDictationSession"/> 契约：
 /// <see cref="Core.VoiceTyperController"/> 送入音频、请求收尾，并通过回调接收预览、最终文本与错误。
 /// C# 直译自 <c>macos/Sources/VoiceTyper/ASR/LocalASRSession.swift</c>。
@@ -328,8 +206,7 @@ internal sealed class LocalAsrSession : IDictationSession
         }
         if (data.Length == 0) return;
 
-        var samples = new float[data.Length / 4];
-        Buffer.BlockCopy(data, 0, samples, 0, data.Length);
+        var samples = MemoryMarshal.Cast<byte, float>(data.AsSpan());
 
         EnsureBufferIfPossible();
         if (!_hasReceivedAudio)
@@ -344,9 +221,10 @@ internal sealed class LocalAsrSession : IDictationSession
             // 单个超大 chunk 也只追加剩余容量内的部分。
             int pendingStart = _pendingAudio.Count;
             var pending = AcceptWithinCap(samples, pendingStart);
-            if (pending.Length > 0)
+            if (!pending.IsEmpty)
             {
-                _pendingAudio.AddRange(pending);
+                CollectionsMarshal.SetCount(_pendingAudio, pendingStart + pending.Length);
+                pending.CopyTo(CollectionsMarshal.AsSpan(_pendingAudio).Slice(pendingStart));
                 Timings.ReceivedSamples += pending.Length;
                 // 冷启动阶段同步检测语音活动：引擎在停顿期就绪后，首轮预览与前导静音裁剪都能衔接上。
                 RecordVoiceActivity(pending, pendingStart);
@@ -363,7 +241,7 @@ internal sealed class LocalAsrSession : IDictationSession
 
         int chunkStart = _buffer.SampleCount;
         var accepted = AcceptWithinCap(samples, chunkStart);
-        if (accepted.Length == 0) return;
+        if (accepted.IsEmpty) return;
         Timings.ReceivedSamples += accepted.Length;
 
         _buffer.Append(accepted);
@@ -374,12 +252,12 @@ internal sealed class LocalAsrSession : IDictationSession
 
     /// <summary>
     /// 统一的单段上限裁剪：<see cref="_pendingAudio"/> 与已创建 buffer 共用。
-    /// 返回可安全追加的样本前缀，保证 <c>currentCount + 返回值.Length &lt;= MaxSessionSamples</c>，
+    /// 返回可安全追加的样本前缀视图，保证 <c>currentCount + 返回值.Length &lt;= MaxSessionSamples</c>，
     /// 即单个 chunk 也不会跨越上限。仅当本次 chunk **严格超过**剩余容量时触发一次
     /// <see cref="OnWarning"/> + <see cref="OnSessionCapped"/>（控制器据此走与松键相同的收尾
     /// 路径）；恰好填满不触发，保留"下一入口才触发"的既有兼容语义。
     /// </summary>
-    private float[] AcceptWithinCap(float[] samples, int currentCount)
+    private ReadOnlySpan<float> AcceptWithinCap(ReadOnlySpan<float> samples, int currentCount)
     {
         var remaining = Math.Max(0, MaxSessionSamples - currentCount);
         if (samples.Length <= remaining) return samples;
@@ -522,8 +400,7 @@ internal sealed class LocalAsrSession : IDictationSession
         }
         if (_pendingAudio.Count > 0)
         {
-            var cached = CollectionsMarshal.AsSpan(_pendingAudio);
-            newBuffer.Append(cached.ToArray());
+            newBuffer.Append(CollectionsMarshal.AsSpan(_pendingAudio));
             _pendingAudio.Clear();
             _pendingAudio.TrimExcess();
             _buffer = newBuffer;
@@ -781,7 +658,7 @@ internal sealed class LocalAsrSession : IDictationSession
 
     private void RunFinalize(RecognitionBuffer buffer)
     {
-        // 看门狗从推理真正开始时才计时：等引擎加载的时间有独立上限，不与推理超时互相挤占。
+        // 看门狗在投递至 AsrPump 前启动（覆盖排队等待与终稿推理总耗时）；等引擎冷加载的时间有独立上限，不与此互相挤占。
         if (_finalizeWatchdog is { } timeout)
         {
             var cts = new CancellationTokenSource();
@@ -789,6 +666,7 @@ internal sealed class LocalAsrSession : IDictationSession
             _ = RunFinalizeWatchdogAsync(timeout, cts);
         }
         bool shouldCollectHints = _llmCorrector is not null;
+        Timings.FinalizeDispatchedAt = _getTimestamp();
         _pump.Post(() =>
         {
             if (_cancelled) return;
@@ -805,6 +683,7 @@ internal sealed class LocalAsrSession : IDictationSession
                     : new RecognitionResult(buffer.Finalize(), Array.Empty<AcousticHint>());
             }
             catch (Exception ex) { error = ex; }
+            Timings.FinalizeRunCompletedAt = _getTimestamp();
             // 同在 AsrPump 上、紧跟终稿推理之后读取，不会被预览覆盖。
             var decodeStats = _engine?.LastDecodeStats;
 

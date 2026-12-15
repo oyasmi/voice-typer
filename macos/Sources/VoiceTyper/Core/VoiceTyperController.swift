@@ -12,6 +12,39 @@ struct ResultCardPresentation: Equatable, Sendable {
     var keycap: ResultCardKeycapKind { copied ? (plan.cardKeycap ?? .enterOrEscClose) : .enterOrEscClose }
 }
 
+/// 流式预览跨线程投递合并器：后台 SSE 解析高频到达时只保留最新一份全量快照，
+/// 最多向主队列排队 1 次刷新，避免单字分片淹没主线程；首段立即送达，取消后清空。
+private final class StreamPreviewCoalescer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latest: String?
+    private var scheduled = false
+
+    func enqueue(_ preview: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        latest = preview
+        if scheduled { return false }
+        scheduled = true
+        return true
+    }
+
+    func drain() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        let value = latest
+        latest = nil
+        scheduled = false
+        return value
+    }
+
+    func clear() {
+        lock.lock()
+        latest = nil
+        scheduled = false
+        lock.unlock()
+    }
+}
+
 @MainActor
 final class VoiceTyperController {
     /// 当前会话意图。
@@ -98,6 +131,30 @@ final class VoiceTyperController {
         case hotkeyTapInvalidated
     }
 
+    /// 采集生命周期看门狗与尾包样本门槛；生产默认开启，单测可按需注入或关闭。
+    struct CaptureWatchdogOptions: Equatable, Sendable {
+        let firstAudioTimeout: TimeInterval
+        let stallTimeout: TimeInterval
+        let maxRecordingDuration: TimeInterval
+        let minFinalizeSamples: Int
+
+        static let production = CaptureWatchdogOptions(
+            firstAudioTimeout: 6,
+            stallTimeout: 6,
+            maxRecordingDuration: 122,
+            minFinalizeSamples: VoiceTyperController.defaultMinFinalizeSamples
+        )
+
+        static let disabled = CaptureWatchdogOptions(
+            firstAudioTimeout: 0,
+            stallTimeout: 0,
+            maxRecordingDuration: 0,
+            minFinalizeSamples: 0
+        )
+    }
+
+    nonisolated static let defaultMinFinalizeSamples = 4800
+
     /// 一次听写的全部状态。控制器是它的唯一强持有者：一旦被下一段听写覆盖，
     /// 旧值必须先经过 `finish(_:)` 收尾，绝不能被静默替换。
     ///
@@ -131,6 +188,10 @@ final class VoiceTyperController {
         /// 最近 150ms 的带时间戳电平样本，松键时据此判断用户是否仍在说话。
         var recentLevels: [(at: UInt64, level: Float)] = []
         var silenceProbes: [DispatchWorkItem] = []
+        var audioProgressTimer: DispatchWorkItem?
+        var maxDurationTimer: DispatchWorkItem?
+        var lastAudioProgressAt: UInt64?
+        var deliveredSamples = 0
         /// 卡键看门狗：按住模式录音期间定期读热键的物理状态。
         var stuckKeyTimer: Timer?
         var stuckKeyReleasedPolls = 0
@@ -168,11 +229,19 @@ final class VoiceTyperController {
             silenceProbes.removeAll()
         }
 
+        func cancelCaptureTimers() {
+            audioProgressTimer?.cancel()
+            audioProgressTimer = nil
+            maxDurationTimer?.cancel()
+            maxDurationTimer = nil
+        }
+
         /// 收尾时撤掉这段听写挂着的全部定时器与在飞改写请求。
         func cancelTimers() {
             pendingStop?.cancel()
             pendingStop = nil
             cancelSilenceProbes()
+            cancelCaptureTimers()
             stopStuckKeyWatchdog()
             assistTask?.cancel()
             assistTask = nil
@@ -214,6 +283,7 @@ final class VoiceTyperController {
     private let finalizeWatchdogTimeoutProvider: (Double) -> TimeInterval
     private let releaseTailCapture: TimeInterval
     private let silenceProbeDelays: [TimeInterval]
+    private let captureWatchdogs: CaptureWatchdogOptions
     private let physicalHotkeyFlags: () -> UInt64
     private let stuckKeyPollInterval: TimeInterval
     private let now: MonotonicClock
@@ -229,6 +299,7 @@ final class VoiceTyperController {
     private var pendingCaptureTask: Task<Void, Never>?
     private var waitingNoticeTask: Task<Void, Never>?
     private var showingSelectionNotice = false
+    private var wasSessionActive = false
     private var isCapturingSelection: Bool { pendingCaptureTask != nil }
 
     /// 当前活跃会话的意图与对应热键配置，供 `AppCoordinator` 驱动紫光 HUD。
@@ -243,6 +314,17 @@ final class VoiceTyperController {
     var activeHotkeyConfig: HotkeyConfig { active?.hotkeyConfig ?? config.hotkey }
     /// 是否存在进行中的会话（听写、改写或生成）。
     var hasActiveSession: Bool { active != nil || isCapturingSelection }
+    /// 即将正式打开麦克风前回调（用于先停掉设置页麦克风测试，避免双路抢占设备）。
+    var onWillStartAudioCapture: (() -> Void)?
+    /// 会话忙闲状态变化回调（覆盖异步选区探测与活跃听写，供协调器同步设置页门禁与恢复后重装热键）。
+    var onSessionActivityChanged: ((Bool) -> Void)?
+
+    private func notifySessionActivityIfChanged() {
+        let isActive = hasActiveSession
+        guard isActive != wasSessionActive else { return }
+        wasSessionActive = isActive
+        onSessionActivityChanged?(isActive)
+    }
     /// 供 `AppCoordinator` 在 `activateReadyState()` 中判断门禁态启动的 `.listenOnly` tap 是否需升级为主动 tap。
     var isUsingActiveTap: Bool { hotkeyService.isActiveTap }
 
@@ -359,6 +441,7 @@ final class VoiceTyperController {
         finalizeWatchdogTimeout: @escaping (Double) -> TimeInterval = VoiceTyperController.finalizeWatchdogTimeout(audioSeconds:),
         releaseTailCapture: TimeInterval = VoiceTyperController.defaultReleaseTailCapture,
         silenceProbeDelays: [TimeInterval] = VoiceTyperController.silenceProbeDelays,
+        captureWatchdogs: CaptureWatchdogOptions = .disabled,
         physicalHotkeyFlags: @escaping () -> UInt64 = HotkeyPhysicalState.currentFlags,
         stuckKeyPollInterval: TimeInterval = 0.25,
         now: @escaping MonotonicClock = systemMonotonicClock
@@ -366,6 +449,7 @@ final class VoiceTyperController {
         self.now = now
         self.releaseTailCapture = releaseTailCapture
         self.silenceProbeDelays = silenceProbeDelays
+        self.captureWatchdogs = captureWatchdogs
         self.physicalHotkeyFlags = physicalHotkeyFlags
         self.stuckKeyPollInterval = stuckKeyPollInterval
         self.focusInspector = focusInspector
@@ -569,6 +653,7 @@ final class VoiceTyperController {
         pendingCaptureSlot = nil
         pendingCaptureTask?.cancel()
         pendingCaptureTask = nil
+        notifySessionActivityIfChanged()
     }
 
     /// 暂停全局热键监听但不销毁进行中的听写。
@@ -801,11 +886,16 @@ final class VoiceTyperController {
             self.hotkeyService.acceptsCancelWhenInactive = false
             self.clearSelectionNotice()
             guard self.isRunning, self.active == nil, self.blockedReason == nil,
-                  NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID else { return }
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID else {
+                self.notifySessionActivityIfChanged()
+                return
+            }
             self.completeSelection(result, slot: slot, probeStartedAt: probeStartedAt,
                                    isSecure: self.focusInspector.isFocusedElementSecure(),
                                    pressedAt: pressedAt, announcesRefusal: announcesRefusal)
+            self.notifySessionActivityIfChanged()
         }
+        notifySessionActivityIfChanged()
     }
 
     private func needsClipboard(after probe: SelectionCaptureResult, slot: HotkeySlot) -> Bool {
@@ -994,8 +1084,9 @@ final class VoiceTyperController {
     private func beginTailCapture(for utterance: Utterance) {
         utterance.isStoppingCapture = true
         utterance.announcedRecognizing = true
-        // 已对外切入「识别中」，立即撤掉静音探针避免补录窗口内误闪录音期静音提示。
+        // 已对外切入「识别中」，立即撤掉静音探针与录制看门狗避免补录窗口内误报。
         utterance.cancelSilenceProbes()
+        utterance.cancelCaptureTimers()
         hotkeyService.acceptsCancelWhenInactive = true
         emit(.phaseChanged(.recognizing))
         let item = DispatchWorkItem { [weak self, weak utterance] in
@@ -1007,11 +1098,18 @@ final class VoiceTyperController {
         DispatchQueue.main.asyncAfter(deadline: .now() + releaseTailCapture, execute: item)
     }
 
-    /// 锁屏 / 睡眠 / 切换用户时由协调器调用：录音阶段静默丢弃（没有人在听，
-    /// 也不弹「已取消」）；已松键进入补录窗口或识别阶段不动——结果照常上屏或进入「最近结果」。
+    /// 锁屏 / 睡眠 / 切换用户时由协调器调用：录音阶段静默丢弃（没有人在听，也不弹「已取消」）；
+    /// 松键后的补录窗口立即取消补录定时器并停麦，保留松键前已完成音频继续识别、禁止恢复后继续补采；
+    /// 已进入识别阶段的任务沿用现有焦点与目标复核。
     func interruptRecording() {
         if isCapturingSelection { cancelPendingSelectionCapture() }
-        guard let utterance = active, utterance.phase == .recording, !utterance.isStoppingCapture else { return }
+        guard let utterance = active, utterance.phase == .recording else { return }
+        if utterance.isStoppingCapture {
+            utterance.pendingStop?.cancel()
+            utterance.pendingStop = nil
+            audioCaptureService.stop()
+            return
+        }
         audioCaptureService.stopWithoutResult()
         finish(.interrupted)
     }
@@ -1033,6 +1131,8 @@ final class VoiceTyperController {
         if utterance.metrics.firstBufferAt == nil {
             utterance.metrics.firstBufferAt = receivedAt
         }
+        // 持续全零 PCM 同样会推进最后音频活动时间，避免把正常安静误判成收音断流。
+        utterance.lastAudioProgressAt = receivedAt
         utterance.peakLevel = max(utterance.peakLevel, level)
         utterance.recentLevels.append((receivedAt, level))
         utterance.recentLevels.removeAll { receivedAt &- $0.at > Self.recentLevelWindowNanos && receivedAt >= $0.at }
@@ -1208,9 +1308,20 @@ final class VoiceTyperController {
 
         // 采集回调来自音频投递队列：按序投递到主线程（DispatchQueue.main 严格先进先出），
         // 样本顺序与尾音在最后都由此保证。
-        audioCaptureService.onChunk = { [weak session] samples in
-            DispatchQueue.main.async { [weak session] in
-                MainActor.assumeIsolated { session?.sendAudio(samples) }
+        let clock = self.now
+        audioCaptureService.onChunk = { [weak self, weak session] samples in
+            let chunkAt = clock()
+            DispatchQueue.main.async { [weak self, weak session] in
+                MainActor.assumeIsolated {
+                    if let self, let current = self.activeUtterance(id), !samples.isEmpty {
+                        if current.metrics.firstBufferAt == nil {
+                            current.metrics.firstBufferAt = chunkAt
+                        }
+                        current.lastAudioProgressAt = chunkAt
+                        current.deliveredSamples += samples.count
+                    }
+                    session?.sendAudio(samples)
+                }
             }
         }
         audioCaptureService.onTailChunk = { [weak self] samples in
@@ -1219,6 +1330,8 @@ final class VoiceTyperController {
             }
         }
 
+        // 正式开麦前先停掉设置页麦克风测试，避免两路采集重叠占用设备。
+        onWillStartAudioCapture?()
         do {
             try audioCaptureService.start(inputPolicy: AudioInputPolicy(configValue: config.audio.inputDevice))
         } catch {
@@ -1241,7 +1354,9 @@ final class VoiceTyperController {
             utterance.metrics.inputSwitchedByAuto = device.switchedByAuto
         }
         active = utterance
+        notifySessionActivityIfChanged()
         scheduleSilenceProbes(for: utterance)
+        startRecordingWatchdogs(for: utterance)
         startStuckKeyWatchdog(for: utterance)
         emit(.phaseChanged(.recording))
     }
@@ -1252,14 +1367,26 @@ final class VoiceTyperController {
         let session = utterance.session
         utterance.pendingStop?.cancel()
         utterance.pendingStop = nil
-        utterance.phase = .recognizing
         utterance.stopStuckKeyWatchdog()
         utterance.cancelSilenceProbes()
+        utterance.cancelCaptureTimers()
         // 先停预览再送尾音：送入尾音会触发一次预览调度，排在终稿前面只会拖慢出字。
         session.stopPreviews()
         if !tail.isEmpty {
+            utterance.deliveredSamples += tail.count
             session.sendAudio(tail)
         }
+        if captureWatchdogs.minFinalizeSamples > 0, utterance.deliveredSamples < captureWatchdogs.minFinalizeSamples {
+            let minSamples = captureWatchdogs.minFinalizeSamples
+            AppLog.audio.info("尾包汇齐后实际样本不足（\(utterance.deliveredSamples, privacy: .public) < \(minSamples, privacy: .public)），跳过终稿识别")
+            if utterance.deliveredSamples == 0 {
+                finish(.failed(L("未采集到麦克风音频，请检查输入设备")))
+            } else {
+                finish(.discarded)
+            }
+            return
+        }
+        utterance.phase = .recognizing
         // 设备变化 / 达到会话上限时没有"松手"，以尾音到达的时刻作为收音结束点。
         let tailAt = now()
         if utterance.metrics.releasedAt == nil { utterance.metrics.releasedAt = tailAt }
@@ -1295,6 +1422,95 @@ final class VoiceTyperController {
             utterance.silenceProbes.append(item)
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
         }
+    }
+
+    private func startRecordingWatchdogs(for utterance: Utterance) {
+        if captureWatchdogs.maxRecordingDuration > 0 {
+            let item = DispatchWorkItem { [weak self, weak utterance] in
+                MainActor.assumeIsolated {
+                    guard let self, let utterance else { return }
+                    self.handleMaxRecordingDurationTimeout(for: utterance)
+                }
+            }
+            utterance.maxDurationTimer = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + captureWatchdogs.maxRecordingDuration, execute: item)
+        }
+        let initialCheck = utterance.metrics.firstBufferAt == nil && captureWatchdogs.firstAudioTimeout > 0
+            ? captureWatchdogs.firstAudioTimeout
+            : captureWatchdogs.stallTimeout
+        if initialCheck > 0 {
+            scheduleAudioProgressCheck(for: utterance, after: initialCheck)
+        }
+    }
+
+    private func scheduleAudioProgressCheck(for utterance: Utterance, after delay: TimeInterval) {
+        utterance.audioProgressTimer?.cancel()
+        let item = DispatchWorkItem { [weak self, weak utterance] in
+            MainActor.assumeIsolated {
+                guard let self, let utterance else { return }
+                self.handleAudioProgressCheck(for: utterance)
+            }
+        }
+        utterance.audioProgressTimer = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func handleAudioProgressCheck(for utterance: Utterance) {
+        guard active === utterance, utterance.phase == .recording, !utterance.isStoppingCapture else { return }
+        utterance.audioProgressTimer = nil
+
+        guard let firstAt = utterance.metrics.firstBufferAt else {
+            AppLog.audio.warning("麦克风启动后迟迟未收到音频数据，已停止本次录音")
+            audioCaptureService.stopWithoutResult()
+            finish(.failed(L("未采集到麦克风音频，请检查输入设备")))
+            return
+        }
+
+        guard captureWatchdogs.stallTimeout > 0 else { return }
+        let lastAt = utterance.lastAudioProgressAt ?? firstAt
+        let current = now()
+        let idleSeconds = current > lastAt ? Double(current - lastAt) / 1_000_000_000 : 0
+        if idleSeconds < captureWatchdogs.stallTimeout {
+            let remaining = max(0.05, captureWatchdogs.stallTimeout - idleSeconds)
+            scheduleAudioProgressCheck(for: utterance, after: remaining)
+            return
+        }
+
+        handleAudioStreamStalled(for: utterance)
+    }
+
+    private func handleAudioStreamStalled(for utterance: Utterance) {
+        AppLog.audio.warning("麦克风音频流长时间无新数据，已结束本次录音 samples=\(utterance.deliveredSamples, privacy: .public)")
+        if utterance.deliveredSamples == 0 {
+            audioCaptureService.stopWithoutResult()
+            finish(.failed(L("未采集到麦克风音频，请检查输入设备")))
+            return
+        }
+        if utterance.intent.usesAssistant {
+            // 残缺的改写/回复/生成口令绝不能自动替换选区或触发云端请求。
+            audioCaptureService.stopWithoutResult()
+            finish(.failed(L("麦克风音频中断，原文未修改")))
+            return
+        }
+        if captureWatchdogs.minFinalizeSamples > 0, utterance.deliveredSamples < captureWatchdogs.minFinalizeSamples {
+            audioCaptureService.stopWithoutResult()
+            finish(.failed(L("麦克风音频中断，已结束本次录音")))
+            return
+        }
+        emit(.warning(L("麦克风音频中断，已结束本次录音")))
+        audioCaptureService.stop()
+    }
+
+    private func handleMaxRecordingDurationTimeout(for utterance: Utterance) {
+        guard active === utterance, utterance.phase == .recording, !utterance.isStoppingCapture else { return }
+        if utterance.metrics.firstBufferAt == nil || utterance.deliveredSamples == 0 {
+            AppLog.audio.warning("录音达到时钟上限但未收到有效音频，已结束本次录音")
+            audioCaptureService.stopWithoutResult()
+            finish(.failed(L("未采集到麦克风音频，请检查输入设备")))
+            return
+        }
+        AppLog.audio.warning("录音达到单调时钟兜底上限，主动结束本次听写")
+        handleSessionCapped(utteranceID: utterance.id)
     }
 
     // MARK: - 改写与回复 / 生成 LLM 阶段
@@ -1359,16 +1575,22 @@ final class VoiceTyperController {
                     }
                 }
                 : nil
+            let coalescer = StreamPreviewCoalescer()
             let onDelta: (@Sendable (String) -> Void)? = streamEnabled
                 ? { @Sendable [weak self] preview in
+                    guard coalescer.enqueue(preview) else { return }
                     DispatchQueue.main.async { [weak self] in
                         MainActor.assumeIsolated {
-                            guard let self, let current = self.activeUtterance(id), current.isAssisting else { return }
+                            guard let latest = coalescer.drain() else { return }
+                            guard let self, let current = self.activeUtterance(id), current.isAssisting else {
+                                coalescer.clear()
+                                return
+                            }
                             // 改写与回复流式预览原样展示，不经 OutputFormatter 强加空格。
-                            if current.metrics.assistTextAt == nil, !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            if current.metrics.assistTextAt == nil, !latest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 current.metrics.assistTextAt = self.now()
                             }
-                            self.emit(.preview(preview))
+                            self.emit(.preview(latest))
                         }
                     }
                 }
@@ -1418,6 +1640,7 @@ final class VoiceTyperController {
     private func finish(_ outcome: Outcome) {
         guard let utterance = active else { return }
         active = nil
+        defer { notifySessionActivityIfChanged() }
         utterance.cancelTimers()
         hotkeyService.acceptsCancelWhenInactive = false
         // 必须在 close() 之前取：这是会话内分阶段打点的唯一读取点。
@@ -1472,7 +1695,10 @@ final class VoiceTyperController {
         case .failed(let message):
             if utterance.intent.usesAssistant {
                 // 改写与回复指令识别失败时绝不把指令片段粘贴或当成正文。
-                emit(.finished(.error(L("处理失败，原文未修改"))))
+                let safeMessage = message == L("麦克风音频中断，原文未修改")
+                    ? message
+                    : L("处理失败，原文未修改")
+                emit(.finished(.error(safeMessage)))
             } else {
                 handleRecognitionFailure(message, partial: partial, timedOut: metrics.timings.finalizeTimedOut)
             }

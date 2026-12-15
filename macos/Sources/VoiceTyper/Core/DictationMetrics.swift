@@ -38,9 +38,10 @@ struct ASRSessionTimings: Equatable {
     /// 预览从发起到文字送达主线程的累计耗时与送达次数（求平均用）。
     var previewDeliveredNanos: UInt64 = 0
     var previewDeliveredCount = 0
-    /// `finalize` 派发到 asrQueue 的时刻，与推理真正开始的时刻（二者之差即 `final_wait`）。
+    /// `finalize` 派发到 asrQueue 的时刻，与推理真正开始/结束的时刻（用于拆解排队、纯推理与回主线程耗时）。
     var finalizeDispatchedAt: UInt64?
     var finalizeInferenceStartedAt: UInt64?
+    var finalizeInferenceCompletedAt: UInt64?
     /// 终稿的解码方式、最优路径上的热词命中次数与解码耗时；没有终稿推理为 nil / 0。
     var decodeMode: DecodeStats.Mode?
     var hotwordHits = 0
@@ -244,6 +245,15 @@ struct DictationMetrics {
         if let firstPreviewAt { fields.append(("first_preview", Self.ms(Self.interval(pressedAt, firstPreviewAt)))) }
         if let assistModeAt { fields.append(("as_mode_ms", Self.ms(Self.interval(timings.llmStartedAt, assistModeAt)))) }
         if let assistTextAt { fields.append(("as_text_ms", Self.ms(Self.interval(timings.llmStartedAt, assistTextAt)))) }
+        if let finalQueue = Self.interval(timings.finalizeDispatchedAt, timings.finalizeInferenceStartedAt) {
+            fields.append(("final_queue", Self.ms(finalQueue)))
+        }
+        if let asrInfer = Self.interval(timings.finalizeInferenceStartedAt, timings.finalizeInferenceCompletedAt) {
+            fields.append(("asr_infer", Self.ms(asrInfer)))
+        }
+        if let asrUi = Self.interval(timings.finalizeInferenceCompletedAt, timings.asrCompletedAt) {
+            fields.append(("asr_ui", Self.ms(asrUi)))
+        }
         return "dictation " + fields.map { "\($0.0)=\($0.1)" }.joined(separator: " ")
     }
 

@@ -40,7 +40,7 @@
 
 | 项 | 说明 |
 | --- | --- |
-| **macOS R10 同步（`S-2` / `S-3`）** | 经源码核实尚未同步至 Windows：① `Core/VocabularyReplacer.cs` 连字符交替词条的线性 NFA 匹配（`S-2`）；② `Asr/ModelDownloader.cs` 分段回落单连接后的 `.seg*` 残留清理与 `.segmeta` ETag 续传校验（`S-3`） |
+| **macOS R10 同步（`S-3`）** | `S-2`（`Core/VocabularyReplacer.cs` 连字符交替词条的确定性线性 NFA 匹配）已于 2026-12-15 同步落地并附 k=20 回归测试；仍待同步：`Asr/ModelDownloader.cs` 分段回落单连接后的 `.seg*` 残留清理与 `.segmeta` ETag 续传校验（`S-3`） |
 | **UX 尾项（`W-03` / `W-05`）** | `W-03`：120s 上限在引擎未就绪阶段收尾（窗口极窄）；`W-05`：评估剪贴板恢复延迟 `1s → 2s` 缓解极慢应用竞态 |
 | **交互与多屏边角** | Alt/Win 组合键孤立松开可能弹菜单（复用哑键掩码，待真机确认）；只动鼠标时钩子自检每 ~2.5 分钟误重装（用 Raw Input 区分键盘）；混合 DPI 多屏浮窗字体缩放一致性；`VW-21` 托盘静态图标预渲染缓存；退出或移除模型时兜底复制预览文本 |
 | **工程与测试欠账** | 在带 SDK 环境跑 `dotnet restore --lock-mode` 生成 `packages.lock.json`；`AppCoordinator` 界面接线覆盖测试；高对比度/读屏/纯键盘全栈无障碍审计 |

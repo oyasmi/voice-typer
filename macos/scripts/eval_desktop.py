@@ -11,9 +11,10 @@ from typing import Any
 
 FIXTURE = Path(__file__).resolve().parents[1] / "Tests/VoiceTyperTests/Fixtures/assist_cases.json"
 INTENTS = ("dictate", "rewrite", "reply")
-TIMINGS = ("sel_ms", "sel_check_ms", "capture_start", "first_buffer", "hud_ready", "first_preview",
-           "release_to_finalize", "final_wait", "asr", "as_mode_ms", "as_text_ms",
-           "llm", "insert", "backup_wait", "release_to_done")
+TIMINGS = ("dispatch", "sel_ms", "sel_check_ms", "capture_start", "first_buffer", "hud_shown", "hud_ready",
+           "first_preview", "release_to_finalize", "engine_wait", "final_wait", "final_queue",
+           "asr_infer", "asr_ui", "asr", "as_mode_ms", "as_text_ms",
+           "llm", "clip_backup", "backup_wait", "mod_wait", "insert", "release_to_done")
 
 
 def tasks(split: str) -> dict[str, dict[str, str]]:
@@ -92,7 +93,18 @@ def summarize(lines: Iterable[str]) -> dict[str, Any]:
         if re.fullmatch(r"[0-9]{1,5}([.][0-9])?s", audio):
             seconds = float(audio[:-1])
             bucket = next((f"le{end}s" for end in (1, 5, 15, 30, 60, 120) if seconds <= end), "long")
-        groups[f"{intent}/{path}/{outcome}/{bucket}"].append(fields)
+        cold_raw = fields.get("cold")
+        cold = f"cold{cold_raw}" if cold_raw in ("0", "1") else "-"
+        llm_res = fields.get("llm_result")
+        if intent in ("selection", "generate"):
+            llm_group = "assist"
+        elif llm_res == "off":
+            llm_group = "llm_off"
+        elif llm_res in ("corrected", "fell_back", "skipped"):
+            llm_group = "llm_on"
+        else:
+            llm_group = "-"
+        groups[f"{intent}/{path}/{outcome}/{cold}/{llm_group}/{bucket}"].append(fields)
     if not groups:
         raise ValueError("未找到有效听写摘要")
     report = {}
@@ -102,7 +114,7 @@ def summarize(lines: Iterable[str]) -> dict[str, Any]:
             values = sorted(int(r[field]) for r in records if re.fullmatch(r"[0-9]{1,9}", r.get(field, "")))
             n = len(values)
             if n:
-                summary[field] = {"n": n, "p50": values[(n - 1) // 2],
+                summary[field] = {"n": n, "total": len(records), "p50": values[(n - 1) // 2],
                                   "p95": values[math.ceil(n * 0.95) - 1], "max": values[-1]}
         summary["sel_unavailable"] = sum(r.get("sel_unavailable") == "1" for r in records)
         summary["sel_check"] = Counter(r["sel_check"] for r in records

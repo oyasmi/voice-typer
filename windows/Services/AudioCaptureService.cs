@@ -445,6 +445,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
             _chunker = new AudioChunker(ChunkSamples);
             _droppedNotRunningCount = 0;
             _lastLevelTicks = 0;
+            _pendingPeakLevel = 0;
             _current = ctx;
             _running = true;
             ctx.Capturing = true;
@@ -1234,19 +1235,25 @@ internal sealed class AudioCaptureService : IAudioCapturing
     }
 
     private long _lastLevelTicks;
+    private float _pendingPeakLevel;
 
     private void ReportLevel(float[] buffer, int count)
     {
         var callback = OnLevel;
         if (callback is null || count <= 0) return;
 
+        double sum = 0;
+        for (int i = 0; i < count; i++) sum += buffer[i] * (double)buffer[i];
+        var rms = (float)Math.Sqrt(sum / count);
+        if (rms > _pendingPeakLevel) _pendingPeakLevel = rms;
+
         var now = Stopwatch.GetTimestamp();
         if (Stopwatch.GetElapsedTime(_lastLevelTicks, now).TotalMilliseconds < 30) return;
         _lastLevelTicks = now;
 
-        double sum = 0;
-        for (int i = 0; i < count; i++) sum += buffer[i] * (double)buffer[i];
-        callback((float)Math.Sqrt(sum / count));
+        var reported = _pendingPeakLevel;
+        _pendingPeakLevel = 0;
+        callback(reported);
     }
 
     private void AppendSamples(CaptureContext ctx, float[] buffer, int count)

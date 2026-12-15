@@ -58,9 +58,11 @@ public class AssistControllerTests
         public int PrewarmCount { get; private set; }
         public int StopCount { get; private set; }
         public int StopWithoutResultCount { get; private set; }
+        public int ReleaseWarmCount { get; private set; }
 
         public void PrepareInput(AudioInputPolicy policy) { }
         public void PrewarmForStart(AudioInputPolicy policy) => PrewarmCount++;
+        public void ReleaseWarmSession() => ReleaseWarmCount++;
         public void BeginStart(AudioInputPolicy policy, Action<AudioStartResult> completed)
         {
             StartCount++;
@@ -320,7 +322,8 @@ public class AssistControllerTests
     }
 
     private static Harness CreateHarness(Action<AppConfig>? configure = null, bool injectAssistant = true,
-        Action<TimeSpan, Action>? scheduled = null)
+        Action<TimeSpan, Action>? scheduled = null,
+        VoiceTyperController.CaptureWatchdogOptions? watchdogs = null)
     {
         var config = new AppConfig();
         configure?.Invoke(config);
@@ -345,7 +348,8 @@ public class AssistControllerTests
                 schedule: (delay, action) => { scheduled?.Invoke(delay, action); return new NoopDisposable(); },
                 releaseTailCapture: TimeSpan.Zero,
                 selectionCapture: selection,
-                llmAssistant: injectAssistant ? assistant : null),
+                llmAssistant: injectAssistant ? assistant : null,
+                watchdogs: watchdogs),
             Hotkey = hotkey,
             Audio = audio,
             Text = text,
@@ -1357,5 +1361,193 @@ public class AssistControllerTests
         }
         Assert.Equal(1000, ready);
         Assert.Equal(250, h.Text.Inserted.Count);
+    }
+
+    [Fact]
+    public async Task CancelDuringSelectionProbeAndAssistWait_ReleasesWarmSession()
+    {
+        // 1. 选区探测等待中按 Esc 取消：必须释放前一轮可能仍热保持的麦克风流
+        var delayed = new TaskCompletionSource<SelectionCaptureResult>();
+        using (var h = CreateHarness(c =>
+        {
+            c.Assist.Enabled = true;
+            c.Assist.Trigger = "shared_hotkey";
+        }))
+        {
+            h.Selection.DeferredL1 = delayed;
+            h.Hotkey.Press(HotkeySlot.Dictation);
+            Assert.Equal(0, h.Audio.ReleaseWarmCount);
+            h.Hotkey.Cancel();
+            Assert.Equal(1, h.Audio.ReleaseWarmCount);
+            Assert.False(h.Controller.HasActiveDictation);
+            delayed.TrySetResult(SelectionCaptureResult.None);
+        }
+
+        // 2. 改写 LLM 等待中按 Esc 取消：同样立即释放热保持流
+        using (var h = CreateHarness(c =>
+        {
+            c.Assist.Enabled = true;
+            c.Assist.Trigger = "shared_hotkey";
+        }))
+        {
+            h.Selection.SyncL1Result = SelectionCaptureResult.Captured(new SelectionContext(
+                "原文",
+                2,
+                SelectionSource.UiAutomation,
+                h.Text.CurrentTarget));
+            h.Sessions.NextFinalText = "改专业一点";
+            h.Assistant.SuspendUntilCancelled = true;
+            h.Hotkey.Press(HotkeySlot.Dictation);
+            h.Clock.AdvanceMs(500);
+            h.Hotkey.Release(HotkeySlot.Dictation);
+            await h.Assistant.StartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(0, h.Audio.ReleaseWarmCount);
+            h.Hotkey.Cancel();
+            Assert.Equal(1, h.Audio.ReleaseWarmCount);
+            Assert.False(h.Controller.HasActiveDictation);
+        }
+    }
+
+    [Fact]
+    public void AudioStreamStallDuringAssistInstruction_NeverAutoReplacesSelection()
+    {
+        var timers = new List<(TimeSpan Delay, Action Action)>();
+        using var h = CreateHarness(
+            c =>
+            {
+                c.Assist.Enabled = true;
+                c.Assist.Trigger = "shared_hotkey";
+                c.Hotkey.Modifiers = ["ctrl"];
+                c.Hotkey.Key = "f2";
+                c.Hotkey.Mode = "toggle";
+            },
+            scheduled: (delay, action) => timers.Add((delay, action)),
+            watchdogs: VoiceTyperController.CaptureWatchdogOptions.Production);
+
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(new SelectionContext(
+            "原始重要文本", 6, SelectionSource.UiAutomation, h.Text.CurrentTarget));
+        h.Sessions.NextFinalText = "删掉";
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        h.Audio.OnLevel!(0.1f);
+        h.Audio.OnChunk!(new byte[4800 * 4]);
+        h.Clock.AdvanceMs(6_500);
+        var progressTimer = timers.Last(t => t.Delay == VoiceTyperController.CaptureWatchdogOptions.Production.FirstAudioTimeout);
+        progressTimer.Action();
+
+        Assert.False(h.Controller.HasActiveDictation);
+        Assert.Equal(1, h.Audio.StopWithoutResultCount);
+        Assert.Equal(1, h.Audio.ReleaseWarmCount);
+        Assert.Equal(0, h.Assistant.AssistCalls);
+        Assert.Empty(h.Text.Replaced);
+        Assert.Equal(DictationOutcome.Failed, Assert.Single(h.Metrics).Outcome);
+    }
+
+    [Fact]
+    public void BusyChanged_NotifiesIdleAfterCancelledOrRejectedSelectionProbe_WithoutFalseIdleDuringHandoff()
+    {
+        // 1. 选区探测中松键或 Esc 取消：BusyChanged 依次触发 true -> false，保证待决暂停无需等到下一句收尾
+        var delayed1 = new TaskCompletionSource<SelectionCaptureResult>();
+        using (var h = CreateHarness(c =>
+        {
+            c.Assist.Enabled = true;
+            c.Assist.Trigger = "shared_hotkey";
+        }))
+        {
+            var transitions = new List<bool>();
+            h.Controller.BusyChanged = transitions.Add;
+            h.Selection.DeferredL1 = delayed1;
+
+            h.Hotkey.Press(HotkeySlot.Dictation);
+            Assert.Equal(new[] { true }, transitions);
+            Assert.True(h.Controller.HasActiveDictation);
+
+            h.Hotkey.Cancel();
+            Assert.Equal(new[] { true, false }, transitions);
+            Assert.False(h.Controller.HasActiveDictation);
+            Assert.Empty(h.Metrics);
+            delayed1.TrySetResult(SelectionCaptureResult.None);
+            Assert.Equal(new[] { true, false }, transitions); // 迟到选区结果不触发多余通知
+        }
+
+        // 2. 选区探测直接转入正式录音：过渡期间绝不发出虚假的 false（空闲）通知
+        var delayed2 = new TaskCompletionSource<SelectionCaptureResult>();
+        using (var h = CreateHarness(c =>
+        {
+            c.Assist.Enabled = true;
+            c.Assist.Trigger = "shared_hotkey";
+        }))
+        {
+            var transitions = new List<bool>();
+            h.Controller.BusyChanged = transitions.Add;
+            h.Selection.DeferredL1 = delayed2;
+            h.Sessions.NextFinalText = "你好";
+
+            h.Hotkey.Press(HotkeySlot.Dictation);
+            Assert.Equal(new[] { true }, transitions);
+
+            delayed2.SetResult(SelectionCaptureResult.None);
+            Assert.Equal(new[] { true }, transitions); // 仍为忙，未产生虚假空闲
+            Assert.True(h.Controller.HasActiveDictation);
+
+            h.Clock.AdvanceMs(500);
+            h.Hotkey.Release(HotkeySlot.Dictation);
+            Assert.Equal(new[] { true, false }, transitions);
+            Assert.False(h.Controller.HasActiveDictation);
+        }
+    }
+
+    [Fact]
+    public async Task StreamingAssistDeltas_CoalescePendingUiPosts_WhileDeliveringFirstAndLatestSnapshot()
+    {
+        var queued = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        int postCount = 0;
+        var config = new AppConfig();
+        config.Assist.Enabled = true;
+        config.Assist.TriggerValue = AssistTrigger.SharedHotkey;
+        config.Assist.Llm.Stream = true;
+
+        var hotkey = new FakeDualHotkey();
+        var audio = new FakeAudio();
+        var text = new FakeText();
+        var selection = new FakeSelectionCapture
+        {
+            SyncL1Result = SelectionCaptureResult.Captured(new SelectionContext(
+                "原文", 2, SelectionSource.UiAutomation, text.CurrentTarget)),
+        };
+        var sessions = new FakeSessionFactory { NextFinalText = "改写" };
+        var assistant = new FakeAssistant
+        {
+            StreamEmitMode = AssistMode.Rewrite,
+            StreamPreviews = Enumerable.Range(1, 200).Select(i => new string('字', i)).ToArray(),
+            NextOutcome = AssistOutcome.Ok(new string('字', 200), null, false, AssistMode.Rewrite),
+        };
+        var clock = new FakeClock();
+        var previews = new List<string>();
+        using var controller = new VoiceTyperController(
+            config, sessions, hotkey, audio, text, llmCorrector: null,
+            now: clock.Now,
+            post: action => { Interlocked.Increment(ref postCount); queued.Enqueue(action); },
+            schedule: (_, _) => new NoopDisposable(),
+            releaseTailCapture: TimeSpan.Zero,
+            selectionCapture: selection,
+            llmAssistant: assistant);
+        controller.PreviewUpdate = p => { if (!string.IsNullOrEmpty(p)) previews.Add(p); };
+        controller.Start();
+
+        hotkey.Press(HotkeySlot.Dictation);
+        while (queued.TryDequeue(out var step)) step();
+        clock.AdvanceMs(500);
+        hotkey.Release(HotkeySlot.Dictation);
+        while (queued.TryDequeue(out var step)) step();
+
+        await assistant.StartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        // 等待后台任务把 200 片增量全部送完后再排空 UI 队列：投递次数应远小于 200。
+        await Task.Delay(50);
+        int postsBeforeDrain = Volatile.Read(ref postCount);
+        while (queued.TryDequeue(out var step)) step();
+
+        Assert.True(postsBeforeDrain < 20, $"200 片连续流式增量应被合并投递，实际投递 {postsBeforeDrain} 次");
+        Assert.Equal(new string('字', 200), Assert.Single(text.Replaced));
     }
 }

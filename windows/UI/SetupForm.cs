@@ -356,13 +356,24 @@ internal sealed partial class SetupForm : Form
         if (m.Msg is WmSettingChange or WmThemeChanged) QueueThemeRefresh();
     }
 
+    private bool _systemInterrupted;
+
+    /// <summary>系统锁屏 / 睡眠期间暂停权限页自动探测轮询，恢复后再按页面可见性与当前状态决定是否重启。</summary>
+    public void SetSystemInterrupted(bool interrupted)
+    {
+        if (_systemInterrupted == interrupted) return;
+        _systemInterrupted = interrupted;
+        RefreshPermissionPolling();
+    }
+
     /// <summary>
-    /// 权限页可见且权限未齐时启动定期轮询（只刷新勾选状态、绝不抢焦点）；离开权限页 / 窗口隐藏 / 权限已齐时停掉。
+    /// 权限页可见且权限未齐时启动定期轮询（只刷新勾选状态、绝不抢焦点）；离开权限页 / 窗口隐藏 / 系统锁屏 / 权限已齐时停掉。
     /// 真开一次 WASAPI 采集才能探测麦克风可用性，间隔过短会让系统托盘的"麦克风使用中"指示灯反复闪烁，故取 4s。
     /// </summary>
     private void RefreshPermissionPolling()
     {
-        var shouldPoll = Visible
+        var shouldPoll = !_systemInterrupted
+            && Visible
             && _selectedTab == SetupTab.Permissions
             && _lastMicProbe is MicProbeResult.AccessDenied or MicProbeResult.NoDevice or MicProbeResult.DeviceFailure;
 

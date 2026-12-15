@@ -42,10 +42,12 @@ final class VoiceTyperControllerTests: XCTestCase {
         private(set) var startedPolicies: [AudioInputPolicy] = []
         var startError: Error?
         var activeInputDevice: ActiveInputDevice?
+        var onStart: (() -> Void)?
 
         func start(inputPolicy: AudioInputPolicy) throws {
             startCallCount += 1
             startedPolicies.append(inputPolicy)
+            onStart?()
             if let startError { throw startError }
         }
 
@@ -266,6 +268,7 @@ final class VoiceTyperControllerTests: XCTestCase {
         stuckKeyPollInterval: TimeInterval = 60,
         releaseTailCapture: TimeInterval = 0,
         silenceProbeDelays: [TimeInterval] = VoiceTyperController.silenceProbeDelays,
+        captureWatchdogs: VoiceTyperController.CaptureWatchdogOptions = .disabled,
         configureAudio: (FakeAudioCaptureService) -> Void = { _ in }
     ) async -> Harness {
         let engine = ScriptedEngine()
@@ -300,6 +303,7 @@ final class VoiceTyperControllerTests: XCTestCase {
             finalizeWatchdogTimeout: watchdogTimeout,
             releaseTailCapture: releaseTailCapture,
             silenceProbeDelays: silenceProbeDelays,
+            captureWatchdogs: captureWatchdogs,
             physicalHotkeyFlags: physicalFlags,
             stuckKeyPollInterval: stuckKeyPollInterval,
             now: clock
@@ -1488,5 +1492,60 @@ final class VoiceTyperControllerTests: XCTestCase {
 
         XCTAssertEqual(harness.hotkey.stopCallCount, 1)
         XCTAssertEqual(harness.hotkey.startCallCount, 2)
+    }
+
+    /// 正式开麦前必须先触发 `onWillStartAudioCapture`（用于先停掉设置页麦克风测试），再调用 `audioCaptureService.start`。
+    func testOnWillStartAudioCaptureRunsStrictlyBeforeAudioStart() async {
+        let harness = await makeHarness()
+        var order: [String] = []
+        harness.controller.onWillStartAudioCapture = {
+            order.append("willStart")
+        }
+        harness.audio.onStart = {
+            order.append("audioStart")
+        }
+
+        harness.hotkey.onPress?()
+        XCTAssertEqual(order, ["willStart", "audioStart"])
+        harness.controller.stop()
+    }
+
+    /// 松键后补录窗口遇到锁屏/睡眠中断：立即停麦并取消补录定时器，同时保留松键前已完成音频完成识别。
+    func testInterruptRecordingDuringTailCaptureStopsMicImmediatelyWithoutExtraTailStop() async {
+        let harness = await makeHarness(releaseTailCapture: 0.25)
+        harness.engine.script(text: "松键前已说完")
+
+        harness.hotkey.onPress?()
+        await holdPastMinimumDuration()
+        harness.hotkey.onRelease?()
+        XCTAssertEqual(harness.audio.stopCallCount, 0, "进入补录窗口时麦克风尚未停止")
+
+        harness.controller.interruptRecording()
+        XCTAssertEqual(harness.audio.stopCallCount, 1, "系统中断必须立即停麦，不继续等待补录定时器")
+
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(harness.audio.stopCallCount, 1, "补录定时器已取消，不得在恢复后再次停止或补采")
+        XCTAssertEqual(harness.completions, [.inserted(text: "松键前已说完", note: nil)])
+    }
+
+    /// 启动成功但迟迟未收到首包音频：超时后停麦失败，不发起终稿或剪贴板备份。
+    func testFirstAudioTimeoutStopsCaptureWithoutFinalizeOrClipboardBackup() async {
+        let watchdogs = VoiceTyperController.CaptureWatchdogOptions(
+            firstAudioTimeout: 0.08,
+            stallTimeout: 0.20,
+            maxRecordingDuration: 5.0,
+            minFinalizeSamples: 4800
+        )
+        var config = AppConfig()
+        config.hotkey = HotkeyConfig(modifiers: [.command], key: "f2", mode: .toggle)
+        let harness = await makeHarness(config: config, captureWatchdogs: watchdogs)
+
+        harness.hotkey.onPress?()
+        try? await Task.sleep(nanoseconds: 180_000_000)
+
+        XCTAssertEqual(harness.audio.stopWithoutResultCallCount, 1)
+        XCTAssertEqual(harness.textInsertion.prepareCount, 0)
+        XCTAssertFalse(harness.controller.hasActiveSession)
+        XCTAssertEqual(harness.metrics.map(\.outcome), [.failed])
     }
 }

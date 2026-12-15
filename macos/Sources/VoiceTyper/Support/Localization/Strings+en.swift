@@ -337,6 +337,9 @@ extension L10n {
         "输入设备已变化，本次录音已结束": "The input device changed; this recording has ended",
         "开始录音失败": "Failed to start recording",
         "没有检测到声音，请检查麦克风与输入设备": "No sound detected — check the microphone and input device",
+        "未采集到麦克风音频，请检查输入设备": "No audio was captured from the microphone — check the input device",
+        "麦克风音频中断，已结束本次录音": "Microphone audio stopped — recording ended",
+        "麦克风音频中断，原文未修改": "Microphone audio stopped — original text was not changed",
         "目标窗口已切换，结果已复制到剪贴板": "Target window changed; result copied to clipboard",
         "目标应用响应太慢，文字可能稍后出现；结果已复制到剪贴板":
             "The target app responded too slowly, so the text may still appear; the result was also copied to the clipboard",

@@ -34,8 +34,12 @@ internal sealed class AsrSessionTimings
     public long PreviewTotalTicks;
     /// <summary>松键时是否中止了一次仍在跑的预览。</summary>
     public bool PreviewAborted;
-    /// <summary>终稿推理真正开始的时刻；与 <see cref="FinalizeStartedAt"/> 的差是终稿排队等待的时间。</summary>
+    /// <summary>finalize 派发到 AsrPump 的时刻（不含引擎冷加载等待），与 <see cref="FinalizeRunStartedAt"/> 之差为纯排队耗时。</summary>
+    public long? FinalizeDispatchedAt;
+    /// <summary>终稿推理真正开始的时刻；与 <see cref="FinalizeStartedAt"/> 的差是历史 <c>final_wait</c> 口径。</summary>
     public long? FinalizeRunStartedAt;
+    /// <summary>终稿推理在 AsrPump 上刚完成的时刻；与 <see cref="FinalizeRunStartedAt"/> 之差为纯推理耗时，与 <see cref="AsrCompletedAt"/> 之差为回 UI 调度耗时。</summary>
+    public long? FinalizeRunCompletedAt;
     /// <summary>终稿推理是否触发了看门狗超时。控制器据此在报错的同时把已识别的预览文本兜底复制到剪贴板，
     /// 不让说了很久的话一个字都找不回来。</summary>
     public bool FinalizeTimedOut;
@@ -414,6 +418,12 @@ internal sealed class DictationMetrics
         if (AudioStart is { } start)
             fields.Add(("mic_path", start.WarmReused ? "warm" : start.PrewarmedActivated ? "prepared" : "open"));
         if (VerificationTicks is { } ticks) fields.Add(("sel_check_ms", Ms(ticks)));
+        if (Interval(Timings.FinalizeDispatchedAt, Timings.FinalizeRunStartedAt) is { } finalQueue)
+            fields.Add(("final_queue", Ms(finalQueue)));
+        if (Interval(Timings.FinalizeRunStartedAt, Timings.FinalizeRunCompletedAt) is { } asrInfer)
+            fields.Add(("asr_infer", Ms(asrInfer)));
+        if (Interval(Timings.FinalizeRunCompletedAt, Timings.AsrCompletedAt) is { } asrUi)
+            fields.Add(("asr_ui", Ms(asrUi)));
         return "dictation " + string.Join(" ", fields.ConvertAll(f => f.Key + "=" + f.Value));
     }
 }

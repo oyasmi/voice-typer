@@ -192,6 +192,24 @@ internal sealed class ResultCardKeyFilter
         _consumedVks.Clear();
     }
 
+    /// <summary>仅在可见卡片且按键为 Esc / 武装态 Enter / 粘贴关闭态 V 时才需要查询修饰键，避免全局打字期无谓调用 Win32。</summary>
+    public bool NeedsModifierQuery(int vk, bool isDown) =>
+        isDown && _isVisible && !_consumedVks.Contains(vk)
+        && (vk == VkEscape || (vk == VkReturn && _isEnterArmed) || (vk == VkV && _dismissOnPaste));
+
+    public (ResultCardKeyAction Action, bool Consume) OnKey(
+        int vk,
+        bool isDown,
+        Func<(bool HasModifiers, bool IsPureCtrl)> queryModifiers)
+    {
+        if (NeedsModifierQuery(vk, isDown))
+        {
+            var (hasModifiers, isPureCtrl) = queryModifiers();
+            return OnKey(vk, isDown, hasModifiers, isPureCtrl);
+        }
+        return OnKey(vk, isDown, hasModifiers: false, isPureCtrl: false);
+    }
+
     public (ResultCardKeyAction Action, bool Consume) OnKey(int vk, bool isDown, bool hasModifiers, bool isPureCtrl = false)
     {
         if (!isDown)

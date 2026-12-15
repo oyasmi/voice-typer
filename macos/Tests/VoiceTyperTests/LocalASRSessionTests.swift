@@ -825,6 +825,45 @@ final class LocalASRSessionTests: XCTestCase {
         XCTAssertEqual(finalText, "用克劳德写")
     }
 
+    /// 冷启动期间出现两段静音夹两句语音：只裁剪第一段前导静音（保留 200ms），绝不跨第一句语音扩张裁掉第一句。
+    func testColdStartTwoDisjointSilencesPreservesFirstSentenceInPreviewAndFullFinal() async {
+        let engine = GatedFakeEngine()
+        var engineReady = false
+        let session = LocalASRSession(
+            asrQueue: makeQueue(),
+            engineAccessor: { engineReady ? engine : nil },
+            llmCorrector: nil
+        )
+        var partials: [String] = []
+        var finalText: String?
+        session.onPartial = { partials.append($0) }
+        session.onFinal = { finalText = $0 }
+
+        let silence = [Float](repeating: 0, count: 3_200)
+        let speechChunk = [Float](repeating: 0.1, count: 3_200)
+
+        // 0–0.6s 静音 (3 块)、0.6–1.0s 语音 A (2 块)、1.0–1.6s 静音 (3 块)、1.6–2.0s 语音 B (2 块)
+        for _ in 0..<3 { session.sendAudio(silence) }
+        for _ in 0..<2 { session.sendAudio(speechChunk) }
+        for _ in 0..<3 { session.sendAudio(silence) }
+        for _ in 0..<2 { session.sendAudio(speechChunk) }
+
+        engineReady = true
+        session.sendAudio(speechChunk) // 2.0–2.2s 语音 B (第 11 块)，触发首轮预览
+        await poll { !partials.isEmpty }
+
+        // 只应裁掉前 0.4s（6,400 样本），首轮预览应保留 A 与 B（共 28,800 样本），而不是被跨段裁到只剩 12,800 样本。
+        XCTAssertGreaterThanOrEqual(engine.callSampleCounts.first ?? 0, 25_600)
+
+        session.stopPreviews()
+        session.finalize(timeout: 2)
+        await poll { finalText != nil }
+        XCTAssertEqual(engine.callSampleCounts.last, 35_200, "终稿必须完整覆盖全部 11 块样本")
+        XCTAssertNotNil(session.timings.finalizeDispatchedAt)
+        XCTAssertNotNil(session.timings.finalizeInferenceStartedAt)
+        XCTAssertNotNil(session.timings.finalizeInferenceCompletedAt)
+    }
+
     private final class CapturedContent: @unchecked Sendable {
         private let lock = NSLock()
         private var content: String?

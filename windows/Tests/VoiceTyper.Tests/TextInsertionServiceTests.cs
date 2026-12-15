@@ -95,4 +95,33 @@ public class TextInsertionServiceTests
         Assert.False(TextInsertionService.ShouldUsePrefetchedBackup(
             hasPendingRestore: true, currentSequence: 12, snapshotSequence: 12));
     }
+
+    [Fact]
+    public void PrepareForInsert_CapsConcurrentPrefetchAtOne_AcrossDiscardAndRetry()
+    {
+        var service = new TextInsertionService();
+        int started = 0;
+        var first = new TaskCompletionSource<TextInsertionService.PrefetchedBackup?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource<TextInsertionService.PrefetchedBackup?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.PrefetchStarterForTest = () =>
+        {
+            started++;
+            return started == 1 ? first.Task : second.Task;
+        };
+
+        // 第一轮发起后台备份后取消/超时清空会话引用，只要前一次读操作尚未返回，第二轮不得叠加第二条读取线程。
+        service.PrepareForInsert();
+        Assert.Equal(1, started);
+        service.DiscardPreparedBackup();
+        service.PrepareForInsert();
+        service.DiscardPreparedBackup();
+        service.PrepareForInsert();
+        Assert.Equal(1, started);
+
+        // 前一次后台备份结束后，下一次才允许新开读取。
+        first.SetResult(null);
+        service.PrepareForInsert();
+        Assert.Equal(2, started);
+        second.SetResult(null);
+    }
 }

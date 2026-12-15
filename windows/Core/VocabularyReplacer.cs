@@ -240,34 +240,58 @@ internal sealed class VocabularyReplacer
             };
         }
 
-        /// <summary>在 <paramref name="start"/> 处尝试匹配，返回匹配终点（不含）；多种走法时取最长。</summary>
+        /// <summary>
+        /// 在 <paramref name="start"/> 处尝试匹配，返回匹配终点（不含）；多种走法时取最长。
+        /// 使用确定性 NFA 位置集合按 unit 逐步推进：每步只可能保持原位或前进 1 格，
+        /// 候选终点严格递增且自然去重，避免可选分隔符与字面连字符交错时产生指数级回溯，
+        /// 最坏复杂度 O(|units| × |match|)。
+        /// </summary>
         public int? Match(int[] text, int start)
         {
             if (NeedsLeadingBoundary && start > 0 && HotwordCompiler.IsAsciiAlphanumeric(text[start - 1])) return null;
-            return MatchUnits(0, text, start);
-        }
-
-        private int? MatchUnits(int unitIndex, int[] text, int position)
-        {
-            if (unitIndex >= Units.Length)
+            var positions = new List<int>(4) { start };
+            var nextPositions = new List<int>(4);
+            foreach (var unit in Units)
             {
-                if (NeedsTrailingBoundary && position < text.Length && HotwordCompiler.IsAsciiAlphanumeric(text[position])) return null;
-                return position;
+                nextPositions.Clear();
+                if (!unit.IsSeparator)
+                {
+                    foreach (var pos in positions)
+                    {
+                        if (pos < text.Length && HotwordCompiler.AsciiLower(text[pos]) == unit.Scalar)
+                        {
+                            nextPositions.Add(pos + 1);
+                        }
+                    }
+                }
+                else
+                {
+                    foreach (var pos in positions)
+                    {
+                        if (nextPositions.Count == 0 || nextPositions[^1] != pos)
+                        {
+                            nextPositions.Add(pos);
+                        }
+                        if (pos < text.Length
+                            && (HotwordCompiler.IsWhitespace(text[pos]) || (unit.AllowsHyphen && text[pos] == '-')))
+                        {
+                            nextPositions.Add(pos + 1);
+                        }
+                    }
+                }
+                if (nextPositions.Count == 0) return null;
+                (positions, nextPositions) = (nextPositions, positions);
             }
-            var unit = Units[unitIndex];
-            if (!unit.IsSeparator)
+            for (int i = positions.Count - 1; i >= 0; i--)
             {
-                if (position >= text.Length || HotwordCompiler.AsciiLower(text[position]) != unit.Scalar) return null;
-                return MatchUnits(unitIndex + 1, text, position + 1);
+                var pos = positions[i];
+                if (NeedsTrailingBoundary && pos < text.Length && HotwordCompiler.IsAsciiAlphanumeric(text[pos]))
+                {
+                    continue;
+                }
+                return pos;
             }
-            var best = MatchUnits(unitIndex + 1, text, position);
-            if (position < text.Length
-                && (HotwordCompiler.IsWhitespace(text[position]) || (unit.AllowsHyphen && text[position] == '-'))
-                && MatchUnits(unitIndex + 1, text, position + 1) is { } consumed)
-            {
-                best = Math.Max(best ?? consumed, consumed);
-            }
-            return best;
+            return null;
         }
     }
 }

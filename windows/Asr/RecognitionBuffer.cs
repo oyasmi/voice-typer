@@ -69,13 +69,16 @@ internal sealed class RecognitionBuffer
     }
 
     /// <summary>累积音频。必须足够便宜——可能跑在音频采集的回调路径上。均摊 O(chunk 大小)。</summary>
-    public void Append(float[] chunk)
+    public void Append(float[] chunk) => Append(chunk.AsSpan());
+
+    /// <summary>直接从只读样本视图拷贝到会话缓冲，避免调用方为每块音频分配临时数组。</summary>
+    public void Append(ReadOnlySpan<float> chunk)
     {
-        if (chunk.Length == 0) return;
+        if (chunk.IsEmpty) return;
         lock (_lock)
         {
             EnsureCapacityLocked(_count + chunk.Length);
-            Array.Copy(chunk, 0, _buffer, _count, chunk.Length);
+            chunk.CopyTo(_buffer.AsSpan(_count));
             _count += chunk.Length;
         }
     }
