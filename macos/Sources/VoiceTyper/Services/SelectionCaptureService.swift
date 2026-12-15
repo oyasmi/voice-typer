@@ -1079,6 +1079,7 @@ final class SelectionCaptureService {
                 hasFocusedElement: true,
                 confirmedEmptyByAX: false,
                 elementSignal: focusedSignal,
+                ancestorHasEditable: false,
                 usedTextMarker: false,
                 menuState: nil,
                 editabilityBasis: .unknown

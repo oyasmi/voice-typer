@@ -1537,7 +1537,7 @@ final class VoiceTyperControllerTests: XCTestCase {
             minFinalizeSamples: 4800
         )
         var config = AppConfig()
-        config.hotkey = HotkeyConfig(modifiers: [.command], key: "f2", mode: .toggle)
+        config.hotkey = HotkeyConfig(modifiers: ["cmd"], key: "f2", mode: .toggle)
         let harness = await makeHarness(config: config, captureWatchdogs: watchdogs)
 
         harness.hotkey.onPress?()

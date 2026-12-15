@@ -745,7 +745,6 @@ extension L10n {
         "诊断与最近耗时": "Diagnostics & Recent Timings",
         "尚无本次运行的听写耗时记录。": "No dictation timing records in this session yet.",
         "复制诊断信息": "Copy Diagnostics",
-        "已复制到剪贴板": "Copied to clipboard",
         "仅包含系统版本、状态与最近 20 次毫秒级耗时，绝不含识别内容、词表或 API Key。":
             "Includes only OS version, status, and the last 20 millisecond timing lines — never transcripts, vocabulary, or API keys.",
         "注意：%@ 是系统或通用编辑的常用快捷键，设为听写热键后它在其他应用里将被拦截。建议换一个不常用的组合。":

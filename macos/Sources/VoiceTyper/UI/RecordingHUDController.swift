@@ -610,12 +610,16 @@ final class RecordingHUDController: NSWindowController {
         CATransaction.commit()
     }
 
+    private func updatePosition(_ position: HUDPosition) {
+        if hudPosition != position { anchorResolver.markUnresolved() }
+        hudPosition = position
+    }
+
     /// 应用已保存的 UI 配置（就地生效，不重建实例）。
     func updateConfig(_ config: UIConfig) {
         ensureUIBuilt()
         hudOpacity = config.opacity
-        if hudPosition != config.hudPosition { anchorResolver.markUnresolved() }
-        hudPosition = config.hudPosition
+        updatePosition(config.hudPosition)
         applyDimOpacity()
         if suppressesProgressHUD, phase == .recording || phase == .recognizing || phase == .readingSelection {
             hideHUD()

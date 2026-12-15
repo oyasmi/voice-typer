@@ -52,8 +52,8 @@ final class ModelDownloader: NSObject {
 
     nonisolated static let totalBytes: Int64 = files.reduce(0) { $0 + $1.sizeHint }
 
-    private static let endpointBase = "https://www.modelscope.cn/api/v1/models/iic/SenseVoiceSmall-onnx/repo"
-    private static let huggingFaceMirrors = [
+    nonisolated private static let endpointBase = "https://www.modelscope.cn/api/v1/models/iic/SenseVoiceSmall-onnx/repo"
+    nonisolated private static let huggingFaceMirrors = [
         "https://huggingface.co/DennisHuang648/SenseVoiceSmall-onnx/resolve/main",
         "https://hf-mirror.com/DennisHuang648/SenseVoiceSmall-onnx/resolve/main",
     ]
