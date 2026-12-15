@@ -97,6 +97,8 @@ internal sealed partial class SetupForm : Form
     /// 返回 false 表示拒绝（例如正在听写）。</summary>
     public Func<bool>? OnBeginHotkeyRecording;
     public Action? OnEndHotkeyRecording;
+    /// <summary>界面语言保存后点击「立即重启」时由协调器拉起新实例并退出当前实例。</summary>
+    public Action? OnRestartApplication;
 
     private AppConfig _loadedConfig = new();
     /// <summary>已载入配置的序列化结果，供脏检查比较；随 <see cref="_loadedConfig"/> 一起更新（见 <see cref="SetLoadedConfig"/>）。
@@ -814,7 +816,10 @@ internal sealed partial class SetupForm : Form
                     _rwHotkeyKey.Text = result.Key!;
                     UpdateAssistHotkeyPreview();
                     var recorded = L10n.F("已录制：{0}，点「保存并应用」生效。", _rwHotkeyPreview.Text);
-                    SetMessage(_assistMessage, recorded, MessageTone.Success);
+                    if (HotkeyRecording.ConflictNote(result.Key!, result.Modifiers!) is { } conflict)
+                        SetMessage(_assistMessage, recorded + "\n" + conflict, MessageTone.Warning);
+                    else
+                        SetMessage(_assistMessage, recorded, MessageTone.Success);
                 }
                 else
                 {

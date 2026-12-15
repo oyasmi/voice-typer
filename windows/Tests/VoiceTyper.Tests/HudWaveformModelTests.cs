@@ -76,4 +76,30 @@ public class HudWaveformModelTests
     {
         Assert.NotEqual(HudTheme.Dictation, HudTheme.Assist);
     }
+
+    [Fact]
+    public void RecordingWaveform_SubtractsSteadyAmbientNoiseFloor()
+    {
+        var model = new HudWaveformModel();
+        model.Reset(HudWaveformModel.Mode.Recording, nowSeconds: 0.0);
+        // 持续送入 0.015 稳态环境底噪，底噪跟踪应把波峰压低在低幅区间。
+        double t = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            model.IngestLevel(0.015f);
+            t += 1.0 / 60.0;
+            model.Step(1.0 / 60.0, t, motionEnabled: true);
+        }
+        var quietCenter = model.Step(1.0 / 60.0, t + 1.0 / 60.0, motionEnabled: true)[HudWaveformModel.BarCount / 2];
+
+        // 突然开口（0.15）：中心柱应明显抬高。
+        for (int i = 0; i < 10; i++)
+        {
+            model.IngestLevel(0.15f);
+            t += 1.0 / 60.0;
+            model.Step(1.0 / 60.0, t, motionEnabled: true);
+        }
+        var speechCenter = model.Step(1.0 / 60.0, t + 1.0 / 60.0, motionEnabled: true)[HudWaveformModel.BarCount / 2];
+        Assert.True(speechCenter > quietCenter + 4.0f, $"speech={speechCenter:F2}, quiet={quietCenter:F2}");
+    }
 }

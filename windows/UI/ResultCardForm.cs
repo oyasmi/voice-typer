@@ -52,6 +52,10 @@ internal sealed class ResultCardForm : Form
     private bool _enterArmed = true;
     private bool _copied;
     private bool _useDwmRoundCorners;
+    private bool _isDragging;
+    private Point _dragStartScreen;
+    private Point _dragStartLocation;
+    private Point? _lastAnchorPoint;
     private HudPlacement _placement = HudPlacement.BottomCenter;
 
     public bool IsCardVisible => Visible;
@@ -103,6 +107,50 @@ internal sealed class ResultCardForm : Form
             var cp = base.CreateParams;
             cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
             return cp;
+        }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_MOUSEACTIVATE)
+        {
+            m.Result = (IntPtr)MA_NOACTIVATE;
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left)
+        {
+            _isDragging = true;
+            _dragStartScreen = Cursor.Position;
+            _dragStartLocation = Location;
+            Capture = true;
+        }
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (_isDragging)
+        {
+            var now = Cursor.Position;
+            Location = new Point(
+                _dragStartLocation.X + (now.X - _dragStartScreen.X),
+                _dragStartLocation.Y + (now.Y - _dragStartScreen.Y));
+        }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (_isDragging && e.Button == MouseButtons.Left)
+        {
+            _isDragging = false;
+            Capture = false;
         }
     }
 
@@ -235,15 +283,15 @@ internal sealed class ResultCardForm : Form
         }
         else if (effectivePlacement == HudPlacement.NearCursor)
         {
-            var cursor = Cursor.Position;
+            var anchor = _lastAnchorPoint ?? ResolveNearCursorAnchor();
             int top = ResultCardLayout.ResolveNearCursorTop(
-                cursor.Y,
+                anchor.Y,
                 totalHeight,
                 wa.Top,
                 wa.Bottom,
                 S(ResultCardLayout.CursorGapDip),
                 margin);
-            loc = new Point(cursor.X - width / 2, top);
+            loc = new Point(anchor.X - width / 2, top);
         }
         else
         {
@@ -258,14 +306,26 @@ internal sealed class ResultCardForm : Form
         ApplyWindowCorners();
     }
 
+    private static Point ResolveNearCursorAnchor()
+    {
+        if (CaretLocator.TryGetScreenRect(out var caret))
+        {
+            return new Point(caret.Left + caret.Width / 2, caret.Bottom);
+        }
+        return Cursor.Position;
+    }
+
     private Screen ResolveTargetScreen()
     {
         try
         {
             if (_placement == HudPlacement.NearCursor)
             {
-                return Screen.FromPoint(Cursor.Position);
+                var anchor = ResolveNearCursorAnchor();
+                _lastAnchorPoint = anchor;
+                return Screen.FromPoint(anchor);
             }
+            _lastAnchorPoint = null;
             var fg = GetForegroundWindow();
             if (fg != IntPtr.Zero) return Screen.FromHandle(fg);
         }

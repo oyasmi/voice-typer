@@ -871,6 +871,14 @@ internal sealed class LocalAsrSession : IDictationSession
         if (report.Outcome.DidFallBack)
         {
             Timings.LlmResult = AsrSessionTimings.LlmOutcome.FellBack;
+            Timings.LlmFallback = report.FallbackReason switch
+            {
+                "auth" => AsrSessionTimings.LlmFallbackKind.Auth,
+                "timeout" => AsrSessionTimings.LlmFallbackKind.Timeout,
+                "rate_limited" => AsrSessionTimings.LlmFallbackKind.RateLimited,
+                "network" => AsrSessionTimings.LlmFallbackKind.Network,
+                _ => AsrSessionTimings.LlmFallbackKind.Server,
+            };
             // 控制器据此在成功提示上附带"已使用识别原文"的说明（InsertedWithCorrectionFallback）；
             // 这条 warning 本身会被随后的成功提示覆盖，只作即时反馈。
             OnWarning?.Invoke(L10n.T("智能纠错未成功，已使用识别原文"));

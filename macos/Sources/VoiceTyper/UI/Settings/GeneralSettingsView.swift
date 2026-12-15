@@ -88,20 +88,36 @@ struct GeneralSettingsView: View {
                     .accessibilityLabel(L("刷新麦克风设备列表"))
                 }
 
-                HStack(spacing: 10) {
-                    Button(vm.isTestingMicrophone ? L("停止测试") : L("测试麦克风")) {
-                        vm.toggleMicrophoneTest()
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Button(vm.isTestingMicrophone ? L("停止测试") : L("测试麦克风")) {
+                            vm.toggleMicrophoneTest()
+                        }
+                        .disabled(vm.isDictating)
+                        if vm.isTestingMicrophone {
+                            ProgressView(value: Double(min(max(vm.microphoneTestLevel, 0), 1)))
+                                .progressViewStyle(.linear)
+                                .tint(vm.microphoneTestLevel > 0.12 ? .green : .secondary)
+                                .accessibilityLabel(L("麦克风实时音量"))
+                        } else {
+                            Text(L("说话确认所选麦克风有音量响应。"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    .disabled(vm.isDictating)
                     if vm.isTestingMicrophone {
-                        ProgressView(value: Double(min(max(vm.microphoneTestLevel, 0), 1)))
-                            .progressViewStyle(.linear)
-                            .tint(vm.microphoneTestLevel > 0.12 ? .green : .secondary)
-                            .accessibilityLabel(L("麦克风实时音量"))
-                    } else {
-                        Text(L("说话确认所选麦克风有音量响应。"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        switch vm.micTestFeedback {
+                        case .heardSound:
+                            Text(L("能听到声音了，这支麦克风可以用。"))
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                        case .noSoundHint:
+                            Text(L("3 秒内未检测到声音，请检查麦克风是否静音或在上方切换输入设备。"))
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        case .listening:
+                            EmptyView()
+                        }
                     }
                 }
             } header: {
@@ -152,6 +168,41 @@ struct GeneralSettingsView: View {
                 Text(vm.hudPosition == .hidden
                      ? L("已关闭浮窗。录音、实时预览与「已输入」确认都不再显示；识别失败、没有采到声音这类提示仍会浮出来——那些信息在别处看不到。")
                      : L("拖动不透明度时会临时预览浮窗效果，松手后保存生效。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    if vm.recentMetricsLines.isEmpty {
+                        Text(L("尚无本次运行的听写耗时记录。"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ScrollView {
+                            Text(vm.recentMetricsLines.joined(separator: "\n"))
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 120)
+                    }
+                    HStack {
+                        Button(L("复制诊断信息")) {
+                            vm.copyDiagnosticsReport()
+                        }
+                        if !vm.diagnosticsMessage.isEmpty {
+                            Text(vm.diagnosticsMessage)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text(L("诊断与最近耗时"))
+            } footer: {
+                Text(L("仅包含系统版本、状态与最近 20 次毫秒级耗时，绝不含识别内容、词表或 API Key。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

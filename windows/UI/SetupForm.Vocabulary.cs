@@ -25,6 +25,9 @@ internal sealed partial class SetupForm
     private readonly FluentButton _vocabularyAddButton = new();
     private readonly FluentButton _vocabularyRemoveButton = new();
     private readonly FluentButton _vocabularyFromHistoryButton = new();
+    private readonly FluentButton _vocabularyImportButton = new();
+    private readonly FluentButton _vocabularyExportButton = new();
+    private readonly TextBox _vocabularySearchInput = new();
     private readonly WrapLabel _vocabularyCountLabel = new();
     private readonly WrapLabel _vocabularyMessage = new();
     private readonly TextBox _vocabularyTrialInput = new();
@@ -55,6 +58,13 @@ internal sealed partial class SetupForm
             L10n.T("「听起来像」可选，写常被识别成的样子，多个用逗号分隔；英文的大小写、空格和连字符变体无需另写。"),
             8.75f, false, MessageTone.Muted));
 
+        _vocabularySearchInput.PlaceholderText = L10n.T("搜索词汇…");
+        _vocabularySearchInput.AccessibleName = L10n.T("搜索词汇…");
+        _vocabularySearchInput.Dock = DockStyle.Top;
+        _vocabularySearchInput.Margin = new Padding(0, 6, 0, 4);
+        _vocabularySearchInput.TextChanged += (_, _) => ApplyVocabularySearchFilter();
+        Add(table, _vocabularySearchInput);
+
         ConfigureVocabularyGrid();
         _vocabularyGridFrame.Dock = DockStyle.Top;
         _vocabularyGridFrame.Padding = new Padding(1);
@@ -81,7 +91,11 @@ internal sealed partial class SetupForm
         _vocabularyRemoveButton.Click += (_, _) => RemoveSelectedVocabularyRows();
         StyleButton(_vocabularyFromHistoryButton, L10n.T("从最近结果添加…"));
         _vocabularyFromHistoryButton.Click += (_, _) => AddVocabularyFromHistory();
-        Add(table, ButtonRow(_vocabularyAddButton, _vocabularyRemoveButton, _vocabularyFromHistoryButton));
+        StyleButton(_vocabularyImportButton, L10n.T("导入…"));
+        _vocabularyImportButton.Click += (_, _) => ImportVocabularyFromFile();
+        StyleButton(_vocabularyExportButton, L10n.T("导出…"));
+        _vocabularyExportButton.Click += (_, _) => ExportVocabularyToFile();
+        Add(table, ButtonRow(_vocabularyAddButton, _vocabularyRemoveButton, _vocabularyFromHistoryButton, _vocabularyImportButton, _vocabularyExportButton));
         StyleLabel(_vocabularyCountLabel, MessageTone.Muted, 8.75f);
         Add(table, _vocabularyCountLabel);
         StyleLabel(_vocabularyMessage, MessageTone.Muted, 8.75f);
@@ -191,6 +205,8 @@ internal sealed partial class SetupForm
     {
         _vocabularyGridFrame.BackColor = palette.CardBorder;
         _vocabularyEmptyPanel.BackColor = palette.WindowBack;
+        _vocabularySearchInput.BackColor = palette.InputBack;
+        _vocabularySearchInput.ForeColor = palette.InputText;
 
         var grid = _vocabularyGrid;
         grid.BackgroundColor = palette.InputBack;
@@ -221,6 +237,7 @@ internal sealed partial class SetupForm
             _vocabularyGrid.Rows[idx].Height = rowHeight;
         }
         _vocabularyGrid.ClearSelection();
+        _vocabularySearchInput.Text = "";
         SetMessage(_vocabularyMessage, "", MessageTone.Muted);
         RefreshVocabularyDecorations();
     }
@@ -264,11 +281,14 @@ internal sealed partial class SetupForm
     {
         var count = _vocabularyGrid.Rows.Count;
         var hasRows = count > 0;
+        _vocabularySearchInput.Visible = hasRows;
         _vocabularyGridFrame.Visible = hasRows;
         _vocabularyEmptyPanel.Visible = !hasRows;
+        _vocabularyExportButton.Enabled = hasRows;
         _vocabularyCountLabel.Text = L10n.F("{0} / {1} 条", count, VocabularyConfig.MaxEntries);
         _vocabularyAddButton.Enabled = count < VocabularyConfig.MaxEntries;
         _vocabularyRemoveButton.Enabled = _vocabularyGrid.SelectedRows.Count > 0;
+        ApplyVocabularySearchFilter();
         RefreshVocabularyStatuses();
         RefreshVocabularyTrial();
     }
@@ -356,11 +376,98 @@ internal sealed partial class SetupForm
 
     private void FocusVocabularyCell(int row, int column, bool beginEdit)
     {
+        if (!_vocabularyGrid.Rows[row].Visible) _vocabularySearchInput.Text = "";
         _vocabularyGrid.ClearSelection();
         _vocabularyGrid.CurrentCell = _vocabularyGrid.Rows[row].Cells[column];
         _vocabularyGrid.Rows[row].Selected = true;
         if (!beginEdit) return;
         _vocabularyGrid.Focus();
         _vocabularyGrid.BeginEdit(selectAll: true);
+    }
+
+    private void ApplyVocabularySearchFilter()
+    {
+        var query = _vocabularySearchInput.Text;
+        var rows = ReadVocabularyRows();
+        for (int i = 0; i < rows.Count && i < _vocabularyGrid.Rows.Count; i++)
+        {
+            var visible = VocabularyRows.MatchesSearch(rows[i], query);
+            if (_vocabularyGrid.Rows[i].Visible != visible)
+            {
+                if (!visible && _vocabularyGrid.CurrentCell?.RowIndex == i)
+                {
+                    _vocabularyGrid.EndEdit();
+                    _vocabularyGrid.CurrentCell = null;
+                }
+                _vocabularyGrid.Rows[i].Visible = visible;
+            }
+        }
+    }
+
+    private void ImportVocabularyFromFile()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = L10n.T("导入自定义词汇"),
+            Filter = L10n.T("文本或 CSV 文件 (*.txt;*.csv)|*.txt;*.csv|所有文件 (*.*)|*.*"),
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+        try
+        {
+            var raw = System.IO.File.ReadAllText(dialog.FileName, System.Text.Encoding.UTF8);
+            var parsed = VocabularyRows.ParseImportText(raw);
+            if (parsed.Count == 0)
+            {
+                SetMessage(_vocabularyMessage, L10n.T("文件中未找到可导入的词汇行。"), MessageTone.Warning);
+                return;
+            }
+            _vocabularyGrid.EndEdit();
+            var rows = ReadVocabularyRows();
+            var (added, merged, skipped) = VocabularyRows.MergeImported(rows, parsed);
+            _vocabularyGrid.Rows.Clear();
+            var rowHeight = LogicalToDeviceUnits(34);
+            foreach (var r in rows)
+            {
+                var idx = _vocabularyGrid.Rows.Add(r.Term, r.AliasesText, "");
+                _vocabularyGrid.Rows[idx].Height = rowHeight;
+            }
+            _vocabularySearchInput.Text = "";
+            SetMessage(
+                _vocabularyMessage,
+                L10n.F("已导入：新增 {0} 条、合并 {1} 条、跳过 {2} 条；点「保存并应用」生效。", added, merged, skipped),
+                added > 0 || merged > 0 ? MessageTone.Success : MessageTone.Muted);
+            OnVocabularyEdited();
+        }
+        catch (Exception ex)
+        {
+            SetMessage(_vocabularyMessage, L10n.F("导入失败：{0}", ex.Message), MessageTone.Danger);
+        }
+    }
+
+    private void ExportVocabularyToFile()
+    {
+        _vocabularyGrid.EndEdit();
+        var rows = ReadVocabularyRows();
+        if (rows.Count == 0) return;
+
+        using var dialog = new SaveFileDialog
+        {
+            Title = L10n.T("导出自定义词汇"),
+            Filter = L10n.T("文本文件 (*.txt)|*.txt|CSV 文件 (*.csv)|*.csv"),
+            FileName = "voicetyper-vocabulary.txt",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+        try
+        {
+            System.IO.File.WriteAllText(dialog.FileName, VocabularyRows.ExportText(rows), new System.Text.UTF8Encoding(false));
+            SetMessage(_vocabularyMessage, L10n.F("已导出 {0} 条词汇。", rows.Count), MessageTone.Success);
+        }
+        catch (Exception ex)
+        {
+            SetMessage(_vocabularyMessage, L10n.F("导出失败：{0}", ex.Message), MessageTone.Danger);
+        }
     }
 }

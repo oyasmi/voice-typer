@@ -28,9 +28,14 @@ internal sealed class TrayController : IDisposable
     public Func<bool>? CanChangeSettings;
     public Action<AsrLanguage>? OnChangeLanguage;
     public Action<string>? OnChangeInput;
+    public Func<bool>? IsLlmConfigured;
     public Action<bool>? OnChangeCorrection;
     public Func<bool>? IsAssistConfigured;
     public Action<bool>? OnChangeAssist;
+    /// <summary>返回后台已缓存的可用麦克风列表（不阻塞右键菜单展开）。</summary>
+    public Func<System.Collections.Generic.IReadOnlyList<(string Id, string Name)>>? GetCachedInputDevices;
+    /// <summary>触发后台异步刷新麦克风列表，供下次打开菜单时呈现最新设备。</summary>
+    public Action? OnRefreshInputDevices;
 
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
@@ -117,10 +122,13 @@ internal sealed class TrayController : IDisposable
             if (CurrentSettings?.Invoke() is not { } config) return;
             var enabled = CanChangeSettings?.Invoke() ?? false;
             _languageItem.Enabled = _correctionItem.Enabled = _assistItem.Enabled = enabled;
+            var llmConfigured = IsLlmConfigured?.Invoke() ?? false;
             _correctionItem.Checked = config.Llm.Enabled;
-            _correctionItem.Text = config.Llm.Enabled && config.Llm.TraceLog
-                ? L10n.T("智能纠错（记录中）")
-                : L10n.T("智能纠错");
+            _correctionItem.Text = !config.Llm.Enabled && !llmConfigured
+                ? L10n.T("智能纠错（在设置中配置）")
+                : (config.Llm.Enabled && config.Llm.TraceLog
+                    ? L10n.T("智能纠错（记录中）")
+                    : L10n.T("智能纠错"));
             var assistConfigured = IsAssistConfigured?.Invoke() ?? false;
             _assistItem.Checked = config.Assist.Enabled;
             _assistItem.Text = !config.Assist.Enabled && !assistConfigured
@@ -128,14 +136,8 @@ internal sealed class TrayController : IDisposable
                 : L10n.T("改写与回复");
             foreach (ToolStripMenuItem item in _languageItem.DropDownItems)
                 item.Checked = (AsrLanguage)item.Tag! == config.Asr.LanguageValue;
-            foreach (ToolStripItem item in _inputItem.DropDownItems)
-            {
-                if (item is ToolStripMenuItem choice && choice.Tag is string policy)
-                {
-                    choice.Enabled = enabled;
-                    choice.Checked = string.Equals(policy, config.Audio.InputDevice, StringComparison.OrdinalIgnoreCase);
-                }
-            }
+            RebuildInputMenu(config.Audio.InputDevice, enabled);
+            OnRefreshInputDevices?.Invoke();
         };
 
         var onboardingItem = new ToolStripMenuItem(L10n.T("使用引导..."));
@@ -194,6 +196,54 @@ internal sealed class TrayController : IDisposable
         var item = new ToolStripMenuItem(label) { Tag = policy };
         item.Click += (_, _) => OnChangeInput?.Invoke(policy);
         _inputItem.DropDownItems.Add(item);
+    }
+
+    private void RebuildInputMenu(string selectedDevice, bool enabled)
+    {
+        _inputItem.DropDownItems.Clear();
+        AddInputPolicy(L10n.T("自动选择"), AudioConfig.Auto);
+        AddInputPolicy(L10n.T("跟随系统默认"), AudioConfig.System);
+
+        var devices = GetCachedInputDevices?.Invoke();
+        bool matchedDevice = string.Equals(selectedDevice, AudioConfig.Auto, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(selectedDevice, AudioConfig.System, StringComparison.OrdinalIgnoreCase);
+
+        if (devices is { Count: > 0 })
+        {
+            _inputItem.DropDownItems.Add(new ToolStripSeparator());
+            foreach (var (id, name) in devices)
+            {
+                var devItem = new ToolStripMenuItem(name)
+                {
+                    Tag = id,
+                    Enabled = enabled,
+                    Checked = string.Equals(id, selectedDevice, StringComparison.OrdinalIgnoreCase),
+                };
+                if (devItem.Checked) matchedDevice = true;
+                devItem.Click += (_, _) => OnChangeInput?.Invoke(id);
+                _inputItem.DropDownItems.Add(devItem);
+            }
+        }
+        if (!matchedDevice && !string.IsNullOrWhiteSpace(selectedDevice))
+        {
+            _inputItem.DropDownItems.Add(new ToolStripSeparator());
+            _inputItem.DropDownItems.Add(new ToolStripMenuItem(L10n.T("指定设备（未连接）"))
+            {
+                Enabled = false,
+                Checked = true,
+            });
+        }
+
+        foreach (ToolStripItem item in _inputItem.DropDownItems)
+        {
+            if (item is ToolStripMenuItem choice && choice.Tag is string policy)
+            {
+                choice.Enabled = enabled;
+                choice.Checked = string.Equals(policy, selectedDevice, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        _inputItem.DropDownItems.Add(new ToolStripSeparator());
+        _inputItem.DropDownItems.Add(L10n.T("选择指定设备..."), null, (_, _) => OnOpenSetup?.Invoke());
     }
 
     /// <summary>是否已有可复制的识别结果（菜单项可用状态）。</summary>

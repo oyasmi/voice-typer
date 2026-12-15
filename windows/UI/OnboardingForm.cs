@@ -35,6 +35,8 @@ internal sealed class OnboardingForm : Form
     /// <summary>「测试麦克风」，语义同 <see cref="SetupForm.OnStartMicTest"/>。</summary>
     public Action<string>? OnStartMicTest;
     public Action? OnStopMicTest;
+    /// <summary>第 4 步「前往更换热键…」直达设置页听写热键区域。</summary>
+    public Action? OnOpenHotkeySettings;
 
     private readonly OnboardingModel _model;
     private FluentSettingsPalette _theme = FluentSettingsTheme.Current;
@@ -738,6 +740,14 @@ internal sealed class OnboardingForm : Form
         PlaceBelow(_trialBox, _bodyLabel, 10);
         var bottomY = _trialBox.Bottom;
 
+        if (_model.Trial.Kind == OnboardingTrialKind.Recording)
+        {
+            _progress.Value = (int)Math.Round(Math.Clamp(MathF.Sqrt(Math.Max(0f, _model.TrialLevel) * 12f), 0f, 1f) * 100);
+            _progress.Size = new Size(_contentInnerWidth, S(8));
+            PlaceBelow(_progress, _trialBox, 10);
+            bottomY = _progress.Bottom;
+        }
+
         if (_model.TrialSummary is { } summary)
         {
             _statusLabel.Text = summary.Title;
@@ -752,14 +762,50 @@ internal sealed class OnboardingForm : Form
             _detailLabel.Text = summary.Detail;
             _detailLabel.ForeColor = _theme.TextSecondary;
 
-            PlaceBelow(_statusLabel, _trialBox, 12);
+            var anchor = _model.Trial.Kind == OnboardingTrialKind.Recording ? (Control)_progress : _trialBox;
+            PlaceBelow(_statusLabel, anchor, 12);
             _statusLabel.Size = new Size(_contentInnerWidth, S(24));
             PlaceBelow(_detailLabel, _statusLabel, 4);
             FitHeight(_detailLabel);
             bottomY = _detailLabel.Bottom;
         }
+
+        if (_model.Trial.Kind is OnboardingTrialKind.Failed or OnboardingTrialKind.NoSpeech or OnboardingTrialKind.Cancelled or OnboardingTrialKind.Blocked)
+        {
+            _actionButton.Text = L10n.T("再试一次");
+            _actionButton.Kind = FluentButtonKind.Primary;
+            _actionButton.Size = _actionButton.GetPreferredSize(Size.Empty);
+            PlaceBelow(_actionButton, _detailLabel, 12);
+            bottomY = _actionButton.Bottom;
+        }
+
+        if (_model.Trial.Kind != OnboardingTrialKind.Succeeded && OnOpenHotkeySettings is not null)
+        {
+            _secondaryButton.Text = L10n.T("前往更换热键…");
+            _secondaryButton.Kind = FluentButtonKind.Secondary;
+            _secondaryButton.Size = _secondaryButton.GetPreferredSize(Size.Empty);
+            if (_shown.Contains(_actionButton))
+            {
+                _secondaryButton.Location = new Point(_actionButton.Right + S(10), _actionButton.Top);
+                _shown.Add(_secondaryButton);
+                bottomY = Math.Max(bottomY, _secondaryButton.Bottom);
+            }
+            else
+            {
+                var anchor = _shown.Contains(_detailLabel) ? (Control)_detailLabel : _trialBox;
+                PlaceBelow(_secondaryButton, anchor, 12);
+                bottomY = _secondaryButton.Bottom;
+            }
+        }
         if (_model.CanRunTrial && _trialBox.CanFocus && !_trialBox.Focused) _trialBox.Focus();
         return bottomY;
+    }
+
+    /// <summary>试用录音期间实时刷新步骤 4 音量条，避免整页重排造成闪烁。</summary>
+    public void UpdateTrialLevel(float rms)
+    {
+        if (_model.Step != OnboardingStep.Trial || _model.Trial.Kind != OnboardingTrialKind.Recording) return;
+        _progress.Value = (int)Math.Round(Math.Clamp(MathF.Sqrt(Math.Max(0f, rms) * 12f), 0f, 1f) * 100);
     }
 
     private void HandleAction()
@@ -774,11 +820,22 @@ internal sealed class OnboardingForm : Form
                 if (_model.DownloadProgress is not null) OnCancelModelDownload?.Invoke();
                 else OnStartModelDownload?.Invoke();
                 break;
+            case OnboardingStep.Trial:
+                _model.ResetTrial();
+                _trialBox.Clear();
+                RefreshFromModel();
+                if (_trialBox.CanFocus) _trialBox.Focus();
+                break;
         }
     }
 
     private void HandleSecondaryAction()
     {
+        if (_model.Step == OnboardingStep.Trial)
+        {
+            OnOpenHotkeySettings?.Invoke();
+            return;
+        }
         if (_model.Step != OnboardingStep.Microphone) return;
         try
         {

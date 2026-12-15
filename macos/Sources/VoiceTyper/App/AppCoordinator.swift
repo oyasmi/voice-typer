@@ -64,6 +64,8 @@ final class AppCoordinator {
     }
 
     private let modelDownloadCoordinator = ModelDownloadCoordinator()
+    private let recentMetricsHistory = RecentMetricsHistory()
+    private var historyWindowController: HistoryWindowController?
     /// 听写流程内的一次性错误（识别失败/插入失败/焦点变化）2.5s 后从菜单栏回落，
     /// 与 HUD 的自动隐藏同步。
     private var dictationErrorRecoveryWorkItem: DispatchWorkItem?
@@ -131,6 +133,9 @@ final class AppCoordinator {
         }
         asrService.onVocabularyReport = { [weak self] report in
             self?.setupWindowController?.updateVocabularyReport(report)
+        }
+        dictationHistory.onChange = { [weak self] in
+            self?.historyWindowController?.reloadEntries()
         }
 
         do {
@@ -338,6 +343,29 @@ final class AppCoordinator {
         setupControllerIfNeeded(forceShow: true, preferredTab: nil)
     }
 
+    private func presentHistoryWindow() {
+        if historyWindowController == nil {
+            historyWindowController = HistoryWindowController(history: dictationHistory) { [weak self] text in
+                _ = self?.textInsertionService.copyToClipboard(text: text)
+            }
+        }
+        historyWindowController?.present()
+    }
+
+    private func buildDiagnosticsReport() -> String {
+        DiagnosticsReport.build(
+            appVersion: AppConstants.version,
+            osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+            hotkeyDisplay: config.hotkey.displayString,
+            hotkeyMode: config.hotkey.mode,
+            engineStatus: engineStatusText(),
+            language: config.asr.language,
+            llmEnabled: config.llm.enabled,
+            assistEnabled: config.assist.enabled,
+            recentLines: recentMetricsHistory.lines
+        )
+    }
+
     /// 启动 / 尚未加载时如何准备引擎：尊重「启动时预加载模型」这项设置。
     ///
     /// 开启时（默认）直接加载；关闭时只确认模型文件在不在，不把 ~510MB 的引擎拉进内存——
@@ -383,6 +411,9 @@ final class AppCoordinator {
         }
         statusBarController.onCopyHistoryEntry = { [weak self] id in
             self?.copyHistoryEntry(id)
+        }
+        statusBarController.onOpenHistoryWindow = { [weak self] in
+            self?.presentHistoryWindow()
         }
         statusBarController.onClearHistory = { [weak self] in
             self?.dictationHistory.clear()
@@ -473,6 +504,13 @@ final class AppCoordinator {
             controller.onPreviewHUDOpacity = { [weak self] opacity in
                 self?.recordingHUDController?.previewOpacity(opacity)
             }
+            controller.onPreviewHUDPosition = { [weak self] position in
+                guard let self, !self.isDictating else { return }
+                self.recordingHUDController?.previewPosition(position)
+            }
+            controller.onBuildDiagnostics = { [weak self] in
+                self?.buildDiagnosticsReport() ?? ""
+            }
             controller.onOpenKeyboardSettings = {
                 NSWorkspace.shared.open(SystemSettingsURL.keyboard)
             }
@@ -507,6 +545,7 @@ final class AppCoordinator {
             controller.loadWindow()
             setupWindowController = controller
             controller.updateVocabularyReport(asrService.vocabularyReport)
+            controller.updateRecentMetricsLines(recentMetricsHistory.lines)
             controller.setDictationActive(isDictating)
             refreshSetupWindowEditorContent()
         }
@@ -1248,6 +1287,10 @@ final class AppCoordinator {
             // 摘要只含数字与枚举（DictationMetrics 禁止承载用户文本），因此可以安全地标 .public，
             // 否则 `log show` 里会显示成 <private>，失去排障价值。
             AppLog.metrics.notice("\(metrics.summaryLine(), privacy: .public)")
+            recentMetricsHistory.record(metrics)
+            if setupWindowController?.window?.isVisible == true {
+                setupWindowController?.updateRecentMetricsLines(recentMetricsHistory.lines)
+            }
         case .hotkeyTapInvalidated:
             permissions = permissionCenter.snapshot()
             voiceTyperController?.stop()

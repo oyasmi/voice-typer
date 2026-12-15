@@ -98,11 +98,15 @@ internal sealed class AppCoordinator : IDisposable
     /// 使托盘状态与 HUD（2.5s 自动隐藏）同步回落，避免一直停留在红色错误态直到下一次听写。</summary>
     private System.Windows.Forms.Timer? _dictationErrorRecoveryTimer;
     private bool _isCheckingForUpdates;
+    private bool _pendingSuccessShowsWhenHidden;
+    private int _holdEscHintRemaining = 5;
+    private IReadOnlyList<(string Id, string Name)> _cachedInputDevices = Array.Empty<(string, string)>();
+    private long _lastTrayDeviceRefreshTicks;
 
     public AppCoordinator()
     {
         _tray.OnOpenSetup = () => OpenSetup();
-        _tray.OnQuit = () => Application.Exit();
+        _tray.OnQuit = RequestQuit;
         _tray.OnTogglePause = TogglePause;
         _tray.OnCopyLastResult = CopyLastResult;
         _tray.OnOpenRecognitionHistory = OpenRecognitionHistory;
@@ -112,7 +116,18 @@ internal sealed class AppCoordinator : IDisposable
         _tray.CanChangeSettings = () => !IsDictating && _setupForm?.HasUnsavedChanges != true;
         _tray.OnChangeLanguage = language => ApplyQuickSetting(draft => draft.Asr.LanguageValue = language);
         _tray.OnChangeInput = policy => ApplyQuickSetting(draft => draft.Audio.InputDevice = policy);
-        _tray.OnChangeCorrection = enabled => ApplyQuickSetting(draft => draft.Llm.Enabled = enabled);
+        _tray.GetCachedInputDevices = () => _cachedInputDevices;
+        _tray.OnRefreshInputDevices = RefreshTrayInputDevicesAsync;
+        _tray.IsLlmConfigured = IsLlmConfiguredForQuickToggle;
+        _tray.OnChangeCorrection = enabled =>
+        {
+            if (enabled && !IsLlmConfiguredForQuickToggle())
+            {
+                OpenSetup(SetupTab.Correction);
+                return;
+            }
+            ApplyQuickSetting(draft => draft.Llm.Enabled = enabled);
+        };
         _tray.IsAssistConfigured = IsAssistConfiguredForQuickToggle;
         _tray.OnChangeAssist = enabled =>
         {
@@ -409,8 +424,10 @@ internal sealed class AppCoordinator : IDisposable
         {
             _config = draft.Validated();
             _configGeneration++;
+            L10n.Apply(_config.UI.InterfaceLanguageValue);
             RefreshAssistConfiguredCache();
             _hud?.ApplyConfig(_config.UI);
+            _resultCard?.ApplyConfig(_config.UI);
             if (_setupForm is { IsDisposed: false })
             {
                 _setupForm.LoadEditableContent(_config);
@@ -798,17 +815,19 @@ internal sealed class AppCoordinator : IDisposable
                 case AppState.Idle:
                     CancelDictationErrorRecovery();
                     var successNote = _pendingSuccessNote;
+                    var showsWhenHidden = _pendingSuccessShowsWhenHidden;
                     _pendingSuccessNote = null;
+                    _pendingSuccessShowsWhenHidden = false;
                     var finishedIntent = _activeIntent;
                     _activeIntent = new VoiceTyperController.SessionIntent.Dictate();
                     if (previous.State == AppState.Inserting)
                     {
                         if (finishedIntent is VoiceTyperController.SessionIntent.Selection)
-                            _hud?.ShowSuccess(successNote, L10n.T("已改写"), HudTheme.Assist, new HudShortcutBadge("Ctrl+Z", L10n.T("撤销")));
+                            _hud?.ShowSuccess(successNote, L10n.T("已改写"), HudTheme.Assist, new HudShortcutBadge("Ctrl+Z", L10n.T("撤销")), showsWhenHidden);
                         else if (finishedIntent is VoiceTyperController.SessionIntent.Generate)
-                            _hud?.ShowSuccess(successNote, L10n.T("已生成"), HudTheme.Assist);
+                            _hud?.ShowSuccess(successNote, L10n.T("已生成"), HudTheme.Assist, showsWhenHidden: showsWhenHidden);
                         else
-                            _hud?.ShowSuccess(successNote);
+                            _hud?.ShowSuccess(successNote, showsWhenHidden: showsWhenHidden);
                     }
                     else _hud?.HideHud();
                     break;
@@ -822,8 +841,10 @@ internal sealed class AppCoordinator : IDisposable
 
         controller.SelectionWaiting = waiting =>
         {
-            if (waiting) _hud?.ShowPreparing(HudTheme.Assist, L10n.T("正在读取选区…"));
-            else _hud?.HideHud();
+            if (waiting)
+                _hud?.ShowPreparing(HudTheme.Assist, L10n.T("正在读取选区…"), new HudShortcutBadge("Esc", L10n.T("取消")));
+            else
+                _hud?.HideSelectionWaiting();
         };
         controller.MicrophoneReady = () =>
         {
@@ -866,6 +887,10 @@ internal sealed class AppCoordinator : IDisposable
         {
             _hud?.UpdateLevel(level);
             ForwardToOnboarding(new OnboardingDictationEvent.Level(level));
+            if (_onboardingForm is { IsDisposed: false, Visible: true })
+            {
+                _onboardingForm.UpdateTrialLevel(level);
+            }
         };
         controller.Cancelled = () =>
         {
@@ -886,8 +911,17 @@ internal sealed class AppCoordinator : IDisposable
             _tray.SetLastResultAvailable(_recognitionHistory.LatestText is not null);
             _recognitionHistoryForm?.RefreshEntries();
         };
-        controller.InsertedWithCorrectionFallback = () =>
-            _pendingSuccessNote = L10n.T("已使用识别原文（纠错未成功）");
+        controller.InsertedWithCorrectionFallbackReason = reason =>
+        {
+            (_pendingSuccessNote, _pendingSuccessShowsWhenHidden) = reason switch
+            {
+                AsrSessionTimings.LlmFallbackKind.Auth => (L10n.T("纠错 API Key 无效或无权限，已使用识别原文"), true),
+                AsrSessionTimings.LlmFallbackKind.Timeout => (L10n.T("纠错超时，已使用识别原文"), false),
+                AsrSessionTimings.LlmFallbackKind.RateLimited => (L10n.T("纠错请求频繁受限，已使用识别原文"), false),
+                AsrSessionTimings.LlmFallbackKind.Network => (L10n.T("纠错网络连接失败，已使用识别原文"), false),
+                _ => (L10n.T("已使用识别原文（纠错未成功）"), false),
+            };
+        };
         controller.BlockedAttempt = _ => HandleBlockedAttempt();
         // 识别文本本身不落日志，只记字数——AGENTS.md 明确禁止日志包含不必要的用户文本。
         controller.RecognizedText = text =>
@@ -958,9 +992,20 @@ internal sealed class AppCoordinator : IDisposable
     {
         var device = controller.RecordingInputDevice;
         var activeHotkey = controller.ActiveHotkeyConfig;
-        var badge = activeHotkey.ModeValue == HotkeyMode.Toggle
-            ? new HudShortcutBadge(activeHotkey.DisplayString, L10n.T("结束"))
-            : (HudShortcutBadge?)null;
+        HudShortcutBadge? badge;
+        if (activeHotkey.ModeValue == HotkeyMode.Toggle)
+        {
+            badge = new HudShortcutBadge(activeHotkey.DisplayString, L10n.T("结束"));
+        }
+        else if (_holdEscHintRemaining > 0)
+        {
+            _holdEscHintRemaining--;
+            badge = new HudShortcutBadge("Esc", L10n.T("取消"));
+        }
+        else
+        {
+            badge = null;
+        }
         var theme = _activeIntent.UsesAssistant ? HudTheme.Assist : HudTheme.Dictation;
         string? customStatus = _activeIntent switch
         {
@@ -1150,14 +1195,18 @@ internal sealed class AppCoordinator : IDisposable
         const string sample = "呃，这个功能和并之后应该可以用了吧";
         try
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             var result = await corrector.TestWithReportAsync(sample).ConfigureAwait(true);
+            sw.Stop();
             var detail = result.Thinking switch
             {
                 LlmCorrector.ThinkingParameterUsage.RejectedThenOmitted => L10n.T("该服务不支持关闭深度思考的参数，已自动改为不带该参数请求。"),
                 LlmCorrector.ThinkingParameterUsage.OmittedByCache => L10n.T("该服务不支持关闭深度思考的参数，已自动改为不带该参数请求。"),
                 _ => L10n.T("已带上关闭深度思考的参数（服务接受）。"),
             };
-            return new LlmTestResult(true, L10n.T("纠错测试成功，配置可用。") + " " + detail);
+            var elapsed = L10n.F("耗时 {0:F2} 秒", sw.Elapsed.TotalSeconds);
+            var preview = L10n.F("返回结果：{0}", result.Text);
+            return new LlmTestResult(true, $"{L10n.T("纠错测试成功，配置可用。")}（{elapsed}）\n{preview}\n{detail}");
         }
         catch (Exception ex)
         {
@@ -1308,6 +1357,7 @@ internal sealed class AppCoordinator : IDisposable
         form.OnBuildDiagnostics = BuildDiagnosticsReport;
         form.OnStartMicTest = StartMicTest;
         form.OnStopMicTest = () => StopMicTest();
+        form.OnRestartApplication = RestartApplication;
         form.UpdateRecentDictations(_history.NewestFirst());
         form.OnUserClosedWindow = () => _userOpenedSetup = false;
         form.OnBeginHotkeyRecording = BeginHotkeyRecording;
@@ -1527,6 +1577,7 @@ internal sealed class AppCoordinator : IDisposable
             OnSelectInputDevice = SelectInputDevice,
             OnStartMicTest = StartMicTest,
             OnStopMicTest = () => StopMicTest(),
+            OnOpenHotkeySettings = () => OpenSetup(SetupTab.Hotkey),
         };
         model.OnRefreshStatus = () => ProbeMicrophone(isFirstProbe: false);
         model.OnFinish = () => form.Close();
@@ -1620,6 +1671,65 @@ internal sealed class AppCoordinator : IDisposable
         {
             _isCheckingForUpdates = false;
         }
+    }
+
+    private bool IsLlmConfiguredForQuickToggle() =>
+        !string.IsNullOrWhiteSpace(_config.Llm.BaseUrl)
+        && !string.IsNullOrWhiteSpace(_config.Llm.Model)
+        && LoadCachedApiKey(SecretSlot.LlmCorrection) is { Status: SecretReadStatus.Ok, ApiKey.Length: > 0 };
+
+    private void RefreshTrayInputDevicesAsync()
+    {
+        if (System.Diagnostics.Stopwatch.GetElapsedTime(_lastTrayDeviceRefreshTicks) < TimeSpan.FromSeconds(5)) return;
+        _lastTrayDeviceRefreshTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var list = AudioDeviceCatalog.ListCaptureDeviceNames();
+                UiDispatcher.Post(() => _cachedInputDevices = list);
+            }
+            catch { /* 设备枚举失败保留上次缓存 */ }
+        });
+    }
+
+    private void RequestQuit()
+    {
+        if (_setupForm is { IsDisposed: false, HasUnsavedChanges: true })
+        {
+            var answer = MessageBox.Show(
+                L10n.T("设置窗口有尚未保存的更改，直接退出将丢失这些修改。确定要退出吗？"),
+                L10n.T("有未保存的设置"),
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (answer != DialogResult.Yes)
+            {
+                OpenSetup();
+                return;
+            }
+        }
+        Application.Exit();
+    }
+
+    private void RestartApplication()
+    {
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exePath))
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = exePath,
+                    UseShellExecute = true,
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("ui", $"重启应用失败: {ex.Message}");
+        }
+        Application.Exit();
     }
 
     private static void ShowInfo(string title, string message) =>

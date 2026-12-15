@@ -24,6 +24,8 @@ internal sealed class VocabularyFromHistoryForm : Form
     private readonly Label _heardLabel = new() { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(3, 6, 3, 6) };
     private readonly TextBox _termField = new() { Dock = DockStyle.Fill };
     private readonly FluentButton _addButton = new() { Kind = FluentButtonKind.Primary, DialogResult = DialogResult.OK };
+    private bool _hasUserEditedTerm;
+    private bool _suppressTermChange;
 
     /// <summary>用户选中的、被认错的片段（「听起来像」）。</summary>
     public string Heard { get; private set; } = "";
@@ -85,13 +87,29 @@ internal sealed class VocabularyFromHistoryForm : Form
             {
                 var preview = entry.Text.ReplaceLineEndings(" ").Replace('\t', ' ');
                 if (preview.Length > 120) preview = preview[..120] + "…";
-                e.Value = $"{entry.Time:HH:mm:ss}  {preview}";
+                var sourceTag = entry.Source switch
+                {
+                    RecognitionHistory.ResultSource.Rewrite => L10n.T("改写"),
+                    RecognitionHistory.ResultSource.Reply => L10n.T("回复"),
+                    RecognitionHistory.ResultSource.Generate => L10n.T("生成"),
+                    _ => L10n.T("听写"),
+                };
+                var suffix = entry.Kind switch
+                {
+                    RecognitionHistory.ResultKind.ResultCard => L10n.T("（结果卡片）"),
+                    RecognitionHistory.ResultKind.CopiedFallback => L10n.T("（未输入）"),
+                    RecognitionHistory.ResultKind.Cancelled => L10n.T("（已取消）"),
+                    RecognitionHistory.ResultKind.Partial => L10n.T("（部分结果）"),
+                    _ => "",
+                };
+                e.Value = $"{entry.Time:HH:mm:ss}  [{sourceTag}] {preview}{suffix}";
             }
         };
         _entries.Items.AddRange(newestFirst.Cast<object>().ToArray());
         _entries.SelectedIndexChanged += (_, _) =>
         {
             _content.Text = (_entries.SelectedItem as RecognitionHistory.Entry)?.Text ?? "";
+            _hasUserEditedTerm = false;
             SetHeard("");
         };
         layout.Controls.Add(_entries, 0, 1);
@@ -112,7 +130,14 @@ internal sealed class VocabularyFromHistoryForm : Form
         _termField.BackColor = _theme.InputBack;
         _termField.ForeColor = _theme.InputText;
         _termField.AccessibleName = L10n.T("正确写法");
-        _termField.TextChanged += (_, _) => RefreshAddButton();
+        _termField.TextChanged += (_, _) =>
+        {
+            if (!_suppressTermChange)
+            {
+                _hasUserEditedTerm = _termField.Text.Trim().Length > 0;
+            }
+            RefreshAddButton();
+        };
         layout.Controls.Add(_termField, 1, 4);
 
         var buttons = new FlowLayoutPanel
@@ -144,8 +169,13 @@ internal sealed class VocabularyFromHistoryForm : Form
         Heard = heard;
         _heardLabel.Text = heard.Length == 0 ? L10n.T("（先在上面选中片段）") : heard;
         _heardLabel.ForeColor = heard.Length == 0 ? _theme.TextSecondary : _theme.TextPrimary;
-        // 预填选中的片段，用户把它改成正确写法即可。
-        _termField.Text = heard;
+        // 仅当用户尚未手动编辑「正确写法」时才同步预填选中片段，防止微调选区冲掉用户输入。
+        if (!_hasUserEditedTerm)
+        {
+            _suppressTermChange = true;
+            try { _termField.Text = heard; }
+            finally { _suppressTermChange = false; }
+        }
         RefreshAddButton();
     }
 

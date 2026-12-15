@@ -231,6 +231,8 @@ internal sealed class VoiceTyperController : IDisposable
     /// <summary>文本已成功插入，但智能纠错失败、插入的是识别原文。在回到 Idle 之前触发，
     /// 让 UI 的成功提示能带上这条说明（否则回落警告会被"已输入"覆盖，用户无从得知）。</summary>
     public Action? InsertedWithCorrectionFallback;
+    /// <summary>识别结果已上屏，但 LLM 校对失败回落了原文（携带零文本枚举原因）。</summary>
+    public Action<AsrSessionTimings.LlmFallbackKind>? InsertedWithCorrectionFallbackReason;
     /// <summary>录音期间的实时音量电平（0…1 量级），供 HUD 波形显示。</summary>
     public Action<float>? AudioLevel;
     /// <summary>麦克风已开始产出音频（采集已启动且收到第一段数据）：用户从这一刻起可以开口。
@@ -2004,7 +2006,11 @@ internal sealed class VoiceTyperController : IDisposable
             case TextInsertionResult.Inserted:
                 HistoryEntryReady?.Invoke(historyText, attempt.HistorySource, RecognitionHistory.ResultKind.Final);
                 RecognizedText?.Invoke(trimmed);
-                if (metrics.Timings.LlmResult == AsrSessionTimings.LlmOutcome.FellBack) InsertedWithCorrectionFallback?.Invoke();
+                if (metrics.Timings.LlmResult == AsrSessionTimings.LlmOutcome.FellBack)
+                {
+                    InsertedWithCorrectionFallbackReason?.Invoke(metrics.Timings.LlmFallback);
+                    InsertedWithCorrectionFallback?.Invoke();
+                }
                 StateChanged?.Invoke(AppStateInfo.Idle);
                 return DictationOutcome.Inserted;
 

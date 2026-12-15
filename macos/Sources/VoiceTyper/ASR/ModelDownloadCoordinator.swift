@@ -151,7 +151,11 @@ final class ModelDownloadCoordinator {
         let reason = error.localizedDescription
 
         let retriesExhausted: Bool
-        if retryAttempt < retryDelays.count {
+        let retryable = (error as? ModelDownloader.DownloadError)?.isRetryable ?? true
+        if !retryable {
+            errorMessage = reason
+            retriesExhausted = true
+        } else if retryAttempt < retryDelays.count {
             let delay = retryDelays[retryAttempt]
             retryAttempt += 1
             errorMessage = LF(

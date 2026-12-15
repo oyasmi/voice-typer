@@ -38,7 +38,7 @@ final class DictationHistory {
         }
     }
 
-    static let capacity = 10
+    static let capacity = 20
 
     /// 菜单里条目标题保留的字符数。
     private static let menuTitleLimit = 30
@@ -65,6 +65,11 @@ final class DictationHistory {
         guard !entries.isEmpty else { return }
         entries.removeAll()
         onChange?()
+    }
+
+    /// 按时间正序（旧到新）拼接全部正文，不含时间戳与标签（对齐 Windows `RecognitionHistory.AllText`）。
+    func allText() -> String {
+        entries.reversed().map(\.text).joined(separator: "\n")
     }
 
     // MARK: - 菜单展示

@@ -4,6 +4,7 @@ import SwiftUI
 struct AssistSettingsView: View {
     @Bindable var vm: SettingsViewModel
     @State private var showAdvancedParams = false
+    @State private var showAssistAPIKey = false
 
     var body: some View {
         Form {
@@ -127,7 +128,19 @@ struct AssistSettingsView: View {
                         }
                         TextField("Base URL", text: $vm.assistLLMBaseURL, prompt: Text("https://api.openai.com/v1"))
                         HStack {
-                            SecureField(L("独立 API Key"), text: $vm.assistLLMAPIKey)
+                            if showAssistAPIKey {
+                                TextField(L("独立 API Key"), text: $vm.assistLLMAPIKey)
+                            } else {
+                                SecureField(L("独立 API Key"), text: $vm.assistLLMAPIKey)
+                            }
+                            Button {
+                                showAssistAPIKey.toggle()
+                            } label: {
+                                Image(systemName: showAssistAPIKey ? "eye.slash" : "eye")
+                            }
+                            .buttonStyle(.borderless)
+                            .help(showAssistAPIKey ? L("隐藏 API Key") : L("显示 API Key"))
+                            .accessibilityLabel(showAssistAPIKey ? L("隐藏 API Key") : L("显示 API Key"))
                             if !vm.assistLLMAPIKey.isEmpty {
                                 Button(L("清除")) { vm.clearAssistAPIKey() }
                                     .controlSize(.small)

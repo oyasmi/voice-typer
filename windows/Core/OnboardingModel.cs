@@ -149,6 +149,8 @@ internal sealed class OnboardingModel
     public string HotkeyDisplay { get; set; } = new HotkeyConfig().DisplayString;
     public HotkeyMode HotkeyMode { get; set; } = HotkeyMode.Hold;
     public OnboardingTrialState Trial { get; private set; } = OnboardingTrialState.Idle;
+    /// <summary>试用录音期间最新一帧线性 RMS 电平，供步骤 4 实时音量条展示。</summary>
+    public float TrialLevel { get; private set; }
 
     /// <summary>本次试用录音里出现过的最大电平。用于在识别结果为空时区分"没出声"与"识别不出"。</summary>
     private float _trialPeakLevel;
@@ -216,6 +218,7 @@ internal sealed class OnboardingModel
     {
         Trial = OnboardingTrialState.Idle;
         _trialPeakLevel = 0;
+        TrialLevel = 0;
     }
 
     /// <returns>试用状态是否发生变化（调用方据此决定是否刷新界面）。</returns>
@@ -229,13 +232,16 @@ internal sealed class OnboardingModel
         {
             case OnboardingDictationEvent.RecordingStarted:
                 _trialPeakLevel = 0;
+                TrialLevel = 0;
                 Trial = new(OnboardingTrialKind.Recording);
                 return true;
             case OnboardingDictationEvent.Level level:
                 if (Trial.Kind != OnboardingTrialKind.Recording) return false;
                 _trialPeakLevel = Math.Max(_trialPeakLevel, level.Value);
+                TrialLevel = level.Value;
                 return false;
             case OnboardingDictationEvent.Recognizing:
+                TrialLevel = 0;
                 Trial = new(OnboardingTrialKind.Recognizing);
                 return true;
             case OnboardingDictationEvent.Inserted inserted:

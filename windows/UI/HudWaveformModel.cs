@@ -75,6 +75,7 @@ internal sealed class HudWaveformModel
     {
         CurrentMode = mode;
         _pendingPeak = 0f;
+        _ambientNoiseFloor = 0f;
         _lastRippleTime = nowSeconds;
         if (mode is Mode.Idle or Mode.Preparing or Mode.Recording)
         {
@@ -86,11 +87,26 @@ internal sealed class HudWaveformModel
         }
     }
 
-    /// <summary>录入一帧线性 RMS 电平（仅录音态有效）。</summary>
+    private float _ambientNoiseFloor;
+
+    /// <summary>录入一帧线性 RMS 电平（仅录音态有效），自适应扣除稳态环境底噪（对齐 macOS）。</summary>
     public void IngestLevel(float rms)
     {
         if (CurrentMode != Mode.Recording) return;
-        var normalized = NormalizeLevel(rms);
+        var raw = float.IsFinite(rms) ? Math.Max(0f, rms) : 0f;
+        // 低电平稳态环境底噪跟踪（<= 0.025）：避免空调/风扇底噪让波浪条常驻偏高。
+        if (raw <= 0.025f)
+        {
+            _ambientNoiseFloor = _ambientNoiseFloor <= 0f
+                ? raw
+                : _ambientNoiseFloor * 0.92f + raw * 0.08f;
+        }
+        else if (_ambientNoiseFloor > 0f)
+        {
+            _ambientNoiseFloor *= 0.995f;
+        }
+        var adjusted = Math.Max(0f, raw - _ambientNoiseFloor * 0.85f);
+        var normalized = NormalizeLevel(adjusted);
         if (normalized > _pendingPeak) _pendingPeak = normalized;
     }
 
@@ -191,11 +207,14 @@ internal sealed class HudWaveformModel
                 break;
         }
 
+        var frameScale = (float)(clampedDt * 60.0);
+        var attackAlpha = frameScale > 0f ? 1f - MathF.Pow(1f - AttackSmoothing, frameScale) : AttackSmoothing;
+        var releaseAlpha = frameScale > 0f ? 1f - MathF.Pow(1f - ReleaseSmoothing, frameScale) : ReleaseSmoothing;
         for (int i = 0; i < BarCount; i++)
         {
             var current = _displayedHeights[i];
             var target = targets[i];
-            var alpha = target >= current ? AttackSmoothing : ReleaseSmoothing;
+            var alpha = target >= current ? attackAlpha : releaseAlpha;
             _displayedHeights[i] = current + (target - current) * alpha;
         }
         return _displayedHeights;

@@ -111,4 +111,103 @@ internal static class VocabularyRows
     /// <summary>与 <see cref="VocabularyConfig.Validated"/> 相同的空白规整，用来在报告里查找本行。</summary>
     private static string NormalizedTerm(string term) =>
         string.Join(" ", term.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>解析导入的纯文本 / CSV / TSV 词表：支持 <c>#</c> 注释行，首列为写法，后续列为「听起来像」（按逗号/全角逗号/Tab 分隔）。</summary>
+    public static List<VocabularyRow> ParseImportText(string raw)
+    {
+        var result = new List<VocabularyRow>();
+        if (string.IsNullOrEmpty(raw)) return result;
+        foreach (var rawLine in raw.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None))
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#')) continue;
+            var parts = line.Split(new[] { '\t', ',', '，' }, StringSplitOptions.TrimEntries);
+            if (parts.Length == 0) continue;
+            var term = parts[0].Trim().Trim('"');
+            if (term.Length == 0) continue;
+            var aliases = parts.Skip(1)
+                .Select(p => p.Trim().Trim('"'))
+                .Where(p => p.Length > 0)
+                .ToList();
+            result.Add(new VocabularyRow(term, string.Join(L10n.T("，"), aliases)));
+        }
+        return result;
+    }
+
+    /// <summary>把导入行合并到现有列表（不区分大小写去重并合并别名，遵守最大条数上限）。</summary>
+    public static (int Added, int Merged, int Skipped) MergeImported(List<VocabularyRow> rows, IReadOnlyList<VocabularyRow> imported)
+    {
+        int added = 0, merged = 0, skipped = 0;
+        foreach (var item in imported)
+        {
+            var entry = item.ToEntry();
+            var normTerm = NormalizedTerm(entry.Term);
+            if (normTerm.Length == 0) { skipped++; continue; }
+
+            var idx = rows.FindIndex(r => string.Equals(NormalizedTerm(r.Term), normTerm, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                var existing = rows[idx].ToEntry();
+                var aliasSet = new HashSet<string>(existing.Aliases, StringComparer.OrdinalIgnoreCase);
+                bool changed = false;
+                foreach (var a in entry.Aliases)
+                {
+                    if (!string.Equals(a, existing.Term, StringComparison.OrdinalIgnoreCase) && aliasSet.Add(a))
+                    {
+                        existing.Aliases.Add(a);
+                        changed = true;
+                    }
+                }
+                if (changed)
+                {
+                    rows[idx] = VocabularyRow.FromEntry(existing);
+                    merged++;
+                }
+                else
+                {
+                    skipped++;
+                }
+                continue;
+            }
+
+            if (rows.Count >= VocabularyConfig.MaxEntries)
+            {
+                skipped++;
+                continue;
+            }
+            rows.Add(new VocabularyRow(normTerm, string.Join(L10n.T("，"), entry.Aliases)));
+            added++;
+        }
+        return (added, merged, skipped);
+    }
+
+    /// <summary>导出为纯文本/CSV（UTF-8，每行 <c>写法,别名1,别名2</c>，带简短说明注释）。</summary>
+    public static string ExportText(IEnumerable<VocabularyRow> rows)
+    {
+        var lines = new List<string> { "# VoiceTyper Vocabulary (term, alias1, alias2...)" };
+        foreach (var row in rows)
+        {
+            var entry = row.ToEntry();
+            var term = NormalizedTerm(entry.Term);
+            if (term.Length == 0) continue;
+            if (entry.Aliases.Count == 0)
+            {
+                lines.Add(term);
+            }
+            else
+            {
+                lines.Add(term + "," + string.Join(",", entry.Aliases));
+            }
+        }
+        return string.Join(Environment.NewLine, lines) + Environment.NewLine;
+    }
+
+    /// <summary>判断一行词汇是否命中搜索关键字（同时匹配「写法」与「听起来像」，不区分大小写）。</summary>
+    public static bool MatchesSearch(VocabularyRow row, string query)
+    {
+        var q = (query ?? "").Trim();
+        if (q.Length == 0) return true;
+        return row.Term.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || row.AliasesText.Contains(q, StringComparison.OrdinalIgnoreCase);
+    }
 }

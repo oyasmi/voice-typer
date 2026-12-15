@@ -35,6 +35,7 @@ internal sealed partial class SetupForm
     private readonly TextBox _recentDictationsBox = new();
     private Font? _monoFont;
     private readonly FluentButton _copyDiagnosticsButton = new();
+    private readonly FluentButton _restartLanguageButton = new();
     private string _downloadDetails = "";
     private List<Control>? _buildSuspended;
     private HashSet<Control>? _buildSuspendedSet;
@@ -595,6 +596,10 @@ internal sealed partial class SetupForm
         AddToggleField(general, L10n.T("开机自启"), L10n.T("登录 Windows 时自动启动到系统托盘。"), _startupCheck);
         ConfigureCombo(_interfaceLanguageCombo, Enum.GetValues<AppLanguage>(), value => ((AppLanguage)value).DisplayName());
         AddField(general, L10n.T("界面语言"), L10n.T("保存后重启应用，使全部界面文本生效。"), _interfaceLanguageCombo);
+        StyleButton(_restartLanguageButton, L10n.T("立即重启"), primary: true);
+        _restartLanguageButton.Visible = false;
+        _restartLanguageButton.Click += (_, _) => OnRestartApplication?.Invoke();
+        Add(general, ButtonRow(_restartLanguageButton));
     }
 
     private void BuildDiagnosticsSettings()
@@ -1153,8 +1158,12 @@ internal sealed partial class SetupForm
             _loadedStartup = StartupRegistration.IsEnabled;
             _startupCheck.Checked = _loadedStartup;
             _dirty = false;
+            if (languageChanged && OnRestartApplication is not null)
+            {
+                _restartLanguageButton.Visible = true;
+            }
             SetMessage(_generalMessage, !startupOk ? L10n.T("设置已保存，但开机自启更新失败，请重试。")
-                : languageChanged ? L10n.T("界面语言已保存。请重启 VoiceTyper 使全部界面文本生效。")
+                : languageChanged ? L10n.T("界面语言已保存。点击「立即重启」使全部界面文本生效。")
                 : L10n.T("设置已保存并生效。"), startupOk ? MessageTone.Success : MessageTone.Danger);
         }
         catch (Exception error)

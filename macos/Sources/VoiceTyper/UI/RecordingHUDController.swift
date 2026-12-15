@@ -622,6 +622,17 @@ final class RecordingHUDController: NSWindowController {
         }
     }
 
+    /// 临时以给定位置预览浮窗（设置页切换浮窗位置时立即展示示例）。
+    func previewPosition(_ position: HUDPosition) {
+        updatePosition(position)
+        guard position != .hidden else {
+            if phase == .transient { hideHUD() }
+            return
+        }
+        clearAnchors()
+        previewOpacity(hudOpacity)
+    }
+
     /// 临时以给定不透明度预览 HUD 背景（设置页透明度滑杆用）。
     func previewOpacity(_ opacity: Double) {
         ensureUIBuilt()

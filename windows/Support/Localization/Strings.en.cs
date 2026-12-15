@@ -81,7 +81,7 @@ internal static partial class L10n
         ["所有更改已保存"] = "All changes saved",
         ["提前准备识别引擎，减少首次听写的等待。"] = "Prepare the engine ahead of time to reduce the wait for the first dictation.",
         ["填写服务提供方支持的模型名称。"] = "Enter a model name supported by your provider.",
-        ["听写"] = "Dictation",
+        ["听写"] = "Dictate",
         ["听写浮窗"] = "Dictation overlay",
         ["通常使用自动识别，也可以指定语言。"] = "Auto detection works in most cases; you can also choose a language.",
         ["外观与通用"] = "Appearance and general",
@@ -102,7 +102,7 @@ internal static partial class L10n
         ["预览窗口（秒）"] = "Preview window (seconds)",
         ["运行方式"] = "Model lifecycle",
         ["诊断与帮助"] = "Diagnostics and help",
-        ["智能纠错"] = "Text correction",
+        ["智能纠错"] = "AI Proofreading",
         ["主键"] = "Primary key",
         ["自动模式优先避免蓝牙通话模式影响声音。"] = "Auto mode avoids Bluetooth call mode when possible.",
         // ── 托盘菜单 / 应用级 ────────────────────────────────
@@ -154,8 +154,6 @@ internal static partial class L10n
         ["设置已保存并生效。"] = "Settings saved and applied.",
         ["保存失败：{0}"] = "Save failed: {0}",
         ["重新检测"] = "Check Again",
-        ["界面语言已保存。请重启 VoiceTyper 使全部界面文本生效。"] =
-            "Interface language saved. Restart VoiceTyper to apply it to all interface text.",
 
         // ── 设置窗口：识别页 ────────────────────────────────
         ["模型目录：{0}"] = "Model folder: {0}",
@@ -717,5 +715,36 @@ internal static partial class L10n
         ["麦克风就绪提示音"] = "Microphone ready sound",
         ["麦克风真正开始收音时播放一声轻提示音，避免在启动完成前抢先开口。"] =
             "Play a soft tone once the microphone starts capturing so you don't speak too early.",
+
+        // ── 双端体验对齐新增文案 ─────────────────────────────────
+        ["搜索词汇…"] = "Search vocabulary…",
+        ["导入…"] = "Import…",
+        ["导出…"] = "Export…",
+        ["导入自定义词汇"] = "Import Custom Vocabulary",
+        ["导出自定义词汇"] = "Export Custom Vocabulary",
+        ["文本或 CSV 文件 (*.txt;*.csv)|*.txt;*.csv|所有文件 (*.*)|*.*"] = "Text or CSV files (*.txt;*.csv)|*.txt;*.csv|All files (*.*)|*.*",
+        ["文本文件 (*.txt)|*.txt|CSV 文件 (*.csv)|*.csv"] = "Text files (*.txt)|*.txt|CSV files (*.csv)|*.csv",
+        ["文件中未找到可导入的词汇行。"] = "No importable vocabulary lines were found in the file.",
+        ["已导入：新增 {0} 条、合并 {1} 条、跳过 {2} 条；点「保存并应用」生效。"] =
+            "Imported: {0} added, {1} merged, {2} skipped. Click \"Save and Apply\" to use them.",
+        ["导入失败：{0}"] = "Import failed: {0}",
+        ["已导出 {0} 条词汇。"] = "Exported {0} vocabulary entries.",
+        ["导出失败：{0}"] = "Export failed: {0}",
+        ["再试一次"] = "Try Again",
+        ["前往更换热键…"] = "Change Hotkey…",
+        ["智能纠错（在设置中配置）"] = "AI Proofreading (configure in Settings)",
+        ["指定设备（未连接）"] = "Selected device (disconnected)",
+        ["立即重启"] = "Restart Now",
+        ["界面语言已保存。点击「立即重启」使全部界面文本生效。"] =
+            "Interface language saved. Click \"Restart Now\" to apply all UI text.",
+        ["纠错 API Key 无效或无权限，已使用识别原文"] = "Proofreading API key is invalid or unauthorized; used raw recognition",
+        ["纠错超时，已使用识别原文"] = "Proofreading timed out; used raw recognition",
+        ["纠错请求频繁受限，已使用识别原文"] = "Proofreading rate limited; used raw recognition",
+        ["纠错网络连接失败，已使用识别原文"] = "Proofreading network error; used raw recognition",
+        ["耗时 {0:F2} 秒"] = "Elapsed {0:F2} s",
+        ["返回结果：{0}"] = "Result: {0}",
+        ["设置窗口有尚未保存的更改，直接退出将丢失这些修改。确定要退出吗？"] =
+            "Settings has unsaved changes that will be lost if you quit. Quit anyway?",
+        ["有未保存的设置"] = "Unsaved Settings",
     };
 }

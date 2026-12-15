@@ -47,6 +47,8 @@ internal sealed class AsrSessionTimings
     public bool? TailSpeech;
     /// <summary>终稿的解码方式、最优路径上的热词命中次数与解码耗时；没有终稿推理为 null / 0。</summary>
     public DecodeStats.DecodeMode? DecodeMode;
+    internal enum LlmFallbackKind { None, Auth, Timeout, RateLimited, Network, Server }
+    public LlmFallbackKind LlmFallback;
     public int HotwordHits;
     public long DecodeTicks;
     /// <summary>经词汇表一致性过滤后、实际发给 LLM 的 <c>&lt;asr_hints&gt;</c> 条数。</summary>

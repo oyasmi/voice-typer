@@ -3,6 +3,7 @@ import SwiftUI
 struct RecognitionSettingsView: View {
     @Bindable var vm: SettingsViewModel
     @State private var showingClearTraceConfirm = false
+    @State private var showLLMAPIKey = false
 
     var body: some View {
         Form {
@@ -60,7 +61,21 @@ struct RecognitionSettingsView: View {
                         .fixedSize()
                     }
                     TextField("Base URL", text: $vm.llmBaseURL, prompt: Text("https://api.openai.com/v1"))
-                    SecureField("API Key", text: $vm.llmAPIKey)
+                    HStack {
+                        if showLLMAPIKey {
+                            TextField("API Key", text: $vm.llmAPIKey)
+                        } else {
+                            SecureField("API Key", text: $vm.llmAPIKey)
+                        }
+                        Button {
+                            showLLMAPIKey.toggle()
+                        } label: {
+                            Image(systemName: showLLMAPIKey ? "eye.slash" : "eye")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(showLLMAPIKey ? L("隐藏 API Key") : L("显示 API Key"))
+                        .accessibilityLabel(showLLMAPIKey ? L("隐藏 API Key") : L("显示 API Key"))
+                    }
                     TextField(L("模型"), text: $vm.llmModel, prompt: Text("gpt-4o-mini"))
                     HStack {
                         Text(L("温度"))
@@ -71,6 +86,18 @@ struct RecognitionSettingsView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 28, alignment: .trailing)
                     }
+                    HStack {
+                        Text(L("最大 Token"))
+                        Spacer()
+                        TextField("", value: $vm.llmMaxTokens, format: .number)
+                            .accessibilityLabel(L("最大 Token"))
+                            .frame(width: 68)
+                            .multilineTextAlignment(.trailing)
+                        Stepper("", value: $vm.llmMaxTokens, in: 64...4096, step: 64)
+                            .labelsHidden()
+                            .accessibilityLabel(L("调整最大 Token"))
+                    }
+                    .help(L("限制单次校对响应的最大长度，较长口述会自动适当放宽。"))
                     HStack {
                         Text(L("超时（秒）"))
                         Spacer()

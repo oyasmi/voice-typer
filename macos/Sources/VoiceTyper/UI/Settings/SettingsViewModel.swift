@@ -163,6 +163,7 @@ final class SettingsViewModel {
     var llmAPIKey = ""
     var llmModel = "gpt-4o-mini"
     var llmTemperature = 0.0
+    var llmMaxTokens = 512
     var llmTimeout = 5.0
     var llmStream = false
     var llmTraceLog = false
@@ -214,8 +215,16 @@ final class SettingsViewModel {
     var needsRestartForLanguage = false
     var audioInputPolicy: AudioInputPolicy = .automatic
     var availableInputDevices: [AudioDeviceInfo] = []
+    enum MicTestFeedback: Equatable {
+        case listening
+        case heardSound
+        case noSoundHint
+    }
     var isTestingMicrophone = false
     var microphoneTestLevel: Float = 0
+    var micTestFeedback: MicTestFeedback = .listening
+    var recentMetricsLines: [String] = []
+    var diagnosticsMessage = ""
     var generalMessage = ""
     var generalMessageKind: SettingsMessageKind = .info
 
@@ -245,6 +254,8 @@ final class SettingsViewModel {
     /// 返回值：暂停/恢复请求是否被接受。暂停请求在有进行中的听写时会被拒绝。
     var onSuspendHotkey: ((Bool) -> Bool)?
     var onPreviewHUDOpacity: ((Double) -> Void)?
+    var onPreviewHUDPosition: ((HUDPosition) -> Void)?
+    var onBuildDiagnostics: (() -> String)?
     var onToggleLaunchAtLogin: ((Bool) -> Void)?
     var onOpenKeyboardSettings: (() -> Void)?
     var onStartModelDownload: (() -> Void)?
@@ -279,6 +290,7 @@ final class SettingsViewModel {
     /// 设置页轻量麦克风电平试音实例，离开页面或关窗时立即销毁。
     private var micTestService: AudioCaptureService?
     private var micTestAutoStopWorkItem: DispatchWorkItem?
+    private var micTestSilenceHintWorkItem: DispatchWorkItem?
     /// 忘关保护：避免麦克风测试长时间占用设备与系统麦标。
     private static let micTestAutoStopSeconds: TimeInterval = 20
 
@@ -290,6 +302,7 @@ final class SettingsViewModel {
             || draft.baseURL != saved.baseURL
             || draft.model != saved.model
             || abs(draft.temperature - saved.temperature) > 1e-6
+            || draft.maxTokens != saved.maxTokens
             || abs(draft.timeout - saved.timeout) > 1e-6
             || draft.stream != saved.stream
             || draft.traceLog != saved.traceLog
@@ -304,6 +317,7 @@ final class SettingsViewModel {
         llmBaseURL = saved.baseURL
         llmModel = saved.model
         llmTemperature = saved.temperature
+        llmMaxTokens = saved.maxTokens
         llmTimeout = saved.timeout
         llmStream = saved.stream
         llmTraceLog = saved.traceLog
@@ -389,8 +403,10 @@ final class SettingsViewModel {
     }
 
     var sharedCorrectionSummary: String {
-        let url = loadedConfig.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let model = loadedConfig.llm.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draftURL = llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draftModel = llmModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = draftURL.isEmpty ? loadedConfig.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines) : draftURL
+        let model = draftModel.isEmpty ? loadedConfig.llm.model.trimmingCharacters(in: .whitespacesAndNewlines) : draftModel
         guard !url.isEmpty else { return L("尚未配置智能校对服务商") }
         if assistLLMSource == .reuseCorrection {
             return model.isEmpty ? url : "\(url) · \(model)"
@@ -399,7 +415,9 @@ final class SettingsViewModel {
     }
 
     var hasSharedCorrectionProvider: Bool {
-        !loadedConfig.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let draftURL = llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedURL = loadedConfig.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !draftURL.isEmpty || !savedURL.isEmpty
     }
 
     func assistConfigIssueMessage(_ issue: AssistConfigIssue) -> String {
@@ -655,6 +673,11 @@ final class SettingsViewModel {
                 self.microphoneTestLevel = normalized >= self.microphoneTestLevel
                     ? normalized
                     : self.microphoneTestLevel * 0.72 + normalized * 0.28
+                if level >= AppConstants.silenceRMSThreshold {
+                    self.micTestSilenceHintWorkItem?.cancel()
+                    self.micTestSilenceHintWorkItem = nil
+                    self.micTestFeedback = .heardSound
+                }
             }
         }
         service.onDeviceChanged = { [weak self] in
@@ -667,8 +690,18 @@ final class SettingsViewModel {
             try service.start(inputPolicy: audioInputPolicy)
             micTestService = service
             microphoneTestLevel = 0
+            micTestFeedback = .listening
             isTestingMicrophone = true
             generalMessage = ""
+            micTestSilenceHintWorkItem?.cancel()
+            let silenceHint = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.isTestingMicrophone, self.micTestFeedback == .listening else { return }
+                    self.micTestFeedback = .noSoundHint
+                }
+            }
+            micTestSilenceHintWorkItem = silenceHint
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: silenceHint)
             micTestAutoStopWorkItem?.cancel()
             let autoStop = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated {
@@ -686,6 +719,8 @@ final class SettingsViewModel {
     }
 
     func stopMicrophoneTest() {
+        micTestSilenceHintWorkItem?.cancel()
+        micTestSilenceHintWorkItem = nil
         micTestAutoStopWorkItem?.cancel()
         micTestAutoStopWorkItem = nil
         micTestService?.onLevel = nil
@@ -694,6 +729,15 @@ final class SettingsViewModel {
         micTestService = nil
         isTestingMicrophone = false
         microphoneTestLevel = 0
+        micTestFeedback = .listening
+    }
+
+    func copyDiagnosticsReport() {
+        guard let text = onBuildDiagnostics?() else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        diagnosticsMessage = L("已复制到剪贴板")
     }
 
     func relaunchApp() {
@@ -746,6 +790,7 @@ final class SettingsViewModel {
         let assistKeyResult = loadAPIKeySlot(.llmAssist)
         llmModel = config.llm.model
         llmTemperature = config.llm.temperature
+        llmMaxTokens = config.llm.maxTokens
         llmTimeout = config.llm.timeout
         llmStream = config.llm.stream
         llmTraceLog = config.llm.traceLog
@@ -1010,7 +1055,7 @@ final class SettingsViewModel {
             baseURL: llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines),
             model: llmModel.trimmingCharacters(in: .whitespacesAndNewlines),
             temperature: llmTemperature,
-            maxTokens: loadedConfig.llm.maxTokens,
+            maxTokens: min(4096, max(64, llmMaxTokens)),
             timeout: llmTimeout,
             stream: llmStream,
             traceLog: llmTraceLog,
@@ -1083,8 +1128,14 @@ final class SettingsViewModel {
             mutate: { $0.hotkey = config },
             onSuccess: { [weak self] _ in
                 guard let self else { return }
-                self.hotkeyMessage = successMessage ?? LF("热键已更新为 %@。", config.displayString)
-                self.hotkeyMessageKind = .success
+                let base = successMessage ?? LF("热键已更新为 %@。", config.displayString)
+                if let conflict = Self.hotkeyConflictNote(for: config) {
+                    self.hotkeyMessage = base + "\n" + conflict
+                    self.hotkeyMessageKind = .info
+                } else {
+                    self.hotkeyMessage = base
+                    self.hotkeyMessageKind = .success
+                }
             },
             onFailure: { [weak self] baseline, error in
                 guard let self else { return }
@@ -1176,8 +1227,20 @@ final class SettingsViewModel {
         )
     }
 
+    /// 常见系统 / 通用编辑组合快捷键冲突提醒（仅提示不禁止，对齐 Windows `HotkeyRecording.ConflictNote`）。
+    static func hotkeyConflictNote(for config: HotkeyConfig) -> String? {
+        let mods = Set(config.modifiers.map { $0.lowercased() })
+        let key = config.key.lowercased()
+        let cmdConflicts: Set<String> = ["c", "v", "x", "z", "a", "s", "q", "w", "tab", "space"]
+        if mods == ["cmd"], cmdConflicts.contains(key) {
+            return LF("注意：%@ 是系统或通用编辑的常用快捷键，设为听写热键后它在其他应用里将被拦截。建议换一个不常用的组合。", config.displayString)
+        }
+        return nil
+    }
+
     func commitHUDPosition() {
         let target = hudPosition
+        onPreviewHUDPosition?(target)
         enqueueConfigSave(
             mutate: { $0.ui.hudPosition = target },
             onSuccess: { [weak self] _ in

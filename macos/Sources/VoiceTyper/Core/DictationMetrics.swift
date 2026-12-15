@@ -266,6 +266,68 @@ struct DictationMetrics {
         guard let nanos else { return "-" }
         return String(nanos / 1_000_000)
     }
+
+    /// 供设置页「诊断与最近耗时」展示的零文本单行摘要（仅数字与枚举，与 Windows `BriefLine` 对齐）。
+    func briefLine(at timestamp: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm:ss"
+        let ready = Self.ms(Self.interval(pressedAt, firstBufferAt))
+        let done = Self.ms(Self.interval(releasedAt, doneAt))
+        let asr = Self.ms(Self.interval(timings.finalizeStartedAt, timings.asrCompletedAt))
+        let queue = Self.ms(Self.interval(timings.finalizeDispatchedAt, timings.finalizeInferenceStartedAt))
+        let preview = timings.previewDeliveredCount == 0
+            ? "-" : Self.ms(timings.previewDeliveredNanos / UInt64(timings.previewDeliveredCount))
+        let audio = String(format: "%.1fs", locale: Locale(identifier: "en_US_POSIX"), Double(timings.receivedSamples) / 16_000.0)
+        return "\(formatter.string(from: timestamp))  [\(outcome.rawValue)]  audio=\(audio) ready=\(ready)ms done=\(done)ms asr=\(asr)ms wait=\(queue)ms preview=\(preview)ms"
+    }
+}
+
+/// 内存最近 20 条零文本耗时记录，供设置页诊断面板查看与一键复制（绝不记录任何识别或选区文本）。
+@MainActor
+final class RecentMetricsHistory {
+    static let capacity = 20
+    private(set) var lines: [String] = []
+
+    func record(_ metrics: DictationMetrics, at timestamp: Date = Date()) {
+        lines.insert(metrics.briefLine(at: timestamp), at: 0)
+        if lines.count > Self.capacity {
+            lines.removeLast(lines.count - Self.capacity)
+        }
+    }
+}
+
+/// 脱敏诊断信息生成（仅环境版本、配置枚举与最近耗时，绝不含 API Key、词表或任何用户文本）。
+enum DiagnosticsReport {
+    static func build(
+        appVersion: String,
+        osVersion: String,
+        hotkeyDisplay: String,
+        hotkeyMode: HotkeyMode,
+        engineStatus: String,
+        language: ASRLanguage,
+        llmEnabled: Bool,
+        assistEnabled: Bool,
+        recentLines: [String]
+    ) -> String {
+        var rows = [
+            "VoiceTyper macOS \(appVersion)",
+            "OS: \(osVersion)",
+            "Hotkey: \(hotkeyDisplay) (\(hotkeyMode.rawValue))",
+            "Engine: \(engineStatus)",
+            "Language: \(language.rawValue)",
+            "LLM Correction: \(llmEnabled ? "on" : "off") | Assist: \(assistEnabled ? "on" : "off")",
+            "Recent Dictations (\(recentLines.count)):",
+        ]
+        if recentLines.isEmpty {
+            rows.append("  (none)")
+        } else {
+            for line in recentLines {
+                rows.append("  \(line)")
+            }
+        }
+        return rows.joined(separator: "\n")
+    }
 }
 
 /// 结果卡片关闭原因（独立零文本事件 `result_card_dismissed`）。

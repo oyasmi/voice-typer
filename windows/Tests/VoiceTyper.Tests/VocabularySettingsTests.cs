@@ -98,4 +98,30 @@ public class VocabularySettingsTests
         // 并入已有词条不受上限影响。
         Assert.Equal(0, VocabularyRows.AddFromHistory(rows, "词0", "次0"));
     }
+
+    [Fact]
+    public void ParseMergeExportAndSearch_WorkEndToEnd()
+    {
+        var raw = "# comment\nClaude, 克劳德，可劳德\nVoiceTyper\t语音输入\n\n# ignored\n";
+        var parsed = VocabularyRows.ParseImportText(raw);
+        Assert.Equal(2, parsed.Count);
+        Assert.Equal("Claude", parsed[0].Term);
+        Assert.Equal(new[] { "克劳德", "可劳德" }, parsed[0].ToEntry().Aliases);
+
+        var existing = new List<VocabularyRow> { new("claude", "克劳德") };
+        var (added, merged, skipped) = VocabularyRows.MergeImported(existing, parsed);
+        Assert.Equal(1, added);
+        Assert.Equal(1, merged);
+        Assert.Equal(0, skipped);
+        Assert.Equal(2, existing.Count);
+        Assert.Contains("可劳德", existing[0].ToEntry().Aliases);
+
+        var exported = VocabularyRows.ExportText(existing);
+        Assert.Contains("claude,克劳德,可劳德", exported);
+        Assert.Contains("VoiceTyper,语音输入", exported);
+
+        Assert.True(VocabularyRows.MatchesSearch(existing[0], "CLA"));
+        Assert.True(VocabularyRows.MatchesSearch(existing[0], "可劳德"));
+        Assert.False(VocabularyRows.MatchesSearch(existing[0], "Gemini"));
+    }
 }

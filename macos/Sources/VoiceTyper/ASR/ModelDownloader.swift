@@ -29,6 +29,17 @@ final class ModelDownloader: NSObject {
                 return L("下载已取消。")
             }
         }
+
+        var isRetryable: Bool {
+            switch self {
+            case .cancelled:
+                return false
+            case .httpStatus(_, let code):
+                return !(400..<500).contains(code) || code == 408 || code == 429
+            case .checksumMismatch:
+                return true
+            }
+        }
     }
 
     /// 小文件先行：网络/端点问题能在花掉 230MB 流量之前就暴露。
@@ -42,6 +53,10 @@ final class ModelDownloader: NSObject {
     nonisolated static let totalBytes: Int64 = files.reduce(0) { $0 + $1.sizeHint }
 
     private static let endpointBase = "https://www.modelscope.cn/api/v1/models/iic/SenseVoiceSmall-onnx/repo"
+    private static let huggingFaceMirrors = [
+        "https://huggingface.co/DennisHuang648/SenseVoiceSmall-onnx/resolve/main",
+        "https://hf-mirror.com/DennisHuang648/SenseVoiceSmall-onnx/resolve/main",
+    ]
 
     /// 启用分段并行下载的体积门槛。
     ///
@@ -191,44 +206,50 @@ final class ModelDownloader: NSObject {
         let partURL = dir.appendingPathComponent("\(spec.name).part")
         let resumeDataURL = dir.appendingPathComponent("\(spec.name).resume")
 
-        // 大文件先试分段并行。失败不抛出，而是停用分段并落回下面那条经过实测的单连接
-        // 路径——分段只是优化，绝不能让一个优化把首次安装唯一的必经之路带崩。
-        if !segmentedDownloadDisabled, spec.sizeHint >= Self.segmentedDownloadMinimumBytes {
-            if try await attemptSegmentedDownload(spec, into: dir, partURL: partURL, destURL: destURL, onProgress: onProgress) {
+        let candidateURLs = Self.remoteURLs(for: spec.name)
+
+        // 大文件先试主源分段并行；失败后回落多镜像单连接（ModelScope → HuggingFace → hf-mirror）。
+        if !segmentedDownloadDisabled, spec.sizeHint >= Self.segmentedDownloadMinimumBytes,
+           let primaryURL = candidateURLs.first {
+            if try await attemptSegmentedDownload(spec, remoteURL: primaryURL, into: dir, partURL: partURL, destURL: destURL, onProgress: onProgress) {
                 try? FileManager.default.removeItem(at: resumeDataURL)
                 return
             }
         }
 
         var lastError: Error?
-        for attempt in 0..<2 {
-            if isCancelled { throw DownloadError.cancelled }
-            do {
-                try await performDownload(
-                    url: Self.remoteURL(for: spec.name),
-                    partURL: partURL,
-                    resumeDataURL: resumeDataURL,
-                    // 第二次本地重试强制丢弃 resume 数据、从零开始：陈旧或与本次失败
-                    // 相关的 .resume 内容会让"重试"精确重放同一个失败，跨越一次
-                    // app 重启也不会自愈。
-                    useResumeData: attempt == 0,
-                    onProgress: onProgress
-                )
-                guard await Self.sha256Matches(partURL, spec.sha256) else {
-                    try? FileManager.default.removeItem(at: partURL)
-                    try? FileManager.default.removeItem(at: resumeDataURL)
-                    lastError = DownloadError.checksumMismatch(spec.name)
-                    continue
-                }
-                try Self.install(partURL, to: destURL)
-                try? FileManager.default.removeItem(at: resumeDataURL)
-                // 若分段下载半途失败后回落到单连接并成功安装，清理遗留的 .seg* / .segmeta 碎片。
-                Self.removeSegmentFiles(for: spec, in: dir)
-                return
-            } catch {
+        for (mirrorIndex, url) in candidateURLs.enumerated() {
+            let maxAttempts = mirrorIndex == 0 ? 2 : 1
+            for attempt in 0..<maxAttempts {
                 if isCancelled { throw DownloadError.cancelled }
-                lastError = error
-                if attempt == 0 { AppLog.model.warning("下载 \(spec.name, privacy: .public) 第一次尝试失败，重试: \(String(describing: error), privacy: .public)") }
+                do {
+                    try await performDownload(
+                        url: url,
+                        partURL: partURL,
+                        resumeDataURL: resumeDataURL,
+                        // 仅主源首次尝试复用 .resume；重试或切镜像时丢弃旧 .resume 从零开始。
+                        useResumeData: mirrorIndex == 0 && attempt == 0,
+                        onProgress: onProgress
+                    )
+                    guard await Self.sha256Matches(partURL, spec.sha256) else {
+                        try? FileManager.default.removeItem(at: partURL)
+                        try? FileManager.default.removeItem(at: resumeDataURL)
+                        lastError = DownloadError.checksumMismatch(spec.name)
+                        continue
+                    }
+                    try Self.install(partURL, to: destURL)
+                    try? FileManager.default.removeItem(at: resumeDataURL)
+                    // 若分段下载半途失败后回落到单连接并成功安装，清理遗留的 .seg* / .segmeta 碎片。
+                    Self.removeSegmentFiles(for: spec, in: dir)
+                    return
+                } catch {
+                    if isCancelled { throw DownloadError.cancelled }
+                    lastError = error
+                    AppLog.model.warning("下载 \(spec.name, privacy: .public) 镜像 #\(mirrorIndex + 1) 第 \(attempt + 1) 次失败: \(String(describing: error), privacy: .public)")
+                    if let dlErr = error as? DownloadError, !dlErr.isRetryable {
+                        break // 不可重试 4xx 立即切下一镜像。
+                    }
+                }
             }
         }
         throw lastError ?? DownloadError.checksumMismatch(spec.name)
@@ -307,6 +328,7 @@ final class ModelDownloader: NSObject {
     /// - Throws: 仅在用户取消时抛出 `.cancelled`；其余失败一律吞掉并返回 false。
     private func attemptSegmentedDownload(
         _ spec: FileSpec,
+        remoteURL: URL,
         into dir: URL,
         partURL: URL,
         destURL: URL,
@@ -319,7 +341,7 @@ final class ModelDownloader: NSObject {
             // 避免挂死至 URLSession 默认超时且误置 segmentedDownloadDisabled。
             let task = Task<Bool, Error> { [weak self] in
                 guard let self else { return false }
-                guard let probe = await self.probeRangeSupport(Self.remoteURL(for: spec.name)) else {
+                guard let probe = await self.probeRangeSupport(remoteURL) else {
                     if self.isCancelled || Task.isCancelled { throw DownloadError.cancelled }
                     AppLog.model.info("服务端未确认支持 Range 请求，\(spec.name, privacy: .public) 走单连接下载")
                     self.segmentedDownloadDisabled = true
@@ -370,8 +392,9 @@ final class ModelDownloader: NSObject {
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         guard let (_, response) = try? await segmentSession.data(for: request),
               let http = response as? HTTPURLResponse,
-              http.statusCode == 206,
+              (http.statusCode == 206 || http.statusCode == 200),
               let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
+              Self.contentRangeMatches(contentRange, expectedStart: 0, expectedEnd: 0),
               let total = Self.totalBytes(fromContentRange: contentRange),
               total > 0
         else {
@@ -540,13 +563,20 @@ final class ModelDownloader: NSObject {
                         }
                         do {
                             let (temporaryURL, response) = try await session.download(for: request, delegate: delegate)
-                            guard let http = response as? HTTPURLResponse, http.statusCode == 206 else {
+                            guard let http = response as? HTTPURLResponse,
+                                  (http.statusCode == 206 || http.statusCode == 200) else {
                                 try? FileManager.default.removeItem(at: temporaryURL)
                                 let code = (response as? HTTPURLResponse)?.statusCode ?? -1
                                 throw DownloadError.httpStatus(fileName, code)
                             }
-                            if let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
-                               !Self.contentRangeMatches(contentRange, expectedStart: start, expectedEnd: end) {
+                            if http.statusCode == 200 {
+                                guard let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
+                                      Self.contentRangeMatches(contentRange, expectedStart: start, expectedEnd: end) else {
+                                    try? FileManager.default.removeItem(at: temporaryURL)
+                                    throw DownloadError.httpStatus(fileName, http.statusCode)
+                                }
+                            } else if let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
+                                      !Self.contentRangeMatches(contentRange, expectedStart: start, expectedEnd: end) {
                                 try? FileManager.default.removeItem(at: temporaryURL)
                                 throw DownloadError.checksumMismatch(fileName)
                             }
@@ -655,6 +685,24 @@ final class ModelDownloader: NSObject {
             URLQueryItem(name: "FilePath", value: fileName),
         ]
         return components.url!
+    }
+
+    /// 按 ModelScope → HuggingFace → hf-mirror 顺次返回候选下载地址（与 Windows 同步）。
+    nonisolated static func remoteURLs(for fileName: String) -> [URL] {
+        var urls: [URL] = []
+        var components = URLComponents(string: endpointBase)!
+        components.queryItems = [
+            URLQueryItem(name: "Revision", value: "master"),
+            URLQueryItem(name: "FilePath", value: fileName),
+        ]
+        if let primary = components.url { urls.append(primary) }
+        let encoded = fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileName
+        for mirror in huggingFaceMirrors {
+            if let mirrorURL = URL(string: "\(mirror)/\(encoded)?download=true") {
+                urls.append(mirrorURL)
+            }
+        }
+        return urls
     }
 
     /// 在 detached task 里用 1MB 流式分块计算 SHA-256：内存占用恒定 ~1MB，

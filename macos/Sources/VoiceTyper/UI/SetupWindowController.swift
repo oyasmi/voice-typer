@@ -42,6 +42,10 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     var onSuspendHotkey: ((Bool) -> Bool)?
     /// 实时预览 HUD 背景不透明度。
     var onPreviewHUDOpacity: ((Double) -> Void)?
+    /// 切换浮窗位置时弹出一次示例预览。
+    var onPreviewHUDPosition: ((HUDPosition) -> Void)?
+    /// 生成脱敏诊断信息文本。
+    var onBuildDiagnostics: (() -> String)?
     /// 打开「系统设置 → 键盘」，引导用户解决 Fn 与系统行为的冲突。
     var onOpenKeyboardSettings: (() -> Void)?
     /// 窗口关闭时通知（用于复位"用户主动打开"标记）。
@@ -149,6 +153,12 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     func updateVocabularyReport(_ report: HotwordCompileReport?) {
         ensureUIBuilt()
         viewModel.vocabularyReport = report
+    }
+
+    /// 刷新设置页「诊断与最近耗时」列表（不含用户文本）。
+    func updateRecentMetricsLines(_ lines: [String]) {
+        guard hasBuiltUI else { return }
+        viewModel.recentMetricsLines = lines
     }
 
     /// 听写进行中禁用词汇编辑：编辑会重建控制器，`applyConfig` 会拒绝。
@@ -292,6 +302,8 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         }
         viewModel.onSuspendHotkey = { [weak self] suspend in self?.onSuspendHotkey?(suspend) ?? false }
         viewModel.onPreviewHUDOpacity = { [weak self] opacity in self?.onPreviewHUDOpacity?(opacity) }
+        viewModel.onPreviewHUDPosition = { [weak self] pos in self?.onPreviewHUDPosition?(pos) }
+        viewModel.onBuildDiagnostics = { [weak self] in self?.onBuildDiagnostics?() ?? "" }
         viewModel.onOpenKeyboardSettings = { [weak self] in self?.onOpenKeyboardSettings?() }
         viewModel.onStartModelDownload = { [weak self] in self?.onStartModelDownload?() }
         viewModel.onCancelModelDownload = { [weak self] in self?.onCancelModelDownload?() }

@@ -26,6 +26,9 @@ internal static class CaretLocator
 
             var info = new GUITHREADINFO { cbSize = (uint)Marshal.SizeOf<GUITHREADINFO>() };
             if (!GetGUIThreadInfo(threadId, ref info) || info.hwndCaret == IntPtr.Zero) return false;
+            // 仅接受可见闪烁中的光标，且所属窗口必须是当前前台窗口或其子窗口，避免 HideCaret 残留旧坐标。
+            if ((info.flags & GUI_CARETBLINKING) == 0) return false;
+            if (info.hwndCaret != foreground && !IsChild(foreground, info.hwndCaret)) return false;
             if (!IsUsable(info.rcCaret)) return false;
 
             var topLeft = new POINT { X = info.rcCaret.Left, Y = info.rcCaret.Top };
@@ -45,6 +48,13 @@ internal static class CaretLocator
         }
     }
 
-    /// <summary>应用没有真正放置插入符时矩形是空的（全 0 或高度为 0）。</summary>
-    internal static bool IsUsable(RECT rect) => rect.Bottom > rect.Top && rect.Right >= rect.Left;
+    /// <summary>合理插入符上限高度（对齐 macOS <c>FocusGeometry.isPlausibleCaret</c> 的 400px 阈值）。</summary>
+    internal const int MaxPlausibleCaretHeight = 400;
+
+    /// <summary>应用没有真正放置插入符时矩形是空的（全 0、高度为 0 或异常超大）。</summary>
+    internal static bool IsUsable(RECT rect)
+    {
+        var height = rect.Bottom - rect.Top;
+        return height > 0 && height < MaxPlausibleCaretHeight && rect.Right >= rect.Left;
+    }
 }

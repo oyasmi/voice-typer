@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows.Forms;
 using VoiceTyper.Core;
 using VoiceTyper.Support;
+using static VoiceTyper.Support.NativeMethods;
 
 namespace VoiceTyper.UI;
 
@@ -12,21 +13,28 @@ internal sealed class RecognitionHistoryForm : Form
 {
     private readonly RecognitionHistory _history;
     private readonly Func<string, string?> _copy;
+    private FluentSettingsPalette _theme = FluentSettingsTheme.Current;
+    private readonly TableLayoutPanel _layout = new() { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 5 };
+    private readonly WrapLabel _hint = new();
     private readonly ListBox _entries = new() { Dock = DockStyle.Fill, IntegralHeight = false };
     private readonly TextBox _content = new()
     {
         Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
         ScrollBars = ScrollBars.Vertical, WordWrap = true,
     };
-    private readonly Button _copySelected = new() { AutoSize = true };
-    private readonly Button _copyAll = new() { AutoSize = true };
-    private readonly Button _clear = new() { AutoSize = true };
+    private readonly FlowLayoutPanel _buttons = new() { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
+    private readonly FluentButton _copySelected = new() { Kind = FluentButtonKind.Primary };
+    private readonly FluentButton _copyAll = new() { Kind = FluentButtonKind.Secondary };
+    private readonly FluentButton _clear = new() { Kind = FluentButtonKind.Secondary };
+    private readonly FluentButton _close = new() { Kind = FluentButtonKind.Secondary, DialogResult = DialogResult.Cancel };
     private readonly Label _status = new() { AutoSize = true, Dock = DockStyle.Fill };
+    private bool _themeRefreshQueued;
 
     public RecognitionHistoryForm(RecognitionHistory history, Func<string, string?> copy, Action? onClear = null)
     {
         _history = history;
         _copy = copy;
+        DoubleBuffered = true;
         Text = L10n.T("近期识别历史");
         Font = UiFonts.Get(9.5f);
         AutoScaleDimensions = new SizeF(96, 96);
@@ -34,22 +42,26 @@ internal sealed class RecognitionHistoryForm : Form
         ClientSize = new Size(680, 540);
         MinimumSize = new Size(400, 340);
         StartPosition = FormStartPosition.CenterScreen;
-
-        var layout = new TableLayoutPanel
+        HandleCreated += (_, _) => FluentSettingsTheme.ApplyTitleBar(this, _theme);
+        Load += (_, _) =>
         {
-            Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 5,
+            var area = Screen.FromControl(this).WorkingArea;
+            var min = LogicalToDeviceUnits(new Size(400, 340));
+            var (size, fittedMin) = WindowFit.Fit(Size, min, area);
+            MinimumSize = fittedMin;
+            Bounds = new Rectangle(WindowFit.Center(size, area), size);
         };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.Controls.Add(new Label
-        {
-            Text = L10n.F("最近 {0} 条，新到旧排列；仅保存在内存中，退出即清除。", RecognitionHistory.Capacity),
-            AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(3, 0, 3, 12),
-        }, 0, 0);
+
+        _layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _layout.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        _layout.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+        _layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _hint.Text = L10n.F("最近 {0} 条，新到旧排列；仅保存在内存中，退出即清除。", RecognitionHistory.Capacity);
+        _hint.Margin = new Padding(3, 0, 3, 12);
+        _layout.Controls.Add(_hint, 0, 0);
+
         _entries.AccessibleName = L10n.T("识别记录列表");
         _entries.FormattingEnabled = true;
         _entries.Format += (_, e) =>
@@ -77,11 +89,11 @@ internal sealed class RecognitionHistoryForm : Form
             }
         };
         _entries.SelectedIndexChanged += (_, _) => ShowSelection();
-        layout.Controls.Add(_entries, 0, 1);
+        _layout.Controls.Add(_entries, 0, 1);
         _content.AccessibleName = L10n.T("所选记录全文");
-        layout.Controls.Add(_content, 0, 2);
+        _layout.Controls.Add(_content, 0, 2);
 
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
+        _buttons.Margin = new Padding(0, 8, 0, 4);
         _copySelected.Text = L10n.T("复制所选条目");
         _copySelected.Click += (_, _) =>
         {
@@ -96,14 +108,53 @@ internal sealed class RecognitionHistoryForm : Form
             RefreshEntries();
             onClear?.Invoke();
         };
-        var close = new Button { Text = L10n.T("关闭"), AutoSize = true, DialogResult = DialogResult.Cancel };
-        close.Click += (_, _) => Close();
-        CancelButton = close;
-        buttons.Controls.AddRange(new Control[] { _copySelected, _copyAll, _clear, close });
-        layout.Controls.Add(buttons, 0, 3);
-        layout.Controls.Add(_status, 0, 4);
-        Controls.Add(layout);
+        _close.Text = L10n.T("关闭");
+        _close.Click += (_, _) => Close();
+        CancelButton = _close;
+        _buttons.Controls.AddRange(new Control[] { _copySelected, _copyAll, _clear, _close });
+        _layout.Controls.Add(_buttons, 0, 3);
+        _layout.Controls.Add(_status, 0, 4);
+        Controls.Add(_layout);
+        ApplyTheme();
         RefreshEntries();
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int WmSettingChange = 0x001A;
+        const int WmThemeChanged = 0x031A;
+        base.WndProc(ref m);
+        if (m.Msg is WmSettingChange or WmThemeChanged && !_themeRefreshQueued && IsHandleCreated)
+        {
+            _themeRefreshQueued = true;
+            BeginInvoke(() =>
+            {
+                _themeRefreshQueued = false;
+                if (!IsDisposed) ApplyTheme();
+            });
+        }
+    }
+
+    private void ApplyTheme()
+    {
+        _theme = FluentSettingsTheme.Current;
+        BackColor = _theme.WindowBack;
+        ForeColor = _theme.TextPrimary;
+        _layout.BackColor = _theme.WindowBack;
+        _buttons.BackColor = _theme.WindowBack;
+        _hint.BackColor = _theme.WindowBack;
+        _hint.ForeColor = _theme.TextSecondary;
+        _entries.BackColor = _theme.InputBack;
+        _entries.ForeColor = _theme.InputText;
+        _content.BackColor = _theme.InputBack;
+        _content.ForeColor = _theme.InputText;
+        _status.BackColor = _theme.WindowBack;
+        _status.ForeColor = _theme.TextSecondary;
+        _copySelected.ApplyTheme(_theme);
+        _copyAll.ApplyTheme(_theme);
+        _clear.ApplyTheme(_theme);
+        _close.ApplyTheme(_theme);
+        if (IsHandleCreated) FluentSettingsTheme.ApplyTitleBar(this, _theme);
     }
 
     /// <summary>窗口打开期间的新结果实时可见；正在查看旧记录时尽量保留选择。</summary>
@@ -130,7 +181,7 @@ internal sealed class RecognitionHistoryForm : Form
         _content.Text = (_entries.SelectedItem as RecognitionHistory.Entry)?.Text ?? "";
         _copySelected.Enabled = _entries.SelectedItem is RecognitionHistory.Entry;
         _status.Text = _entries.Items.Count == 0 ? L10n.T("暂无识别记录") : "";
-        _status.ForeColor = SystemColors.ControlText;
+        _status.ForeColor = _theme.TextSecondary;
     }
 
     private void Copy(string text)
@@ -138,6 +189,6 @@ internal sealed class RecognitionHistoryForm : Form
         if (string.IsNullOrEmpty(text)) return;
         var error = _copy(text);
         _status.Text = error ?? L10n.T("已复制");
-        _status.ForeColor = error is null ? Color.SeaGreen : Color.Firebrick;
+        _status.ForeColor = error is null ? _theme.Success : _theme.Danger;
     }
 }

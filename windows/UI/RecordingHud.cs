@@ -192,8 +192,8 @@ internal sealed class RecordingHud : Form
 
     // ─── 公共接口 ─────────────────────────────────────────────────
 
-    /// <summary>已按下热键、麦克风正在打开：冷灰/紫光低幅唤醒波、不计时，明确传达"正在唤醒麦克风"。</summary>
-    public void ShowPreparing(HudTheme theme = HudTheme.Dictation, string? customStatus = null)
+    /// <summary>已按下热键、麦克风正在打开：冷灰/紫光低幅唤醒波、不计时，明确传达"正在唤醒麦克风"或"正在读取选区"。</summary>
+    public void ShowPreparing(HudTheme theme = HudTheme.Dictation, string? customStatus = null, HudShortcutBadge? shortcutBadge = null)
     {
         if (SuppressesProgress) return;
         ResetTimers();
@@ -205,7 +205,7 @@ internal sealed class RecordingHud : Form
         _glyph = Glyph.None;
         _accent = theme == HudTheme.Assist ? AssistStartColor : PreparingColor;
         _activeInputDeviceName = null;
-        _shortcutBadge = null;
+        _shortcutBadge = shortcutBadge;
         _preparingStatusText = !string.IsNullOrWhiteSpace(customStatus)
             ? customStatus!
             : L10n.T("麦克风启动中…");
@@ -215,6 +215,15 @@ internal sealed class RecordingHud : Form
         _pendingPaintReady = false;
         Present(anchorToScreen: true);
         EnsureFrameLoopRunning();
+    }
+
+    /// <summary>仅当当前仍停留在选区读取等待态时隐藏浮窗，防止迟到回调冲掉已切入录音/错误的新阶段。</summary>
+    public void HideSelectionWaiting()
+    {
+        if (_phase == Phase.Preparing && _theme == HudTheme.Assist)
+        {
+            HideHud();
+        }
     }
 
     /// <param name="inputDeviceName">本次录音实际使用的输入设备名。</param>
@@ -451,9 +460,10 @@ internal sealed class RecordingHud : Form
         string? note = null,
         string? customStatus = null,
         HudTheme theme = HudTheme.Dictation,
-        HudShortcutBadge? shortcutBadge = null)
+        HudShortcutBadge? shortcutBadge = null,
+        bool showsWhenHidden = false)
     {
-        if (SuppressesProgress) return;
+        if (SuppressesProgress && !showsWhenHidden) return;
         var hasNote = !string.IsNullOrEmpty(note);
         var accent = hasNote
             ? RecognizingColor
@@ -463,7 +473,7 @@ internal sealed class RecordingHud : Form
             note ?? "",
             Glyph.Check,
             accent,
-            TimeSpan.FromSeconds(hasNote ? 1.8 : (shortcutBadge is not null ? 1.2 : 0.7)),
+            TimeSpan.FromSeconds(showsWhenHidden ? 2.5 : (hasNote ? 1.8 : (shortcutBadge is not null ? 1.2 : 0.7))),
             shortcutBadge);
     }
 
@@ -483,16 +493,22 @@ internal sealed class RecordingHud : Form
             RecognizingColor,
             TimeSpan.FromSeconds(2.5));
 
-    public void ShowNotice(string status, string message) =>
+    public void ShowNotice(string status, string message)
+    {
+        if (_phase is Phase.Preparing or Phase.Recording or Phase.Recognizing or Phase.Inserting) return;
         ShowTransient(status, message, Glyph.Exclaim, RecognizingColor, TimeSpan.FromSeconds(2.5));
+    }
 
-    public void ShowCopied() =>
+    public void ShowCopied()
+    {
+        if (_phase is Phase.Preparing or Phase.Recording or Phase.Recognizing or Phase.Inserting) return;
         ShowTransient(
             L10n.T("已复制"),
             L10n.T("上一次的识别结果已复制到剪贴板，可手动粘贴。"),
             Glyph.Check,
             SuccessColor,
             TimeSpan.FromSeconds(1.8));
+    }
 
     public void ShowCanceled()
     {

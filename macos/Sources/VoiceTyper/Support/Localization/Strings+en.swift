@@ -720,5 +720,31 @@ extension L10n {
         "改写中 · 保留原文": "Rewriting · Keeping original",
         "关闭": "Close",
         "%d 字": "%d chars",
+
+        // MARK: - 双端对齐新增文案
+        "查看完整历史…": "View Full History…",
+        "最近 %d 条，新到旧排列；仅保存在内存中，退出即清除。":
+            "Last %d entries, newest first. Kept in memory only and cleared on quit.",
+        "复制所选条目": "Copy Selected",
+        "全部复制（旧到新）": "Copy All (Oldest First)",
+        "暂无识别记录": "No recent results yet",
+        "已复制": "Copied",
+        "显示 API Key": "Show API Key",
+        "隐藏 API Key": "Hide API Key",
+        "最大 Token": "Max Tokens",
+        "调整最大 Token": "Adjust Max Tokens",
+        "限制单次校对响应的最大长度，较长口述会自动适当放宽。":
+            "Limits the maximum length of a proofreading response; longer dictations relax automatically.",
+        "能听到声音了，这支麦克风可以用。": "Sound detected — this microphone is working.",
+        "3 秒内未检测到声音，请检查麦克风是否静音或在上方切换输入设备。":
+            "No sound detected in 3 seconds. Check mute state or switch input device above.",
+        "诊断与最近耗时": "Diagnostics & Recent Timings",
+        "尚无本次运行的听写耗时记录。": "No dictation timing records in this session yet.",
+        "复制诊断信息": "Copy Diagnostics",
+        "已复制到剪贴板": "Copied to clipboard",
+        "仅包含系统版本、状态与最近 20 次毫秒级耗时，绝不含识别内容、词表或 API Key。":
+            "Includes only OS version, status, and the last 20 millisecond timing lines — never transcripts, vocabulary, or API keys.",
+        "注意：%@ 是系统或通用编辑的常用快捷键，设为听写热键后它在其他应用里将被拦截。建议换一个不常用的组合。":
+            "Note: %@ is a common system or editing shortcut and will be intercepted in other apps. Consider choosing a less common combination.",
     ]
 }
