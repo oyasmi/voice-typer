@@ -163,7 +163,7 @@ final class SettingsViewModel {
     var llmAPIKey = ""
     var llmModel = "gpt-4o-mini"
     var llmTemperature = 0.0
-    var llmMaxTokens = 512
+    var llmMaxTokens = LLMConfig().maxTokens
     var llmTimeout = 5.0
     var llmStream = false
     var llmTraceLog = false
@@ -893,6 +893,9 @@ final class SettingsViewModel {
         if previous.llm.temperature != config.llm.temperature {
             llmTemperature = config.llm.temperature
         }
+        if previous.llm.maxTokens != config.llm.maxTokens {
+            llmMaxTokens = config.llm.maxTokens
+        }
         if previous.llm.timeout != config.llm.timeout {
             llmTimeout = config.llm.timeout
         }
@@ -1027,6 +1030,7 @@ final class SettingsViewModel {
                 self.llmBaseURL = applied.llm.baseURL
                 self.llmModel = applied.llm.model
                 self.llmTemperature = applied.llm.temperature
+                self.llmMaxTokens = applied.llm.maxTokens
                 self.llmTimeout = applied.llm.timeout
                 self.llmStream = applied.llm.stream
                 self.llmTraceLog = applied.llm.traceLog
@@ -1058,7 +1062,7 @@ final class SettingsViewModel {
             baseURL: llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines),
             model: llmModel.trimmingCharacters(in: .whitespacesAndNewlines),
             temperature: llmTemperature,
-            maxTokens: min(4096, max(64, llmMaxTokens)),
+            maxTokens: min(8192, max(64, llmMaxTokens)),
             timeout: llmTimeout,
             stream: llmStream,
             traceLog: llmTraceLog,

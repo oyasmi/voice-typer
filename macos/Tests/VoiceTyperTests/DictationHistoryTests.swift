@@ -9,7 +9,7 @@ final class DictationHistoryTests: XCTestCase {
             history.record("第\(index)条", kind: .inserted)
         }
         XCTAssertEqual(history.entries.count, DictationHistory.capacity)
-        XCTAssertEqual(history.entries.first?.text, "第12条")
+        XCTAssertEqual(history.entries.first?.text, "第\(DictationHistory.capacity + 2)条")
         XCTAssertEqual(history.entries.last?.text, "第3条", "最旧的三条被淘汰")
     }
 

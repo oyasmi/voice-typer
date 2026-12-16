@@ -71,7 +71,11 @@ final class ModelDownloaderTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let spec = ModelDownloader.FileSpec(name: "config.yaml", sha256: String(repeating: "0", count: 64), sizeHint: 100)
 
-        DownloadStubURLProtocol.handler = { _ in (404, Data("not found".utf8)) }
+        let attemptCounter = AttemptCounter()
+        DownloadStubURLProtocol.handler = { _ in
+            attemptCounter.increment()
+            return (404, Data("not found".utf8))
+        }
         let downloader = ModelDownloader(
             sessionConfiguration: stubbedSessionConfiguration(),
             fileSpecs: [spec],
@@ -89,6 +93,11 @@ final class ModelDownloaderTests: XCTestCase {
                 XCTFail("期望 httpStatus 错误，实际是 \(error)")
             }
         }
+        XCTAssertEqual(
+            attemptCounter.count,
+            ModelDownloader.remoteURLs(for: spec.name).count,
+            "不可重试的 404 应每个镜像仅尝试一次并立即切换下一镜像"
+        )
         XCTAssertFalse(
             FileManager.default.fileExists(atPath: dir.appendingPathComponent(spec.name).path),
             "非 2xx 响应体不应被当成模型文件落盘"
@@ -144,7 +153,42 @@ final class ModelDownloaderTests: XCTestCase {
             }
             XCTAssertEqual(name, "am.mvn")
         }
-        XCTAssertEqual(attemptCounter.count, 2, "校验失败应重试一次后放弃")
+        XCTAssertEqual(
+            attemptCounter.count,
+            ModelDownloader.remoteURLs(for: spec.name).count + 1,
+            "校验失败应主源重试一次并顺次尝试全部回退镜像后放弃"
+        )
+    }
+
+    func testFallbackMirrorSucceedsAfterPrimaryHTTPFailure() async throws {
+        let dir = try tempDestination()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let content = Data("valid-content".utf8)
+        let spec = ModelDownloader.FileSpec(
+            name: "config.yaml",
+            sha256: "b60048f0ad4e6c4a795cb5596f9f5246e360ebba8b7a0246a9b45c5f44ff5bec",
+            sizeHint: Int64(content.count)
+        )
+
+        let attemptCounter = AttemptCounter()
+        DownloadStubURLProtocol.handler = { request in
+            attemptCounter.increment()
+            if request.url?.host == "www.modelscope.cn" {
+                return (404, Data("not found".utf8))
+            }
+            return (200, content)
+        }
+        let downloader = ModelDownloader(
+            sessionConfiguration: stubbedSessionConfiguration(),
+            fileSpecs: [spec],
+            downloadDestination: dir
+        )
+
+        try await downloader.downloadAll { _ in }
+
+        XCTAssertEqual(attemptCounter.count, 2, "主源 404 后应立即切到首个镜像并成功")
+        let destination = dir.appendingPathComponent(spec.name)
+        XCTAssertEqual(try Data(contentsOf: destination), content)
     }
 
     func testCancelDuringRetryStopsImmediately() async throws {

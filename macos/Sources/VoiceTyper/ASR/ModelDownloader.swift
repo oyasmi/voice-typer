@@ -723,8 +723,14 @@ final class ModelDownloader: NSObject {
 
     nonisolated private static func fileName(for task: URLSessionTask) -> String? {
         guard let url = task.originalRequest?.url else { return nil }
-        return URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first(where: { $0.name == "FilePath" })?.value
+        if let queryName = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "FilePath" })?.value,
+           !queryName.isEmpty {
+            return queryName
+        }
+        let pathName = url.lastPathComponent
+        guard !pathName.isEmpty, pathName != "/" else { return nil }
+        return pathName
     }
 }
 
@@ -809,9 +815,7 @@ extension ModelDownloader: URLSessionDownloadDelegate {
         if !isUserCancellingSingleTask,
            let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
            let downloadTask = task as? URLSessionDownloadTask,
-           let originalURL = downloadTask.originalRequest?.url,
-           let fileName = URLComponents(url: originalURL, resolvingAgainstBaseURL: false)?
-               .queryItems?.first(where: { $0.name == "FilePath" })?.value {
+           let fileName = Self.fileName(for: downloadTask) {
             let resumeDataURL = downloadDestination.appendingPathComponent("\(fileName).resume")
             try? resumeData.write(to: resumeDataURL, options: .atomic)
         }

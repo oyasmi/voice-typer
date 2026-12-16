@@ -422,7 +422,10 @@ final class P0P1HardeningTests: XCTestCase {
         vm.commitHUDOpacity()
         vm.hudPosition = .bottomRight
         vm.commitHUDPosition()
-        try? await Task.sleep(nanoseconds: 120_000_000)
+        let deadline = Date().addingTimeInterval(2.0)
+        while savedConfigs.count < 2, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
 
         XCTAssertEqual(savedConfigs.count, 2)
         XCTAssertEqual(savedConfigs.last?.ui.opacity ?? 0, 0.70, accuracy: 1e-6)
