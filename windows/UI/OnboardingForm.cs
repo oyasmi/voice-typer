@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Windows.Forms;
 using VoiceTyper.Asr;
 using VoiceTyper.Core;
@@ -23,7 +25,7 @@ namespace VoiceTyper.UI;
 internal sealed class OnboardingForm : Form
 {
     internal const int LogicalDefaultWidth = 660;
-    internal const int LogicalDefaultHeight = 540;
+    internal const int LogicalDefaultHeight = 580;
     internal const int LogicalMinWidth = 560;
     internal const int LogicalMinHeight = 440;
 
@@ -50,9 +52,9 @@ internal sealed class OnboardingForm : Form
     private readonly FluentButton _primaryButton = new();
 
     // 内容区控件（按步骤显示 / 隐藏）
+    private readonly OnboardingHeroIcon _heroIcon = new();
     private readonly Label _heroTitleLabel = new();
     private readonly Label _bodyLabel = new();
-    private readonly Label _welcomeSectionLabel = new();
     private readonly OnboardingModesCard _welcomeModesCard = new();
     private readonly Label _statusLabel = new();
     private readonly Label _detailLabel = new();
@@ -119,15 +121,14 @@ internal sealed class OnboardingForm : Form
         _footerPanel.Controls.AddRange(new Control[] { _backButton, _primaryButton });
 
         _heroTitleLabel.AutoSize = false;
+        _heroTitleLabel.UseMnemonic = false;
         _heroTitleLabel.TextAlign = ContentAlignment.TopLeft;
-        _heroTitleLabel.Font = UiFonts.Get(14.5f, bold: true);
+        _heroTitleLabel.Font = UiFonts.Get(13.5f, bold: true);
 
         _bodyLabel.AutoSize = false;
+        _bodyLabel.UseMnemonic = false;
         _bodyLabel.TextAlign = ContentAlignment.TopLeft;
-
-        _welcomeSectionLabel.AutoSize = false;
-        _welcomeSectionLabel.TextAlign = ContentAlignment.MiddleLeft;
-        _welcomeSectionLabel.Font = UiFonts.Get(9f, bold: true);
+        _bodyLabel.Font = UiFonts.Get(9.25f);
 
         _statusLabel.AutoSize = false;
         _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
@@ -171,7 +172,7 @@ internal sealed class OnboardingForm : Form
 
         _content.Controls.AddRange(new Control[]
         {
-            _heroTitleLabel, _bodyLabel, _welcomeSectionLabel, _welcomeModesCard,
+            _heroIcon, _heroTitleLabel, _bodyLabel, _welcomeModesCard,
             _statusLabel, _detailLabel, _progress, _actionButton, _secondaryButton,
             _trialBox, _deviceCaption, _deviceCombo, _micTest,
         });
@@ -235,9 +236,9 @@ internal sealed class OnboardingForm : Form
 
         _headerTitleLabel.ForeColor = palette.TextPrimary;
         _stepLabel.ForeColor = palette.TextSecondary;
+        _heroIcon.BackColor = palette.WindowBack;
         _heroTitleLabel.ForeColor = palette.TextPrimary;
         _bodyLabel.ForeColor = palette.TextSecondary;
-        _welcomeSectionLabel.ForeColor = palette.TextSecondary;
         _detailLabel.ForeColor = palette.TextSecondary;
         _deviceCaption.ForeColor = palette.TextPrimary;
 
@@ -481,12 +482,12 @@ internal sealed class OnboardingForm : Form
     }
 
     /// <summary>
-    /// 按当前文本把标签撑到刚好放得下（宽度统一对齐 <see cref="_contentInnerWidth"/>）。
+    /// 按当前文本把标签撑到刚好放得下（默认宽度对齐 <see cref="_contentInnerWidth"/>）。
     /// 英文通常比中文长出一到两行，动态测高可避免截断与重叠。
     /// </summary>
-    private int FitHeight(Label label, int maxHeight = int.MaxValue)
+    private int FitHeight(Label label, int maxHeight = int.MaxValue, int? width = null)
     {
-        label.Width = _contentInnerWidth;
+        label.Width = width ?? _contentInnerWidth;
         if (string.IsNullOrEmpty(label.Text))
         {
             label.Height = 0;
@@ -505,25 +506,42 @@ internal sealed class OnboardingForm : Form
     private int LayoutWelcome()
     {
         var topY = S(18);
+        var hasIcon = _heroIcon.HasImage;
+        var iconSize = S(52);
+        var iconGap = S(14);
+        var textX = hasIcon ? _contentPadX + iconSize + iconGap : _contentPadX;
+        var textWidth = Math.Max(S(200), _contentPadX + _contentInnerWidth - textX);
 
-        _heroTitleLabel.Text = _model.HotkeyMode == HotkeyMode.Hold
+        _heroTitleLabel.Text = L10n.T("一键三用：听写 · 改写 · 回复");
+        _heroTitleLabel.Location = new Point(textX, topY);
+        _shown.Add(_heroTitleLabel);
+        FitHeight(_heroTitleLabel, width: textWidth);
+
+        _bodyLabel.Text = L10n.F("同一个热键 {0} 搞定三种用法；语音识别完全在这台电脑离线完成，录音不离开设备。", _model.HotkeyDisplay);
+        _bodyLabel.ForeColor = _theme.TextSecondary;
+        _bodyLabel.Location = new Point(textX, _heroTitleLabel.Bottom + S(3));
+        _shown.Add(_bodyLabel);
+        FitHeight(_bodyLabel, width: textWidth);
+
+        var heroBottom = _bodyLabel.Bottom;
+        if (hasIcon)
+        {
+            var textBlockH = _bodyLabel.Bottom - topY;
+            var iconY = topY + Math.Max(0, (textBlockH - iconSize) / 2);
+            _heroIcon.SetBounds(_contentPadX, iconY, iconSize, iconSize);
+            _shown.Add(_heroIcon);
+            heroBottom = Math.Max(heroBottom, _heroIcon.Bottom);
+        }
+
+        var dictateHeadline = _model.HotkeyMode == HotkeyMode.Hold
             ? L10n.F("按住 {0} 说话，松开就上屏", _model.HotkeyDisplay)
             : L10n.F("按一下 {0} 说话，再按一下上屏", _model.HotkeyDisplay);
-        Place(_heroTitleLabel, topY);
-        FitHeight(_heroTitleLabel);
-
-        _bodyLabel.Text = L10n.T("语音识别完全在这台电脑上完成，音频不会离开设备，也不需要联网。");
-        _bodyLabel.ForeColor = _theme.TextSecondary;
-        PlaceBelow(_bodyLabel, _heroTitleLabel, 4);
-        FitHeight(_bodyLabel);
-
-        _welcomeSectionLabel.Text = L10n.T("一键三用：听写 · 改写 · 回复");
-        PlaceBelow(_welcomeSectionLabel, _bodyLabel, 14);
-        FitHeight(_welcomeSectionLabel);
-
-        var dictateDetail = _model.HotkeyMode == HotkeyMode.Hold
-            ? L10n.F("没有选中文字时，按住 {0} 说话，看到浮窗再开口，松开直接写进光标处；随时按 Esc 取消。", _model.HotkeyDisplay)
-            : L10n.F("没有选中文字时，按一下 {0} 说话，说完再按一下写进光标处；随时按 Esc 取消。", _model.HotkeyDisplay);
+        var rewriteHeadline = _model.HotkeyMode == HotkeyMode.Hold
+            ? L10n.T("选中文字说怎么改，松开就改好")
+            : L10n.T("选中文字说怎么改，再按一下改好");
+        var replyHeadline = _model.HotkeyMode == HotkeyMode.Hold
+            ? L10n.T("选中文字提问或回消息，松开出回复")
+            : L10n.T("选中文字提问或回消息，再按一下出回复");
 
         _welcomeModesCard.Configure(
             _contentInnerWidth,
@@ -532,21 +550,27 @@ internal sealed class OnboardingForm : Form
                 OnboardingModeIcon.Mic,
                 L10n.T("听写"),
                 L10n.T("默认离线"),
-                dictateDetail,
+                L10n.T("插入光标处"),
+                dictateHeadline,
+                L10n.T("没有选中文字时直接写进光标处，看到浮窗再开口；随时按 Esc 取消。"),
                 OnboardingModeTone.Dictate),
             new OnboardingModeItem(
                 OnboardingModeIcon.Wand,
                 L10n.T("改写"),
                 L10n.T("可选 AI"),
-                L10n.T("选中文字说出要求，得到它的新版本：翻译、润色、改语气、续写，或直接说出新内容。"),
+                L10n.T("可编辑处原地替换"),
+                rewriteHeadline,
+                L10n.T("用同一热键说出要求：翻译、润色、改语气、续写，或直接说出新内容。"),
                 OnboardingModeTone.Rewrite),
             new OnboardingModeItem(
                 OnboardingModeIcon.Reply,
                 L10n.T("回复"),
                 L10n.T("可选 AI"),
-                L10n.T("选中文字提问或说出回复意图：回答你的提问，或替你回复对方（如问代码含义、总结要点、起草邮件与消息回复）。"),
+                L10n.T("结果卡片 · 原文不动"),
+                replyHeadline,
+                L10n.T("用同一热键说出想法：回答你的提问，或替你回复对方（如问代码含义、总结要点、起草邮件与消息）。"),
                 OnboardingModeTone.Reply));
-        PlaceBelow(_welcomeModesCard, _welcomeSectionLabel, 6);
+        Place(_welcomeModesCard, heroBottom + S(14));
 
         var footnote = L10n.T("可编辑的文字原地替换（可 Ctrl+Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。改写与回复默认关闭，可在「设置 → 改写与回复」开启；之后随时可从托盘菜单的「使用引导...」再次打开。");
         // 模型在首次启动时就已经开始在后台下载：欢迎页就告诉用户，别让他以为还没开始。
@@ -853,6 +877,8 @@ internal sealed class OnboardingForm : Form
         OnboardingModeIcon Icon,
         string Title,
         string Badge,
+        string Outcome,
+        string Headline,
         string Detail,
         OnboardingModeTone Tone);
 
@@ -865,13 +891,81 @@ internal sealed class OnboardingForm : Form
     }
 
     /// <summary>
-    /// 引导首页的「一键三用」Fluent 圆角说明卡：绘制圆角描边、行间分割线、矢量图标徽章与胶囊标签，
-    /// 文字主体使用原生 <see cref="Label"/> 呈现以保留 UIA 无障碍与精确换行测高。
+    /// 欢迎页左上角高清应用图标：从 <c>Assets\icon.ico</c> 加载高分辨率帧并用双三次插值绘制，
+    /// 高 DPI 下保持锐利；资源不可达时自动隐藏不占位。
+    /// </summary>
+    private sealed class OnboardingHeroIcon : Control
+    {
+        private Bitmap? _bitmap;
+
+        public bool HasImage => _bitmap is not null;
+
+        public OnboardingHeroIcon()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            TabStop = false;
+            _bitmap = TryLoadIconBitmap();
+        }
+
+        private static Bitmap? TryLoadIconBitmap()
+        {
+            try
+            {
+                var asmDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+                if (string.IsNullOrEmpty(asmDir)) return null;
+                var path = Path.Combine(asmDir, "Assets", "icon.ico");
+                if (!File.Exists(path)) return null;
+                using var icon = new Icon(path, new Size(256, 256));
+                return icon.ToBitmap();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            if (_bitmap is null) return;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(_bitmap, new Rectangle(0, 0, Width, Height));
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _bitmap?.Dispose();
+                _bitmap = null;
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>
+    /// 引导首页的「一键三用」三张独立 Fluent 2 模式卡片：每张卡各自绘制圆角边框、左侧语义强调条、
+    /// 矢量图标底块与胶囊徽章；文字主体使用原生 <see cref="Label"/> 呈现以保留 UIA 无障碍与精确换行测高。
     /// </summary>
     private sealed class OnboardingModesCard : Panel
     {
+        private sealed record ModeCardRow(
+            Label Title,
+            Label Outcome,
+            Label Headline,
+            Label Detail,
+            OnboardingModeItem Item,
+            Rectangle CardRect,
+            Rectangle AccentBarRect,
+            Rectangle IconRect,
+            Rectangle BadgeRect);
+
         private FluentSettingsPalette _palette = FluentSettingsTheme.Current;
-        private readonly List<(Label Title, Label Detail, OnboardingModeItem Item, Rectangle IconRect, Rectangle BadgeRect, int DividerY)> _rows = new();
+        private readonly List<ModeCardRow> _rows = new();
         private float _scale = 1f;
 
         public OnboardingModesCard()
@@ -884,11 +978,15 @@ internal sealed class OnboardingForm : Form
         public void ApplyTheme(FluentSettingsPalette palette)
         {
             _palette = palette;
-            BackColor = palette.CardBack;
+            BackColor = palette.WindowBack;
             foreach (var row in _rows)
             {
                 row.Title.BackColor = palette.CardBack;
                 row.Title.ForeColor = palette.TextPrimary;
+                row.Outcome.BackColor = palette.CardBack;
+                row.Outcome.ForeColor = palette.TextSecondary;
+                row.Headline.BackColor = palette.CardBack;
+                row.Headline.ForeColor = palette.TextPrimary;
                 row.Detail.BackColor = palette.CardBack;
                 row.Detail.ForeColor = palette.TextSecondary;
             }
@@ -903,47 +1001,84 @@ internal sealed class OnboardingForm : Form
             SuspendLayout();
             try
             {
+                BackColor = _palette.WindowBack;
+
                 while (_rows.Count < items.Length)
                 {
                     var title = new Label
                     {
                         AutoSize = false,
-                        Font = UiFonts.Get(9.5f, bold: true),
+                        UseMnemonic = false,
+                        Font = UiFonts.Get(9.25f, bold: true),
                         BackColor = _palette.CardBack,
                         ForeColor = _palette.TextPrimary,
                         TextAlign = ContentAlignment.MiddleLeft,
                     };
+                    var outcome = new Label
+                    {
+                        AutoSize = false,
+                        UseMnemonic = false,
+                        Font = UiFonts.Get(8.25f),
+                        BackColor = _palette.CardBack,
+                        ForeColor = _palette.TextSecondary,
+                        TextAlign = ContentAlignment.MiddleRight,
+                    };
+                    var headline = new Label
+                    {
+                        AutoSize = false,
+                        UseMnemonic = false,
+                        Font = UiFonts.Get(10.75f, bold: true),
+                        BackColor = _palette.CardBack,
+                        ForeColor = _palette.TextPrimary,
+                        TextAlign = ContentAlignment.TopLeft,
+                    };
                     var detail = new Label
                     {
                         AutoSize = false,
-                        Font = UiFonts.Get(8.75f),
+                        UseMnemonic = false,
+                        Font = UiFonts.Get(8.5f),
                         BackColor = _palette.CardBack,
                         ForeColor = _palette.TextSecondary,
                         TextAlign = ContentAlignment.TopLeft,
                     };
                     Controls.Add(title);
+                    Controls.Add(outcome);
+                    Controls.Add(headline);
                     Controls.Add(detail);
-                    _rows.Add((title, detail, default, Rectangle.Empty, Rectangle.Empty, -1));
+                    _rows.Add(new ModeCardRow(title, outcome, headline, detail, default,
+                        Rectangle.Empty, Rectangle.Empty, Rectangle.Empty, Rectangle.Empty));
                 }
 
-                var padX = Sc(14);
-                var padY = Sc(12);
-                var iconSize = Sc(28);
-                var iconGap = Sc(12);
-                var textX = padX + iconSize + iconGap;
-                var textW = Math.Max(Sc(180), width - textX - padX);
-                var rowGap = Sc(11);
+                var cardGap = Sc(9);
+                var accentBarW = Sc(3);
+                var padLeft = Sc(16);
+                var padRight = Sc(14);
+                var padY = Sc(10);
+                var iconSize = Sc(36);
+                var iconGap = Sc(13);
+                var textX = padLeft + iconSize + iconGap;
+                var textW = Math.Max(Sc(180), width - textX - padRight);
                 var badgeFont = UiFonts.Get(8f, bold: true);
 
-                var y = padY;
+                var y = 0;
                 for (int i = 0; i < items.Length; i++)
                 {
                     var item = items[i];
                     var existing = _rows[i];
+                    var cardTop = y;
+                    var contentTop = cardTop + padY;
+
                     existing.Title.Text = item.Title;
+                    existing.Outcome.Text = item.Outcome;
+                    existing.Headline.Text = item.Headline;
                     existing.Detail.Text = item.Detail;
+
                     existing.Title.BackColor = _palette.CardBack;
                     existing.Title.ForeColor = _palette.TextPrimary;
+                    existing.Outcome.BackColor = _palette.CardBack;
+                    existing.Outcome.ForeColor = _palette.TextSecondary;
+                    existing.Headline.BackColor = _palette.CardBack;
+                    existing.Headline.ForeColor = _palette.TextPrimary;
                     existing.Detail.BackColor = _palette.CardBack;
                     existing.Detail.ForeColor = _palette.TextSecondary;
 
@@ -954,30 +1089,60 @@ internal sealed class OnboardingForm : Form
 
                     var titleTextSize = TextRenderer.MeasureText(item.Title, existing.Title.Font, Size.Empty,
                         TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-                    var titleW = Math.Min(titleTextSize.Width + Sc(4), Math.Max(Sc(100), textW - badgeW - Sc(8)));
-                    var titleH = Math.Max(Sc(20), titleTextSize.Height + Sc(2));
+                    var titleW = Math.Min(titleTextSize.Width + Sc(4), Math.Max(Sc(60), textW - badgeW - Sc(8)));
+                    var titleH = Math.Max(Sc(19), titleTextSize.Height + Sc(2));
 
-                    existing.Title.SetBounds(textX, y, titleW, titleH);
+                    existing.Title.SetBounds(textX, contentTop, titleW, titleH);
                     var badgeRect = new Rectangle(
                         textX + titleW + Sc(6),
-                        y + Math.Max(0, (titleH - badgeH) / 2),
+                        contentTop + Math.Max(0, (titleH - badgeH) / 2),
                         badgeW,
                         badgeH);
 
-                    var detailY = y + titleH + Sc(2);
+                    var outcomeMinX = badgeRect.Right + Sc(10);
+                    var outcomeAvailW = textX + textW - outcomeMinX;
+                    var outcomeTextW = TextRenderer.MeasureText(item.Outcome, existing.Outcome.Font, Size.Empty,
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + Sc(4);
+                    if (outcomeAvailW >= Sc(72))
+                    {
+                        var outcomeW = Math.Min(outcomeAvailW, outcomeTextW);
+                        existing.Outcome.SetBounds(textX + textW - outcomeW, contentTop, outcomeW, titleH);
+                        existing.Outcome.Visible = true;
+                    }
+                    else
+                    {
+                        existing.Outcome.Visible = false;
+                    }
+
+                    var headlineY = contentTop + titleH + Sc(4);
+                    var headlineH = TextRenderer.MeasureText(item.Headline, existing.Headline.Font, new Size(textW, int.MaxValue),
+                        TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Sc(3);
+                    existing.Headline.SetBounds(textX, headlineY, textW, headlineH);
+
+                    var detailY = existing.Headline.Bottom + Sc(2);
                     var detailH = TextRenderer.MeasureText(item.Detail, existing.Detail.Font, new Size(textW, int.MaxValue),
                         TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Sc(3);
                     existing.Detail.SetBounds(textX, detailY, textW, detailH);
 
-                    var rowBottom = Math.Max(y + iconSize, existing.Detail.Bottom);
-                    var iconRect = new Rectangle(padX, y + Sc(2), iconSize, iconSize);
-                    var dividerY = i < items.Length - 1 ? rowBottom + rowGap / 2 : -1;
+                    var contentBottom = Math.Max(contentTop + iconSize, existing.Detail.Bottom);
+                    var cardH = (contentBottom - cardTop) + padY;
+                    var cardRect = new Rectangle(0, cardTop, width, cardH);
+                    var iconRect = new Rectangle(padLeft, contentTop + Sc(2), iconSize, iconSize);
+                    var accentInset = Sc(10);
+                    var accentBarRect = new Rectangle(
+                        Sc(4),
+                        cardTop + accentInset,
+                        accentBarW,
+                        Math.Max(Sc(16), cardH - accentInset * 2));
 
-                    _rows[i] = (existing.Title, existing.Detail, item, iconRect, badgeRect, dividerY);
-                    y = rowBottom + (i < items.Length - 1 ? rowGap : 0);
+                    _rows[i] = new ModeCardRow(
+                        existing.Title, existing.Outcome, existing.Headline, existing.Detail,
+                        item, cardRect, accentBarRect, iconRect, badgeRect);
+
+                    y = cardRect.Bottom + (i < items.Length - 1 ? cardGap : 0);
                 }
 
-                Size = new Size(width, y + padY);
+                Size = new Size(width, y);
             }
             finally
             {
@@ -997,34 +1162,59 @@ internal sealed class OnboardingForm : Form
                 : (_palette.IsDark ? Color.FromArgb(129, 140, 248) : Color.FromArgb(79, 70, 229)),
         };
 
+        private static Color BlendColor(Color baseColor, Color tintColor, float ratio)
+        {
+            var inv = 1f - ratio;
+            return Color.FromArgb(
+                255,
+                (int)Math.Round(baseColor.R * inv + tintColor.R * ratio),
+                (int)Math.Round(baseColor.G * inv + tintColor.G * ratio),
+                (int)Math.Round(baseColor.B * inv + tintColor.B * ratio));
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Parent?.BackColor ?? _palette.WindowBack);
 
-            var cardBounds = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-            var radius = 8f * _scale;
-            using (var cardPath = FluentSettingsTheme.CreateRoundedRect(cardBounds, radius))
-            using (var fill = new SolidBrush(_palette.CardBack))
-            using (var border = new Pen(_palette.CardBorder, 1f))
-            {
-                g.FillPath(fill, cardPath);
-                g.DrawPath(border, cardPath);
-            }
-
+            var radius = 9f * _scale;
             var badgeFont = UiFonts.Get(8f, bold: true);
-            var strokeW = Math.Max(1.3f, 1.5f * _scale);
-            var dividerInset = (int)Math.Round(14 * _scale);
+            var strokeW = Math.Max(1.4f, 1.6f * _scale);
 
             foreach (var row in _rows)
             {
                 var toneColor = ResolveToneColor(row.Item.Tone);
-                var softAlpha = _palette.IsHighContrast ? 0 : (_palette.IsDark ? 44 : 30);
+                var softAlpha = _palette.IsHighContrast ? 0 : (_palette.IsDark ? 46 : 30);
+                var borderColor = _palette.IsHighContrast
+                    ? _palette.CardBorder
+                    : BlendColor(_palette.CardBorder, toneColor, _palette.IsDark ? 0.30f : 0.24f);
+
+                // 独立 Fluent 2 圆角卡片
+                var cardBounds = new RectangleF(
+                    row.CardRect.X + 0.5f,
+                    row.CardRect.Y + 0.5f,
+                    row.CardRect.Width - 1f,
+                    row.CardRect.Height - 1f);
+                using (var cardPath = FluentSettingsTheme.CreateRoundedRect(cardBounds, radius))
+                using (var fill = new SolidBrush(_palette.CardBack))
+                using (var border = new Pen(borderColor, 1f))
+                {
+                    g.FillPath(fill, cardPath);
+                    g.DrawPath(border, cardPath);
+                }
+
+                // 左侧语义强调竖条
+                var barBounds = new RectangleF(row.AccentBarRect.X, row.AccentBarRect.Y, row.AccentBarRect.Width, row.AccentBarRect.Height);
+                using (var barPath = FluentSettingsTheme.CreateRoundedRect(barBounds, barBounds.Width / 2f))
+                using (var barFill = new SolidBrush(_palette.IsHighContrast ? toneColor : Color.FromArgb(_palette.IsDark ? 210 : 195, toneColor)))
+                {
+                    g.FillPath(barFill, barPath);
+                }
 
                 // 图标圆角底块 + 矢量图标
                 var iconBounds = new RectangleF(row.IconRect.X, row.IconRect.Y, row.IconRect.Width, row.IconRect.Height);
-                using (var tilePath = FluentSettingsTheme.CreateRoundedRect(iconBounds, 7f * _scale))
+                using (var tilePath = FluentSettingsTheme.CreateRoundedRect(iconBounds, 8f * _scale))
                 {
                     if (softAlpha > 0)
                     {
@@ -1037,7 +1227,7 @@ internal sealed class OnboardingForm : Form
                         g.DrawPath(tileBorder, tilePath);
                     }
                 }
-                var glyphPad = 6f * _scale;
+                var glyphPad = 8f * _scale;
                 var glyphRect = RectangleF.Inflate(iconBounds, -glyphPad, -glyphPad);
                 DrawModeGlyph(g, row.Item.Icon, glyphRect, toneColor, strokeW);
 
@@ -1058,13 +1248,6 @@ internal sealed class OnboardingForm : Form
                 }
                 TextRenderer.DrawText(g, row.Item.Badge, badgeFont, row.BadgeRect, toneColor,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-
-                // 分割线
-                if (row.DividerY > 0)
-                {
-                    using var divPen = new Pen(_palette.Divider, 1f);
-                    g.DrawLine(divPen, dividerInset, row.DividerY, Width - dividerInset, row.DividerY);
-                }
             }
         }
 

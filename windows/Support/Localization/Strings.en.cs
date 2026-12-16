@@ -296,23 +296,28 @@ internal static partial class L10n
             "Hold {0} and speak; when you let go, the recognized text appears at the cursor.",
         ["按一次 {0} 开始说话，再按一次结束，识别结果会出现在光标所在的位置。"] =
             "Press {0} once to start speaking and again to stop; the recognized text appears at the cursor.",
-        ["按住 {0} 说话，松开就上屏"] = "Hold {0} to speak; release and the text appears",
-        ["按一下 {0} 说话，再按一下上屏"] = "Press {0} once to speak; press again and the text appears",
-        ["语音识别完全在这台电脑上完成，音频不会离开设备，也不需要联网。"] =
-            "Recognition happens entirely on this PC. Audio never leaves the device, and no internet connection is required.",
         ["一键三用：听写 · 改写 · 回复"] = "One hotkey, three ways: Dictate · Rewrite · Reply",
+        ["同一个热键 {0} 搞定三种用法；语音识别完全在这台电脑离线完成，录音不离开设备。"] =
+            "One {0} hotkey covers all three modes. Speech recognition runs offline on this PC — audio never leaves your device.",
         ["默认离线"] = "Offline by default",
-        ["没有选中文字时，按住 {0} 说话，看到浮窗再开口，松开直接写进光标处；随时按 Esc 取消。"] =
-            "With nothing selected, hold {0} and speak after the HUD appears; release to insert at the cursor, or press Esc to cancel.",
-        ["没有选中文字时，按一下 {0} 说话，说完再按一下写进光标处；随时按 Esc 取消。"] =
-            "With nothing selected, press {0} to start and again to insert at the cursor; press Esc anytime to cancel.",
+        ["插入光标处"] = "Insert at cursor",
+        ["按住 {0} 说话，松开就上屏"] = "Hold {0} to speak, release to type",
+        ["按一下 {0} 说话，再按一下上屏"] = "Press {0} to speak, press again to type",
+        ["没有选中文字时直接写进光标处，看到浮窗再开口；随时按 Esc 取消。"] =
+            "With nothing selected, words land right at your cursor. Wait for the HUD to speak; press Esc anytime to cancel.",
         ["改写"] = "Rewrite",
         ["可选 AI"] = "Optional AI",
-        ["选中文字说出要求，得到它的新版本：翻译、润色、改语气、续写，或直接说出新内容。"] =
-            "Select text and say what you want: translate, polish, change tone, continue, or just say the new content.",
+        ["可编辑处原地替换"] = "Replace in place (editable)",
+        ["选中文字说怎么改，松开就改好"] = "Select text, say the edit, release to rewrite",
+        ["选中文字说怎么改，再按一下改好"] = "Select text, say the edit, press again to rewrite",
+        ["用同一热键说出要求：翻译、润色、改语气、续写，或直接说出新内容。"] =
+            "Use the same hotkey to say what you want: translate, polish, change tone, continue, or just say the new content.",
         ["回复"] = "Reply",
-        ["选中文字提问或说出回复意图：回答你的提问，或替你回复对方（如问代码含义、总结要点、起草邮件与消息回复）。"] =
-            "Select text and ask or say how to respond: answers your question, or replies for you (explain code, summarize, or draft emails and messages).",
+        ["结果卡片 · 原文不动"] = "Result card · Keeps original",
+        ["选中文字提问或回消息，松开出回复"] = "Select text, ask or respond, release for a reply",
+        ["选中文字提问或回消息，再按一下出回复"] = "Select text, ask or respond, press again for a reply",
+        ["用同一热键说出想法：回答你的提问，或替你回复对方（如问代码含义、总结要点、起草邮件与消息）。"] =
+            "Use the same hotkey to explain what you need: answers your question, or replies for you (explain code, summarize, or draft emails and messages).",
         ["可编辑的文字原地替换（可 Ctrl+Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。改写与回复默认关闭，可在「设置 → 改写与回复」开启；之后随时可从托盘菜单的「使用引导...」再次打开。"] =
             "Editable text is replaced in place (single-step Ctrl+Z undo); read-only or unconfirmed text and all replies appear in a result card and are staged to the clipboard. Rewrite & Reply is off by default — enable it in Settings → Rewrite & Reply. Reopen this guide anytime from \"Setup Guide...\" in the tray menu.",
         ["麦克风已打开，但只收到静音"] = "The microphone opened, but only silence was received",

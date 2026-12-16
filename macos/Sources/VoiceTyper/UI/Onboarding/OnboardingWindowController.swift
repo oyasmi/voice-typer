@@ -27,7 +27,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     /// 但这里**不会**抢焦点——只刷新显示。
     private var statusPollTimer: Timer?
 
-    private static let contentSize = NSSize(width: 660, height: 560)
+    private static let contentSize = NSSize(width: 660, height: 580)
 
     convenience init() {
         let window = NSWindow(

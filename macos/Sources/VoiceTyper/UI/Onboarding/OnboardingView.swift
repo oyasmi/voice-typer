@@ -26,7 +26,7 @@ struct OnboardingView: View {
             ScrollView {
                 content
                     .padding(.horizontal, 28)
-                    .padding(.vertical, 22)
+                    .padding(.vertical, 20)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider()
@@ -108,70 +108,66 @@ struct OnboardingView: View {
     // MARK: - ① 欢迎
 
     private var welcomeStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 14) {
                 if let icon = NSApp?.applicationIconImage {
                     Image(nsImage: icon)
                         .resizable()
                         .interpolation(.high)
-                        .frame(width: 56, height: 56)
+                        .frame(width: 54, height: 54)
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(vm.hotkeyMode == .hold
-                         ? LF("按住 %@ 说话，松开就上屏", vm.hotkeyDisplay)
-                         : LF("按一下 %@ 说话，再按一下上屏", vm.hotkeyDisplay))
-                        .font(.title2.weight(.semibold))
-                    Text(L("识别完全在这台 Mac 上完成，音频不会离开设备，也不需要联网。"))
+                    Text(L("一键三用：听写 · 改写 · 回复"))
+                        .font(.system(size: 20, weight: .bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(LF("同一个热键 %@ 搞定三种用法；语音识别完全在这台 Mac 离线完成，录音不离开设备。", vm.hotkeyDisplay))
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L("一键三用：听写 · 改写 · 回复"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    welcomeModeRow(
-                        symbol: "mic.fill",
-                        tint: .accentColor,
-                        title: L("听写"),
-                        badge: L("默认离线"),
-                        badgeTint: .green,
-                        detail: vm.hotkeyMode == .hold
-                            ? LF("没有选中文字时，按住 %@ 说话，看到浮窗再开口，松开直接写进光标处；随时按 Esc 取消。", vm.hotkeyDisplay)
-                            : LF("没有选中文字时，按一下 %@ 说话，说完再按一下写进光标处；随时按 Esc 取消。", vm.hotkeyDisplay)
-                    )
-                    Divider()
-                    welcomeModeRow(
-                        symbol: "wand.and.stars",
-                        tint: .purple,
-                        title: L("改写"),
-                        badge: L("可选 AI"),
-                        badgeTint: .purple,
-                        detail: L("选中文字说出要求，得到它的新版本：翻译、润色、改语气、续写，或直接说出新内容。")
-                    )
-                    Divider()
-                    welcomeModeRow(
-                        symbol: "bubble.left.and.bubble.right.fill",
-                        tint: .indigo,
-                        title: L("回复"),
-                        badge: L("可选 AI"),
-                        badgeTint: .indigo,
-                        detail: L("选中文字提问或说出回复意图：回答你的提问，或替你回复对方（如问代码含义、总结要点、起草邮件与消息回复）。")
-                    )
-                }
-                .padding(12)
-                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-
-                Text(L("可编辑的文字原地替换（可 ⌘Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。改写与回复默认关闭，可在「设置 → 改写与回复」开启。"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
+            VStack(spacing: 10) {
+                welcomeModeCard(
+                    symbol: "mic.fill",
+                    tint: .green,
+                    title: L("听写"),
+                    badge: L("默认离线"),
+                    outcome: L("插入光标处"),
+                    headline: vm.hotkeyMode == .hold
+                        ? LF("按住 %@ 说话，松开就上屏", vm.hotkeyDisplay)
+                        : LF("按一下 %@ 说话，再按一下上屏", vm.hotkeyDisplay),
+                    detail: L("没有选中文字时直接写进光标处，看到浮窗再开口；随时按 Esc 取消。")
+                )
+                welcomeModeCard(
+                    symbol: "wand.and.stars",
+                    tint: .purple,
+                    title: L("改写"),
+                    badge: L("可选 AI"),
+                    outcome: L("可编辑处原地替换"),
+                    headline: vm.hotkeyMode == .hold
+                        ? L("选中文字说怎么改，松开就改好")
+                        : L("选中文字说怎么改，再按一下改好"),
+                    detail: L("用同一热键说出要求：翻译、润色、改语气、续写，或直接说出新内容。")
+                )
+                welcomeModeCard(
+                    symbol: "bubble.left.and.bubble.right.fill",
+                    tint: .indigo,
+                    title: L("回复"),
+                    badge: L("可选 AI"),
+                    outcome: L("结果卡片 · 原文不动"),
+                    headline: vm.hotkeyMode == .hold
+                        ? L("选中文字提问或回消息，松开出回复")
+                        : L("选中文字提问或回消息，再按一下出回复"),
+                    detail: L("用同一热键说出想法：回答你的提问，或替你回复对方（如问代码含义、总结要点、起草邮件与消息）。")
+                )
             }
+
+            Text(L("可编辑的文字原地替换（可 ⌘Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。改写与回复默认关闭，可在「设置 → 改写与回复」开启。"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             if let warning = vm.fnConflictWarning {
                 calloutBox(
@@ -408,39 +404,66 @@ struct OnboardingView: View {
 
     // MARK: - 小组件
 
-    private func welcomeModeRow(
+    private func welcomeModeCard(
         symbol: String,
         tint: Color,
         title: String,
         badge: String,
-        badgeTint: Color,
+        outcome: String,
+        headline: String,
         detail: String
     ) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 14) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(tint)
-                .frame(width: 28, height: 28)
-                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                .frame(width: 36, height: 36)
+                .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 6) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .layoutPriority(1)
                     Text(badge)
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(badgeTint)
+                        .foregroundStyle(tint)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
-                        .background(badgeTint.opacity(0.14), in: Capsule())
+                        .background(tint.opacity(0.14), in: Capsule())
+                        .layoutPriority(1)
+                    Spacer(minLength: 8)
+                    Text(outcome)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
+
+                Text(headline)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 Text(detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(tint.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(tint.opacity(0.18), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
     }
 
     private func statusLine(_ symbol: String, _ tint: Color, _ title: String, _ detail: String) -> some View {
