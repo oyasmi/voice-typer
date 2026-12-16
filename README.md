@@ -1,132 +1,158 @@
 <div align="center">
 
-<img src="design/icon-candidates/candidate-02-speech-drop.png" width="128" height="128" alt="VoiceTyper 图标（语落成章）" />
+<img src="design/icon-candidates/candidate-02-speech-drop.png" width="116" height="116" alt="VoiceTyper 图标（语落成章）" />
 
 # VoiceTyper
 
-**按住热键说话，松开，文字就落在光标处。**
+### 一键三用：听写 · 改写 · 回复
 
-本地离线的桌面语音助手 · 录音不出电脑 · 不替换输入法 · 一键三用：听写 · 改写 · 回复
+**本地离线的桌面语音助手** —— 录音不出电脑，不替换输入法，任何能打字或选中文字的地方都能直接说。
 
-[![Release](https://img.shields.io/github/v/release/oyasmi/voice-typer)](https://github.com/oyasmi/voice-typer/releases)
-[![License](https://img.shields.io/github/license/oyasmi/voice-typer)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-blue)
-![ASR](https://img.shields.io/badge/ASR-100%25%20Local%20Offline-success)
+[![Release](https://img.shields.io/github/v/release/oyasmi/voice-typer?style=flat-square)](https://github.com/oyasmi/voice-typer/releases)
+[![License](https://img.shields.io/github/license/oyasmi/voice-typer?style=flat-square)](LICENSE)
+![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-blue?style=flat-square)
+![ASR](https://img.shields.io/badge/ASR-100%25%20Local%20Offline-success?style=flat-square)
 
 **简体中文** · [English](README.en.md)
 
-[下载安装](#下载安装) · [核心体验](#核心体验) · [三步上手](#三步上手) · [隐私承诺](#隐私承诺) · [常见问题](#常见问题) · [参与开发](#参与开发)
+[一键三用](#一键三用) · [核心亮点](#核心亮点) · [下载安装](#下载安装) · [隐私承诺](#隐私承诺) · [常见问题](#常见问题) · [参与开发](#参与开发)
 
 </div>
 
 ---
 
-VoiceTyper 安静地常驻在 macOS 菜单栏或 Windows 系统托盘里，体验可概括为**「语落成章」**——话音落下，即成整洁文字。没有选中文字时，按住热键说话直接听写上屏；开启可选的**改写与回复**后，用**同一个热键**就能对任意应用中选中的文字说出指令——要新版本就**改写**（翻译、润色、改语气、续写，或直接说出新内容），要提问或回消息就**回复**（回答你的提问，或替你回复对方）。不用打开网页，不用上传录音，不接管系统输入法，**任何能打字或选中文字的地方都能直接说**。
+## 一键三用
+
+安静常驻在 macOS 菜单栏或 Windows 系统托盘里，**全程只记一个热键**（macOS 默认 <kbd>Fn</kbd> · Windows 默认右 <kbd>Ctrl</kbd>），根据你是否选中文字以及说出的内容，自动覆盖三种日常场景：
+
+| 🎙️ 听写 `默认离线` | ✨ 改写 `可选 AI` | 💬 回复 `可选 AI` |
+| :---: | :---: | :---: |
+| **按住热键说话，松开就上屏** | **选中文字说怎么改，松开就改好** | **选中文字提问或回消息，松开出回复** |
+| 没有选中文字时直接写进光标处。<br>浮窗实时预览与回溯修正，自动补标点与中英空格。 | 翻译、润色、改语气、续写、改代码，或直接说出新内容。<br>**可编辑处原地替换**，支持一步撤销。 | 回答你的提问，或替你回复对方（解代码、总结、起草邮件与消息）。<br>**原文不动**，结果显示在**结果卡片**并暂存剪贴板。 |
+
+> [!NOTE]
+> **日常怎么用？开口就能搞定：**
+> - **直接录入**：在聊天框、文档或终端里按住热键说话 → 自动排好标点与中英文空格，松开直接上屏。
+> - **原地改稿**：选中一段英文或草稿，按住热键说*「翻译成自然的中文」*或*「语气改委婉一点」* → 原地替换，不满意按 <kbd>⌘</kbd><kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Z</kbd> 一步还原。
+> - **随时提问**：在网页、PDF 或 IDE 中选中内容，说*「这个函数干嘛的」*或*「总结三个要点」* → 原文不动，结果卡片直接给出答案。
+> - **快速回信**：选中对方的邮件或聊天消息，说*「委婉推到下周二」* → 自动沿用对方语种起草回复，按 <kbd>⌘</kbd><kbd>V</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴并自动收起卡片。
+
+---
+
+## 核心亮点
+
+- **🔒 100% 本地离线，免费无限**  
+  内置 SenseVoice 引擎在本机完成识别，无需注册账号，无时长与次数限制，断网照常可用。
+- **⌨️ 随处可写，不换输入法**  
+  不接管你的拼音、五笔或英文输入法；聊天软件、浏览器、文档、IDE、终端，光标在哪就写在哪。
+- **✍️ 边说边修，出字即成稿**  
+  浮窗实时展示预览并随语境回头修正同音误字；自动加标点、规范口述数字（`六十四兆` → `64兆`）、中英文自动加空格；支持中文、英文、粤语、日语、韩语混说。
+- **📖 认得你的专属词库**  
+  在「设置 → 词汇」添加常被认错的人名、品牌或项目术语（可附近音提示），本机热词偏置离线生效。
+- **🎧 为真实桌面打磨的细节**  
+  不抢当前窗口焦点；说错了按 <kbd>Esc</kbd> 秒取消；戴蓝牙耳机时自动避让内置麦、音乐不中断也不降音质；支持「按住说话 / 按一下切换」双模式；近 20 条结果随时可从历史窗口找回。
+- **🧠 按需接入 AI，安全有硬上限**  
+  **日常智能校对**与**改写与回复**均默认关闭，支持任意 OpenAI 兼容接口（内置 OpenAI、DeepSeek、通义千问、硅基流动、本地 Ollama 预设）。只读、无法确认可编辑性或被截断的结果绝不盲目覆盖原文，统一进结果卡片并暂存剪贴板（关闭卡片 30 秒后自动恢复原剪贴板）。
+
+---
 
 ## 下载安装
 
-| 平台 | 系统要求 | 默认热键 | 获取与指南 |
+| 平台 | 系统要求 | 默认热键 | 下载与用户指南 |
 | --- | --- | --- | --- |
-| **macOS** | Apple Silicon（M 系列），macOS 14+ | <kbd>Fn</kbd> | [下载 DMG](https://github.com/oyasmi/voice-typer/releases) · [macOS 简介](macos/README.md) · [用户文档](macos/docs/README.md) |
-| **Windows** | Windows 10 (1809+) / 11，x64 或 arm64<br>需安装 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0) | 右 <kbd>Ctrl</kbd> | [下载安装包 / 便携版](https://github.com/oyasmi/voice-typer/releases) · [Windows 简介](windows/README.md) · [用户文档](windows/docs/README.md) |
+| **macOS** | Apple Silicon（M 系列），macOS 14+ | <kbd>Fn</kbd> | [**下载 DMG**](https://github.com/oyasmi/voice-typer/releases) · [macOS 简介](macos/README.md) · [用户文档](macos/docs/README.md) |
+| **Windows** | Windows 10 (1809+) / 11，x64 或 arm64<br>需安装 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0) | 右 <kbd>Ctrl</kbd> | [**下载安装包 / 便携版**](https://github.com/oyasmi/voice-typer/releases) · [Windows 简介](windows/README.md) · [用户文档](windows/docs/README.md) |
 
 > [!TIP]
-> 安装包尚未进行 Apple 公证或 Windows 代码签名。首次打开如遇系统拦截：macOS 请前往「系统设置 → 隐私与安全性」点击 **仍要打开**；Windows 请在弹窗中点击 **更多信息 → 仍要运行**（仅需放行一次）。
+> **首次打开系统拦截放行（仅需一次）**：安装包尚未进行 Apple 公证或 Windows 代码签名。macOS 请前往「系统设置 → 隐私与安全性」点击 **仍要打开**；Windows 请在弹窗中点击 **更多信息 → 仍要运行**。
 
-## 核心体验
+### 三步上手
 
-- **随处可写，不换输入法**：聊天软件、浏览器、文档、终端、IDE……光标在哪里，文字就写到哪里，平时打字习惯完全不受影响。
-- **边说边看，实时修正**：说话时浮窗同步展示识别预览，听到后文语境后会自动回头修正前面的同音误字。
-- **出字即成稿**：自动添加标点，将口述数字整理为书面格式（「六十四兆」→「64兆」），并在中英文之间自动加空格（「我用 Python 写代码」）。
-- **本机离线，免费无限**：基于 SenseVoice 模型在本机完成识别，无需注册账号，没有时长与次数限制，断网照常可用。
-- **多语言与中英混说**：支持中文、英文、粤语、日语、韩语，可自动判断语种，中英夹杂无需手动切换。
-- **认得你的专属词**：把常被认错的人名、产品名、项目术语加入「自定义词汇」（可附带近音读法），本机识别时自动向正确写法靠拢。
-- **安静不打扰，细节顺手**：
-  - 不抢当前窗口焦点；说错了按 <kbd>Esc</kbd> 立即作废；
-  - 戴蓝牙耳机时默认调用电脑内置麦克风，音乐不中断、音质不降级；
-  - macOS 上自动避开密码输入框。中途取消或未能写入的文字可以从菜单历史里找回；
-  - 长段口述可切换为「按一次开始、再按一次结束」。
-- **可选 AI 智能校对与「改写与回复」**：均默认关闭，可按需接入任意 OpenAI 兼容服务（内置 OpenAI、DeepSeek、通义千问、硅基流动、Ollama 预设；接入本机模型则全程离线）：
-  - **日常智能校对**：结合自定义词汇与低置信度声学备选，在不改变原意的前提下修正同音字、口误与标点，支持可选流式进度预览。
-  - **改写与回复**（可关闭日常校对仅单独开启，默认复用主热键，也可设独立热键；流式预览默认开启）：
-    - **改写**：选中文字说出要求，得到它的新版本——翻译、润色、改语气、续写、格式转换、修改代码，或直接说出新内容；自动保留原缩进与换行风格。
-    - **回复**：选中文字提问或说出回复意图——回答你的提问（解释代码、指出问题、总结要点），或替你回复对方（起草邮件、聊天与评论回复，默认沿用对方语种）；即使在可编辑文档里提问，原文也保持不变。
-    - **结果去向与保障**：可编辑的文字在改写时原地替换（支持 <kbd>⌘</kbd><kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Z</kbd> 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板（关闭卡片后 30 秒自动恢复原剪贴板，按 <kbd>⌘</kbd><kbd>V</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴并自动收起卡片）。输出过长被截断时同样不会覆盖原文，已生成文本会保留在结果卡片中并暂存剪贴板；任意失败原文未修改。
+1. **跟随引导初始化**：打开应用按四步引导完成授权（macOS 需麦克风、输入监控与辅助功能；Windows 确认麦克风即可），后台自动下载一次约 240 MB 语音模型，并在引导页内完成一次真实试听写。
+2. **按住说话，松开上屏**：把光标放在任意可输入位置，按住热键、看到浮窗后开口说话，松开即落字成章（短于 0.3 秒的误触会自动忽略）。
+3. **按需开启「改写与回复」**：在「设置 → 改写与回复」配置模型并开启后，选中任意文字按同一热键说出想法即可改写或回复（详见 [macOS 实战指南](macos/docs/assist-mode.md) / [Windows 实战指南](windows/docs/assist-mode.md)）。
 
-### 一键三用：听写 · 改写 · 回复
-
-| 模式 | 操作方式 | 结果与去向 |
-| --- | --- | --- |
-| **听写**（默认离线） | 没有选中文字时，按住热键说话 | 实时预览回溯修正，自动标点与中英空格，文字写进光标处 |
-| **改写**（可选 AI） | 选中文字说出要求：翻译、润色、改语气、续写，或直接说出新内容 | 可编辑的文字原地替换（支持 `⌘Z` / `Ctrl+Z` 一步撤销）；只读或无法确认的文字显示在结果卡片中并暂存到剪贴板 |
-| **回复**（可选 AI） | 选中文字提问或说出回复意图：回答你的提问，或替你回复对方 | 原文保持不变；结果显示在结果卡片中并暂存到剪贴板（关闭后 30 秒自动恢复原剪贴板，`⌘V` / `Ctrl+V` 粘贴同步自动收起） |
-
-## 三步上手
-
-1. **首次准备**：打开应用后跟随四步引导完成初始化——授权必要权限（macOS 需麦克风、输入监控与辅助功能；Windows 确认麦克风可用即可），后台会自动下载一次约 240 MB 的语音模型，最后在引导页内完成一次真实试听写。
-2. **开始口述**：把光标点在想输入文字的位置，**按住热键开口说话**，浮窗实时显示预览。
-3. **松开上屏**：松开热键，排版好的文字直接写入当前窗口（短于 0.3 秒的轻触会自动按误触忽略）。
-4. **进阶 · 改写与回复（可选）**：在设置中配置模型并开启「改写与回复」后，选中任意文字按同一热键说出指令——改写或回复由你说的话决定，可编辑的文字在改写时原地替换，只读或无法确认的文字以及所有回复显示在结果卡片中并暂存剪贴板（详见 [macOS 改写与回复指南](macos/docs/assist-mode.md) 与 [Windows 改写与回复指南](windows/docs/assist-mode.md)）。
-
-> 完整专题指南（热键、自定义词汇、AI 服务商配置与排障），详见 [macOS 用户文档中心](macos/docs/README.md) 与 [Windows 用户文档中心](windows/docs/README.md)。
+---
 
 ## 隐私承诺
 
-语音往往比最终发出的文字包含更多私人信息，因此**本地识别是 VoiceTyper 的设计前提，而不是附加选项**：
+语音包含比文字更多的私人信息，**本地离线识别是 VoiceTyper 的设计前提，而非附加选项**：
 
-- **录音不出本机**：音频仅在本机内存中实时处理，不写入磁盘，也不上传到任何服务器。
-- **可完全断网运行**：首次下载完语音模型后无需联网；检查更新仅在你手动点击时触发。
-- **日志默认零文本留痕**：常规日志文件不记录识别出的文字与自定义词汇；仅当你主动开启智能校对中的「记录校对日志」（默认关闭）用于效果评估时，才会在本机单独保存校对记录且绝不上传。菜单中的近期结果只保存在内存里，退出即清空。
-- **AI 校对与「改写与回复」边界清晰**：两项功能均默认关闭，**音频永远不会发送**。
-  - 开启日常校对后，只发送识别出的文字（以及自定义词汇表与低置信度片段的候选字词）到你自行配置的服务地址；
-  - 开启改写与回复后，**仅在按下热键瞬间按需读取当前选区**，绝不后台轮询或读屏；只发送选中的文字与口述指令（不再外发个人词汇表），自动拦截 macOS 密码框、受保护剪贴板与 Windows 终端进程，且选中文字与改写/回复结果绝不写入常规日志或校对诊断日志；
-  - API Key（含改写与回复独立密钥槽）加密保存在 macOS 钥匙串或 Windows DPAPI 中。若接入 Ollama / LM Studio 等本机大模型，整条链路依然完全离线。
+| 模式 | 录音去向 | 网络外发内容 | 本地与安全保障 |
+| --- | --- | --- | --- |
+| **听写（默认）** | 仅在本机内存实时处理，不落盘、不上传 | **无**（模型就绪后可完全断网） | 常规日志零文本留痕；历史记录仅存内存、退出清空；macOS 自动避开密码框 |
+| **AI 智能校对（默认关闭）** | 同上，**永不发送音频** | 仅发识别文本、自定义词汇与低置信度备选 | API Key 加密存入 macOS 钥匙串 / Windows DPAPI；接入 Ollama 等本地模型可全程离线 |
+| **改写与回复（默认关闭）** | 同上，**永不发送音频** | 仅发当前选区与口述指令（不发个人词库） | 仅按热键瞬间按需读选区，绝不后台读屏；拦截密码框、受保护剪贴板与 Windows 终端；结果永不写入任何日志 |
+
+> 检查更新仅在你手动点击时触发；本机校对诊断记录默认关闭且绝不上传。
+
+---
 
 ## 常见问题
 
-### 它是输入法吗？会影响平时打字吗？
+<details>
+<summary><strong>它是输入法吗？会影响平时打字吗？</strong></summary>
 
-不是。VoiceTyper 不注册为系统输入法，只在你松开热键的那一刻把识别好的文字送入当前焦点窗口，和你正在使用的拼音、五笔或英文输入法互不干扰。
+不是。VoiceTyper 不注册为系统输入法，只在你松开热键的那一刻把整理好的文字写入当前焦点窗口，和你正在使用的拼音、五笔或英文输入法互不干扰。
 
-### 为什么常驻几百 MB 内存？可以省内存吗？
+</details>
 
-默认在启动时把语音模型加载进内存常驻（macOS 实测约 500 MB），这样每次按下热键都能零等待立刻收音。如果不常口述，可以在设置中关闭启动预加载，或开启「空闲后自动释放内存」——下次按热键时会边录音边加载模型。
+<details>
+<summary><strong>开启「改写与回复」后，如何判断听写、改写还是回复？</strong></summary>
 
-### 哪些地方可能写不进去文字？
+在默认的「复用主热键」模式下无需记忆多套快捷键，判断分为三层：
 
-绝大多数支持粘贴的输入框都能直接写入。部分密码框、全屏游戏、远程桌面，以及 Windows 上以管理员身份运行的窗口会拒绝外部模拟输入；此时识别结果会保留在剪贴板或菜单的近期记录里，手动粘贴即可。
+1. **有无选区决定是否听写**：按下热键时没有选中文字 → 直接听写；选中了文字 → 进入选区处理。
+2. **你说的话决定改写还是回复**：要得到选中文字的新版本（翻译、润色、改语气、续写，或直接说出新内容）→ **改写**；提问或替你回复对方（解释、总结、起草邮件或消息）→ **回复**，原文保持不变。
+3. **选区可编辑性作为硬上限决定结果去向**：只有明确**可编辑**的文字在**改写**时才会原地替换（一步撤销）；**只读**或**无法确认**的文字，以及**所有回复**，一律显示在结果卡片中并暂存到剪贴板，绝不盲目覆盖原文。
 
-### 可以添加热词或更换语音模型吗？
+如需把听写与选区处理完全分开，也可以在设置中切换为**独立热键**（并可按需开启无选区时的「生成」高级选项）。
 
-**支持热词**：在「设置 → 词汇」里添加常被认错的专有名词即可，全部在本机生效（详见 [macOS 词汇说明](macos/README.md#自定义词汇)、[Windows 词汇说明](windows/README.md#自定义词汇)）。  
-**不支持更换语音模型**：应用专注于把 SenseVoice-Small 打磨得稳定顺手，不堆砌未充分调优的模型选项。
+</details>
 
-### 开启「改写与回复」后，如何决定听写、改写与回复？
+<details>
+<summary><strong>为什么常驻几百 MB 内存？可以省内存吗？</strong></summary>
 
-在默认的「复用主热键」模式下，无需记忆多套快捷键，整个判断分为三层：
+默认启动时会将语音模型预加载进内存（macOS 实测约 500 MB），换取每次按热键零等待收音。如果不常口述，可在设置中关闭启动预加载，或开启「空闲后自动释放内存」——下次按热键时会边录音边加载模型。
 
-1. **有无选区决定是否听写**：按下热键时没有选中文字，直接进入常规听写；选中了文字则进入选区处理。
-2. **你说的话决定改写还是回复**：要得到选中文字的新版本（翻译、润色、改语气、续写，或直接说出新内容）就是**改写**；提问或替你回复对方（回答你的提问、总结要点、起草邮件或消息回复）就是**回复**，原文保持不变。
-3. **选区可编辑性作为硬上限决定结果去向**：只有明确**可编辑**的文字在**改写**时才会原地替换（支持一步撤销）；**只读**或**无法确认**是否可编辑的文字、以及**所有回复**，一律显示在结果卡片中并暂存到剪贴板，绝不会盲目覆盖原文。
+</details>
 
-如果想把听写与选区处理完全分开，也可以在设置中切换为**独立热键**（并可按需开启无选区时的「生成」高级选项）。
+<details>
+<summary><strong>哪些地方可能写不进去文字？</strong></summary>
 
-### Windows 版目前的成熟度如何？
+绝大多数支持粘贴的输入框都能直接写入。部分密码框、全屏游戏、远程桌面，以及 Windows 上以管理员身份运行的窗口会拒绝外部模拟输入；此时结果仍会保留在剪贴板和近期历史窗口中，手动粘贴即可。
 
-**Windows 版现已可用，适合日常听写及改写与回复使用。** 它采用原生系统托盘与 Win11 Fluent 2 风格设置界面（自动跟随系统浅/深色模式），核心功能（本地离线识别、实时预览与回溯修正、自定义词汇、智能纠错、改写与回复及结果卡片、托盘快捷开关与近期历史找回等）与 macOS 版保持同步，提供安装程序与免安装便携版两种分发方式。
+</details>
 
-目前仅使用 CPU 推理，且少量系统行为与 macOS 存在平台差异（例如 Windows 不会自动跳过密码输入框，详见 [Windows 使用说明](windows/README.md#已知限制)）；arm64 设备、多显示器高 DPI 缩放等场景也欢迎在使用中反馈。遇到任何问题欢迎提交 [Issue](https://github.com/oyasmi/voice-typer/issues)。
+<details>
+<summary><strong>可以添加热词或更换语音模型吗？</strong></summary>
+
+- **支持热词**：在「设置 → 词汇」添加常被认错的专有名词即可，全部在本机生效（详见 [macOS 词汇说明](macos/README.md#自定义词汇) / [Windows 词汇说明](windows/README.md#自定义词汇)）。
+- **不支持更换语音模型**：应用专注于把 SenseVoice-Small 打磨得稳定顺手，不堆砌未充分调优的模型选项。
+
+</details>
+
+<details>
+<summary><strong>Windows 版目前的成熟度与平台差异如何？</strong></summary>
+
+**Windows 版现已可用，适合日常听写及改写与回复使用。** 采用原生系统托盘与 Win11 Fluent 2 风格界面（自动跟随浅/深色与高对比度主题），核心能力与 macOS 同步，提供安装程序与免安装便携版。
+
+当前使用 CPU 推理，且少量系统行为与 macOS 存在平台差异（例如 Windows 不会自动跳过密码输入框，详见 [Windows 已知限制](windows/README.md#已知限制)）；arm64 设备、多显示器高 DPI 缩放等场景欢迎通过 [Issues](https://github.com/oyasmi/voice-typer/issues) 反馈。
+
+</details>
+
+---
 
 ## 参与开发
 
 ```text
 voice-typer/
-├── macos/           # macOS 一体化应用：Swift + AppKit/SwiftUI + ONNX Runtime（含 macos/docs/ 用户文档）
-├── windows/         # Windows 一体化应用：.NET 10 + WinForms + ONNX Runtime（含 windows/docs/ 用户文档）
-└── dev-docs/        # 跨平台开发文档中心：按时间编号的 specs/、reviews/、verification/ 与 research/
+├── macos/           # macOS 应用：Swift 6 + AppKit/SwiftUI + ONNX Runtime（含 macos/docs/ 用户文档）
+├── windows/         # Windows 应用：.NET 10 + WinForms + ONNX Runtime（含 windows/docs/ 用户文档）
+└── dev-docs/        # 跨平台开发文档中心：specs/、reviews/、verification/ 与 research/
 ```
 
-macOS 与 Windows 两端共享同一套产品状态机与识别管线，使用同一组金标准夹具校验跨平台数值一致性。仓库根目录提供统一的 `Makefile` 入口：
+双端共享同一套状态机与识别管线，使用同一组金标准夹具校验跨平台一致性。根目录提供统一 `Makefile` 入口：
 
 ```bash
 make          # 按当前系统构建（macOS 或 Windows）
@@ -134,20 +160,13 @@ make test     # 运行当前平台的自动化测试
 make help     # 查看全部构建、测试与清理目标
 ```
 
-进阶开发与架构资料：
-
-- **统一开发文档中心**：[dev-docs 总入口](dev-docs/README.md) · [功能规格（Specs）](dev-docs/specs/README.md) · [评审与复盘](dev-docs/reviews/README.md) · [真机验证](dev-docs/verification/README.md) · [技术调研](dev-docs/research/README.md)
-- **macOS**：[开发说明](macos/DEVELOPMENT.md) · [架构设计](macos/DESIGN.md) · [更新日志](macos/CHANGELOG.md)
-- **Windows**：[开发说明](windows/DEVELOPMENT.md) · [架构设计](windows/DESIGN.md) · [变更记录](windows/CHANGELOG.md)
-- [共享热键意图评估与响应耗时复测](dev-docs/specs/007-intent-and-responsiveness/acceptance.md)
-- **模型选型记录**：[Fun-ASR-Nano 调研与暂缓引入决定](dev-docs/research/fun-asr-nano-evaluation.md)
+- **用户文档中心**：[macOS 用户文档](macos/docs/README.md) · [Windows 用户文档](windows/docs/README.md)
+- **开发与架构文档**：[dev-docs 总入口](dev-docs/README.md) · [功能规格（Specs）](dev-docs/specs/README.md) · [macOS 开发与架构](macos/DEVELOPMENT.md)（[DESIGN](macos/DESIGN.md) / [CHANGELOG](macos/CHANGELOG.md)） · [Windows 开发与架构](windows/DEVELOPMENT.md)（[DESIGN](windows/DESIGN.md) / [CHANGELOG](windows/CHANGELOG.md)）
+- **调研与评测**：[共享热键意图评估与响应耗时复测](dev-docs/specs/007-intent-and-responsiveness/acceptance.md) · [Fun-ASR-Nano 调研与暂缓引入决定](dev-docs/research/fun-asr-nano-evaluation.md)
 
 欢迎通过 [GitHub Issues](https://github.com/oyasmi/voice-typer/issues) 报告问题或交流想法。
 
-## 致谢
+## 致谢与许可证
 
-本地语音识别能力建立在 [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) 与 [ONNX Runtime](https://github.com/microsoft/onnxruntime) 之上，感谢这些开源项目让高质量的离线语音识别得以跑在普通个人电脑里。
-
-## 许可证
-
-本项目基于 [Apache License 2.0](LICENSE) 开源。第三方组件（SenseVoice 模型、ONNX Runtime 等）遵循各自的许可证条款。
+- 本地语音识别建立在 [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) 与 [ONNX Runtime](https://github.com/microsoft/onnxruntime) 之上，感谢开源社区让高质量离线识别得以跑在普通电脑里。
+- 本项目基于 [Apache License 2.0](LICENSE) 开源；第三方组件遵循各自的许可证条款。
