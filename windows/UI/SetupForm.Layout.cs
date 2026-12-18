@@ -1136,7 +1136,7 @@ internal sealed partial class SetupForm
         }
         var startup = _startupCheck.Checked;
         var startupChanged = startup != _loadedStartup;
-        var languageChanged = draft.UI.InterfaceLanguageValue != _loadedConfig.UI.InterfaceLanguageValue;
+        var languageNeedsRestart = draft.UI.InterfaceLanguageValue != L10n.Current;
         var apiKey = _llmApiKeyField.Text;
         string? newKey = apiKey == _loadedApiKey ? null : apiKey;
         var assistApiKey = _assistApiKeyField.Text;
@@ -1158,12 +1158,9 @@ internal sealed partial class SetupForm
             _loadedStartup = StartupRegistration.IsEnabled;
             _startupCheck.Checked = _loadedStartup;
             _dirty = false;
-            if (languageChanged && OnRestartApplication is not null)
-            {
-                _restartLanguageButton.Visible = true;
-            }
+            _restartLanguageButton.Visible = languageNeedsRestart && OnRestartApplication is not null;
             SetMessage(_generalMessage, !startupOk ? L10n.T("设置已保存，但开机自启更新失败，请重试。")
-                : languageChanged ? L10n.T("界面语言已保存。点击「立即重启」使全部界面文本生效。")
+                : languageNeedsRestart ? L10n.T("界面语言已保存。点击「立即重启」使全部界面文本生效。")
                 : L10n.T("设置已保存并生效。"), startupOk ? MessageTone.Success : MessageTone.Danger);
         }
         catch (Exception error)

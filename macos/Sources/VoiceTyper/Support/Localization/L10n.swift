@@ -46,18 +46,52 @@ enum L10n {
         return storedLanguage
     }
 
-    /// 进程启动早期调用：从 `UserDefaults` 镜像取语言。
-    static func bootstrap(defaults: UserDefaults = .standard) {
-        guard let raw = defaults.string(forKey: defaultsKey), let language = AppLanguage(rawValue: raw) else {
+    /// 进程启动早期调用：优先从 `UserDefaults` 镜像取语言；仅在全新安装（镜像与配置文件均不存在）时
+    /// 按系统首选语言做一次初始定种（中文系统用中文，非中文系统用英文），之后永远以显式配置为准。
+    static func bootstrap(
+        defaults: UserDefaults = .standard,
+        configExists: Bool? = nil,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) {
+        if let raw = defaults.string(forKey: defaultsKey), let language = AppLanguage(rawValue: raw) {
+            setLanguage(language)
             return
         }
-        setLanguage(language)
+        let hasConfig = configExists ?? defaultConfigFileExists()
+        if !hasConfig {
+            setLanguage(preferredSystemLanguage(preferredLanguages: preferredLanguages))
+        }
     }
 
-    /// 配置加载/保存后调用：以 `config.yaml` 为准，并同步镜像供下次启动使用。
+    /// 供首次初始化一次性定种使用：首个首选语言以 `zh` 开头用中文，其余非空语种用英文；空列表回落中文。
+    static func preferredSystemLanguage(preferredLanguages: [String] = Locale.preferredLanguages) -> AppLanguage {
+        guard let first = preferredLanguages.first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !first.isEmpty
+        else {
+            return .zh
+        }
+        return first.hasPrefix("zh") ? .zh : .en
+    }
+
+    private static func defaultConfigFileExists() -> Bool {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        let configURL = appSupport
+            .appendingPathComponent(AppConstants.appSupportDirectoryName, isDirectory: true)
+            .appendingPathComponent(AppConstants.configFileName)
+        return FileManager.default.fileExists(atPath: configURL.path)
+    }
+
+    /// 同步下次启动用的 `UserDefaults` 镜像与系统对话框语种（`AppleLanguages`），不改变当前进程运行期语言。
+    static func persistMirror(_ language: AppLanguage, defaults: UserDefaults = .standard) {
+        defaults.set(language.rawValue, forKey: defaultsKey)
+        defaults.set([language == .zh ? "zh-Hans" : "en"], forKey: "AppleLanguages")
+    }
+
+    /// 启动期配置加载后调用：以 `config.yaml` 为准，并同步镜像供下次启动使用。
     static func apply(_ language: AppLanguage, defaults: UserDefaults = .standard) {
         setLanguage(language)
-        defaults.set(language.rawValue, forKey: defaultsKey)
+        persistMirror(language, defaults: defaults)
     }
 
     static func setLanguage(_ language: AppLanguage) {

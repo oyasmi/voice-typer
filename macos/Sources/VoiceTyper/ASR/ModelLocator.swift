@@ -148,7 +148,7 @@ enum ModelLocator {
             guard let tokens = try JSONSerialization.jsonObject(with: data) as? [String] else {
                 throw NSError(
                     domain: AppConstants.bundleIdentifier, code: 1102,
-                    userInfo: [NSLocalizedDescriptionKey: "tokens.json 格式不是字符串数组: \(url.path)"]
+                    userInfo: [NSLocalizedDescriptionKey: LF("tokens.json 格式不是字符串数组: %@", url.path)]
                 )
             }
             return tokens

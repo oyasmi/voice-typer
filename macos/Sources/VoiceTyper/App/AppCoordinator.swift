@@ -3,7 +3,7 @@ import Foundation
 
 @MainActor
 final class AppCoordinator {
-    let configStore = ConfigStore()
+    let configStore = ConfigStore(defaultInterfaceLanguage: L10n.current)
     private let permissionCenter = PermissionCenter()
     private let statusBarController = StatusBarController()
     let asrService = ASRService()
@@ -160,7 +160,7 @@ final class AppCoordinator {
         // 首次运行走完整引导（欢迎 → 权限 → 模型 → 试一试），而不是直接把设置窗口的
         // 权限页推到用户面前：三项权限全绿并不等于能用，真正决定"能不能用"的是
         // 「热键 → 麦克风 → 识别 → 插入」这条链，引导的最后一步会把它真的跑一遍。
-        if !OnboardingRecord.isCompleted() {
+        if !OnboardingRecord.isCompleted() || OnboardingRecord.consumeReopenAfterRelaunch() {
             presentOnboarding()
         } else if !permissions.allRequiredGranted {
             forcedPresentations.insert(.permissions)
@@ -602,6 +602,9 @@ final class AppCoordinator {
             controller.onCancelModelDownload = { [weak self] in
                 self?.cancelModelDownload()
             }
+            controller.onSelectInterfaceLanguage = { [weak self] language in
+                self?.switchInterfaceLanguageFromOnboarding(language)
+            }
             controller.onClose = { [weak self] in
                 // 引导结束后可能仍有未完成的准备工作，这时才轮到设置窗口出场；等窗口关完再重评。
                 self?.reevaluateReadinessSoon()
@@ -613,6 +616,31 @@ final class AppCoordinator {
         refreshFnConflictWarning()
         syncAuxiliaryWindows()
         onboardingWindowController?.presentWindow()
+    }
+
+    private func switchInterfaceLanguageFromOnboarding(_ language: AppLanguage) {
+        guard language != L10n.current else { return }
+        var updated = config
+        updated.ui.interfaceLanguage = language
+        do {
+            try applyConfig(updated)
+        } catch {
+            AppLog.app.error("引导页切换界面语言保存失败: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        OnboardingRecord.markReopenAfterRelaunch()
+        let bundleURL = Bundle.main.bundleURL
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, error in
+            if let error {
+                AppLog.app.error("引导页切换语言重启失败: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+            DispatchQueue.main.async {
+                NSApp.terminate(nil)
+            }
+        }
     }
 
     private var isOnboardingVisible: Bool {
@@ -825,7 +853,10 @@ final class AppCoordinator {
             .filter { permissions.status(for: $0) != .authorized }
             .map(\.title)
         guard !missing.isEmpty else { return L("还有准备工作没有完成。") }
-        return LF("还缺「%@」权限，暂时无法听写。", missing.joined(separator: "」「"))
+        if missing.count == 1 {
+            return LF("还缺「%@」权限，暂时无法听写。", missing[0])
+        }
+        return LF("还缺以下权限，暂时无法听写：%@", missing.joined(separator: L("、")))
     }
 
     /// 门禁态：热键照常监听，但按下时只给提示、不开始录音。
@@ -1051,7 +1082,7 @@ final class AppCoordinator {
             timeout: llmConfig.timeout,
             stream: llmConfig.stream
         ))
-        let sample = "呃，这个功能和并之后应该可以用了吧"
+        let sample = L("呃，这个功能和并之后应该可以用了吧")
         do {
             return .success(try await corrector.test(sample))
         } catch {
@@ -1062,10 +1093,10 @@ final class AppCoordinator {
     /// 设置页「测试」沙盒：并行发 1 条改写样例 + 1 条回复样例，不接触真实前台选区。
     private func testLLMAssist(resolvedConfig: ResolvedLLMConfig) async -> Result<String, SimpleMessageError> {
         let assistant = LLMAssistant(config: resolvedConfig)
-        let rewriteSelected = "不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。"
-        let rewriteInstruction = "翻译成自然地道的英文"
-        let replySelected = "周五下午三点你有空一起过一下上线清单吗？"
-        let replyInstruction = "帮我回一下，周五下午没空，改周四上午可以"
+        let rewriteSelected = L("不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。")
+        let rewriteInstruction = L("翻译成自然地道的英文")
+        let replySelected = L("周五下午三点你有空一起过一下上线清单吗？")
+        let replyInstruction = L("帮我回一下，周五下午没空，改周四上午可以")
         do {
             async let rewriteCall = assistant.testAssist(selectedText: rewriteSelected, instruction: rewriteInstruction)
             async let replyCall = assistant.testAssist(selectedText: replySelected, instruction: replyInstruction)

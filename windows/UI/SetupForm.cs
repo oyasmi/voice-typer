@@ -532,7 +532,7 @@ internal sealed partial class SetupForm : Form
             // 「被独占 / 驱动异常」只是按分类的猜测；真实原因（HRESULT、声道数、端点错误）来自探测，
             // 拼在后面让用户与日志可以直接对照，不再需要靠猜。
             if (micProbe == MicProbeResult.DeviceFailure && !string.IsNullOrWhiteSpace(micProbeDetail))
-                micBanner += $"（{micProbeDetail}）";
+                micBanner = L10n.F("{0}（{1}）", micBanner, micProbeDetail);
             _bannerPanel.Visible = true;
             _bannerPanel.BackColor = _theme.BannerBack;
             _bannerLabel.Text = micBanner;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using VoiceTyper.Support;
 
 namespace VoiceTyper.Asr;
 
@@ -42,7 +43,7 @@ internal sealed class CmvnStats
 
         if (means is null || vars is null || means.Length == 0 || means.Length != vars.Length)
         {
-            throw new InvalidDataException($"am.mvn 解析失败或均值/方差维度不一致: {path}");
+            throw new InvalidDataException(L10n.F("am.mvn 解析失败或均值/方差维度不一致: {0}", path));
         }
         return new CmvnStats { Means = means, Vars = vars };
     }

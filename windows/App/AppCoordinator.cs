@@ -26,7 +26,9 @@ namespace VoiceTyper.App;
 /// </summary>
 internal sealed class AppCoordinator : IDisposable
 {
-    private readonly ConfigStore _configStore = new();
+    private readonly ConfigStore _configStore = new(defaultInterfaceLanguage: L10n.Current);
+    private readonly bool _openOnboardingOnStart;
+    private bool _restartingForLanguage;
     private readonly TrayController _tray = new();
     private readonly AsrService _asrService = new();
     /// <summary>应用级唯一的剪贴板插入服务：控制器重建时只是借用它，剪贴板恢复状态不随控制器丢失。</summary>
@@ -104,8 +106,9 @@ internal sealed class AppCoordinator : IDisposable
     private IReadOnlyList<(string Id, string Name)> _cachedInputDevices = Array.Empty<(string, string)>();
     private long _lastTrayDeviceRefreshTicks;
 
-    public AppCoordinator()
+    public AppCoordinator(bool openOnboardingOnStart = false)
     {
+        _openOnboardingOnStart = openOnboardingOnStart;
         _tray.OnOpenSetup = () => OpenSetup();
         _tray.OnQuit = RequestQuit;
         _tray.OnTogglePause = TogglePause;
@@ -244,7 +247,7 @@ internal sealed class AppCoordinator : IDisposable
 
         // 首启引导：没走完就先带用户走完，否则热键第一次"按了没反应"时用户无从判断缺了什么。
         var onboardingCompleted = OnboardingRecord.IsCompleted();
-        if (!onboardingCompleted) PresentOnboarding();
+        if (!onboardingCompleted || _openOnboardingOnStart) PresentOnboarding();
 
         // 权限与模型是两条互不依赖的准备线：麦克风探测要听半秒钟，模型准备不必等它。
         PrepareEngineForLaunch();
@@ -451,10 +454,10 @@ internal sealed class AppCoordinator : IDisposable
             else
             {
                 // 非热键 / 非热保持变更走原地热更新，避免撕毁全局键盘钩子与空闲热保持流。
+                // 运行期切换界面语言仅写盘待重启生效，不突变当前进程的 L10n.Current（避免重启前中英混排）。
                 _config = draft.Validated();
                 _configGeneration++;
                 _traceLogger.UpdatePath(_config.Llm.TraceLogPath);
-                L10n.Apply(_config.UI.InterfaceLanguageValue);
                 _asrService.UpdateConfig(_config.Asr);
                 _asrService.UpdateVocabulary(_config.Vocabulary);
                 _controller.ApplyConfigInPlace(_config);
@@ -477,7 +480,6 @@ internal sealed class AppCoordinator : IDisposable
         {
             _config = draft.Validated();
             _configGeneration++;
-            L10n.Apply(_config.UI.InterfaceLanguageValue);
             RefreshAssistConfiguredCache();
             _hud?.ApplyConfig(_config.UI);
             _resultCard?.ApplyConfig(_config.UI);
@@ -1245,7 +1247,7 @@ internal sealed class AppCoordinator : IDisposable
             Timeout = llmConfig.Timeout,
             Stream = llmConfig.Stream,
         }, capabilityStore: FileLlmCapabilityStore.Shared);
-        const string sample = "呃，这个功能和并之后应该可以用了吧";
+        var sample = L10n.T("呃，这个功能和并之后应该可以用了吧");
         try
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -1259,7 +1261,8 @@ internal sealed class AppCoordinator : IDisposable
             };
             var elapsed = L10n.F("耗时 {0:F2} 秒", sw.Elapsed.TotalSeconds);
             var preview = L10n.F("返回结果：{0}", result.Text);
-            return new LlmTestResult(true, $"{L10n.T("纠错测试成功，配置可用。")}（{elapsed}）\n{preview}\n{detail}");
+            var header = L10n.F("{0}（{1}）", L10n.T("纠错测试成功，配置可用。"), elapsed);
+            return new LlmTestResult(true, $"{header}\n{preview}\n{detail}");
         }
         catch (Exception ex)
         {
@@ -1271,10 +1274,10 @@ internal sealed class AppCoordinator : IDisposable
     private async Task<LlmTestResult> TestLlmAssistAsync(ResolvedLlmConfig resolved)
     {
         using var assistant = new LlmAssistant(resolved, capabilityStore: FileLlmCapabilityStore.Shared);
-        const string rewriteSelected = "不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。";
-        const string rewriteInstruction = "翻译成自然地道的英文";
-        const string replySelected = "周五下午三点你有空一起过一下上线清单吗？";
-        const string replyInstruction = "帮我回一下，周五下午没空，改周四上午可以";
+        var rewriteSelected = L10n.T("不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。");
+        var rewriteInstruction = L10n.T("翻译成自然地道的英文");
+        var replySelected = L10n.T("周五下午三点你有空一起过一下上线清单吗？");
+        var replyInstruction = L10n.T("帮我回一下，周五下午没空，改周四上午可以");
 
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
@@ -1410,7 +1413,7 @@ internal sealed class AppCoordinator : IDisposable
         form.OnBuildDiagnostics = BuildDiagnosticsReport;
         form.OnStartMicTest = StartMicTest;
         form.OnStopMicTest = () => StopMicTest();
-        form.OnRestartApplication = RestartApplication;
+        form.OnRestartApplication = () => RestartApplication(reopenOnboarding: false);
         form.UpdateRecentDictations(_history.NewestFirst());
         form.OnUserClosedWindow = () => _userOpenedSetup = false;
         form.OnBeginHotkeyRecording = BeginHotkeyRecording;
@@ -1631,13 +1634,15 @@ internal sealed class AppCoordinator : IDisposable
             OnStartMicTest = StartMicTest,
             OnStopMicTest = () => StopMicTest(),
             OnOpenHotkeySettings = () => OpenSetup(SetupTab.Hotkey),
+            OnSelectInterfaceLanguage = SwitchInterfaceLanguageFromOnboarding,
         };
         model.OnRefreshStatus = () => ProbeMicrophone(isFirstProbe: false);
         model.OnFinish = () => form.Close();
         form.FormClosed += (_, _) =>
         {
             if (ReferenceEquals(_onboardingForm, form)) { _onboardingForm = null; _onboarding = null; }
-            if (!OnboardingRecord.IsCompleted()
+            if (!_restartingForLanguage
+                && !OnboardingRecord.IsCompleted()
                 && OnboardingRecord.MarkDismissed() >= OnboardingRecord.AutoCompleteAfterDismissals)
             {
                 // 连续三次 × 关闭引导即视为不再需要自动弹出，后续仍可从托盘菜单「使用引导…」手动打开。
@@ -1764,7 +1769,26 @@ internal sealed class AppCoordinator : IDisposable
         Application.Exit();
     }
 
-    private void RestartApplication()
+    private void SwitchInterfaceLanguageFromOnboarding(AppLanguage language)
+    {
+        if (language == L10n.Current) return;
+        var updated = _config.Clone();
+        updated.UI.InterfaceLanguageValue = language;
+        try
+        {
+            _configStore.Save(updated.Validated());
+            _config = updated.Validated();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("ui", $"引导页切换界面语言保存失败: {ex.Message}");
+            return;
+        }
+        _restartingForLanguage = true;
+        RestartApplication(reopenOnboarding: true);
+    }
+
+    private void RestartApplication(bool reopenOnboarding = false)
     {
         try
         {
@@ -1774,6 +1798,7 @@ internal sealed class AppCoordinator : IDisposable
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                 {
                     FileName = exePath,
+                    Arguments = reopenOnboarding ? "--restarting --onboarding" : "--restarting",
                     UseShellExecute = true,
                 });
             }

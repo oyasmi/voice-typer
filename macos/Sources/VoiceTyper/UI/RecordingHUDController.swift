@@ -458,7 +458,7 @@ final class RecordingHUDController: NSWindowController {
             expanded: true,
             autoHideAfter: 2.5
         )
-        postVoiceOverAnnouncement("\(L("错误"))：\(resolved)")
+        postVoiceOverAnnouncement(LF("%@：%@", L("错误"), resolved))
     }
 
     /// 模型就绪等「用户需要知道、但不属于听写过程」的提示。不受「不显示」影响。
@@ -513,7 +513,7 @@ final class RecordingHUDController: NSWindowController {
             expanded: true,
             autoHideAfter: 2.5
         )
-        postVoiceOverAnnouncement("\(L("没有识别到内容"))。\(detail)")
+        postVoiceOverAnnouncement(LF("%@。%@", L("没有识别到内容"), detail))
     }
 
     /// "已取消"提示浮层，约 1.0s 后自动隐藏（用户按 Esc 取消录音）。

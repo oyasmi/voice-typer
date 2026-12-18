@@ -20,19 +20,23 @@ final class ConfigStore {
 
     private let fileManager: FileManager
     private let legacyConfigURLOverride: URL?
+    private let defaultInterfaceLanguage: AppLanguage
     let configDirectoryURL: URL
     let configURL: URL
 
     /// - Parameters:
     ///   - baseDirectoryOverride: 仅供测试使用，跳过真实的 Application Support 目录。
     ///   - legacyConfigURLOverride: 仅供测试使用，跳过真实的 `~/.config/voice_typer/config.yaml`。
+    ///   - defaultInterfaceLanguage: 全新创建配置文件时的初始界面语言（生产启动由 `L10n.bootstrap` 决定）。
     init(
         fileManager: FileManager = .default,
         baseDirectoryOverride: URL? = nil,
-        legacyConfigURLOverride: URL? = nil
+        legacyConfigURLOverride: URL? = nil,
+        defaultInterfaceLanguage: AppLanguage = .zh
     ) {
         self.fileManager = fileManager
         self.legacyConfigURLOverride = legacyConfigURLOverride
+        self.defaultInterfaceLanguage = defaultInterfaceLanguage
         let appSupport = baseDirectoryOverride
             ?? fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
@@ -111,7 +115,9 @@ final class ConfigStore {
     }
 
     private func defaultConfigYAML() -> String {
-        serializedYAML(for: AppConfig())
+        var config = AppConfig()
+        config.ui.interfaceLanguage = defaultInterfaceLanguage
+        return serializedYAML(for: config)
     }
 
     private func serializedYAML(for config: AppConfig) -> String {

@@ -164,6 +164,7 @@
 		F4EEAB8D9E2A3DBB0B9473EA /* ConfigStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 903D67450C68AAC22812A4E1 /* ConfigStoreTests.swift */; settings = {COMPILER_FLAGS = "-"; }; };
 		F5BBF95497A246A4A64C8032 /* VocabularySettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDB00973BEE8C07933C17A0C /* VocabularySettingsView.swift */; settings = {COMPILER_FLAGS = "-"; }; };
 		F6ABD601BFDB205850884468 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 7F2F68FB083EBA2B1603F83B /* AppIcon.icns */; };
+		E10000010000000000000001 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = E10000010000000000000002 /* InfoPlist.strings */; };
 		F73CD36A8462F9301F019384 /* SPSCAudioRingBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EC9FD498A58A1F14197051B /* SPSCAudioRingBuffer.swift */; settings = {COMPILER_FLAGS = "-"; }; };
 		FD5F3A25314D4F399B15F519 /* StatusBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D0EC02B979A7691272167A3 /* StatusBarController.swift */; settings = {COMPILER_FLAGS = "-"; }; };
 		FDA80B7443AD6145C528575A /* FocusGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CF073E39E788B7761A2FC26 /* FocusGeometryTests.swift */; settings = {COMPILER_FLAGS = "-"; }; };
@@ -328,6 +329,8 @@
 		C8D8FE3A7C54465638D8EBFA /* LaunchAtLogin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LaunchAtLogin.swift; path = Sources/VoiceTyper/Support/LaunchAtLogin.swift; sourceTree = "<group>"; };
 		C904224A9949447AFFB2A87A /* HUDMotionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HUDMotionTests.swift; path = Tests/VoiceTyperTests/HUDMotionTests.swift; sourceTree = "<group>"; };
 		CB3FDD39F25C9FC5F14C9D90 /* correction.md */ = {isa = PBXFileReference; includeInIndex = 1; name = correction.md; path = Resources/correction.md; sourceTree = "<group>"; };
+		E10000010000000000000003 /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = en; path = Resources/en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		E10000010000000000000004 /* zh-Hans */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "Resources/zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		CDCBCDFE74D01B111F42415A /* ORTNative.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ORTNative.swift; path = Sources/VoiceTyper/ASR/ORTNative.swift; sourceTree = "<group>"; };
 		CDDADE858AFB390147CD57B4 /* SenseVoiceEngine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SenseVoiceEngine.swift; path = Sources/VoiceTyper/ASR/SenseVoiceEngine.swift; sourceTree = "<group>"; };
 		CF45057BA2A5EF967FB2523A /* OpenAIChatClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OpenAIChatClient.swift; path = Sources/VoiceTyper/LLM/OpenAIChatClient.swift; sourceTree = "<group>"; };
@@ -542,6 +545,7 @@
 				CB3FDD39F25C9FC5F14C9D90 /* correction.md */,
 				1BAF9DCC9274A415B5217FA7 /* generate.md */,
 				8BE1087623A03CBD6FB079D8 /* assist.md */,
+				E10000010000000000000002 /* InfoPlist.strings */,
 			);
 			name = Resources;
 			sourceTree = "<group>";
@@ -771,9 +775,10 @@
 			};
 			buildConfigurationList = 0DBF4AB99A6E32750D0200E8 /* Build configuration list for PBXProject "VoiceTyper" */;
 			compatibilityVersion = "Xcode 3.2";
-			developmentRegion = en;
+			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
 			knownRegions = (
+				"zh-Hans",
 				en,
 				Base,
 			);
@@ -821,6 +826,7 @@
 				471DB111F273E7FF24F3C376 /* correction.md in Resources */,
 				4E921FF34C4D318D7E18E243 /* generate.md in Resources */,
 				9C9BCD9678A0729BD51B9026 /* assist.md in Resources */,
+				E10000010000000000000001 /* InfoPlist.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -992,6 +998,18 @@
 			targetProxy = 5C844509934B5EF2925E9739 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		E10000010000000000000002 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				E10000010000000000000003 /* en */,
+				E10000010000000000000004 /* zh-Hans */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		498C175E3B10E5402A477DC8 /* Debug */ = {

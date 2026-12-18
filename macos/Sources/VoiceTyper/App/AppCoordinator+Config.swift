@@ -129,7 +129,8 @@ extension AppCoordinator {
         config = validated
 
         if scope.contains(.ui) {
-            L10n.apply(config.ui.interfaceLanguage)
+            // 运行期切语言只落盘并刷新下次启动镜像，不突变当前进程 L10n.current，避免重启前中英混排。
+            L10n.persistMirror(config.ui.interfaceLanguage)
             recordingHUDController?.updateConfig(config.ui)
             resultCardController?.updateConfig(config.ui)
         }

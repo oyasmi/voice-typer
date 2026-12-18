@@ -56,6 +56,19 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Button {
+                vm.onSelectInterfaceLanguage?(L10n.current == .zh ? .en : .zh)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "globe")
+                    Text(L10n.current == .zh ? "English" : "中文")
+                }
+                .font(.caption)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help(L("切换界面语言并立即重启"))
+            .accessibilityLabel(L("界面语言"))
             HStack(spacing: 6) {
                 ForEach(OnboardingStep.allCases, id: \.rawValue) { step in
                     Circle()

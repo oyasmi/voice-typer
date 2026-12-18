@@ -207,7 +207,7 @@ internal static class ModelLocator
             var tokens = JsonSerializer.Deserialize<List<string>>(json);
             if (tokens is null)
             {
-                throw new InvalidDataException($"tokens.json 格式不是字符串数组: {path}");
+                throw new InvalidDataException(L10n.F("tokens.json 格式不是字符串数组: {0}", path));
             }
             return tokens;
         }

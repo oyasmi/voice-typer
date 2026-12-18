@@ -12,13 +12,16 @@ internal static class Program
     private const string MutexName = "Local\\VoiceTyper.Unified.SingleInstance";
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        var openOnboardingOnStart = Array.Exists(args, a => string.Equals(a, "--onboarding", StringComparison.OrdinalIgnoreCase));
+        var isRestarting = Array.Exists(args, a => string.Equals(a, "--restarting", StringComparison.OrdinalIgnoreCase));
+
         // 单例保护；与旧客户端（VoiceTyperClient）用不同的 mutex 名，两个应用可同时安装但不建议同时运行。
         // 托盘菜单与设置窗口都是带着文案构造出来的，界面语言必须在这之前定下来。
         L10n.Bootstrap();
 
-        using var mutex = TryCreateSingleInstanceMutex(out var createdNew);
+        using var mutex = AcquireSingleInstanceMutex(isRestarting, out var createdNew);
         if (!createdNew)
         {
             MessageBox.Show(
@@ -77,7 +80,7 @@ internal static class Program
 
         try
         {
-            Application.Run(new TrayApplicationContext());
+            Application.Run(new TrayApplicationContext(openOnboardingOnStart));
         }
         catch (Exception ex)
         {
@@ -88,6 +91,22 @@ internal static class Program
         }
 
         return 0;
+    }
+
+    /// <summary>获取单实例互斥体；应用内重启时会短暂等待前一个实例释放互斥体，避免误报「已经在运行」。</summary>
+    private static Mutex? AcquireSingleInstanceMutex(bool waitForPreviousExit, out bool createdNew)
+    {
+        var deadline = waitForPreviousExit ? Environment.TickCount64 + 3000 : 0;
+        while (true)
+        {
+            var mutex = TryCreateSingleInstanceMutex(out createdNew);
+            if (createdNew || !waitForPreviousExit || Environment.TickCount64 >= deadline)
+            {
+                return mutex;
+            }
+            mutex?.Dispose();
+            Thread.Sleep(100);
+        }
     }
 
     /// <summary>创建会话范围单实例互斥体。命名冲突 / 权限不足时退化为"不做单例保护"

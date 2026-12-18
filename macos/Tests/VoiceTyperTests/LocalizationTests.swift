@@ -94,4 +94,32 @@ final class LocalizationTests: XCTestCase {
         defer { L10n.setLanguage(.zh) }
         XCTAssertEqual(LF("下载模型 %d%%", 42), "Downloading model 42%")
     }
+
+    func testPreferredSystemLanguageSeedsFreshInstallOnly() {
+        XCTAssertEqual(L10n.preferredSystemLanguage(preferredLanguages: ["en-US", "zh-Hans"]), .en)
+        XCTAssertEqual(L10n.preferredSystemLanguage(preferredLanguages: ["zh-Hans-CN", "en-US"]), .zh)
+        XCTAssertEqual(L10n.preferredSystemLanguage(preferredLanguages: []), .zh)
+
+        let suiteName = "com.voicetyper.tests.l10n.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            L10n.setLanguage(.zh)
+        }
+
+        // 全新安装（无镜像且无 config.yaml）按系统语言定种
+        L10n.setLanguage(.zh)
+        L10n.bootstrap(defaults: defaults, configExists: false, preferredLanguages: ["en-US"])
+        XCTAssertEqual(L10n.current, .en)
+
+        // 已有 config.yaml 但无镜像时保持中文以兼容旧配置
+        L10n.setLanguage(.zh)
+        L10n.bootstrap(defaults: defaults, configExists: true, preferredLanguages: ["en-US"])
+        XCTAssertEqual(L10n.current, .zh)
+
+        // persistMirror 只写镜像，不突变当前运行期语言
+        L10n.persistMirror(.en, defaults: defaults)
+        XCTAssertEqual(L10n.current, .zh)
+        XCTAssertEqual(defaults.string(forKey: L10n.defaultsKey), "en")
+    }
 }

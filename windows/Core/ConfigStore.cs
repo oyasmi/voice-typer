@@ -51,14 +51,17 @@ internal sealed class ConfigStore
 
     private readonly string _configDirectory;
     private readonly string _configPath;
+    private readonly AppLanguage _defaultInterfaceLanguage;
 
-    public ConfigStore() : this(AppConstants.ConfigDirectory, AppConstants.ConfigFilePath) { }
+    public ConfigStore(AppLanguage defaultInterfaceLanguage = AppLanguage.Zh)
+        : this(AppConstants.ConfigDirectory, AppConstants.ConfigFilePath, defaultInterfaceLanguage) { }
 
     /// <summary>仅供单元测试指定临时目录，跳过真实 <c>%APPDATA%\VoiceTyper</c>。</summary>
-    internal ConfigStore(string configDirectory, string configPath)
+    internal ConfigStore(string configDirectory, string configPath, AppLanguage defaultInterfaceLanguage = AppLanguage.Zh)
     {
         _configDirectory = configDirectory;
         _configPath = configPath;
+        _defaultInterfaceLanguage = defaultInterfaceLanguage;
     }
 
     public string ConfigDirectory => _configDirectory;
@@ -121,7 +124,13 @@ internal sealed class ConfigStore
 
         if (!File.Exists(ConfigPath))
         {
-            var migrated = (ConfigMigrator.MigrateFromLegacyClientConfig() ?? new AppConfig()).Validated();
+            var initial = ConfigMigrator.MigrateFromLegacyClientConfig();
+            if (initial is null)
+            {
+                initial = new AppConfig();
+                initial.UI.InterfaceLanguageValue = _defaultInterfaceLanguage;
+            }
+            var migrated = initial.Validated();
             WriteAtomically(ConfigPath, SerializeYaml(migrated));
             return migrated;
         }

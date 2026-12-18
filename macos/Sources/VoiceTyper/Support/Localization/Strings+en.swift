@@ -359,9 +359,9 @@ extension L10n {
         "热键监听失败: %@": "Hotkey listening failed: %@",
         "模型加载失败: %@": "Model failed to load: %@",
         "模型下载失败: %@": "Model download failed: %@",
-        "%@将在 %d 秒后自动重试（第 %d/%d 次）。": "%@Retrying automatically in %d s (attempt %d of %d).",
+        "%@将在 %d 秒后自动重试（第 %d/%d 次）。": "%@ Retrying automatically in %d s (attempt %d of %d).",
         "%@已自动重试 %d 次仍未成功，请检查网络后手动重试。":
-            "%@Automatic retries failed %d times. Check your network, then retry manually.",
+            "%@ Automatic retries failed %d times. Check your network, then retry manually.",
         "Base URL 无法解析为合法请求地址": "The base URL cannot be resolved into a valid request address",
         "无法检查更新": "Could not check for updates",
         "%@\n可以稍后重试，或直接到 GitHub 发布页查看。":
@@ -754,5 +754,42 @@ extension L10n {
             "Includes only OS version, status, and the last 20 millisecond timing lines — never transcripts, vocabulary, or API keys.",
         "注意：%@ 是系统或通用编辑的常用快捷键，设为听写热键后它在其他应用里将被拦截。建议换一个不常用的组合。":
             "Note: %@ is a common system or editing shortcut and will be intercepted in other apps. Consider choosing a less common combination.",
+
+        // MARK: - 双语体验补齐（连接符 / 引擎错误 / 测试样例 / 引导切语言）
+        "、": ", ",
+        "还缺以下权限，暂时无法听写：%@":
+            "The following permissions are still missing, so dictation is unavailable: %@",
+        "%@：%@": "%@: %@",
+        "切换界面语言并立即重启": "Switch interface language and restart now",
+        "呃，这个功能和并之后应该可以用了吧":
+            "Um, once this feature is, uh, merjed, it should work right",
+        "不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。":
+            "Sorry, this feature is blocked by API integration and will probably slip by two days before launch.",
+        "翻译成自然地道的英文":
+            "Rewrite this in a concise, polite tone for a status update",
+        "周五下午三点你有空一起过一下上线清单吗？":
+            "Are you free Friday at 3 PM to walk through the release checklist together?",
+        "帮我回一下，周五下午没空，改周四上午可以":
+            "Reply that I'm not free Friday afternoon, but Thursday morning works",
+        "未知错误": "Unknown error",
+        "ONNX Runtime [%@] 失败 (code=%d): %@": "ONNX Runtime [%@] failed (code=%d): %@",
+        "ONNX Runtime [%@] 返回空指针": "ONNX Runtime [%@] returned a null pointer",
+        "ONNX Runtime 推理未返回预期输出: %@": "ONNX Runtime inference did not return expected output: %@",
+        "am.mvn 解析失败或均值/方差维度不一致: %@": "Failed to parse am.mvn or mismatched mean/variance dimensions: %@",
+        "tokens.json 格式不是字符串数组: %@": "tokens.json is not a valid JSON string array: %@",
+        "模型参数不自洽，请检查侧载模型的 config.yaml 与 am.mvn: %@":
+            "Inconsistent model parameters; check config.yaml and am.mvn: %@",
+        "fs=%d，但采集链路固定 %d": "fs=%d, but audio capture requires %d Hz",
+        "模型 I/O 与 SenseVoice-Small 契约不符：期望输入 %@ 输出 %@，实际输入 %@ 输出 %@":
+            "Model I/O does not match the SenseVoice-Small contract: expected inputs %@ and outputs %@, got inputs %@ and outputs %@",
+        "lfr_m(%d) × n_mels(%d) = %d，但 am.mvn 维度为 means=%d vars=%d":
+            "lfr_m(%d) × n_mels(%d) = %d, but am.mvn has means=%d and vars=%d",
+        "tokens.json 词表为空或只有 1 个 token": "tokens.json vocabulary is empty or contains only 1 token",
+        "推理输出缺失 ctc_logits/encoder_out_lens": "Inference output is missing ctc_logits or encoder_out_lens",
+        "encoder_out_lens 张量类型非 int32": "encoder_out_lens tensor is not int32",
+        "encoder_out_lens 输出为空": "encoder_out_lens output is empty",
+        "ctc_logits 张量类型非 float32": "ctc_logits tensor is not float32",
+        "模型输出 vocab 维度(%d) 与词表大小(%d) 不一致":
+            "Model output vocab dimension (%d) does not match vocabulary size (%d)",
     ]
 }

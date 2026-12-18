@@ -31,7 +31,7 @@ struct CMVNStats {
             throw NSError(
                 domain: AppConstants.bundleIdentifier,
                 code: 1101,
-                userInfo: [NSLocalizedDescriptionKey: "am.mvn 解析失败或均值/方差维度不一致: \(url.path)"]
+                userInfo: [NSLocalizedDescriptionKey: LF("am.mvn 解析失败或均值/方差维度不一致: %@", url.path)]
             )
         }
         return CMVNStats(means: means, vars: vars)

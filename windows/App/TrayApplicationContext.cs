@@ -8,9 +8,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
 {
     private readonly AppCoordinator _coordinator;
 
-    public TrayApplicationContext()
+    public TrayApplicationContext(bool openOnboardingOnStart = false)
     {
-        _coordinator = new AppCoordinator();
+        _coordinator = new AppCoordinator(openOnboardingOnStart);
         Application.ApplicationExit += OnApplicationExit;
         _coordinator.Start();
     }

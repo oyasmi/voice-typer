@@ -1350,17 +1350,19 @@ final class SettingsViewModel {
         )
     }
 
-    /// 提交界面语言。落盘成功后同步 `L10n`（新构造的界面立即用新语言），
-    /// 但已经建好的菜单栏与窗口要重启才会改写，所以这里明确给出重启提示并提供「立即重启」入口。
+    /// 提交界面语言。落盘并刷新下次启动镜像，但不突变当前进程的 `L10n.current`（避免未重启前
+    /// 设置窗、状态栏与重启按钮出现中英混排）；若目标语言与当前运行语言不同则展示「立即重启」入口。
     func commitInterfaceLanguage() {
         let target = interfaceLanguage
         enqueueConfigSave(
             mutate: { $0.ui.interfaceLanguage = target },
             onSuccess: { [weak self] _ in
                 guard let self else { return }
-                L10n.apply(target)
-                self.needsRestartForLanguage = true
-                self.generalMessage = L("界面语言已保存。请重启 VoiceTyper 使全部界面文本生效。")
+                let needsRestart = target != L10n.current
+                self.needsRestartForLanguage = needsRestart
+                self.generalMessage = needsRestart
+                    ? L("界面语言已保存。请重启 VoiceTyper 使全部界面文本生效。")
+                    : L("设置已保存并生效。")
                 self.generalMessageKind = .success
             },
             onFailure: { [weak self] baseline, error in

@@ -87,7 +87,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         var errorDescription: String? {
             switch self {
             case .inconsistentDimensions(let detail):
-                return "模型参数不自洽，请检查侧载模型的 config.yaml 与 am.mvn: \(detail)"
+                return LF("模型参数不自洽，请检查侧载模型的 config.yaml 与 am.mvn: %@", detail)
             }
         }
     }
@@ -113,7 +113,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         // frameLength 触发的数组分配 trap。
         guard fbankOptions.sampleRate == AppConstants.targetSampleRate else {
             throw ConfigurationError.inconsistentDimensions(
-                "fs=\(fbankOptions.sampleRate)，但采集链路固定 \(AppConstants.targetSampleRate)"
+                LF("fs=%d，但采集链路固定 %d", fbankOptions.sampleRate, AppConstants.targetSampleRate)
             )
         }
 
@@ -142,9 +142,13 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
               Self.expectedOutputNames.isSubset(of: actualOutputNames)
         else {
             throw ConfigurationError.inconsistentDimensions(
-                "模型 I/O 与 SenseVoice-Small 契约不符：期望输入 \(Self.expectedInputNames.sorted()) "
-                    + "输出 \(Self.expectedOutputNames.sorted())，实际输入 \(actualInputNames.sorted()) "
-                    + "输出 \(actualOutputNames.sorted())"
+                LF(
+                    "模型 I/O 与 SenseVoice-Small 契约不符：期望输入 %@ 输出 %@，实际输入 %@ 输出 %@",
+                    Self.expectedInputNames.sorted().description,
+                    Self.expectedOutputNames.sorted().description,
+                    actualInputNames.sorted().description,
+                    actualOutputNames.sorted().description
+                )
             )
         }
 
@@ -155,12 +159,15 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         let expectedDim = bundle.lfrM * fbankOptions.numMelBins
         guard parsedCMVN.means.count == expectedDim, parsedCMVN.vars.count == expectedDim else {
             throw ConfigurationError.inconsistentDimensions(
-                "lfr_m(\(bundle.lfrM)) × n_mels(\(fbankOptions.numMelBins)) = \(expectedDim)，"
-                    + "但 am.mvn 维度为 means=\(parsedCMVN.means.count) vars=\(parsedCMVN.vars.count)"
+                LF(
+                    "lfr_m(%d) × n_mels(%d) = %d，但 am.mvn 维度为 means=%d vars=%d",
+                    bundle.lfrM, fbankOptions.numMelBins, expectedDim,
+                    parsedCMVN.means.count, parsedCMVN.vars.count
+                )
             )
         }
         guard parsedTokens.count > 1 else {
-            throw ConfigurationError.inconsistentDimensions("tokens.json 词表为空或只有 1 个 token")
+            throw ConfigurationError.inconsistentDimensions(L("tokens.json 词表为空或只有 1 个 token"))
         }
 
         cmvn = parsedCMVN
@@ -303,16 +310,16 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
 
         // 输出缺失是模型契约错误，不是合法静音——用 throw 让两者可区分。
         guard let logitsValue = outputs["ctc_logits"], let lensValue = outputs["encoder_out_lens"] else {
-            throw ConfigurationError.inconsistentDimensions("推理输出缺失 ctc_logits/encoder_out_lens")
+            throw ConfigurationError.inconsistentDimensions(L("推理输出缺失 ctc_logits/encoder_out_lens"))
         }
 
         let lensInfo = try lensValue.tensorTypeAndShapeInfo()
         guard lensInfo.elementType == .int32 else {
-            throw ConfigurationError.inconsistentDimensions("encoder_out_lens 张量类型非 int32")
+            throw ConfigurationError.inconsistentDimensions(L("encoder_out_lens 张量类型非 int32"))
         }
         let validFrames: Int32 = try lensValue.withTensorBytes { bytes in
             guard bytes.count >= MemoryLayout<Int32>.size, let base = bytes.baseAddress else {
-                throw ConfigurationError.inconsistentDimensions("encoder_out_lens 输出为空")
+                throw ConfigurationError.inconsistentDimensions(L("encoder_out_lens 输出为空"))
             }
             return base.loadUnaligned(as: Int32.self)
         }
@@ -320,7 +327,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
 
         let shapeInfo = try logitsValue.tensorTypeAndShapeInfo()
         guard shapeInfo.elementType == .float else {
-            throw ConfigurationError.inconsistentDimensions("ctc_logits 张量类型非 float32")
+            throw ConfigurationError.inconsistentDimensions(L("ctc_logits 张量类型非 float32"))
         }
         guard let rawVocabSize = shapeInfo.shape.last, rawVocabSize > 0 else { return emptyValue }
         let vocabSize = Int(rawVocabSize)
@@ -328,7 +335,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         // 避免 CTCDecoder 静默跳过越界 id 而表现为"识别成功但缺字"。
         guard vocabSize == tokens.count else {
             throw ConfigurationError.inconsistentDimensions(
-                "模型输出 vocab 维度(\(vocabSize)) 与词表大小(\(tokens.count)) 不一致"
+                LF("模型输出 vocab 维度(%d) 与词表大小(%d) 不一致", vocabSize, tokens.count)
             )
         }
 

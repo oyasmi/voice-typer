@@ -751,5 +751,38 @@ internal static partial class L10n
         ["设置窗口有尚未保存的更改，直接退出将丢失这些修改。确定要退出吗？"] =
             "Settings has unsaved changes that will be lost if you quit. Quit anyway?",
         ["有未保存的设置"] = "Unsaved Settings",
+
+        // ── 双语体验补齐（标点拼接 / 引擎错误 / 测试样例） ──────────
+        ["{0}（{1}）"] = "{0} ({1})",
+        ["{0}（{1}，0x{2:X8}）"] = "{0} ({1}, 0x{2:X8})",
+        ["{0}：{1}"] = "{0}: {1}",
+        ["呃，这个功能和并之后应该可以用了吧"] =
+            "Um, once this feature is, uh, merjed, it should work right",
+        ["不好意思，这个需求因为接口联调卡住了，估计得推迟两天才能上线。"] =
+            "Sorry, this feature is blocked by API integration and will probably slip by two days before launch.",
+        ["翻译成自然地道的英文"] =
+            "Rewrite this in a concise, polite tone for a status update",
+        ["周五下午三点你有空一起过一下上线清单吗？"] =
+            "Are you free Friday at 3 PM to walk through the release checklist together?",
+        ["帮我回一下，周五下午没空，改周四上午可以"] =
+            "Reply that I'm not free Friday afternoon, but Thursday morning works",
+        ["am.mvn 解析失败或均值/方差维度不一致: {0}"] =
+            "Failed to parse am.mvn or mismatched mean/variance dimensions: {0}",
+        ["tokens.json 格式不是字符串数组: {0}"] =
+            "tokens.json is not a valid JSON string array: {0}",
+        ["模型参数不自洽，请检查侧载模型的 config.yaml 与 am.mvn: {0}"] =
+            "Inconsistent model parameters; check config.yaml and am.mvn: {0}",
+        ["模型参数不自洽，请检查侧载模型的 config.yaml: fs={0}，但采集链路固定 {1}"] =
+            "Inconsistent model parameters in config.yaml: fs={0}, but audio capture requires {1} Hz",
+        ["lfr_m({0}) × n_mels({1}) = {2}，但 am.mvn 维度为 means={3} vars={4}"] =
+            "lfr_m({0}) × n_mels({1}) = {2}, but am.mvn has means={3} and vars={4}",
+        ["tokens.json 词表为空或只有 1 个 token"] =
+            "tokens.json vocabulary is empty or contains only 1 token",
+        ["模型 I/O 与 SenseVoice-Small 契约不符：期望输入 [{0}] 输出 [{1}]，实际输入 [{2}] 输出 [{3}]"] =
+            "Model I/O does not match the SenseVoice-Small contract: expected inputs [{0}] and outputs [{1}], got inputs [{2}] and outputs [{3}]",
+        ["推理输出缺失 ctc_logits/encoder_out_lens"] =
+            "Inference output is missing ctc_logits or encoder_out_lens",
+        ["模型输出 vocab 维度({0}) 与词表大小({1}) 不一致"] =
+            "Model output vocab dimension ({0}) does not match vocabulary size ({1})",
     };
 }

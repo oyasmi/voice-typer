@@ -23,6 +23,8 @@ FileUtils.rm_rf(PROJECT_PATH)
 project = Xcodeproj::Project.new(PROJECT_PATH)
 project.root_object.attributes['LastSwiftUpdateCheck'] = '2600'
 project.root_object.attributes['LastUpgradeCheck'] = '2600'
+project.root_object.development_region = 'zh-Hans'
+project.root_object.known_regions = %w[zh-Hans en Base]
 project.build_configuration_list.set_setting('SWIFT_VERSION', '6.0')
 project.build_configuration_list.set_setting('MACOSX_DEPLOYMENT_TARGET', '14.0')
 project.build_configuration_list.set_setting('MARKETING_VERSION', '3.7.1')
@@ -130,6 +132,23 @@ Dir.glob(File.join(ROOT, 'Resources/*')).sort.each do |absolute_path|
   file_ref = resources_group.files.find { |ref| ref.path == file_name }
   file_ref ||= resources_group.new_file(relative_path)
   app_target.resources_build_phase.add_file_reference(file_ref, true)
+end
+
+strings_by_name = Hash.new { |hash, key| hash[key] = [] }
+Dir.glob(File.join(ROOT, 'Resources/*.lproj/*.strings')).sort.each do |absolute_path|
+  lang = File.basename(File.dirname(absolute_path), '.lproj')
+  file_name = File.basename(absolute_path)
+  strings_by_name[file_name] << [lang, absolute_path]
+end
+
+strings_by_name.sort.each do |file_name, variants|
+  variant_group = resources_group.new_variant_group(file_name)
+  variants.each do |lang, absolute_path|
+    relative_path = Pathname.new(absolute_path).relative_path_from(Pathname.new(ROOT)).to_s
+    file_ref = variant_group.new_file(relative_path)
+    file_ref.name = lang
+  end
+  app_target.resources_build_phase.add_file_reference(variant_group, true)
 end
 
 test_target = project.new_target(:unit_test_bundle, 'VoiceTyperTests', :osx, '14.0')

@@ -10,11 +10,11 @@ enum ORTNativeError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .runtime(let context, let code, let message):
-            return "ONNX Runtime [\(context)] 失败 (code=\(code)): \(message)"
+            return LF("ONNX Runtime [%@] 失败 (code=%d): %@", context, code, message)
         case .nullPointer(let context):
-            return "ONNX Runtime [\(context)] 返回空指针"
+            return LF("ONNX Runtime [%@] 返回空指针", context)
         case .missingOutput(let name):
-            return "ONNX Runtime 推理未返回预期输出: \(name)"
+            return LF("ONNX Runtime 推理未返回预期输出: %@", name)
         }
     }
 }
@@ -104,7 +104,7 @@ private enum ORTRuntime {
         if let cMsg = api.pointee.GetErrorMessage(status) {
             message = String(cString: cMsg)
         } else {
-            message = "未知错误"
+            message = L("未知错误")
         }
         throw ORTNativeError.runtime(context: context, code: Int32(code.rawValue), message: message)
     }

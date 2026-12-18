@@ -48,10 +48,10 @@ Source: "..\dist\{#TargetRid}\*"; DestDir: "{app}"; Flags: ignoreversion recurse
 
 [Icons]
 Name: "{group}\VoiceTyper"; Filename: "{app}\VoiceTyper.exe"
-Name: "{group}\卸载 VoiceTyper"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:UninstallShortcut}"; Filename: "{uninstallexe}"
 
 [Run]
-Filename: "{app}\VoiceTyper.exe"; Description: "启动 VoiceTyper"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\VoiceTyper.exe"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
 
 [Registry]
 ; 卸载时清理本应用在运行期写入的开机自启项（若用户启用过），只动本应用拥有的值。
@@ -67,6 +67,10 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Type: filesandordirs; Name: "{app}"
 
 [CustomMessages]
+chinesesimplified.UninstallShortcut=卸载 VoiceTyper
+english.UninstallShortcut=Uninstall VoiceTyper
+chinesesimplified.LaunchApp=启动 VoiceTyper
+english.LaunchApp=Launch VoiceTyper
 chinesesimplified.DesktopRuntimeRequired=VoiceTyper 需要已安装的 .NET 10 桌面运行时（{#TargetArch}）。%n%n请先安装 Microsoft .NET Desktop Runtime 10.0，再重新运行安装程序。普通 .NET Runtime、.NET 8/9 或其他架构的运行时不能代替。%n%n下载地址：https://dotnet.microsoft.com/download/dotnet/10.0%n%n此安装包不包含或自动下载 .NET 运行时。
 english.DesktopRuntimeRequired=VoiceTyper requires an installed .NET 10 Desktop Runtime ({#TargetArch}).%n%nInstall Microsoft .NET Desktop Runtime 10.0, then run this installer again. The regular .NET Runtime, .NET 8/9, or a runtime for another architecture is insufficient.%n%nDownload: https://dotnet.microsoft.com/download/dotnet/10.0%n%nThis installer does not bundle or download .NET.
 

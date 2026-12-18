@@ -141,10 +141,26 @@ public class LocalizationTests
     }
 
     [Fact]
-    public void BootstrapFallsBackToChineseWhenConfigMissing()
+    public void BootstrapSeedsFromSystemLanguageWhenConfigMissing()
     {
-        L10n.SetLanguage(AppLanguage.Zh);
-        L10n.Bootstrap(Path.Combine(Path.GetTempPath(), $"voicetyper-missing-{Guid.NewGuid():N}.yaml"));
-        Assert.Equal(AppLanguage.Zh, L10n.Current);
+        var missingPath = Path.Combine(Path.GetTempPath(), $"voicetyper-missing-{Guid.NewGuid():N}.yaml");
+        try
+        {
+            L10n.SetLanguage(AppLanguage.Zh);
+            L10n.Bootstrap(missingPath, new System.Globalization.CultureInfo("en-US"));
+            Assert.Equal(AppLanguage.En, L10n.Current);
+
+            L10n.SetLanguage(AppLanguage.En);
+            L10n.Bootstrap(missingPath, new System.Globalization.CultureInfo("zh-CN"));
+            Assert.Equal(AppLanguage.Zh, L10n.Current);
+
+            L10n.SetLanguage(AppLanguage.En);
+            L10n.Bootstrap(missingPath, System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Equal(AppLanguage.Zh, L10n.Current);
+        }
+        finally
+        {
+            L10n.SetLanguage(AppLanguage.Zh);
+        }
     }
 }

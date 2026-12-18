@@ -7,6 +7,7 @@ import SwiftUI
 /// 状态，不该出现在配置文件里让用户去看、去改（也与「弱化手改配置文件」的取向一致）。
 enum OnboardingRecord {
     private static let key = "onboarding.completedFlowVersion"
+    private static let reopenKey = "onboarding.reopenAfterRelaunch"
 
     /// 引导流程本身的版本。将来若引导步骤发生实质性变化（新增了必须让老用户也看到的
     /// 内容），把这个数字加一即可让所有人再走一次，而不需要另造一个开关。
@@ -18,6 +19,17 @@ enum OnboardingRecord {
 
     static func markCompleted(defaults: UserDefaults = .standard) {
         defaults.set(currentFlowVersion, forKey: key)
+    }
+
+    /// 引导页内切换界面语言触发重启前写入一次性标记，确保重启后直接回到引导页。
+    static func markReopenAfterRelaunch(defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: reopenKey)
+    }
+
+    static func consumeReopenAfterRelaunch(defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.bool(forKey: reopenKey) else { return false }
+        defaults.removeObject(forKey: reopenKey)
+        return true
     }
 }
 
@@ -113,6 +125,7 @@ final class OnboardingViewModel {
     var onRefreshStatus: (() -> Void)?
     var onStartModelDownload: (() -> Void)?
     var onCancelModelDownload: (() -> Void)?
+    var onSelectInterfaceLanguage: ((AppLanguage) -> Void)?
     var onFinish: (() -> Void)?
 
     // MARK: - 派生状态

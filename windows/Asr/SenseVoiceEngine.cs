@@ -116,9 +116,10 @@ internal sealed class SenseVoiceEngine : IAsrEngine
             || fbankOptions.FrameLengthMs <= 0 || fbankOptions.FrameShiftMs <= 0)
         {
             throw new ModelContractException(
-                $"模型参数不自洽，请检查侧载模型的 config.yaml 与 am.mvn: "
-                + $"lfr_m={bundle.LfrM} lfr_n={bundle.LfrN} n_mels={fbankOptions.NumMelBins} "
-                + $"frame_length_ms={fbankOptions.FrameLengthMs} frame_shift_ms={fbankOptions.FrameShiftMs}");
+                L10n.F(
+                    "模型参数不自洽，请检查侧载模型的 config.yaml 与 am.mvn: {0}",
+                    $"lfr_m={bundle.LfrM} lfr_n={bundle.LfrN} n_mels={fbankOptions.NumMelBins} "
+                    + $"frame_length_ms={fbankOptions.FrameLengthMs} frame_shift_ms={fbankOptions.FrameShiftMs}"));
         }
         // 采集链路固定 16kHz（AGENTS.md）；别的采样率的模型在这套前端下本来就不可用，
         // 用等值判断比"大于 0"更强，同时挡掉 fs<=0 导致 FbankFrontend 里的非正
@@ -126,8 +127,9 @@ internal sealed class SenseVoiceEngine : IAsrEngine
         if (fbankOptions.SampleRate != AppConstants.TargetSampleRate)
         {
             throw new ModelContractException(
-                $"模型参数不自洽，请检查侧载模型的 config.yaml: fs={fbankOptions.SampleRate}，"
-                + $"但采集链路固定 {AppConstants.TargetSampleRate}");
+                L10n.F(
+                    "模型参数不自洽，请检查侧载模型的 config.yaml: fs={0}，但采集链路固定 {1}",
+                    fbankOptions.SampleRate, AppConstants.TargetSampleRate));
         }
 
         // 先解析小文件并完成维度/词表校验：这些步骤失败时还没有任何原生资源需要释放。
@@ -138,12 +140,14 @@ internal sealed class SenseVoiceEngine : IAsrEngine
         if (parsedCmvn.Means.Length != expectedDim || parsedCmvn.Vars.Length != expectedDim)
         {
             throw new ModelContractException(
-                $"lfr_m({bundle.LfrM}) × n_mels({fbankOptions.NumMelBins}) = {expectedDim}，"
-                + $"但 am.mvn 维度为 means={parsedCmvn.Means.Length} vars={parsedCmvn.Vars.Length}");
+                L10n.F(
+                    "lfr_m({0}) × n_mels({1}) = {2}，但 am.mvn 维度为 means={3} vars={4}",
+                    bundle.LfrM, fbankOptions.NumMelBins, expectedDim,
+                    parsedCmvn.Means.Length, parsedCmvn.Vars.Length));
         }
         if (parsedTokens.Count <= 1)
         {
-            throw new ModelContractException("tokens.json 词表为空或只有 1 个 token");
+            throw new ModelContractException(L10n.T("tokens.json 词表为空或只有 1 个 token"));
         }
         var frontend = new FbankFrontend(fbankOptions);
 
@@ -168,9 +172,12 @@ internal sealed class SenseVoiceEngine : IAsrEngine
             if (!ExpectedInputNames.All(actualInputNames.Contains) || !ExpectedOutputNames.All(actualOutputNames.Contains))
             {
                 throw new ModelContractException(
-                    $"模型 I/O 与 SenseVoice-Small 契约不符：期望输入 [{string.Join(", ", ExpectedInputNames)}] "
-                    + $"输出 [{string.Join(", ", ExpectedOutputNames)}]，实际输入 [{string.Join(", ", actualInputNames)}] "
-                    + $"输出 [{string.Join(", ", actualOutputNames)}]");
+                    L10n.F(
+                        "模型 I/O 与 SenseVoice-Small 契约不符：期望输入 [{0}] 输出 [{1}]，实际输入 [{2}] 输出 [{3}]",
+                        string.Join(", ", ExpectedInputNames),
+                        string.Join(", ", ExpectedOutputNames),
+                        string.Join(", ", actualInputNames),
+                        string.Join(", ", actualOutputNames)));
             }
 
             _session = session;
@@ -285,7 +292,7 @@ internal sealed class SenseVoiceEngine : IAsrEngine
         // 输出缺失是模型契约错误，不是合法静音——用 throw 让两者可区分。
         if (logitsResult is null || lensResult is null)
         {
-            throw new ModelContractException("推理输出缺失 ctc_logits/encoder_out_lens");
+            throw new ModelContractException(L10n.T("推理输出缺失 ctc_logits/encoder_out_lens"));
         }
 
         var lensTensor = lensResult.AsTensor<int>();
@@ -299,7 +306,7 @@ internal sealed class SenseVoiceEngine : IAsrEngine
         // 拿到推理输出的实际 shape 后校验 vocabSize，防止 CtcDecoder 静默跳过越界 id 导致"识别成功但缺字"。
         if (vocabSize != _tokens.Count)
         {
-            throw new ModelContractException($"模型输出 vocab 维度({vocabSize}) 与词表大小({_tokens.Count}) 不一致");
+            throw new ModelContractException(L10n.F("模型输出 vocab 维度({0}) 与词表大小({1}) 不一致", vocabSize, _tokens.Count));
         }
 
         int needed = validFrames * vocabSize;

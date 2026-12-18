@@ -93,6 +93,8 @@ internal static class MicPermissionProbe
     {
         Exception deepest = ex;
         while (deepest.InnerException is not null) deepest = deepest.InnerException;
-        return ReferenceEquals(deepest, ex) ? ex.Message : $"{ex.Message}（{deepest.Message}，0x{deepest.HResult:X8}）";
+        return ReferenceEquals(deepest, ex)
+            ? ex.Message
+            : L10n.F("{0}（{1}，0x{2:X8}）", ex.Message, deepest.Message, deepest.HResult);
     }
 }

@@ -66,15 +66,20 @@ internal static partial class L10n
     /// 进程启动早期调用：托盘菜单与设置窗口都是带着文案构造出来的，语言必须在那之前定下。
     ///
     /// 这里刻意不走 <c>ConfigStore.LoadOrCreate()</c>：那条路径会创建目录、写默认配置、
-    /// 触发老配置迁移，只为读一个字段而在启动最早期产生这些副作用并不合适。读不到、
-    /// 读出无法识别的值，一律回落中文。
+    /// 触发老配置迁移，只为读一个字段而在启动最早期产生这些副作用并不合适。
+    /// 仅在配置文件尚不存在（全新安装）时按系统显示语言一次性定种（中文系统用中文，非中文系统用英文）；
+    /// 已有配置文件但未显式写字段或无法识别的值，一律回落中文以兼容升级。
     /// </summary>
-    public static void Bootstrap(string? configPath = null)
+    public static void Bootstrap(string? configPath = null, CultureInfo? systemUiCulture = null)
     {
         try
         {
             var path = configPath ?? AppConstants.ConfigFilePath;
-            if (!File.Exists(path)) return;
+            if (!File.Exists(path))
+            {
+                SetLanguage(PreferredSystemLanguage(systemUiCulture));
+                return;
+            }
 
             var match = Regex.Match(
                 File.ReadAllText(path),
@@ -91,6 +96,14 @@ internal static partial class L10n
             // 语言读取失败绝不该阻断启动：回落中文，留一条记录即可。
             Console.Error.WriteLine($"[VoiceTyper] 读取界面语言失败，回落中文: {ex.Message}");
         }
+    }
+
+    /// <summary>供首次初始化一次性定种使用：系统 UI 语言以 zh 开头或为空（Invariant）时用中文，否则用英文。</summary>
+    internal static AppLanguage PreferredSystemLanguage(CultureInfo? uiCulture = null)
+    {
+        var name = (uiCulture ?? CultureInfo.CurrentUICulture).Name;
+        if (string.IsNullOrWhiteSpace(name)) return AppLanguage.Zh;
+        return name.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? AppLanguage.Zh : AppLanguage.En;
     }
 
     /// <summary>配置加载/保存后调用，以 config.yaml 为准。</summary>

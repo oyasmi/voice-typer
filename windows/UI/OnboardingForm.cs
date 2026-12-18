@@ -39,6 +39,8 @@ internal sealed class OnboardingForm : Form
     public Action? OnStopMicTest;
     /// <summary>第 4 步「前往更换热键…」直达设置页听写热键区域。</summary>
     public Action? OnOpenHotkeySettings;
+    /// <summary>引导页头部切换界面语言并立即重启。</summary>
+    public Action<AppLanguage>? OnSelectInterfaceLanguage;
 
     private readonly OnboardingModel _model;
     private FluentSettingsPalette _theme = FluentSettingsTheme.Current;
@@ -46,6 +48,7 @@ internal sealed class OnboardingForm : Form
     private readonly Panel _headerPanel = new();
     private readonly Label _headerTitleLabel = new();
     private readonly Label _stepLabel = new();
+    private readonly FluentButton _languageButton = new();
     private readonly DoubleBufferedPanel _content = new();
     private readonly Panel _footerPanel = new();
     private readonly FluentButton _backButton = new();
@@ -105,7 +108,15 @@ internal sealed class OnboardingForm : Form
         _stepLabel.TextAlign = ContentAlignment.MiddleLeft;
         _stepLabel.Font = UiFonts.Get(8.5f);
 
-        _headerPanel.Controls.AddRange(new Control[] { _headerTitleLabel, _stepLabel });
+        _languageButton.Text = L10n.Current == AppLanguage.Zh ? "English" : "中文";
+        _languageButton.Kind = FluentButtonKind.Secondary;
+        _languageButton.AutoSize = false;
+        _languageButton.Font = UiFonts.Get(8.5f);
+        _languageButton.AccessibleName = L10n.T("界面语言");
+        _languageButton.Click += (_, _) =>
+            OnSelectInterfaceLanguage?.Invoke(L10n.Current == AppLanguage.Zh ? AppLanguage.En : AppLanguage.Zh);
+
+        _headerPanel.Controls.AddRange(new Control[] { _headerTitleLabel, _stepLabel, _languageButton });
 
         _content.AutoScroll = true;
 
@@ -249,6 +260,7 @@ internal sealed class OnboardingForm : Form
 
         _backButton.ApplyTheme(palette);
         _primaryButton.ApplyTheme(palette);
+        _languageButton.ApplyTheme(palette);
         _actionButton.ApplyTheme(palette);
         _secondaryButton.ApplyTheme(palette);
         _progress.ApplyTheme(palette);
@@ -312,8 +324,17 @@ internal sealed class OnboardingForm : Form
         var footerH = S(58);
 
         _headerPanel.SetBounds(0, 0, w, headerH);
-        _headerTitleLabel.SetBounds(_contentPadX, S(12), Math.Max(S(200), w - _contentPadX * 2 - S(72)), S(24));
-        _stepLabel.SetBounds(_contentPadX, S(36), Math.Max(S(200), w - _contentPadX * 2 - S(72)), S(18));
+        var dotsW = S(7) * 4 + S(6) * 3;
+        var langSize = _languageButton.GetPreferredSize(Size.Empty);
+        var langW = Math.Max(S(68), langSize.Width);
+        var langH = S(26);
+        var langRight = w - _contentPadX - dotsW - S(14);
+        var langX = Math.Max(_contentPadX + S(180), langRight - langW);
+        var langY = (headerH - langH) / 2;
+        _languageButton.SetBounds(langX, langY, langW, langH);
+        var headerTextW = Math.Max(S(160), langX - _contentPadX - S(12));
+        _headerTitleLabel.SetBounds(_contentPadX, S(12), headerTextW, S(24));
+        _stepLabel.SetBounds(_contentPadX, S(36), headerTextW, S(18));
 
         _footerPanel.SetBounds(0, h - footerH, w, footerH);
         _content.SetBounds(0, headerH, w, Math.Max(S(120), h - headerH - footerH));

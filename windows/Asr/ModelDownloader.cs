@@ -181,7 +181,7 @@ internal sealed class ModelDownloader : IModelDownloading
             catch (Exception ex)
             {
                 var summary = DownloadFailure.Summary(ex);
-                failures.Add($"{urls[index].Host}：{summary}");
+                failures.Add(L10n.F("{0}：{1}", urls[index].Host, summary));
                 details.Add($"{spec.Name} / {urls[index].Host}\n{DownloadFailure.Diagnostics(ex)}");
                 canRetry |= DownloadFailure.CanRetry(ex);
                 AppLog.Warn("model", details[^1]);

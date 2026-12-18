@@ -17,6 +17,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     var onRefreshStatus: (() -> Void)?
     var onStartModelDownload: (() -> Void)?
     var onCancelModelDownload: (() -> Void)?
+    var onSelectInterfaceLanguage: ((AppLanguage) -> Void)?
     /// 窗口关闭（无论是走完流程还是直接关掉）时通知协调器。
     var onClose: (() -> Void)?
 
@@ -118,6 +119,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         viewModel.onRefreshStatus = { [weak self] in self?.onRefreshStatus?() }
         viewModel.onStartModelDownload = { [weak self] in self?.onStartModelDownload?() }
         viewModel.onCancelModelDownload = { [weak self] in self?.onCancelModelDownload?() }
+        viewModel.onSelectInterfaceLanguage = { [weak self] lang in self?.onSelectInterfaceLanguage?(lang) }
         viewModel.onFinish = { [weak self] in
             // 走完流程：关窗即可，完成标记由 windowWillClose 统一落。
             self?.window?.performClose(nil)
