@@ -1066,14 +1066,14 @@ internal sealed class AppCoordinator : IDisposable
         {
             VoiceTyperController.SessionIntent.Dictate { SelectionUnavailable: true } => L10n.T("录音中 · 未确认选区，按听写处理"),
             VoiceTyperController.SessionIntent.Selection { Context.Editability: EditabilityConfidence.Uncertain } unsure =>
-                L10n.F("录音中 · 已选 {0} 字 · 保留原文", unsure.Context.CharCount),
+                L10n.P("录音中 · 已选 {0} 字 · 保留原文", unsure.Context.CharCount, unsure.Context.CharCount),
             VoiceTyperController.SessionIntent.Selection rw => SelectionContext.HudSnippet(rw.Context.Text) is { } snippet
                 ? (rw.Context.IsReadOnly
-                    ? L10n.F("已选 {0} 字 · 只读 ·「{1}」", rw.Context.CharCount, snippet)
-                    : L10n.F("已选 {0} 字 ·「{1}」", rw.Context.CharCount, snippet))
+                    ? L10n.P("已选 {0} 字 · 只读 ·「{1}」", rw.Context.CharCount, rw.Context.CharCount, snippet)
+                    : L10n.P("已选 {0} 字 ·「{1}」", rw.Context.CharCount, rw.Context.CharCount, snippet))
                 : (rw.Context.IsReadOnly
-                    ? L10n.F("已选 {0} 字 · 只读", rw.Context.CharCount)
-                    : L10n.F("已选 {0} 字", rw.Context.CharCount)),
+                    ? L10n.P("已选 {0} 字 · 只读", rw.Context.CharCount, rw.Context.CharCount)
+                    : L10n.P("已选 {0} 字", rw.Context.CharCount, rw.Context.CharCount)),
             VoiceTyperController.SessionIntent.Generate => L10n.T("生成"),
             _ => null,
         };

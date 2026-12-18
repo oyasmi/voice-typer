@@ -113,7 +113,7 @@ internal sealed partial class SetupForm
         Add(_assistDedicatedPanel, rwHotkeyRow);
 
         ConfigureCombo(_rwHotkeyModeCombo, Enum.GetValues<HotkeyMode>(), value => ((HotkeyMode)value).DisplayName());
-        AddField(_assistDedicatedPanel, L10n.T("按键模式"), L10n.T("按住说话，或按一次开始、再按一次结束。"), _rwHotkeyModeCombo);
+        AddField(_assistDedicatedPanel, L10n.T("按键模式"), L10n.T("按住说话，或按一次开始、再按一次结束。"), _rwHotkeyModeCombo, fullWidth: true);
 
         var rwManual = Stack();
         var rwModifiers = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, WrapContents = true, Margin = new Padding(0, 2, 0, 4) };

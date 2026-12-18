@@ -1731,7 +1731,7 @@ final class ResultCardController: NSWindowController {
         if !presentation.copied {
             titleLabel.stringValue = presentation.telemetry.isTruncated ? L("内容不完整 · 未复制") : L("未复制")
         }
-        charCountLabel.stringValue = presentation.copied ? LF("%d 字", text.count) : L("可从最近结果复制")
+        charCountLabel.stringValue = presentation.copied ? LP("%d 字", count: text.count, text.count) : L("可从最近结果复制")
 
         primaryActionBadge.setBadge(presentation.copied ? HUDShortcutBadge(key: "⌘V", action: L("粘贴")) : nil)
         footerDotLabel.isHidden = !presentation.copied

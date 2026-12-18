@@ -34,20 +34,19 @@ extension L10n {
         // MARK: - 应用状态
         "启动中": "Starting up",
         "需要完成授权与设置": "Permissions and setup required",
-        "需要下载语音模型": "Speech model needs to be downloaded",
+        "需要下载语音模型": "Speech model required",
         "下载模型 %d%%": "Downloading model %d%%",
         "模型加载中…": "Loading model…",
         "就绪": "Ready",
-        "录音中...": "Recording...",
-        "识别中...": "Recognizing...",
-        "输入中...": "Inserting...",
+        "录音中...": "Recording…",
+        "识别中...": "Recognizing…",
+        "输入中...": "Inserting…",
         "已暂停": "Paused",
         "错误: %@": "Error: %@",
 
         // MARK: - HUD 浮窗
         "录音中": "Recording",
-        "录音中 · 未确认选区，按听写处理": "Recording · No selection confirmed, dictating",
-        "录音中 · 已选 %d 字 · 保留原文": "Recording · %d chars · Keep original",
+        "录音中 · 未确认选区，按听写处理": "Recording · Unconfirmed selection, dictating",
         "录音中 · %@": "Recording · %@",
         "识别中": "Recognizing",
         "识别中…": "Recognizing…",
@@ -69,7 +68,7 @@ extension L10n {
         "通用": "General",
         "%@ 设置": "%@ Settings",
         "内部错误：测试通道不可用": "Internal error: the test channel is unavailable",
-        "保存并应用": "Save and Apply",
+        "保存并应用": "Save & Apply",
         "设置已保存并生效。": "Settings saved and applied.",
         "保存失败：%@": "Save failed: %@",
         "取消": "Cancel",
@@ -86,7 +85,7 @@ extension L10n {
         "位置": "Position",
         "「跟随输入位置」把浮窗放在输入光标下方，取不到输入位置时跟随鼠标；「不显示」只隐藏录音与预览，出错时仍会提示。":
             "“Follow insertion point” places the overlay below the text cursor, and falls back to the pointer when the insertion point is unavailable. “Hidden” only hides recording and preview — errors are still shown.",
-        "HUD 背景不透明度": "HUD background opacity",
+        "HUD 背景不透明度": "Overlay background opacity",
         "悬浮窗": "Overlay",
         "已关闭浮窗。录音、实时预览与「已输入」确认都不再显示；识别失败、没有采到声音这类提示仍会浮出来——那些信息在别处看不到。":
             "The overlay is off. Recording, live preview and the “Inserted” confirmation are no longer shown; failures and “no audio captured” notices still appear, because that information is not available anywhere else.",
@@ -108,12 +107,12 @@ extension L10n {
         "麦克风": "Microphone",
         "辅助功能": "Accessibility",
         "输入监控": "Input Monitoring",
-        "用于录音": "used for recording",
-        "用于插入文本": "used for inserting text",
-        "用于监听全局热键（尤其是 Fn 键）": "used for the global hotkey (especially the Fn key)",
-        "已授权": "granted",
-        "未授权": "denied",
-        "待请求": "not requested yet",
+        "用于录音": "Used for recording",
+        "用于插入文本": "Used for inserting text",
+        "用于监听全局热键（尤其是 Fn 键）": "Used for the global hotkey (especially the Fn key)",
+        "已授权": "Granted",
+        "未授权": "Not granted",
+        "待请求": "Not requested yet",
         "请在系统设置中允许“输入监控”": "Allow “Input Monitoring” in System Settings",
         "macOS 通常不会直接弹出“输入监控”的授权窗口。点击“打开系统设置”后，请在“隐私与安全性 > 输入监控”中启用 VoiceTyper，然后返回本窗口。":
             "macOS usually does not prompt for “Input Monitoring” on its own. Click “Open System Settings”, enable VoiceTyper under Privacy & Security > Input Monitoring, then come back to this window.",
@@ -131,13 +130,13 @@ extension L10n {
         "识别语言": "Recognition language",
         "SenseVoice 支持自动判断语种，也可指定为固定语言以提升准确率。":
             "SenseVoice can detect the language automatically, or you can fix it to one language for better accuracy.",
-        "语音模型": "Speech model",
+        "语音模型": "Speech Model",
         "启用智能校对": "Enable AI proofreading",
         "模型": "Model",
         "温度": "Temperature",
         "超时（秒）": "Timeout (seconds)",
         "测试校对": "Test Proofreading",
-        "智能校对": "AI proofreading",
+        "智能校对": "AI Proofreading",
         "用 OpenAI 兼容接口对识别结果做二次校对（修正同音错字、口语填充词等）。留空 Base URL 则不启用。":
             "Runs the recognized text through an OpenAI-compatible endpoint to fix homophone errors, filler words and the like. Leave the base URL empty to keep it off.",
         "SenseVoice-Small · int8 · 已就绪": "SenseVoice-Small · int8 · ready",
@@ -145,7 +144,7 @@ extension L10n {
         "重新加载": "Reload",
         "模型已就绪，引擎未常驻内存": "Model ready, engine not resident in memory",
         "下次录音会自动加载（约 1 秒），无需手动操作。":
-            "It loads automatically on your next recording (about one second); nothing to do by hand.",
+            "It loads automatically on your next recording (about one second); no manual action needed.",
         "语音模型尚未就绪": "Speech model not ready yet",
         "正在准备语音模型": "Preparing the speech model",
         "立即下载": "Download Now",
@@ -170,7 +169,7 @@ extension L10n {
         "启动预加载设置保存失败：%@": "Could not save the preload-at-launch setting: %@",
         "空闲卸载时长保存失败：%@": "Could not save the idle-unload interval: %@",
         "识别语言保存失败：%@": "Could not save the recognition language: %@",
-        "HUD 透明度保存失败：%@": "Could not save the HUD opacity: %@",
+        "HUD 透明度保存失败：%@": "Could not save the overlay opacity: %@",
         "浮窗位置保存失败：%@": "Could not save the overlay position: %@",
         "检查中": "checking",
 
@@ -196,9 +195,9 @@ extension L10n {
         "戴蓝牙耳机时，耳机麦克风走通话模式，音质较差，还会让耳机里的音乐变差。自动模式会改用电脑自带的麦克风；如果电脑离你较远，请选择跟随系统或直接指定麦克风。":
             "With Bluetooth headphones, the headset microphone runs in call mode: the audio is poor and the music in your headphones gets worse too. Automatic mode records from the computer's built-in microphone instead. If the computer is far from you, choose Follow system or pick a specific microphone.",
         "麦克风设置保存失败：%@": "Could not save the microphone setting: %@",
-        "已关闭深度思考。": "Deep thinking was turned off.",
+        "已关闭深度思考。": "Thinking mode was disabled.",
         "该服务不支持关闭深度思考的参数，已自动改用普通请求。":
-            "This service does not support the parameter that turns off deep thinking, so a plain request was used instead.",
+            "This service does not support the parameter that disables thinking mode, so a standard request was used instead.",
         "打开键盘设置": "Open Keyboard Settings",
         "已改好，重新检测": "I changed it, check again",
         "不支持该键，请重试。": "That key is not supported. Try another.",
@@ -213,7 +212,7 @@ extension L10n {
         "正在听写中，请稍后再录制热键。": "A dictation is in progress; record the hotkey again afterwards.",
         "正在录制：按下想要的快捷键（Esc 取消，Delete 恢复默认）。":
             "Recording: press the shortcut you want (Esc to cancel, Delete to restore the default).",
-        "按住说话": "Hold to talk",
+        "按住说话": "Hold to speak",
         "按一次开始，再按一次结束": "Press once to start, again to stop",
         "不执行任何操作": "Do Nothing",
         "更改输入法": "Change Input Source",
@@ -247,7 +246,7 @@ extension L10n {
         "先跳过": "Skip for now",
         "欢迎": "Welcome",
         "系统权限": "System permissions",
-        "试一试": "Try it",
+        "试一试": "Try It",
         "一键三用：听写 · 改写 · 回复": "One hotkey, three ways: Dictate · Rewrite · Reply",
         "同一个热键 %@ 搞定三种用法；语音识别完全在这台 Mac 离线完成，录音不离开设备。":
             "One %@ hotkey covers all three modes. Speech recognition runs offline on this Mac — audio never leaves your device.",
@@ -257,7 +256,7 @@ extension L10n {
         "按住 %@ 说话，松开就上屏": "Hold %@ to speak, release to type",
         "按一下 %@ 说话，再按一下上屏": "Press %@ to speak, press again to type",
         "没有选中文字时直接写进光标处，看到浮窗再开口；随时按 Esc 取消。":
-            "With nothing selected, words land right at your cursor. Wait for the HUD to speak; press Esc anytime to cancel.",
+            "With nothing selected, words land right at your cursor. Wait for the overlay to appear before speaking; press Esc anytime to cancel.",
         "可选 AI": "Optional AI",
         "可编辑处原地替换": "Replace in place (editable)",
         "选中文字说怎么改，松开就改好": "Select text, say the edit, release to rewrite",
@@ -316,13 +315,13 @@ extension L10n {
             "You just updated: ad-hoc signed builds may need permissions again after an update. In System Settings → Privacy & Security, remove VoiceTyper and add it back.",
         "再试一次": "Try Again",
         "采到了声音，但没有识别出文字。请靠近麦克风、放慢一点再试一次。":
-            "Audio was captured but no text came out. Move closer to the microphone, speak a little slower, and try again.",
+            "Audio was captured, but no speech was recognized. Move closer to the microphone, speak a little slower, and try again.",
         "正在录音…": "Recording…",
         "说一句话，然后%@。": "Say a sentence, then %@.",
         "松开热键": "release the hotkey",
         "再按一次热键": "press the hotkey again",
         "本地引擎正在处理这段音频。": "The local engine is processing this audio.",
-        "全部跑通了": "The whole chain works",
+        "全部跑通了": "Everything is working",
         "已插入：%@": "Inserted: %@",
         "没有采到声音": "No audio captured",
         "热键与识别链路是通的，但这段录音几乎是静音。请检查麦克风是否被静音、「系统设置 → 声音 → 输入」里选中的设备是否正确，然后再试一次。":
@@ -360,8 +359,6 @@ extension L10n {
         "模型加载失败: %@": "Model failed to load: %@",
         "模型下载失败: %@": "Model download failed: %@",
         "%@将在 %d 秒后自动重试（第 %d/%d 次）。": "%@ Retrying automatically in %d s (attempt %d of %d).",
-        "%@已自动重试 %d 次仍未成功，请检查网络后手动重试。":
-            "%@ Automatic retries failed %d times. Check your network, then retry manually.",
         "Base URL 无法解析为合法请求地址": "The base URL cannot be resolved into a valid request address",
         "无法检查更新": "Could not check for updates",
         "%@\n可以稍后重试，或直接到 GitHub 发布页查看。":
@@ -398,7 +395,7 @@ extension L10n {
         "最近结果": "Recent Results",
         "清空最近结果": "Clear Recent Results",
         "（未输入）": "(not inserted)",
-        "（已取消）": "(cancelled)",
+        "（已取消）": "(canceled)",
         "（部分）": "(partial)",
         "已复制到剪贴板": "Copied to clipboard",
         "识别超时，已把识别出的部分复制到剪贴板": "Recognition timed out. The recognized part was copied to the clipboard.",
@@ -423,7 +420,7 @@ extension L10n {
         "%d 分 %d 秒": "%d min %d s",
         "结束": "Finish",
         "跳过": "Skip",
-        "智能校对（在设置中配置）": "AI proofreading (configure in Settings)",
+        "智能校对（在设置中配置）": "AI Proofreading (configure in Settings)",
         "语音模型已就绪 · 按住 %@ 说话": "Speech model ready · hold %@ to speak",
         "语音模型已就绪 · 按一下 %@ 开始说话": "Speech model ready · press %@ to start speaking",
         "语音模型下载失败，请到「设置 → 识别」查看并重试":
@@ -522,7 +519,7 @@ extension L10n {
         "确定删除本机保存的全部校对日志？此操作不可撤销。":
             "Delete all locally saved proofreading logs? This action cannot be undone.",
         "已清空本机校对日志。": "Local proofreading log cleared.",
-        "智能校对（记录中）": "AI proofreading (logging)",
+        "智能校对（记录中）": "AI Proofreading (logging)",
 
         // MARK: - 体验与可靠性提示
         "窗口": "Window",
@@ -600,17 +597,13 @@ extension L10n {
         // MARK: - 流式校对开关
         "流式显示校对进度": "Stream proofreading progress",
         "开启后通过流式接口在浮窗实时预览校对进度，待整段校验通过后再一次性上屏；默认关闭以兼容所有接口网关。":
-            "Streams incremental proofreading progress in the HUD via SSE and inserts only after full validation. Off by default for broad gateway compatibility.",
+            "Streams incremental proofreading progress in the overlay via SSE and inserts only after full validation. Off by default for broad gateway compatibility.",
 
         // MARK: - 改写与回复模式
         "模型输出未通过安全校验（%@）": "Model output failed safety validation (%@)",
         "改写": "Rewrite",
         "改写与回复": "Rewrite & Reply",
         "改写与回复（在设置中配置）": "Rewrite & Reply (configure in Settings)",
-        "已选 %d 字": "Selected %d chars",
-        "已选 %d 字 ·「%@」": "Selected %d chars · \"%@\"",
-        "已选 %d 字 · 只读": "Selected %d chars · Read-only",
-        "已选 %d 字 · 只读 ·「%@」": "Selected %d chars · Read-only · \"%@\"",
         "生成": "Generate",
         "识别指令中": "Recognizing instruction",
         "处理中…": "Working…",
@@ -635,7 +628,7 @@ extension L10n {
             "Could not read saved independent API key (possibly due to a signature change). Re-enter and save it in Settings.",
         "无法从 Keychain 读取已保存的独立 API Key，请重新填写并保存。":
             "Could not read the saved independent API key from Keychain. Please re-enter and save it.",
-        "智能校对与改写与回复有未保存的更改": "Unsaved AI Proofreading & Rewrite & Reply Changes",
+        "智能校对与改写与回复有未保存的更改": "Unsaved Changes in AI Proofreading and Rewrite & Reply",
         "改写与回复有未保存的更改": "Unsaved Rewrite & Reply Changes",
         "开关与触发": "Activation & Trigger",
         "启用改写与回复": "Enable Rewrite & Reply",
@@ -668,8 +661,8 @@ extension L10n {
         "调整最大输出 Token": "Adjust max output tokens",
         "启用流式预览": "Enable streaming preview",
         "默认开启：通过流式接口在浮窗实时预览进度并即时区分改写/回复，待整段安全校验通过后再落盘。":
-            "On by default: streams progress in the HUD via SSE and updates Rewrite/Reply status immediately; commits only after full validation succeeds.",
-        "允许推理模型深度思考": "Allow reasoning model thinking",
+            "On by default: streams progress in the overlay via SSE and updates Rewrite/Reply status immediately; commits only after full validation succeeds.",
+        "允许推理模型深度思考": "Allow thinking mode for reasoning models",
         "默认关闭以追求低延迟；仅在使用推理模型（如 o3/R1/Qwen3）做复杂重构时建议开启，会增加首字耗时。":
             "Off by default for lower latency. Enable only when using reasoning models (e.g., o3/R1/Qwen3) for complex rewrites; increases time-to-first-token.",
         "支持关闭日常「智能校对」仅单独启用改写与回复。独立密钥存储在系统钥匙串独立槽位中，与智能校对互不干扰。":
@@ -711,7 +704,7 @@ extension L10n {
             "Enter the AI Proofreading API key in Recognition, or switch to Independent configuration.",
 
         // MARK: - 结果卡片
-        "（结果卡片）": "(Result card)",
+        "（结果卡片）": "(result card)",
         "（连接提前结束，内容不完整）": "(Connection ended early. Output incomplete.)",
         "处理结果 · 已复制": "Result · Copied",
         "处理结果 · 内容不完整": "Result · Incomplete",
@@ -728,7 +721,6 @@ extension L10n {
         "正在读取选区…": "Reading selection…",
         "改写中 · 保留原文": "Rewriting · Keeping original",
         "关闭": "Close",
-        "%d 字": "%d chars",
 
         // MARK: - 双端对齐新增文案
         "查看完整历史…": "View Full History…",
@@ -791,5 +783,19 @@ extension L10n {
         "ctc_logits 张量类型非 float32": "ctc_logits tensor is not float32",
         "模型输出 vocab 维度(%d) 与词表大小(%d) 不一致":
             "Model output vocab dimension (%d) does not match vocabulary size (%d)",
+    ]
+
+    /// 英文单复数文案表（供 `LP(...)` 使用）。
+    static let englishPluralTable: [String: (singular: String, plural: String)] = [
+        "%d 字": ("%d char", "%d chars"),
+        "已选 %d 字": ("Selected %d char", "Selected %d chars"),
+        "已选 %d 字 ·「%@」": ("Selected %d char · “%@”", "Selected %d chars · “%@”"),
+        "已选 %d 字 · 只读": ("Selected %d char · Read-only", "Selected %d chars · Read-only"),
+        "已选 %d 字 · 只读 ·「%@」": ("Selected %d char · Read-only · “%@”", "Selected %d chars · Read-only · “%@”"),
+        "录音中 · 已选 %d 字 · 保留原文": ("Recording · %d char · Keep original", "Recording · %d chars · Keep original"),
+        "%@已自动重试 %d 次仍未成功，请检查网络后手动重试。": (
+            "%@ Automatic retry failed %d time. Check your network, then retry manually.",
+            "%@ Automatic retries failed %d times. Check your network, then retry manually."
+        ),
     ]
 }

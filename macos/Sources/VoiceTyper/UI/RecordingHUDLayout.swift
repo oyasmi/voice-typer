@@ -6,8 +6,8 @@ import Foundation
 extension RecordingHUDController {
     // MARK: - 几何与字体常量
 
-    /// 录音 / 识别紧凑态宽度：起步轻巧小胶囊（~196pt），带键帽提示或自动切换设备名时按实测放宽至多 280pt。
-    static let compactWidthRange: ClosedRange<CGFloat> = 196...280
+    /// 录音 / 识别紧凑态宽度：起步轻巧小胶囊（~196pt），带键帽提示、选区摘要或英文复合状态时按实测放宽至多 340pt。
+    static let compactWidthRange: ClosedRange<CGFloat> = 196...340
     /// 紧凑一次性提示（「已输入」「已取消」「背景预览」等）宽度范围，避免继承展开宽留下大片空白。
     static let transientCompactWidthRange: ClosedRange<CGFloat> = 128...340
     /// 展开态短句档位：首段短预览从紧凑胶囊平滑展开到舒适阅读宽，不一步撑到最宽。

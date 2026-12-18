@@ -165,8 +165,9 @@ final class ModelDownloadCoordinator {
             retriesExhausted = false
             scheduleRetry(after: delay)
         } else {
-            errorMessage = LF(
+            errorMessage = LP(
                 "%@已自动重试 %d 次仍未成功，请检查网络后手动重试。",
+                count: retryDelays.count,
                 reason, retryDelays.count
             )
             retriesExhausted = true

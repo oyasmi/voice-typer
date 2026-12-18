@@ -109,6 +109,17 @@ enum L10n {
             return englishTable[zh] ?? zh
         }
     }
+
+    /// 英文按数量区分单复数的格式串查表；中文始终直接使用原文格式串。
+    static func plural(_ zhFormat: String, count: Int) -> String {
+        switch current {
+        case .zh:
+            return zhFormat
+        case .en:
+            guard let pair = englishPluralTable[zhFormat] else { return zhFormat }
+            return count == 1 ? pair.singular : pair.plural
+        }
+    }
 }
 
 /// 取一条本地化文案。参数就是中文原文。
@@ -119,4 +130,9 @@ func L(_ zh: String) -> String {
 /// 取一条带占位符的本地化文案。中文原文即格式串，例如 `LF("下载模型 %d%%", percent)`。
 func LF(_ zhFormat: String, _ arguments: CVarArg...) -> String {
     String(format: L10n.string(zhFormat), arguments: arguments)
+}
+
+/// 取一条英文区分单复数的本地化文案。`count` 决定英文单复数，`arguments` 按格式串顺序传入。
+func LP(_ zhFormat: String, count: Int, _ arguments: CVarArg...) -> String {
+    String(format: L10n.plural(zhFormat, count: count), arguments: arguments)
 }

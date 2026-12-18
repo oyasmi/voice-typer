@@ -390,7 +390,7 @@ internal sealed partial class SetupForm
         Add(hotkey, TextLabel(L10n.T("首选右 Ctrl；没有此键时可用 Ctrl + Tab（将替代应用的切换标签页快捷键）。"), 8.75f, false, MessageTone.Muted));
 
         ConfigureCombo(_hotkeyModeCombo, Enum.GetValues<HotkeyMode>(), value => ((HotkeyMode)value).DisplayName());
-        AddField(hotkey, L10n.T("触发方式"), L10n.T("按住说话，或按一次开始、再按一次结束。"), _hotkeyModeCombo);
+        AddField(hotkey, L10n.T("触发方式"), L10n.T("按住说话，或按一次开始、再按一次结束。"), _hotkeyModeCombo, fullWidth: true);
 
         var manual = Stack();
         var modifiers = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, WrapContents = true, Margin = new Padding(0, 2, 0, 4) };

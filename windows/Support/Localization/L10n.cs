@@ -120,5 +120,25 @@ internal static partial class L10n
     public static string F(string zh, params object?[] arguments) =>
         string.Format(CultureInfo.CurrentCulture, T(zh), arguments);
 
+    /// <summary>英文按数量区分单复数的格式化文案；中文始终直接使用 <paramref name="zh"/>。</summary>
+    public static string P(string zh, int count, params object?[] arguments)
+    {
+        string format;
+        if (Current == AppLanguage.Zh)
+        {
+            format = zh;
+        }
+        else if (EnglishPluralTable.TryGetValue(zh, out var pair))
+        {
+            format = count == 1 ? pair.Singular : pair.Plural;
+        }
+        else
+        {
+            format = zh;
+        }
+        return string.Format(CultureInfo.CurrentCulture, format, arguments);
+    }
+
     internal static IReadOnlyDictionary<string, string> Table => EnglishTable;
+    internal static IReadOnlyDictionary<string, (string Singular, string Plural)> PluralTable => EnglishPluralTable;
 }

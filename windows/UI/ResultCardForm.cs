@@ -191,7 +191,7 @@ internal sealed class ResultCardForm : Form
         _closeButton.AccessibleName = L10n.T("关闭");
         if (!presentation.Copied)
             _titleText = presentation.Telemetry.IsTruncated ? L10n.T("内容不完整 · 未复制") : L10n.T("未复制");
-        _countText = presentation.Copied ? L10n.F("{0} 字", _currentText.Length) : L10n.T("可从近期识别历史复制");
+        _countText = presentation.Copied ? L10n.P("{0} 字", _currentText.Length, _currentText.Length) : L10n.T("可从近期识别历史复制");
         AccessibleName = _titleText;
         AccessibleDescription = _copied ? L10n.T("粘贴") : _countText;
 

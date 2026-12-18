@@ -34,7 +34,7 @@ struct VocabularySettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 240)
+                .frame(width: 268)
                 Image(systemName: "info.circle")
                     .foregroundStyle(.secondary)
                     .help(Self.biasHelp)
@@ -167,7 +167,7 @@ struct VocabularySettingsView: View {
             TableColumn(L("状态")) { row in
                 statusView(vm.status(for: row))
             }
-            .width(56)
+            .width(64)
         }
         .frame(minHeight: 200)
         .onDeleteCommand {

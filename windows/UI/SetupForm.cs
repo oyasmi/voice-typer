@@ -57,7 +57,7 @@ internal sealed partial class SetupForm : Form
     internal const int DefaultClientHeightDip = 600;
     internal const int MinimumWidthDip = 680;
     internal const int MinimumHeightDip = 460;
-    internal const int SidebarWidthDip = 188;
+    internal const int SidebarWidthDip = 200;
 
     /// <summary>统一保存：draft + 新 API Key（null = 密钥未改动）。由协调器作为单一事务处理
     /// —— 先校验、先判断是否允许应用，通过之后再依次写密钥与配置，任一步失败给出分状态提示，

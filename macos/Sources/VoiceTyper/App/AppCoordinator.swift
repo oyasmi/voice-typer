@@ -1207,18 +1207,18 @@ final class AppCoordinator {
                 ? L("录音中 · 未确认选区，按听写处理") : nil
         case .selection(let ctx):
             if ctx.editability == .uncertain {
-                customStatus = LF("录音中 · 已选 %d 字 · 保留原文", ctx.charCount)
+                customStatus = LP("录音中 · 已选 %d 字 · 保留原文", count: ctx.charCount, ctx.charCount)
                 break
             }
             let summary: String
             if let snippet = SelectionContext.hudSnippet(for: ctx.text) {
                 summary = ctx.isReadOnly
-                    ? LF("已选 %d 字 · 只读 ·「%@」", ctx.charCount, snippet)
-                    : LF("已选 %d 字 ·「%@」", ctx.charCount, snippet)
+                    ? LP("已选 %d 字 · 只读 ·「%@」", count: ctx.charCount, ctx.charCount, snippet)
+                    : LP("已选 %d 字 ·「%@」", count: ctx.charCount, ctx.charCount, snippet)
             } else {
                 summary = ctx.isReadOnly
-                    ? LF("已选 %d 字 · 只读", ctx.charCount)
-                    : LF("已选 %d 字", ctx.charCount)
+                    ? LP("已选 %d 字 · 只读", count: ctx.charCount, ctx.charCount)
+                    : LP("已选 %d 字", count: ctx.charCount, ctx.charCount)
             }
             customStatus = LF("录音中 · %@", summary)
         case .generate:

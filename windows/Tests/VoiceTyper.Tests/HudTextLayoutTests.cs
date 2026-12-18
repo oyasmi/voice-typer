@@ -94,7 +94,7 @@ public class HudTextLayoutTests
     [Theory]
     [InlineData(160f, 0f, 0, nameof(HudPlacement.BottomCenter), 196)]   // 状态行很短：起步小胶囊
     [InlineData(230f, 0f, 0, nameof(HudPlacement.BottomCenter), 230)]   // 状态行带键帽：按实测放宽
-    [InlineData(340f, 0f, 0, nameof(HudPlacement.BottomCenter), 280)]   // 再长也不超出紧凑上限
+    [InlineData(400f, 0f, 0, nameof(HudPlacement.BottomCenter), 340)]   // 再长也不超出紧凑上限
     [InlineData(200f, 260f, 0, nameof(HudPlacement.BottomCenter), 380)] // 短预览：展到短句舒适宽 380
     [InlineData(200f, 381f, 0, nameof(HudPlacement.BottomCenter), 540)] // 长预览：跳到常规最宽 540
     [InlineData(200f, 381f, 0, nameof(HudPlacement.NearCursor), 420)]   // 跟随光标长预览：限缩到 420

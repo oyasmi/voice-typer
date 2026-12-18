@@ -172,7 +172,7 @@ internal sealed class ModelDownloadOrchestrator : IDisposable
             return;
         }
         Error = canRetry
-            ? L10n.F("{0} 已自动重试 {1} 次仍未成功，请检查网络后手动重试。", reason, RetryDelaysSeconds.Length)
+            ? L10n.P("{0} 已自动重试 {1} 次仍未成功，请检查网络后手动重试。", RetryDelaysSeconds.Length, reason, RetryDelaysSeconds.Length)
             : reason + "\n" + L10n.T("请处理上述问题后手动重试。");
         Failed?.Invoke(reason, true);
     }

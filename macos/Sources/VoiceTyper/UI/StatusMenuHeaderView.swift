@@ -43,7 +43,8 @@ final class StatusMenuHeaderView: NSView {
 
         warningLabel.font = .systemFont(ofSize: 11, weight: .regular)
         warningLabel.textColor = .systemOrange
-        warningLabel.maximumNumberOfLines = 3
+        warningLabel.maximumNumberOfLines = 0
+        warningLabel.lineBreakMode = .byWordWrapping
         warningLabel.preferredMaxLayoutWidth = textMaxWidth
         warningLabel.isHidden = true
 

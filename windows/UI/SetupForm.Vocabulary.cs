@@ -463,7 +463,7 @@ internal sealed partial class SetupForm
         try
         {
             System.IO.File.WriteAllText(dialog.FileName, VocabularyRows.ExportText(rows), new System.Text.UTF8Encoding(false));
-            SetMessage(_vocabularyMessage, L10n.F("已导出 {0} 条词汇。", rows.Count), MessageTone.Success);
+            SetMessage(_vocabularyMessage, L10n.P("已导出 {0} 条词汇。", rows.Count, rows.Count), MessageTone.Success);
         }
         catch (Exception ex)
         {

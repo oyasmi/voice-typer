@@ -281,7 +281,7 @@ internal sealed class TrayController : IDisposable
         }
 
         var tooltip = $"VoiceTyper · {info.MenuTitle} · {hotkeyDisplay}";
-        if (tooltip.Length > 63) tooltip = tooltip.Substring(0, 63);
+        if (tooltip.Length > 63) tooltip = tooltip[..62] + "…";
         if (_notifyIcon.Text != tooltip) _notifyIcon.Text = tooltip;
     }
 

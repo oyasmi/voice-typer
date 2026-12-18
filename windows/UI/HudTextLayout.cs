@@ -39,9 +39,9 @@ internal enum HudCaretPlacement
 /// </summary>
 internal static class HudTextLayout
 {
-    /// <summary>录音 / 识别紧凑态宽度（@96DPI）：起步轻巧 Fluent 圆角条，带键帽或自动切换设备名时放宽至多 280。</summary>
+    /// <summary>录音 / 识别紧凑态宽度（@96DPI）：起步轻巧 Fluent 圆角条，带键帽、选区摘要或英文复合状态时放宽至多 340。</summary>
     public const int CompactMinWidth = 196;
-    public const int CompactMaxWidth = 280;
+    public const int CompactMaxWidth = 340;
     /// <summary>单行确认提示（「已输入」「已取消」等）紧凑宽度范围（@96DPI）。</summary>
     public const int TransientCompactMinWidth = 128;
     public const int TransientCompactMaxWidth = 340;

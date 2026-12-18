@@ -16,40 +16,40 @@ internal static partial class L10n
 {
     private static readonly Dictionary<string, string> EnglishTable = new()
     {
-        ["清空历史"] = "Clear history",
+        ["清空历史"] = "Clear Recent Results",
         ["自动选择"] = "Automatic selection",
         ["跟随系统默认"] = "Follow system default",
-        ["选择指定设备..."] = "Choose a specific device...",
+        ["选择指定设备..."] = "Choose a specific device…",
         ["（结果卡片）"] = " (result card)",
         ["（未输入）"] = " (not inserted)",
-        ["（已取消）"] = " (cancelled)",
-        ["（部分结果）"] = " (partial result)",
+        ["（已取消）"] = " (canceled)",
+        ["（部分结果）"] = " (partial)",
         ["使用 Ctrl + Tab"] = "Use Ctrl + Tab",
         ["首选右 Ctrl；没有此键时可用 Ctrl + Tab（将替代应用的切换标签页快捷键）。"] = "Right Ctrl is recommended. If unavailable, use Ctrl + Tab (replaces tab switching in apps).",
         ["字母、数字、F1–F12、Tab 或右 Ctrl。"] = "Letters, digits, F1–F12, Tab or Right Ctrl.",
-        ["近期识别历史..."] = "Recent transcriptions...",
-        ["近期识别历史"] = "Recent transcriptions",
+        ["近期识别历史..."] = "Recent Results…",
+        ["近期识别历史"] = "Recent Results",
         ["最近 {0} 条，新到旧排列；仅保存在内存中，退出即清除。"] = "Last {0} entries, newest first. Kept in memory only and cleared on exit.",
-        ["识别记录列表"] = "Transcription list",
-        ["所选记录全文"] = "Full text of selected transcription",
-        ["复制所选条目"] = "Copy selected entry",
-        ["全部复制（旧到新）"] = "Copy all (oldest first)",
+        ["识别记录列表"] = "Recent results list",
+        ["所选记录全文"] = "Full text of selected result",
+        ["复制所选条目"] = "Copy Selected",
+        ["全部复制（旧到新）"] = "Copy All (Oldest First)",
         ["关闭"] = "Close",
-        ["暂无识别记录"] = "No transcriptions yet",
+        ["暂无识别记录"] = "No recent results yet",
         // ── 设置窗口与下载诊断 ────────────────────────────────
         ["API Key 已更新，但配置保存失败，请重试保存。"] = "The API key was updated, but saving the configuration failed. Please save again.",
         ["配置保存失败，请检查配置目录的写入权限。"] = "Saving the configuration failed. Check write access to the configuration folder.",
-        ["启用智能纠错时必须填写模型名称。"] = "Enter a model name before enabling text correction.",
+        ["启用智能纠错时必须填写模型名称。"] = "Enter a model name before enabling AI proofreading.",
         ["安全连接失败，请检查系统时间、代理和证书信任。"] = "Secure connection failed. Check the system clock, proxy, and certificate trust.",
         ["按住说话，或按一次开始、再按一次结束。"] = "Hold to speak, or press once to start and again to finish.",
-        ["帮助与诊断"] = "Help and diagnostics",
+        ["帮助与诊断"] = "Diagnostics & Help",
         ["保存后重启应用，使全部界面文本生效。"] = "Restart the app after saving to apply the language throughout the interface.",
         ["不透明度"] = "Opacity",
         ["查看下载详情"] = "Download details",
         ["超时（秒）"] = "Timeout (seconds)",
-        ["超时后仍使用原识别文本。"] = "Use the original transcription if the request times out.",
-        ["撤销更改"] = "Discard changes",
-        ["触发方式"] = "Activation mode",
+        ["超时后仍使用原识别文本。"] = "Use the raw transcript if the request times out.",
+        ["撤销更改"] = "Discard Changes",
+        ["触发方式"] = "Trigger mode",
         ["打开日志目录"] = "Open log folder",
         ["代理连接失败，请检查系统代理设置。"] = "Proxy connection failed. Check the system proxy settings.",
         ["调整浮窗显示和应用启动方式。"] = "Customize the dictation overlay and app startup.",
@@ -77,21 +77,21 @@ internal static partial class L10n
         ["设置已保存，但开机自启更新失败，请重试。"] = "Settings were saved, but updating startup registration failed. Please retry.",
         ["识别语言"] = "Recognition language",
         ["手动编辑快捷键"] = "Edit shortcut manually",
-        ["数值越低，纠错结果越稳定。"] = "Lower values produce more consistent corrections.",
+        ["数值越低，纠错结果越稳定。"] = "Lower values produce more consistent proofreading.",
         ["所有更改已保存"] = "All changes saved",
         ["提前准备识别引擎，减少首次听写的等待。"] = "Prepare the engine ahead of time to reduce the wait for the first dictation.",
         ["填写服务提供方支持的模型名称。"] = "Enter a model name supported by your provider.",
         ["听写"] = "Dictate",
         ["听写浮窗"] = "Dictation overlay",
         ["通常使用自动识别，也可以指定语言。"] = "Auto detection works in most cases; you can also choose a language.",
-        ["外观与通用"] = "Appearance and general",
-        ["文字纠错"] = "Text correction",
+        ["外观与通用"] = "Appearance & General",
+        ["文字纠错"] = "AI Proofreading",
         ["无法解析下载服务器地址，请检查网络和 DNS。"] = "Cannot resolve the download server. Check the network and DNS.",
         ["无法写入模型目录，请检查目录权限。"] = "Cannot write to the model folder. Check folder permissions.",
         ["下载 {0} 失败，请查看各下载源的结果。"] = "Downloading {0} failed. Review the results for each source.",
         ["下载连接中断，请检查网络后重试。"] = "The download connection was interrupted. Check the network and retry.",
         ["下载诊断详情"] = "Download diagnostics",
-        ["限制纠错回复的长度。"] = "Limit the length of the correction response.",
+        ["限制纠错回复的长度。"] = "Limit the length of the proofreading response.",
         ["拖动时立即预览并弹出示例；撤销后恢复。"] = "Drag to preview immediately with a sample overlay; discard to restore the saved value.",
         ["选择输入方式，按下快捷键即可开始说话。"] = "Choose your input preferences and press the shortcut to start speaking.",
         ["选择听写反馈在屏幕上的位置；修改时会弹出示例。"] = "Choose where dictation feedback appears on screen; a sample overlay appears when you change it.",
@@ -101,7 +101,7 @@ internal static partial class L10n
         ["语音输入"] = "Voice input",
         ["预览窗口（秒）"] = "Preview window (seconds)",
         ["运行方式"] = "Model lifecycle",
-        ["诊断与帮助"] = "Diagnostics and help",
+        ["诊断与帮助"] = "Diagnostics & Help",
         ["智能纠错"] = "AI Proofreading",
         ["主键"] = "Primary key",
         ["自动模式优先避免蓝牙通话模式影响声音。"] = "Auto mode avoids Bluetooth call mode when possible.",
@@ -110,7 +110,7 @@ internal static partial class L10n
         ["热键：{0}"] = "Hotkey: {0}",
         ["引擎：{0}"] = "Engine: {0}",
         ["检查中"] = "checking",
-        ["设置..."] = "Settings...",
+        ["设置..."] = "Settings…",
         ["暂停听写"] = "Pause Dictation",
         ["恢复听写"] = "Resume Dictation",
         ["打开配置目录"] = "Open Config Folder",
@@ -123,13 +123,13 @@ internal static partial class L10n
 
         // ── 应用状态 ────────────────────────────────────────
         ["需要完成设置"] = "Setup required",
-        ["需要下载语音模型"] = "Speech model needs to be downloaded",
+        ["需要下载语音模型"] = "Speech model required",
         ["下载模型 {0}%"] = "Downloading model {0}%",
         ["模型加载中…"] = "Loading model…",
         ["就绪"] = "Ready",
-        ["录音中..."] = "Recording...",
-        ["识别中..."] = "Recognizing...",
-        ["输入中..."] = "Inserting...",
+        ["录音中..."] = "Recording…",
+        ["识别中..."] = "Recognizing…",
+        ["输入中..."] = "Inserting…",
         ["已暂停"] = "Paused",
         ["错误：{0}"] = "Error: {0}",
 
@@ -138,7 +138,7 @@ internal static partial class L10n
         ["识别中"] = "Recognizing",
         ["正在输入…"] = "Typing…",
         ["{0} · {1}s"] = "{0} · {1}s",
-        ["录音中 · 模型加载中…"] = "Recording · loading the model…",
+        ["录音中 · 模型加载中…"] = "Recording · Loading model…",
         ["已输入"] = "Inserted",
         ["错误"] = "Error",
         ["服务异常"] = "Service error",
@@ -149,8 +149,8 @@ internal static partial class L10n
         // ── 设置窗口：通用 ──────────────────────────────────
         ["{0} 设置"] = "{0} Settings",
         ["版本 {0}"] = "Version {0}",
-        ["保存并应用"] = "Save and Apply",
-        ["保存中..."] = "Saving...",
+        ["保存并应用"] = "Save & Apply",
+        ["保存中..."] = "Saving…",
         ["设置已保存并生效。"] = "Settings saved and applied.",
         ["保存失败：{0}"] = "Save failed: {0}",
         ["重新检测"] = "Check Again",
@@ -159,25 +159,25 @@ internal static partial class L10n
         ["模型目录：{0}"] = "Model folder: {0}",
         ["取消下载"] = "Cancel Download",
         ["开始下载模型"] = "Download Model",
-        ["加载中..."] = "Loading...",
+        ["加载中..."] = "Loading…",
         ["重新加载模型"] = "Reload Model",
         ["重试加载"] = "Retry Loading",
-        ["正在下载模型..."] = "Downloading the model...",
+        ["正在下载模型..."] = "Downloading the model…",
         ["需要下载语音模型（约 230 MB）"] = "The speech model needs to be downloaded (about 230 MB)",
-        ["模型加载中..."] = "Loading model...",
+        ["模型加载中..."] = "Loading model…",
         ["SenseVoice-Small（int8）· 已就绪"] = "SenseVoice-Small (int8) · ready",
         ["引擎已空闲卸载（下次录音自动重新加载）"] =
             "Engine unloaded after being idle (it reloads automatically on your next recording)",
         ["引擎未加载（空闲卸载后会在下次录音时自动重新加载）"] =
             "Engine not loaded (after an idle unload it reloads automatically on your next recording)",
         ["模型加载失败：{0}"] = "Model failed to load: {0}",
-        ["启用智能纠错（LLM）"] = "Enable AI correction (LLM)",
+        ["启用智能纠错（LLM）"] = "Enable AI proofreading",
         ["温度"] = "Temperature",
-        ["最大 Token"] = "Max tokens",
-        ["测试纠错"] = "Test Correction",
-        ["正在测试纠错..."] = "Testing correction...",
-        ["纠错测试失败：{0}"] = "Correction test failed: {0}",
-        ["纠错测试成功，配置可用。"] = "Correction test succeeded; this configuration works.",
+        ["最大 Token"] = "Max Tokens",
+        ["测试纠错"] = "Test Proofreading",
+        ["正在测试纠错..."] = "Testing proofreading…",
+        ["纠错测试失败：{0}"] = "Proofreading test failed: {0}",
+        ["纠错测试成功，配置可用。"] = "Proofreading test succeeded; this configuration works.",
         ["无法读取已保存的 API Key，请重新填写并保存。"] =
             "Could not read the saved API key. Please enter it again and save.",
 
@@ -263,9 +263,9 @@ internal static partial class L10n
             "Reached the {0}-second limit; this dictation ended automatically",
         ["识别超时"] = "Recognition timed out",
         ["识别引擎加载超时，请稍后重试"] = "Loading the speech engine timed out; please try again shortly",
-        ["已使用识别原文（纠错未成功）"] = "Used the raw recognition (correction did not succeed)",
-        ["智能纠错未成功，已使用识别原文"] = "AI correction did not succeed; the raw recognition was used",
-        ["已跳过纠错，使用识别原文"] = "Correction skipped; the raw recognition is being used",
+        ["已使用识别原文（纠错未成功）"] = "Used raw transcript (proofreading failed)",
+        ["智能纠错未成功，已使用识别原文"] = "AI proofreading did not succeed; used raw transcript",
+        ["已跳过纠错，使用识别原文"] = "Proofreading skipped; used raw transcript",
         ["正在加载识别模型…"] = "Loading the recognition model…",
         ["LLM 请求超时"] = "The LLM request timed out",
         ["LLM 服务连接失败: {0}"] = "Could not connect to the LLM service: {0}",
@@ -304,7 +304,7 @@ internal static partial class L10n
         ["按住 {0} 说话，松开就上屏"] = "Hold {0} to speak, release to type",
         ["按一下 {0} 说话，再按一下上屏"] = "Press {0} to speak, press again to type",
         ["没有选中文字时直接写进光标处，看到浮窗再开口；随时按 Esc 取消。"] =
-            "With nothing selected, words land right at your cursor. Wait for the HUD to speak; press Esc anytime to cancel.",
+            "With nothing selected, words land right at your cursor. Wait for the overlay to appear before speaking; press Esc anytime to cancel.",
         ["改写"] = "Rewrite",
         ["可选 AI"] = "Optional AI",
         ["可编辑处原地替换"] = "Replace in place (editable)",
@@ -319,24 +319,24 @@ internal static partial class L10n
         ["用同一热键说出想法：回答你的提问，或替你回复对方（如问代码含义、总结要点、起草邮件与消息）。"] =
             "Use the same hotkey to explain what you need: answers your question, or replies for you (explain code, summarize, or draft emails and messages).",
         ["可编辑的文字原地替换（可 Ctrl+Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。改写与回复默认关闭，可在「设置 → 改写与回复」开启；之后随时可从托盘菜单的「使用引导...」再次打开。"] =
-            "Editable text is replaced in place (single-step Ctrl+Z undo); read-only or unconfirmed text and all replies appear in a result card and are staged to the clipboard. Rewrite & Reply is off by default — enable it in Settings → Rewrite & Reply. Reopen this guide anytime from \"Setup Guide...\" in the tray menu.",
+            "Editable text is replaced in place (single-step Ctrl+Z undo); read-only or unconfirmed text and all replies appear in a result card and are staged to the clipboard. Rewrite & Reply is off by default — enable it in Settings → Rewrite & Reply. Reopen this guide anytime from “Setup Guide…” in the tray menu.",
         ["麦克风已打开，但只收到静音"] = "The microphone opened, but only silence was received",
         ["请确认 Windows 设置 → 隐私和安全性 → 麦克风中「让桌面应用访问你的麦克风」已打开，并且麦克风没有被静音（包括键盘 / 耳机上的静音键）。也可能只是当前环境太安静——可以直接进入下一步试说一句话。"] =
-            "Make sure \"Let desktop apps access your microphone\" is on under Windows Settings → Privacy & security → Microphone, and that the microphone is not muted (including mute keys on the keyboard or headset). It may also just be very quiet here — you can continue and try speaking.",
+            "Make sure “Let desktop apps access your microphone” is on under Windows Settings → Privacy & security → Microphone, and that the microphone is not muted (including mute keys on the keyboard or headset). It may also just be very quiet here — you can continue and try speaking.",
         ["麦克风已打开但只收到静音：请确认「让桌面应用访问你的麦克风」已打开，且麦克风没有被静音。"] =
-            "The microphone opened but only silence was received. Make sure \"Let desktop apps access your microphone\" is on and that the microphone is not muted.",
-        ["正在检测麦克风..."] = "Checking the microphone...",
+            "The microphone opened but only silence was received. Make sure “Let desktop apps access your microphone” is on and that the microphone is not muted.",
+        ["正在检测麦克风..."] = "Checking the microphone…",
         ["Windows 没有单独的授权弹窗；能打开麦克风就说明桌面应用被允许访问了。"] =
             "Windows has no separate permission prompt; if the microphone opens, desktop apps are allowed to use it.",
         ["请在 Windows 设置 → 隐私和安全性 → 麦克风中，打开「麦克风访问」和「让桌面应用访问你的麦克风」，然后点「重新检测」。"] =
-            "In Windows Settings → Privacy & security → Microphone, turn on \"Microphone access\" and \"Let desktop apps access your microphone\", then click \"Check Again\".",
+            "In Windows Settings → Privacy & security → Microphone, turn on “Microphone access” and “Let desktop apps access your microphone”, then click “Check Again”.",
         ["请插入麦克风，或在 Windows 设置 → 系统 → 声音 → 输入中启用一个输入设备，然后点「重新检测」。"] =
-            "Plug in a microphone, or enable an input device in Windows Settings → System → Sound → Input, then click \"Check Again\".",
+            "Plug in a microphone, or enable an input device in Windows Settings → System → Sound → Input, then click “Check Again”.",
         ["请关闭正在独占麦克风的应用（会议软件、录音软件等），然后点「重新检测」。"] =
-            "Close apps that are holding the microphone exclusively (conferencing or recording software), then click \"Check Again\".",
+            "Close apps that are holding the microphone exclusively (conferencing or recording software), then click “Check Again”.",
         ["正在下载模型 {0}%"] = "Downloading model {0}%",
         ["模型约 230 MB，只需下载一次，之后完全离线使用。可以先点「下一步」，下载在后台继续。"] =
-            "The model is about 230 MB and only needs to be downloaded once; afterwards everything works offline. You can click \"Next\" now and the download continues in the background.",
+            "The model is about 230 MB and only needs to be downloaded once; afterwards everything works offline. You can click “Next” now and the download continues in the background.",
         ["语音模型已就绪"] = "Speech model is ready",
         ["按 {0} 即可开始听写。"] = "Press {0} to start dictating.",
         ["模型下载失败"] = "Model download failed",
@@ -346,14 +346,14 @@ internal static partial class L10n
         ["麦克风还不可用，请回到上一步处理。"] = "The microphone is not available yet. Go back one step to fix it.",
         ["语音模型还没准备好，请等待或回到上一步重试下载。"] = "The speech model is not ready yet. Wait, or go back one step and retry the download.",
         ["采到了声音，但没有识别出文字。请靠近麦克风、放慢一点再试一次。"] =
-            "Sound was captured but no text was recognized. Move closer to the microphone, speak a little slower, and try again.",
+            "Audio was captured, but no speech was recognized. Move closer to the microphone, speak a little slower, and try again.",
         ["正在录音…"] = "Recording…",
         ["说一句话，然后{0}。"] = "Say a sentence, then {0}.",
         ["松开热键"] = "release the hotkey",
         ["再按一次热键"] = "press the hotkey again",
         ["识别中…"] = "Recognizing…",
         ["本地引擎正在处理这段音频。"] = "The local engine is processing this audio.",
-        ["全部跑通了"] = "The whole chain works",
+        ["全部跑通了"] = "Everything is working",
         ["已插入：{0}"] = "Inserted: {0}",
         ["没有采到声音"] = "No audio captured",
         ["热键与识别链路是通的，但这段录音几乎是静音。请检查麦克风是否被静音、「设置 → 系统 → 声音 → 输入」里选中的设备是否正确，然后再试一次。"] =
@@ -368,25 +368,25 @@ internal static partial class L10n
         ["录制热键"] = "Record Hotkey",
         ["停止录制"] = "Stop Recording",
         ["正在听写，请等这一段结束后再录制热键。"] = "A dictation is in progress; wait for it to finish before recording a hotkey.",
-        ["请按下要使用的快捷键（Esc 取消）……"] = "Press the shortcut you want to use (Esc to cancel)...",
+        ["请按下要使用的快捷键（Esc 取消）……"] = "Press the shortcut you want to use (Esc to cancel)…",
         ["已取消录制。"] = "Recording canceled.",
-        ["这个键不能用作热键，请换一个（字母、数字、F1–F12、方向键等）。"] = "That key can't be used as a hotkey. Try another (letters, digits, F1–F12, arrow keys, ...).",
-        ["已录制：{0}，点「保存并应用」生效。"] = "Recorded: {0}. Click \"Save and Apply\" to use it.",
+        ["这个键不能用作热键，请换一个（字母、数字、F1–F12、方向键等）。"] = "That key can't be used as a hotkey. Try another (letters, digits, F1–F12, arrow keys, etc.).",
+        ["已录制：{0}，点「保存并应用」生效。"] = "Recorded: {0}. Click “Save & Apply” to use it.",
         ["右 Ctrl"] = "Right Ctrl",
         ["右 Alt"] = "Right Alt",
-        ["按住说话"] = "Hold to talk",
+        ["按住说话"] = "Hold to speak",
         ["按一次开始，再按一次结束"] = "Press once to start, again to stop",
         ["底部居中"] = "Bottom center",
         ["右下角"] = "Bottom right",
         ["跟随光标"] = "Follow cursor",
         ["不显示（仅出错时提示）"] = "Hidden (errors only)",
         ["自动（戴蓝牙耳机时改用内置麦克风）"] = "Automatic (use the built-in microphone when a Bluetooth headset is in use)",
-        ["跟随系统默认输入"] = "Follow the system default input",
+        ["跟随系统默认输入"] = "Follow system default input",
         ["（已保存的设备，当前未连接）"] = "(saved device, not connected)",
 
         // ── 托盘菜单 / 更新检查 ─────────────────────────────
-        ["使用引导..."] = "Setup Guide...",
-        ["检查更新..."] = "Check for Updates...",
+        ["使用引导..."] = "Setup Guide…",
+        ["检查更新..."] = "Check for Updates…",
         ["已是最新版本"] = "You are up to date",
         ["当前版本 {0}。"] = "Current version {0}.",
         ["有新版本可用"] = "A new version is available",
@@ -404,10 +404,10 @@ internal static partial class L10n
         ["无法解析 GitHub 的响应"] = "Could not parse GitHub's response",
 
         // ── HUD 新增状态 ────────────────────────────────────
-        ["纠错中…"] = "Correcting…",
+        ["纠错中…"] = "Proofreading…",
         ["没有识别到内容"] = "Nothing recognized",
         ["没听到说话内容，请确认麦克风未静音、输入设备选择正确。"] =
-            "No speech was heard. Make sure the microphone is not muted and the right input device is selected.",
+            "No speech was heard. Check that your microphone is not muted and that the right input device is selected.",
         ["没有检测到声音，请检查麦克风与输入设备"] = "No sound detected — check the microphone and input device",
         ["未采集到麦克风音频，请检查输入设备"] = "No audio was captured from the microphone — check the input device",
         ["麦克风音频中断，已结束本次录音"] = "Microphone audio stopped — recording ended",
@@ -415,7 +415,7 @@ internal static partial class L10n
         ["麦克风启动中…"] = "Starting microphone…",
         ["本次录音太短"] = "Recording too short",
         ["没有录到足够的声音。请看到「录音中」再开口。"] =
-            "Wait until the overlay shows \"Recording\" before you speak. Too little audio was captured.",
+            "Wait until the overlay shows “Recording” before you speak. Too little audio was captured.",
         ["还不能听写"] = "Cannot dictate yet",
 
         // ── 就绪门禁 / 下载重试 ─────────────────────────────
@@ -426,8 +426,6 @@ internal static partial class L10n
         ["识别引擎正在加载，请稍候再试。"] = "The speech engine is loading; please try again in a moment.",
         ["还有准备工作没有完成。"] = "Setup is not finished yet.",
         ["{0} 将在 {1} 秒后自动重试（第 {2}/{3} 次）。"] = "{0} Retrying automatically in {1} s (attempt {2} of {3}).",
-        ["{0} 已自动重试 {1} 次仍未成功，请检查网络后手动重试。"] =
-            "{0} Still failing after {1} automatic retries; check the network and retry manually.",
 
         ["下载 {0} 失败（连接提前结束）。"] = "Downloading {0} failed (the connection ended early).",
 
@@ -435,15 +433,15 @@ internal static partial class L10n
             "Note: {0} is a common system, input-method or editing shortcut. As the dictation hotkey it will be intercepted and stop working in other apps. Consider a less common combination.",
 
         // ── 托盘：复制上一次识别结果 ─────────────────────────
-        ["复制上一次识别结果"] = "Copy last transcription",
+        ["复制上一次识别结果"] = "Copy Last Result",
         ["已复制"] = "Copied",
-        ["上一次的识别结果已复制到剪贴板，可手动粘贴。"] = "The last transcription is on the clipboard. Paste it wherever you need it.",
+        ["上一次的识别结果已复制到剪贴板，可手动粘贴。"] = "The last result is on the clipboard. Paste it wherever you need it.",
         ["复制到剪贴板失败，请重试。"] = "Copying to the clipboard failed. Please try again.",
         ["正在听写，请等这一段结束后再复制"] = "Dictation in progress. Wait for it to finish before copying.",
 
         // ── 剪贴板兜底 / 浮窗预览 / 诊断信息 ───────────────────
         ["读取剪贴板超时，未自动粘贴。可在托盘菜单中复制上一次识别结果。"] =
-            "Reading the clipboard timed out, so nothing was pasted. Use \"Copy last transcription\" in the tray menu to get the result.",
+            "Reading the clipboard timed out, so nothing was pasted. Use “Copy Last Result” in the tray menu to get the result.",
         ["上一段识别结果未能自动粘贴，已复制到剪贴板"] =
             "The previous result could not be pasted automatically and was copied to the clipboard.",
         ["上一段识别结果未能自动粘贴，且复制到剪贴板失败"] =
@@ -459,7 +457,7 @@ internal static partial class L10n
         ["最近 20 次的耗时（毫秒），不含任何识别内容。ready = 按下到可开口，done = 松键到完成，asr = 终稿识别，wait = 终稿排队，preview = 预览平均。"] =
             "Timings of the last 20 dictations in milliseconds; no recognized text is included. ready = key press to speak-ready, done = key release to finished, asr = final recognition, wait = final queueing, preview = average preview latency.",
         ["（还没有听写记录）"] = "(No dictations yet)",
-        ["复制诊断信息"] = "Copy diagnostics",
+        ["复制诊断信息"] = "Copy Diagnostics",
         ["诊断信息已复制到剪贴板。"] = "Diagnostics copied to the clipboard.",
         ["复制失败，请重试。"] = "Copy failed. Please try again.",
 
@@ -470,8 +468,8 @@ internal static partial class L10n
         ["{0:F1} MB/s，约剩 {1}"] = "{0:F1} MB/s, about {1} left",
         ["语音模型正在后台下载：{0}%"] = "The speech model is downloading in the background: {0}%",
         ["麦克风设备："] = "Microphone:",
-        ["测试麦克风"] = "Test microphone",
-        ["停止测试"] = "Stop test",
+        ["测试麦克风"] = "Test Microphone",
+        ["停止测试"] = "Stop Test",
         ["请对着麦克风说话，条形应随声音跳动。"] = "Speak into the microphone; the bar should move with your voice.",
         ["能听到声音了，这支麦克风可以用。"] = "Sound detected. This microphone works.",
         ["没有检测到声音。请确认麦克风未静音、选中的设备正确，再对着它说话。"] =
@@ -485,8 +483,8 @@ internal static partial class L10n
 
         // ── LLM 探测 ────────────────────────────────────────
         ["该服务不支持关闭深度思考的参数，已自动改为不带该参数请求。"] =
-            "This service does not accept the parameter that turns off deep thinking; requests now omit it automatically.",
-        ["已带上关闭深度思考的参数（服务接受）。"] = "The parameter that turns off deep thinking was sent (accepted by the service).",
+            "This service does not accept the parameter that disables thinking mode; requests now omit it automatically.",
+        ["已带上关闭深度思考的参数（服务接受）。"] = "The parameter that disables thinking mode was sent (accepted by the service).",
 
         // ── 暂停听写 / 配置异常恢复 / 麦克风超时 ────────────────
         ["将在这段听写结束后暂停"] = "Dictation will pause once this one finishes",
@@ -509,7 +507,7 @@ internal static partial class L10n
             "Stronger settings recognize listed words more readily, but are also more likely to turn similar-sounding ordinary words into them. Words that sound clearly different are never changed. If you see unwanted changes, go down one level.",
         ["词汇表"] = "Vocabulary list",
         ["「听起来像」可选，写常被识别成的样子，多个用逗号分隔；英文的大小写、空格和连字符变体无需另写。"] =
-            "\"Sounds like\" is optional: write how the word tends to be recognized, separating several with commas. Case, space and hyphen variants of English words are handled automatically.",
+            "“Sounds like” is optional: write how the word tends to be recognized, separating several with commas. Case, space and hyphen variants of English words are handled automatically.",
         ["写法"] = "Spelling",
         ["听起来像（可选，逗号分隔）"] = "Sounds like (optional, comma-separated)",
         ["听起来像"] = "Sounds like",
@@ -529,9 +527,9 @@ internal static partial class L10n
         ["删除选中的词汇"] = "Remove selected entries",
         ["{0} / {1} 条"] = "{0} / {1} entries",
         ["最多 {0} 条词汇。"] = "Up to {0} vocabulary entries.",
-        ["从最近结果添加…"] = "Add from recent results…",
-        ["从最近结果添加词汇"] = "Add vocabulary from recent results",
-        ["已加入词汇表，点「保存并应用」生效。"] = "Added to the list. Click \"Save and Apply\" to use it.",
+        ["从最近结果添加…"] = "Add from Recent Results…",
+        ["从最近结果添加词汇"] = "Add Vocabulary from Recent Results",
+        ["已加入词汇表，点「保存并应用」生效。"] = "Added to the list. Click “Save & Apply” to use it.",
         ["试一试替换"] = "Try replacement",
         ["输入一句识别结果，例如：用克劳德写一个voice typer的插件"] =
             "Type a recognition result, e.g. write a voice typer plugin with klod",
@@ -557,22 +555,18 @@ internal static partial class L10n
         ["确定删除本机保存的全部校对日志？此操作不可撤销。"] =
             "Delete all locally saved proofreading logs? This action cannot be undone.",
         ["已清空本机校对日志。"] = "Local proofreading log cleared.",
-        ["智能纠错（记录中）"] = "AI proofreading (logging)",
+        ["智能纠错（记录中）"] = "AI Proofreading (logging)",
 
         // ── 流式校对开关 ────────────────────────────────────────
         ["流式显示校对进度"] = "Stream proofreading progress",
         ["开启后通过流式接口在浮窗实时预览校对进度，待整段校验通过后再一次性上屏；默认关闭以兼容所有接口网关。"] =
-            "Streams incremental proofreading progress in the HUD via SSE and inserts only after full validation. Off by default for broad gateway compatibility.",
+            "Streams incremental proofreading progress in the overlay via SSE and inserts only after full validation. Off by default for broad gateway compatibility.",
 
         // ── 改写与回复 ──────────────────────────────────────────
         ["模型输出未通过安全校验（{0}）"] = "Model output failed safety validation ({0})",
         ["改写与回复"] = "Rewrite & Reply",
         ["改写与回复（在设置中配置）"] = "Rewrite & Reply (configure in Settings)",
         ["麦克风启动中… · 只读"] = "Starting mic… · Read-only",
-        ["已选 {0} 字"] = "Selected {0} chars",
-        ["已选 {0} 字 ·「{1}」"] = "Selected {0} chars · \"{1}\"",
-        ["已选 {0} 字 · 只读"] = "Selected {0} chars · Read-only",
-        ["已选 {0} 字 · 只读 ·「{1}」"] = "Selected {0} chars · Read-only · \"{1}\"",
         ["选区已变化，结果已复制到剪贴板"] = "Selection changed; result copied to clipboard",
         ["生成"] = "Generate",
         ["识别指令中"] = "Recognizing instruction",
@@ -641,12 +635,12 @@ internal static partial class L10n
         ["默认 20 秒；长选区与推理模型会自动放宽上限。"] = "Default 20 s; automatically extended for long selections and reasoning models.",
         ["启用流式预览"] = "Enable streaming preview",
         ["默认开启：通过流式接口在浮窗实时预览进度并即时区分改写/回复，待整段安全校验通过后再落盘。"] =
-            "On by default: streams progress in the HUD via SSE and updates Rewrite/Reply status immediately; commits only after full validation succeeds.",
-        ["允许推理模型深度思考"] = "Allow reasoning model thinking",
+            "On by default: streams progress in the overlay via SSE and updates Rewrite/Reply status immediately; commits only after full validation succeeds.",
+        ["允许推理模型深度思考"] = "Allow thinking mode for reasoning models",
         ["默认关闭以追求低延迟；仅在使用推理模型（如 o3/R1/Qwen3）做复杂重构时建议开启，会增加首字耗时。"] =
-            "Off by default for lower latency. Enable only when using reasoning models (e.g. o3/R1/Qwen3) for complex rewrites; increases time-to-first-token.",
+            "Off by default for lower latency. Enable only when using reasoning models (e.g., o3/R1/Qwen3) for complex rewrites; increases time-to-first-token.",
         ["测试"] = "Test",
-        ["正在测试..."] = "Testing...",
+        ["正在测试..."] = "Testing…",
         ["未标注"] = "Unspecified",
         ["测试成功（耗时 {0:F2} 秒）。\n改写样例（模式：{1}）：{2}\n回复样例（模式：{3}）：{4}"] =
             "Test succeeded ({0:F2} s).\nRewrite sample (mode: {1}): {2}\nReply sample (mode: {3}): {4}",
@@ -681,11 +675,10 @@ internal static partial class L10n
         ["处理结果 · 内容不完整"] = "Result · Incomplete",
         ["内容不完整 · 未复制"] = "Incomplete · Not copied",
         ["未复制"] = "Not copied",
-        ["可从近期识别历史复制"] = "Copy from History",
-        ["复制失败，可从近期识别历史找回"] = "Copy failed. Find the result in History.",
+        ["可从近期识别历史复制"] = "Copy from Recent Results",
+        ["复制失败，可从近期识别历史找回"] = "Copy failed. Find the result in Recent Results.",
         ["正在读取选区…"] = "Reading selection…",
-        ["录音中 · 未确认选区，按听写处理"] = "Recording · No selection confirmed, dictating",
-        ["录音中 · 已选 {0} 字 · 保留原文"] = "Recording · {0} chars · Keep original",
+        ["录音中 · 未确认选区，按听写处理"] = "Recording · Unconfirmed selection, dictating",
         ["录音中 · {0}"] = "Recording · {0}",
         ["改写 · 已复制"] = "Rewrite · Copied",
         ["回复 · 已复制"] = "Reply · Copied",
@@ -693,7 +686,6 @@ internal static partial class L10n
         ["回复 · 内容不完整"] = "Reply · Incomplete",
         ["粘贴"] = "Paste",
         ["改写中 · 保留原文"] = "Rewriting · Keeping original",
-        ["{0} 字"] = "{0} chars",
 
         // ── 设置页 Fluent 2 视觉升级与服务商预设 ─────────────────
         ["通义千问（DashScope）"] = "Qwen (DashScope)",
@@ -731,21 +723,20 @@ internal static partial class L10n
         ["文本文件 (*.txt)|*.txt|CSV 文件 (*.csv)|*.csv"] = "Text files (*.txt)|*.txt|CSV files (*.csv)|*.csv",
         ["文件中未找到可导入的词汇行。"] = "No importable vocabulary lines were found in the file.",
         ["已导入：新增 {0} 条、合并 {1} 条、跳过 {2} 条；点「保存并应用」生效。"] =
-            "Imported: {0} added, {1} merged, {2} skipped. Click \"Save and Apply\" to use them.",
+            "Imported: {0} added, {1} merged, {2} skipped. Click “Save & Apply” to use them.",
         ["导入失败：{0}"] = "Import failed: {0}",
-        ["已导出 {0} 条词汇。"] = "Exported {0} vocabulary entries.",
         ["导出失败：{0}"] = "Export failed: {0}",
         ["再试一次"] = "Try Again",
         ["前往更换热键…"] = "Change Hotkey…",
         ["智能纠错（在设置中配置）"] = "AI Proofreading (configure in Settings)",
-        ["指定设备（未连接）"] = "Selected device (disconnected)",
+        ["指定设备（未连接）"] = "Specific device (disconnected)",
         ["立即重启"] = "Restart Now",
         ["界面语言已保存。点击「立即重启」使全部界面文本生效。"] =
-            "Interface language saved. Click \"Restart Now\" to apply all UI text.",
-        ["纠错 API Key 无效或无权限，已使用识别原文"] = "Proofreading API key is invalid or unauthorized; used raw recognition",
-        ["纠错超时，已使用识别原文"] = "Proofreading timed out; used raw recognition",
-        ["纠错请求频繁受限，已使用识别原文"] = "Proofreading rate limited; used raw recognition",
-        ["纠错网络连接失败，已使用识别原文"] = "Proofreading network error; used raw recognition",
+            "Interface language saved. Click “Restart Now” to apply all UI text.",
+        ["纠错 API Key 无效或无权限，已使用识别原文"] = "Proofreading API key is invalid or unauthorized; used raw transcript",
+        ["纠错超时，已使用识别原文"] = "Proofreading timed out; used raw transcript",
+        ["纠错请求频繁受限，已使用识别原文"] = "Proofreading rate limited; used raw transcript",
+        ["纠错网络连接失败，已使用识别原文"] = "Proofreading network error; used raw transcript",
         ["耗时 {0:F2} 秒"] = "Elapsed {0:F2} s",
         ["返回结果：{0}"] = "Result: {0}",
         ["设置窗口有尚未保存的更改，直接退出将丢失这些修改。确定要退出吗？"] =
@@ -784,5 +775,21 @@ internal static partial class L10n
             "Inference output is missing ctc_logits or encoder_out_lens",
         ["模型输出 vocab 维度({0}) 与词表大小({1}) 不一致"] =
             "Model output vocab dimension ({0}) does not match vocabulary size ({1})",
+    };
+
+    /// <summary>英文单复数文案表（供 <see cref="P"/> 使用）。</summary>
+    private static readonly Dictionary<string, (string Singular, string Plural)> EnglishPluralTable = new()
+    {
+        ["{0} 字"] = ("{0} char", "{0} chars"),
+        ["已选 {0} 字"] = ("Selected {0} char", "Selected {0} chars"),
+        ["已选 {0} 字 ·「{1}」"] = ("Selected {0} char · “{1}”", "Selected {0} chars · “{1}”"),
+        ["已选 {0} 字 · 只读"] = ("Selected {0} char · Read-only", "Selected {0} chars · Read-only"),
+        ["已选 {0} 字 · 只读 ·「{1}」"] = ("Selected {0} char · Read-only · “{1}”", "Selected {0} chars · Read-only · “{1}”"),
+        ["录音中 · 已选 {0} 字 · 保留原文"] = ("Recording · {0} char · Keep original", "Recording · {0} chars · Keep original"),
+        ["已导出 {0} 条词汇。"] = ("Exported {0} vocabulary entry.", "Exported {0} vocabulary entries."),
+        ["{0} 已自动重试 {1} 次仍未成功，请检查网络后手动重试。"] = (
+            "{0} Automatic retry failed {1} time. Check your network, then retry manually.",
+            "{0} Automatic retries failed {1} times. Check your network, then retry manually."
+        ),
     };
 }
