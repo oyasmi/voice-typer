@@ -200,7 +200,11 @@ internal sealed class TrayController : IDisposable
 
     private void RebuildInputMenu(string selectedDevice, bool enabled)
     {
+        // ToolStripItemCollection.Clear() 不会释放项对象，反复右键打开托盘菜单会持续泄漏。
+        var stale = new ToolStripItem[_inputItem.DropDownItems.Count];
+        _inputItem.DropDownItems.CopyTo(stale, 0);
         _inputItem.DropDownItems.Clear();
+        foreach (var item in stale) item.Dispose();
         AddInputPolicy(L10n.T("自动选择"), AudioConfig.Auto);
         AddInputPolicy(L10n.T("跟随系统默认"), AudioConfig.System);
 

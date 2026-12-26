@@ -358,6 +358,15 @@ public class SelectionCaptureTests
     }
 
     [Theory]
+    [InlineData("warp")]
+    [InlineData("rio")]
+    [InlineData("windowsterminal")]
+    public void TerminalBlacklist_IncludesWarpAndRio(string procName)
+    {
+        Assert.Contains(procName, SelectionCaptureService.TerminalProcessNames);
+    }
+
+    [Theory]
     [InlineData("wechat")]     // 微信 3.x 经 UIA 暴露输入框，不走光标确认
     [InlineData("wxwork")]
     [InlineData("qq")]

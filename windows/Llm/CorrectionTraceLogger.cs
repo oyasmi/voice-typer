@@ -132,9 +132,44 @@ internal sealed class CorrectionTraceLogger
         _currentFilePath = ResolvePath(configuredPath, _defaultFilePath);
     }
 
+    /// 判断路径是否为安全的本机普通路径：拒绝 UNC 网络共享与设备路径，并校验目标及所有已存在祖先目录非重解析点。
+    internal static bool IsSafeLocalPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (IsUncOrDevicePath(path)) return false;
+        try
+        {
+            if (!Path.IsPathFullyQualified(path)) return false;
+            var full = Path.GetFullPath(path);
+            if (IsUncOrDevicePath(full)) return false;
+            string? cursor = full;
+            while (!string.IsNullOrEmpty(cursor))
+            {
+                if (IsReparsePointStrict(cursor)) return false;
+                var parent = Path.GetDirectoryName(cursor);
+                if (string.Equals(parent, cursor, StringComparison.OrdinalIgnoreCase)) break;
+                cursor = parent;
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsUncOrDevicePath(string path)
+    {
+        if (path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        return Uri.TryCreate(path, UriKind.Absolute, out var uri) && uri.IsUnc;
+    }
+
     /// <summary>
     /// 路径解析纯函数：
-    /// 空串 / 含控制字符 / 相对路径 → 回落默认路径；支持环境变量展开；
+    /// 空串 / 含控制字符 / 相对路径 / UNC 网络路径 / 设备路径 → 回落默认路径；支持环境变量展开；
     /// 以目录分隔符结尾或指向已存在目录 → 自动拼接 <c>correction_trace.jsonl</c>。
     /// </summary>
     public static string ResolvePath(string? configuredPath, string? defaultFilePath = null)
@@ -153,6 +188,11 @@ internal sealed class CorrectionTraceLogger
             }
         }
         var expanded = Environment.ExpandEnvironmentVariables(trimmed);
+        if (IsUncOrDevicePath(expanded))
+        {
+            AppLog.Warn("llm", "校对诊断日志路径为网络或设备路径，已回落默认路径");
+            return fallback;
+        }
         if (!Path.IsPathFullyQualified(expanded))
         {
             AppLog.Warn("llm", "校对诊断日志路径为相对路径，已回落默认路径");
@@ -193,16 +233,24 @@ internal sealed class CorrectionTraceLogger
             try
             {
                 var line = JsonSerializer.Serialize(record, JsonOptions) + "\n";
+                if (!IsSafeLocalPath(_currentFilePath))
+                {
+                    throw new IOException("Refusing to write trace log to an unsafe or reparse path");
+                }
                 var dir = Path.GetDirectoryName(_currentFilePath);
                 if (!string.IsNullOrEmpty(dir))
                 {
-                    if (IsReparsePoint(dir))
+                    if (!IsSafeLocalPath(dir))
+                    {
+                        throw new IOException("Refusing to write trace log into an unsafe or reparse directory");
+                    }
+                    Directory.CreateDirectory(dir);
+                    if (!IsSafeLocalPath(dir))
                     {
                         throw new IOException("Refusing to write trace log into a symlink/reparse directory");
                     }
-                    Directory.CreateDirectory(dir);
                 }
-                if (IsReparsePoint(_currentFilePath))
+                if (IsReparsePointStrict(_currentFilePath))
                 {
                     throw new IOException("Refusing to write trace log to a symlink/reparse file");
                 }
@@ -260,7 +308,7 @@ internal sealed class CorrectionTraceLogger
         }
     }
 
-    private static bool IsReparsePoint(string path)
+    private static bool IsReparsePointStrict(string path)
     {
         try
         {
@@ -269,7 +317,7 @@ internal sealed class CorrectionTraceLogger
         }
         catch
         {
-            return false;
+            return true;
         }
     }
 
@@ -280,16 +328,23 @@ internal sealed class CorrectionTraceLogger
             DeleteIfExists(_currentFilePath);
             return;
         }
-        DeleteIfExists(_currentFilePath + "." + _backupCount);
+        var oldest = _currentFilePath + "." + _backupCount;
+        if (!IsSafeLocalPath(oldest)) throw new IOException("Refusing to rotate unsafe backup path");
+        DeleteIfExists(oldest);
         for (int i = _backupCount - 1; i >= 1; i--)
         {
             var src = _currentFilePath + "." + i;
             var dst = _currentFilePath + "." + (i + 1);
+            if (!IsSafeLocalPath(src) || !IsSafeLocalPath(dst))
+                throw new IOException("Refusing to rotate unsafe backup path");
             if (File.Exists(src)) File.Move(src, dst, overwrite: true);
         }
         if (File.Exists(_currentFilePath))
         {
-            File.Move(_currentFilePath, _currentFilePath + ".1", overwrite: true);
+            var firstBackup = _currentFilePath + ".1";
+            if (!IsSafeLocalPath(_currentFilePath) || !IsSafeLocalPath(firstBackup))
+                throw new IOException("Refusing to rotate unsafe backup path");
+            File.Move(_currentFilePath, firstBackup, overwrite: true);
         }
     }
 

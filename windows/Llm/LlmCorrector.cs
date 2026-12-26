@@ -145,7 +145,8 @@ internal sealed class LlmCorrector : IDisposable
         _client = new OpenAiChatClient(
             httpClient: httpClient,
             capabilityStore: capabilityStore,
-            maxStreamingResponseChars: 256 * 1024);
+            maxStreamingResponseChars: 256 * 1024,
+            maxStreamingWireBytes: 4 * 1024 * 1024);
     }
 
     private static readonly TimeSpan WarmUpInterval = TimeSpan.FromSeconds(30);
@@ -254,8 +255,11 @@ internal sealed class LlmCorrector : IDisposable
         }
         catch (Exception ex)
         {
-            AppLog.Warn("llm", $"LLM 纠错失败，使用原始文本: {ex.Message}");
-            return new CorrectionReport(CorrectionOutcome.FellBack(text), usage, ClassifyFallbackReason(ex), null);
+            var reason = ClassifyFallbackReason(ex);
+            var statusTag = ex is LlmException { StatusCode: { } code } ? $", status={code}" : "";
+            // 仅记脱敏错误分类与状态码，避免 HttpRequestException/IOException 携带私服主机、IP 或路径落盘。
+            AppLog.Warn("llm", $"LLM 纠错失败，使用原始文本（reason={reason}, type={ex.GetType().Name}{statusTag}）");
+            return new CorrectionReport(CorrectionOutcome.FellBack(text), usage, reason, null);
         }
     }
 
@@ -358,6 +362,7 @@ internal sealed class LlmCorrector : IDisposable
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly string[] LeakedTagMarkers =
     {
+        "<asr_text", "</asr_text>",
         "<asr_hints", "</asr_hints>", "<glossary", "</glossary>",
         "<scene", "</scene>", "<think", "</think>",
     };
@@ -434,8 +439,8 @@ internal sealed class LlmCorrector : IDisposable
         content = ThinkBlockPattern.Replace(content, "").Trim();
         content = EchoBlockPattern.Replace(content, "").Trim();
 
-        if (content.StartsWith("<asr_text>", StringComparison.Ordinal)
-            && content.EndsWith("</asr_text>", StringComparison.Ordinal)
+        if (content.StartsWith("<asr_text>", StringComparison.OrdinalIgnoreCase)
+            && content.EndsWith("</asr_text>", StringComparison.OrdinalIgnoreCase)
             && content.Length >= "<asr_text></asr_text>".Length)
         {
             content = content["<asr_text>".Length..^"</asr_text>".Length].Trim();

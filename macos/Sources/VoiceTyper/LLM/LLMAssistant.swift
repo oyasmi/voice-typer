@@ -230,11 +230,12 @@ actor LLMAssistant {
         self.config = config
         self.assistSystemPrompt = Self.loadPrompt(resource: "assist", fallback: Self.fallbackAssistPrompt)
         self.generateSystemPrompt = Self.loadPrompt(resource: "generate", fallback: Self.fallbackGeneratePrompt)
-        let sessionCeiling = max(config.timeout, 90.0)
+        let sessionCeiling = max(config.timeout, 125.0)
         self.client = OpenAIChatClient(
             urlSession: urlSession,
             sessionTimeoutCeiling: sessionCeiling,
             maxStreamingResponseBytes: 512 * 1024,
+            maxStreamingWireBytes: 8 * 1024 * 1024,
             capabilityStore: capabilityStore
         )
     }
@@ -487,30 +488,32 @@ actor LLMAssistant {
     // MARK: - XML 组装与防逃逸
 
     private static let selectedTextEscapeRegexes: [(NSRegularExpression, String)] = [
-        (try! NSRegularExpression(pattern: "</selected_text>", options: [.caseInsensitive]), "<\\/selected_text>"),
-        (try! NSRegularExpression(pattern: "<selected_text>", options: [.caseInsensitive]), "<\\selected_text>"),
-        (try! NSRegularExpression(pattern: "</instruction>", options: [.caseInsensitive]), "<\\/instruction>"),
-        (try! NSRegularExpression(pattern: "<instruction>", options: [.caseInsensitive]), "<\\instruction>"),
-        (try! NSRegularExpression(pattern: "</editability>", options: [.caseInsensitive]), "<\\/editability>"),
-        (try! NSRegularExpression(pattern: "<editability>", options: [.caseInsensitive]), "<\\editability>"),
-        (try! NSRegularExpression(pattern: "</mode>", options: [.caseInsensitive]), "<\\/mode>"),
-        (try! NSRegularExpression(pattern: "<mode>", options: [.caseInsensitive]), "<\\mode>"),
-        (try! NSRegularExpression(pattern: "</output_limit>", options: [.caseInsensitive]), "<\\/output_limit>"),
-        (try! NSRegularExpression(pattern: "<output_limit>", options: [.caseInsensitive]), "<\\output_limit>"),
-        (try! NSRegularExpression(pattern: "</scene>", options: [.caseInsensitive]), "<\\/scene>"),
-        (try! NSRegularExpression(pattern: "<scene>", options: [.caseInsensitive]), "<\\scene>"),
-        (try! NSRegularExpression(pattern: "</glossary>", options: [.caseInsensitive]), "<\\/glossary>"),
-        (try! NSRegularExpression(pattern: "<glossary>", options: [.caseInsensitive]), "<\\glossary>"),
+        (try! NSRegularExpression(pattern: "</selected_text(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\/selected_text$1>"),
+        (try! NSRegularExpression(pattern: "<selected_text(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\selected_text$1>"),
+        (try! NSRegularExpression(pattern: "</instruction(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\/instruction$1>"),
+        (try! NSRegularExpression(pattern: "<instruction(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\instruction$1>"),
+        (try! NSRegularExpression(pattern: "</editability(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\/editability$1>"),
+        (try! NSRegularExpression(pattern: "<editability(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\editability$1>"),
+        (try! NSRegularExpression(pattern: "</mode(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\/mode$1>"),
+        (try! NSRegularExpression(pattern: "<mode(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\mode$1>"),
+        (try! NSRegularExpression(pattern: "</output_limit(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\/output_limit$1>"),
+        (try! NSRegularExpression(pattern: "<output_limit(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\output_limit$1>"),
+        (try! NSRegularExpression(pattern: "</scene(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\/scene$1>"),
+        (try! NSRegularExpression(pattern: "<scene(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\scene$1>"),
+        (try! NSRegularExpression(pattern: "</glossary(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\/glossary$1>"),
+        (try! NSRegularExpression(pattern: "<glossary(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\glossary$1>"),
+        (try! NSRegularExpression(pattern: "</think(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\/think$1>"),
+        (try! NSRegularExpression(pattern: "<think(\\s[^>]*)?>", options: [.caseInsensitive]), "<\\\\think$1>"),
     ]
 
     static func escapeSelectedText(_ text: String) -> String {
         var result = text
-        for (regex, replacement) in selectedTextEscapeRegexes {
+        for (regex, template) in selectedTextEscapeRegexes {
             let range = NSRange(result.startIndex..<result.endIndex, in: result)
             result = regex.stringByReplacingMatches(
                 in: result,
                 range: range,
-                withTemplate: NSRegularExpression.escapedTemplate(for: replacement)
+                withTemplate: template
             )
         }
         return result
@@ -654,10 +657,9 @@ actor LLMAssistant {
         let thinkRange = NSRange(text.startIndex..<text.endIndex, in: text)
         text = thinkBlockPattern.stringByReplacingMatches(in: text, range: thinkRange, withTemplate: "")
 
-        let lowered = text.lowercased()
         var earliestOpen: String.Index?
         for tag in streamingHiddenOpenTags {
-            if let range = lowered.range(of: tag) {
+            if let range = text.range(of: tag, options: .caseInsensitive) {
                 if earliestOpen == nil || range.lowerBound < earliestOpen! {
                     earliestOpen = range.lowerBound
                 }
@@ -756,9 +758,9 @@ actor LLMAssistant {
             return .failure(.tagLeak)
         }
 
-        // 5. 空内容拒止。
+        // 5. 空内容拒止（若因长度上限截断导致正文为空，例如思考模型耗尽 token，优先报 truncated）。
         if content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .failure(.emptyResponse)
+            return .failure(finishReason == "length" ? .truncated : .emptyResponse)
         }
 
         // 6. 异常爆量与复读死循环熔断。

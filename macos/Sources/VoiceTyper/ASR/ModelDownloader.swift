@@ -82,7 +82,8 @@ final class ModelDownloader: NSObject {
     /// 分段下载一旦失败过就整体停用，本次运行余下部分老老实实走单连接。
     /// 分段是优化，单连接是那条经过实测与多轮修复的可靠路径——出问题时应该回落到它，
     /// 而不是反复用同一个可能不被服务端支持的方式撞墙。
-    private var segmentedDownloadDisabled = false
+    /// 按镜像 host 维度停用分段下载（避免单个镜像不支持 Range 时连坐所有备用镜像）。
+    private var segmentedDownloadDisabledHosts: Set<String> = []
     /// 正在进行的分段下载任务（含 Range 探测），供 `cancel()` 中断。
     private var activeSegmentedTask: Task<Bool, Error>?
 
@@ -208,17 +209,27 @@ final class ModelDownloader: NSObject {
 
         let candidateURLs = Self.remoteURLs(for: spec.name)
 
-        // 大文件先试主源分段并行；失败后回落多镜像单连接（ModelScope → HuggingFace → hf-mirror）。
-        if !segmentedDownloadDisabled, spec.sizeHint >= Self.segmentedDownloadMinimumBytes,
-           let primaryURL = candidateURLs.first {
-            if try await attemptSegmentedDownload(spec, remoteURL: primaryURL, into: dir, partURL: partURL, destURL: destURL, onProgress: onProgress) {
-                try? FileManager.default.removeItem(at: resumeDataURL)
-                return
-            }
-        }
-
+        // 逐个镜像尝试：大文件在该镜像未停用分段时先试分段并行，失败后先回落本镜像单连接，再切下一个镜像。
         var lastError: Error?
+        var previousHost: String?
         for (mirrorIndex, url) in candidateURLs.enumerated() {
+            let currentHost = url.host?.lowercased() ?? ""
+            if let previousHost, previousHost != currentHost {
+                // 切换下载源前清理上一镜像遗留的碎片，避免不同源的 Range 字节被错误拼接。
+                try? FileManager.default.removeItem(at: partURL)
+                try? FileManager.default.removeItem(at: resumeDataURL)
+                Self.removeSegmentFiles(for: spec, in: dir)
+            }
+            previousHost = currentHost
+
+            if !segmentedDownloadDisabledHosts.contains(currentHost),
+               spec.sizeHint >= Self.segmentedDownloadMinimumBytes {
+                if try await attemptSegmentedDownload(spec, remoteURL: url, into: dir, partURL: partURL, destURL: destURL, onProgress: onProgress) {
+                    try? FileManager.default.removeItem(at: resumeDataURL)
+                    return
+                }
+            }
+
             let maxAttempts = mirrorIndex == 0 ? 2 : 1
             for attempt in 0..<maxAttempts {
                 if isCancelled { throw DownloadError.cancelled }
@@ -297,7 +308,9 @@ final class ModelDownloader: NSObject {
             if let resumeData {
                 task = session.downloadTask(withResumeData: resumeData)
             } else {
-                task = session.downloadTask(with: url)
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 30
+                task = session.downloadTask(with: request)
             }
             self.activeTask = task
             task.resume()
@@ -335,20 +348,22 @@ final class ModelDownloader: NSObject {
         onProgress: @escaping (Double) -> Void
     ) async throws -> Bool {
         if isCancelled { throw DownloadError.cancelled }
+        let host = remoteURL.host?.lowercased() ?? ""
 
         do {
             // 将 Range 探测也纳入 activeSegmentedTask：弱网/断网期间用户点击取消可立即打断探测，
-            // 避免挂死至 URLSession 默认超时且误置 segmentedDownloadDisabled。
+            // 避免挂死至 URLSession 默认超时且误停用该镜像的分段下载。
             let task = Task<Bool, Error> { [weak self] in
                 guard let self else { return false }
                 guard let probe = await self.probeRangeSupport(remoteURL) else {
                     if self.isCancelled || Task.isCancelled { throw DownloadError.cancelled }
                     AppLog.model.info("服务端未确认支持 Range 请求，\(spec.name, privacy: .public) 走单连接下载")
-                    self.segmentedDownloadDisabled = true
+                    self.segmentedDownloadDisabledHosts.insert(host)
                     return false
                 }
                 try await self.runSegments(
                     spec,
+                    remoteURL: remoteURL,
                     totalBytes: probe.totalBytes,
                     etag: probe.etag,
                     into: dir,
@@ -366,7 +381,7 @@ final class ModelDownloader: NSObject {
                 AppLog.model.warning("分段下载结果校验失败，回落单连接: \(spec.name, privacy: .public)")
                 try? FileManager.default.removeItem(at: partURL)
                 Self.removeSegmentFiles(for: spec, in: dir)
-                segmentedDownloadDisabled = true
+                segmentedDownloadDisabledHosts.insert(host)
                 return false
             }
             try Self.install(partURL, to: destURL)
@@ -378,19 +393,18 @@ final class ModelDownloader: NSObject {
             AppLog.model.warning("分段下载失败，回落单连接: \(String(describing: error), privacy: .public)")
             // 分段文件暂留：若后续单连接也因断网失败，下次启动仍可从已落盘的分段续传；
             // 若单连接回落成功安装，则由 downloadOne 统一清理。
-            segmentedDownloadDisabled = true
+            segmentedDownloadDisabledHosts.insert(host)
             return false
         }
     }
 
     /// 用一个 1 字节的 Range 请求同时确认：服务端支持范围请求、文件总长度与可选 ETag。
-    /// 比 HEAD 更可靠——部分 CDN 对 HEAD 的支持并不完整，而 206 + `Content-Range`
-    /// 是我们真正依赖的能力，直接测它最实在。
+    /// 使用 `bytes(for:)` 只读响应头立即返回，避免镜像忽略 Range 返回 200 OK 时把整个 241MB 读入内存。
     private func probeRangeSupport(_ url: URL) async -> (totalBytes: Int64, etag: String?)? {
         var request = URLRequest(url: url)
         request.timeoutInterval = 10
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        guard let (_, response) = try? await segmentSession.data(for: request),
+        guard let (_, response) = try? await segmentSession.bytes(for: request),
               let http = response as? HTTPURLResponse,
               (http.statusCode == 206 || http.statusCode == 200),
               let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
@@ -479,6 +493,7 @@ final class ModelDownloader: NSObject {
     /// 每个分段按 `segmentRequestBytes` 分块请求、每块完成即落盘，磁盘上有多少就从多少继续要。
     private func runSegments(
         _ spec: FileSpec,
+        remoteURL: URL,
         totalBytes: Int64,
         etag: String?,
         into dir: URL,
@@ -532,7 +547,6 @@ final class ModelDownloader: NSObject {
         progress.reportNow()
 
         let session = segmentSession!
-        let remoteURL = Self.remoteURL(for: spec.name)
 
         try await withThrowingTaskGroup(of: Void.self) { group in
             for index in ranges.indices {
@@ -626,6 +640,7 @@ final class ModelDownloader: NSObject {
             try fileManager.moveItem(at: source, to: destination)
             return
         }
+        defer { try? fileManager.removeItem(at: source) }
         let reader = try FileHandle(forReadingFrom: source)
         defer { try? reader.close() }
         let writer = try FileHandle(forWritingTo: destination)
@@ -635,7 +650,6 @@ final class ModelDownloader: NSObject {
         while let chunk = try reader.read(upToCount: fileCopyChunkSize), !chunk.isEmpty {
             try writer.write(contentsOf: chunk)
         }
-        try? fileManager.removeItem(at: source)
     }
 
     nonisolated private static func assembleSegments(

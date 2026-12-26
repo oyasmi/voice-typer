@@ -404,10 +404,8 @@ final class SettingsViewModel {
     }
 
     var sharedCorrectionSummary: String {
-        let draftURL = llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let draftModel = llmModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let url = draftURL.isEmpty ? loadedConfig.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines) : draftURL
-        let model = draftModel.isEmpty ? loadedConfig.llm.model.trimmingCharacters(in: .whitespacesAndNewlines) : draftModel
+        let url = loadedConfig.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = loadedConfig.llm.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !url.isEmpty else { return L("尚未配置智能校对服务商") }
         if assistLLMSource == .reuseCorrection {
             return model.isEmpty ? url : "\(url) · \(model)"
@@ -416,9 +414,7 @@ final class SettingsViewModel {
     }
 
     var hasSharedCorrectionProvider: Bool {
-        let draftURL = llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let savedURL = loadedConfig.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !draftURL.isEmpty || !savedURL.isEmpty
+        !loadedConfig.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func assistConfigIssueMessage(_ issue: AssistConfigIssue) -> String {
@@ -474,6 +470,10 @@ final class SettingsViewModel {
     func reportAssistHotkeyValidationMessage(_ message: String) {
         assistMessage = message
         assistMessageKind = .error
+    }
+
+    func resumeHotkeyAfterRecorderAbort() {
+        _ = onSuspendHotkey?(false)
     }
 
     func setDraftAssistRecordedHotkey(_ recorded: HotkeyConfig) {
@@ -1113,6 +1113,7 @@ final class SettingsViewModel {
         guard HotkeyService.isSupportedKey(key) else {
             hotkeyMessage = SettingsValidationError.unsupportedHotkeyKey(config.key).localizedDescription
             hotkeyMessageKind = .error
+            _ = onSuspendHotkey?(false)
             return
         }
         // 非 fn 主键必须至少带一个修饰键：录制器（HotkeyRecorderView）已经拦过一次，
@@ -1120,12 +1121,14 @@ final class SettingsViewModel {
         guard key == "fn" || ModifierHotkey(rawValue: key) != nil || !config.modifiers.isEmpty else {
             hotkeyMessage = SettingsValidationError.missingModifier(config.key).localizedDescription
             hotkeyMessageKind = .error
+            _ = onSuspendHotkey?(false)
             return
         }
         if loadedConfig.assist.enabled && loadedConfig.assist.trigger == .dedicatedHotkey
             && config.conflicts(with: loadedConfig.assist.hotkey) {
             hotkeyMessage = LF("主热键不能与独立热键（%@）冲突。", loadedConfig.assist.hotkey.displayString)
             hotkeyMessageKind = .error
+            _ = onSuspendHotkey?(false)
             return
         }
         hotkeyConfig = config
@@ -1135,6 +1138,8 @@ final class SettingsViewModel {
             mutate: { $0.hotkey = config },
             onSuccess: { [weak self] _ in
                 guard let self else { return }
+                // 若录到与当前相同的按键，applyConfig 不会重建 tap，须在此兜底恢复监听。
+                _ = self.onSuspendHotkey?(false)
                 let base = successMessage ?? LF("热键已更新为 %@。", config.displayString)
                 if let conflict = Self.hotkeyConflictNote(for: config) {
                     self.hotkeyMessage = base + "\n" + conflict
@@ -1271,8 +1276,9 @@ final class SettingsViewModel {
             },
             onFailure: { [weak self] baseline, error in
                 guard let self else { return }
-                // 保存失败要把界面退回真实生效的值，否则 Picker 会显示一个没生效的设置。
+                // 保存失败要把界面退回真实生效的值，并撤销浮窗位置预览。
                 self.hudPosition = baseline.ui.hudPosition
+                self.onPreviewHUDPosition?(baseline.ui.hudPosition)
                 self.generalMessage = LF("浮窗位置保存失败：%@", error.localizedDescription)
                 self.generalMessageKind = .error
             }
@@ -1505,25 +1511,26 @@ final class SettingsViewModel {
                 skipped += 1
             }
         }
-        commitVocabulary()
-        if added > 0 || merged > 0 {
-            vocabularyMessage = LF("已导入 %d 条新增、%d 条合并。", added, merged)
-            vocabularyMessageKind = .success
-        } else {
-            vocabularyMessage = L("未发现可导入的新词汇。")
-            vocabularyMessageKind = .info
-        }
+        let summaryMessage = (added > 0 || merged > 0)
+            ? LF("已导入 %d 条新增、%d 条合并。", added, merged)
+            : L("未发现可导入的新词汇。")
+        let summaryKind: FeedbackKind = (added > 0 || merged > 0) ? .success : .info
+        commitVocabulary(preserveMessage: added > 0 || merged > 0)
+        vocabularyMessage = summaryMessage
+        vocabularyMessageKind = summaryKind
         return (added, merged, skipped)
     }
 
     /// 编辑结束（回车、离开输入框、增删行、改强度）时调用：有变化才落盘。保存会重建控制器，下一次听写生效。
-    func commitVocabulary() {
+    func commitVocabulary(preserveMessage: Bool = false) {
         let draft = draftVocabularyConfig()
         guard draft != loadedConfig.vocabulary else { return }
         enqueueConfigSave(
             mutate: { $0.vocabulary = draft },
             onSuccess: { [weak self] _ in
-                self?.vocabularyMessage = ""
+                if !preserveMessage {
+                    self?.vocabularyMessage = ""
+                }
             },
             onFailure: { [weak self] baseline, error in
                 guard let self else { return }

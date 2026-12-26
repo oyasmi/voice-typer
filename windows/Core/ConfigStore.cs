@@ -155,7 +155,8 @@ internal sealed class ConfigStore
         }
         catch (Exception ex)
         {
-            AppLog.Error("config", "配置解析失败，回落为默认值", ex);
+            // YamlException 可能携带配置原文片段（含私有地址或自定义词汇），仅记录异常类型。
+            AppLog.Error("config", $"配置解析失败（{ex.GetType().Name}），回落为默认值");
             brokenBackupPath = BackupBrokenConfig(ConfigPath);
             return new AppConfig();
         }

@@ -592,6 +592,8 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         )
         win.title = L("最近结果")
         win.minSize = NSSize(width: 440, height: 340)
+        // 由 AppCoordinator 长期持有并在关闭后复用，避免 AppKit 默认释放导致重开崩溃。
+        win.isReleasedWhenClosed = false
         win.center()
         super.init(window: win)
         buildUI(in: win)
@@ -634,6 +636,8 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("entry"))
         column.resizingMask = .autoresizingMask
         tableView.addTableColumn(column)
+        tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        tableView.sizeLastColumnToFit()
         tableView.headerView = nil
         tableView.rowHeight = 26
         tableView.usesAlternatingRowBackgroundColors = true
@@ -650,11 +654,18 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         textView.isSelectable = true
         textView.font = .systemFont(ofSize: 13)
         textView.textContainerInset = NSSize(width: 8, height: 8)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
 
         let detailScroll = NSScrollView()
         detailScroll.documentView = textView
         detailScroll.hasVerticalScroller = true
+        detailScroll.hasHorizontalScroller = false
         detailScroll.borderType = .bezelBorder
         detailScroll.translatesAutoresizingMaskIntoConstraints = false
 

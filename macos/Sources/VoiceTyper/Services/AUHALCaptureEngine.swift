@@ -292,6 +292,7 @@ final class AUHALCaptureEngine: @unchecked Sendable {
 
     private var boundDeviceID: AudioDeviceID?
     private var deviceAliveListener: AudioObjectPropertyListenerBlock?
+    private var sampleRateListener: AudioObjectPropertyListenerBlock?
     private var isStopped = true
 
     /// 消费者产出 16kHz 单声道 float32 样本与对应 RMS 电平的回调（在 `consumerQueue` 串行调用）。
@@ -368,23 +369,31 @@ final class AUHALCaptureEngine: @unchecked Sendable {
             throw EngineError.osStatus("AudioComponentInstanceNew", newStatus)
         }
 
-        // 若后续任一步失败，彻底销毁临时 AudioUnit，避免泄露硬件句柄。
+        // 若后续任一步失败，彻底销毁临时 AudioUnit 并安全释放同步对象，避免泄露句柄或释放挂起态 DispatchSource。
         var startedSuccessfully = false
+        var pendingWakeSource: DispatchSourceUserDataAdd?
+        var wakeSourceResumed = false
         defer {
             if !startedSuccessfully {
+                if let source = pendingWakeSource {
+                    source.cancel()
+                    if !wakeSourceResumed {
+                        source.resume()
+                    }
+                }
+                removeDeviceAliveListener()
+                AudioUnitUninitialize(unit)
+                AudioComponentInstanceDispose(unit)
                 if let ref = renderContextRef {
                     ref.release()
                     renderContextRef = nil
                 }
-                AudioUnitUninitialize(unit)
-                AudioComponentInstanceDispose(unit)
                 audioUnit = nil
                 wakeSource = nil
                 ringBuffer = nil
                 converter = nil
                 sourcePCMBuffer = nil
                 convertedPCMBuffer = nil
-                removeDeviceAliveListener()
                 boundDeviceID = nil
             }
         }
@@ -500,6 +509,7 @@ final class AUHALCaptureEngine: @unchecked Sendable {
         let ringCapacity = max(131_072, Int(hardwareFormat.mSampleRate * 2.5))
         let ring = SPSCAudioRingBuffer(minimumCapacity: ringCapacity)
         let source = DispatchSource.makeUserDataAddSource(queue: consumerQueue)
+        pendingWakeSource = source
         source.setEventHandler { [weak self] in
             self?.drainRingBufferOnConsumerQueue()
         }
@@ -542,11 +552,11 @@ final class AUHALCaptureEngine: @unchecked Sendable {
 
         installDeviceAliveListener(for: deviceID)
         source.resume()
+        wakeSourceResumed = true
 
         status = AudioOutputUnitStart(unit)
         guard status == noErr else {
             self.isStopped = true
-            source.cancel()
             throw EngineError.osStatus("AudioOutputUnitStart", status)
         }
 
@@ -748,16 +758,53 @@ final class AUHALCaptureEngine: @unchecked Sendable {
         if AudioObjectAddPropertyListenerBlock(deviceID, &address, DispatchQueue.main, block) == noErr {
             deviceAliveListener = block
         }
-    }
 
-    private func removeDeviceAliveListener() {
-        guard let deviceID = boundDeviceID, let block = deviceAliveListener else { return }
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceIsAlive,
+        // 录音期间硬件采样率突跳（如蓝牙 HFP 切换 16kHz ↔ 8kHz）会令转换器输出失真或持续失败，
+        // 复用设备变更回调中止当前异常流，避免静默产出乱码或干等断流看门狗。
+        var rateAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        _ = AudioObjectRemovePropertyListenerBlock(deviceID, &address, DispatchQueue.main, block)
-        deviceAliveListener = nil
+        let initialRate = sourcePCMBuffer?.format.sampleRate ?? 0
+        let rateBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self, !self.isStopped, initialRate > 0 else { return }
+            var currentRate: Float64 = 0
+            var size = UInt32(MemoryLayout<Float64>.size)
+            var readAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyNominalSampleRate,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            guard AudioObjectGetPropertyData(deviceID, &readAddr, 0, nil, &size, &currentRate) == noErr,
+                  abs(currentRate - initialRate) > 1.0 else { return }
+            AudioInputDevice.invalidateCache()
+            self.onDeviceLost?()
+        }
+        if AudioObjectAddPropertyListenerBlock(deviceID, &rateAddress, DispatchQueue.main, rateBlock) == noErr {
+            sampleRateListener = rateBlock
+        }
+    }
+
+    private func removeDeviceAliveListener() {
+        guard let deviceID = boundDeviceID else { return }
+        if let block = deviceAliveListener {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyDeviceIsAlive,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            _ = AudioObjectRemovePropertyListenerBlock(deviceID, &address, DispatchQueue.main, block)
+            deviceAliveListener = nil
+        }
+        if let rateBlock = sampleRateListener {
+            var rateAddress = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyNominalSampleRate,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            _ = AudioObjectRemovePropertyListenerBlock(deviceID, &rateAddress, DispatchQueue.main, rateBlock)
+            sampleRateListener = nil
+        }
     }
 }

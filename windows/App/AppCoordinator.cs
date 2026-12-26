@@ -99,6 +99,7 @@ internal sealed class AppCoordinator : IDisposable
     /// <summary>听写流程内的一次性错误（识别失败/插入失败/焦点变化）超时自愈到 Idle，
     /// 使托盘状态与 HUD（2.5s 自动隐藏）同步回落，避免一直停留在红色错误态直到下一次听写。</summary>
     private System.Windows.Forms.Timer? _dictationErrorRecoveryTimer;
+    private bool _needsResumeReinstallAfterDictation;
     private System.Windows.Forms.Timer? _resumeReinstallDebounce;
     private bool _isCheckingForUpdates;
     private bool _pendingSuccessShowsWhenHidden;
@@ -184,6 +185,7 @@ internal sealed class AppCoordinator : IDisposable
     private void HandleSystemInterruption()
     {
         _isSystemInterrupted = true;
+        _needsResumeReinstallAfterDictation = false;
         CancelResumeDebounce();
         CancelInFlightMicProbe();
         _setupForm?.SetSystemInterrupted(true);
@@ -202,10 +204,31 @@ internal sealed class AppCoordinator : IDisposable
         timer.Tick += (_, _) =>
         {
             CancelResumeDebounce();
-            if (!_isSystemInterrupted) _controller?.HandleSystemResumed();
+            if (_isSystemInterrupted) return;
+            if (IsDictating)
+            {
+                _needsResumeReinstallAfterDictation = true;
+                return;
+            }
+            _needsResumeReinstallAfterDictation = false;
+            _controller?.HandleSystemResumed();
+            SyncResultCardKeyState();
         };
         _resumeReinstallDebounce = timer;
         timer.Start();
+    }
+
+    private void SyncResultCardKeyState()
+    {
+        if (_controller is null) return;
+        if (_resultCard is { IsCardVisible: true } card)
+        {
+            _controller.SetResultCardKeyState(true, card.IsEnterArmed, card.IsCopied);
+        }
+        else
+        {
+            _controller.SetResultCardKeyState(false, false);
+        }
     }
 
     private void CancelResumeDebounce()
@@ -284,12 +307,15 @@ internal sealed class AppCoordinator : IDisposable
 
     // ─── 配置 ──────────────────────────────────────────────────
 
-    private void ReloadConfigurationFromDisk()
+    private void ReloadConfigurationFromDisk(bool applyLanguage = true)
     {
         _config = _configStore.LoadOrCreate(out var brokenConfigBackup);
         _traceLogger.UpdatePath(_config.Llm.TraceLogPath);
-        // config.yaml 是界面语言的事实来源（Program.Main 里的 Bootstrap 只是启动期的快照）。
-        L10n.Apply(_config.UI.InterfaceLanguageValue);
+        // 仅在进程启动时更新 L10n.Current，运行期重载保持重启后生效，避免窗口中英混排。
+        if (applyLanguage)
+        {
+            L10n.Apply(_config.UI.InterfaceLanguageValue);
+        }
         if (brokenConfigBackup is not null)
         {
             // 用户手改出错的配置被默认值顶替了：必须让他知道，否则下次在设置页保存就会覆盖掉原来的设置。
@@ -422,12 +448,23 @@ internal sealed class AppCoordinator : IDisposable
         catch (Exception error)
         {
             // YAML 写盘失败时尽力回滚刚刚写入的密钥槽，避免密钥与配置状态分裂。
-            if (keyChanged && prevCorrKeyResult.Status != SecretReadStatus.Failed)
-                SecretStore.SaveApiKey(prevCorrKeyResult.ApiKey, SecretSlot.LlmCorrection);
-            if (assistKeyChanged && prevRwKeyResult.Status != SecretReadStatus.Failed)
-                SecretStore.SaveApiKey(prevRwKeyResult.ApiKey, SecretSlot.LlmAssist);
+            bool rollbackIncomplete = false;
+            if (keyChanged)
+            {
+                if (prevCorrKeyResult.Status != SecretReadStatus.Failed)
+                    rollbackIncomplete |= !SecretStore.SaveApiKey(prevCorrKeyResult.ApiKey, SecretSlot.LlmCorrection);
+                else
+                    rollbackIncomplete = true;
+            }
+            if (assistKeyChanged)
+            {
+                if (prevRwKeyResult.Status != SecretReadStatus.Failed)
+                    rollbackIncomplete |= !SecretStore.SaveApiKey(prevRwKeyResult.ApiKey, SecretSlot.LlmAssist);
+                else
+                    rollbackIncomplete = true;
+            }
             AppLog.Error("config", "设置文件写入失败", error);
-            throw new InvalidOperationException((keyChanged || assistKeyChanged)
+            throw new InvalidOperationException((keyChanged || assistKeyChanged) && rollbackIncomplete
                 ? L10n.T("API Key 已更新，但配置保存失败，请重试保存。")
                 : L10n.T("配置保存失败，请检查配置目录的写入权限。"), error);
         }
@@ -528,7 +565,7 @@ internal sealed class AppCoordinator : IDisposable
         _controller?.Dispose();
         _controller = null;
 
-        ReloadConfigurationFromDisk();
+        ReloadConfigurationFromDisk(applyLanguage: false);
         _asrService.UpdateConfig(_config.Asr);
         _asrService.UpdateVocabulary(_config.Vocabulary);
         if (_setupForm is { IsDisposed: false })
@@ -538,6 +575,7 @@ internal sealed class AppCoordinator : IDisposable
         }
         UpdateTray();
         ReevaluateReadiness();
+        SyncResultCardKeyState();
     }
 
     // ─── 麦克风探测 ────────────────────────────────────────────
@@ -576,6 +614,7 @@ internal sealed class AppCoordinator : IDisposable
             return;
         }
         _probeInFlight = true;
+        _controller?.ReleaseWarmAudio();
         var probeCts = new CancellationTokenSource();
         _probeCts = probeCts;
         var token = probeCts.Token;
@@ -950,10 +989,9 @@ internal sealed class AppCoordinator : IDisposable
         controller.Cancelled = () =>
         {
             _activeIntent = new VoiceTyperController.SessionIntent.Dictate();
-            _currentState = AppStateInfo.Idle;
             _hud?.ShowCanceled();
             ForwardToOnboarding(new OnboardingDictationEvent.Cancelled());
-            UpdateTray();
+            ReevaluateReadiness();
         };
         controller.EmptyRecognition = () =>
         {
@@ -994,10 +1032,24 @@ internal sealed class AppCoordinator : IDisposable
                 _setupForm.UpdateRecentDictations(_history.NewestFirst());
             }
         };
-        // 业务忙闲变化驱动推迟暂停：覆盖选区探测取消/拒止、正常收尾与推迟插入完成，不再仅依赖 MetricsReported。
+        // 业务忙闲变化驱动推迟暂停与唤醒后延迟重装钩子：覆盖选区探测取消/拒止、正常收尾与推迟插入完成。
         controller.BusyChanged = busy =>
         {
-            if (!busy && _pauseRequested) UiDispatcher.PostAsync(ApplyRequestedPause);
+            if (busy) return;
+            if (_pauseRequested)
+            {
+                UiDispatcher.PostAsync(ApplyRequestedPause);
+            }
+            if (_needsResumeReinstallAfterDictation && !_isSystemInterrupted)
+            {
+                _needsResumeReinstallAfterDictation = false;
+                UiDispatcher.PostAsync(() =>
+                {
+                    if (_isSystemInterrupted || IsDictating) return;
+                    _controller?.HandleSystemResumed();
+                    SyncResultCardKeyState();
+                });
+            }
         };
     }
 
@@ -1120,8 +1172,7 @@ internal sealed class AppCoordinator : IDisposable
             _dictationErrorRecoveryTimer = null;
             if (_currentState == errorState)
             {
-                _currentState = AppStateInfo.Idle;
-                UpdateTray();
+                ReevaluateReadiness();
             }
         };
         _dictationErrorRecoveryTimer = timer;
@@ -1375,7 +1426,7 @@ internal sealed class AppCoordinator : IDisposable
         {
             if (_setupForm is { IsDisposed: false })
             {
-                _setupForm.LoadEditableContent(_config);
+                // 不在此处调用 LoadEditableContent：避免后台下载自动重试失败时覆盖用户正在编辑的设置草稿。
                 SyncSetupWindow();
             }
             return;
@@ -1429,6 +1480,11 @@ internal sealed class AppCoordinator : IDisposable
         try
         {
             var resolved = CorrectionTraceLogger.ResolvePath(draftPath);
+            if (!CorrectionTraceLogger.IsSafeLocalPath(resolved))
+            {
+                AppLog.Warn("ui", "校对日志路径未通过安全校验，拒绝打开");
+                return;
+            }
             if (System.IO.File.Exists(resolved))
             {
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
@@ -1443,7 +1499,17 @@ internal sealed class AppCoordinator : IDisposable
                 var dir = System.IO.Path.GetDirectoryName(resolved);
                 if (!string.IsNullOrEmpty(dir))
                 {
+                    if (!CorrectionTraceLogger.IsSafeLocalPath(dir))
+                    {
+                        AppLog.Warn("ui", "校对日志目录未通过安全校验，拒绝创建或打开");
+                        return;
+                    }
                     System.IO.Directory.CreateDirectory(dir);
+                    if (!CorrectionTraceLogger.IsSafeLocalPath(dir))
+                    {
+                        AppLog.Warn("ui", "校对日志目录创建后未通过安全校验，拒绝打开");
+                        return;
+                    }
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                     {
                         FileName = dir,

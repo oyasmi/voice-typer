@@ -59,6 +59,8 @@ internal sealed class ResultCardForm : Form
     private HudPlacement _placement = HudPlacement.BottomCenter;
 
     public bool IsCardVisible => Visible;
+    public bool IsEnterArmed => _enterArmed;
+    public bool IsCopied => _copied;
 
     public ResultCardForm(UIConfig config)
     {
@@ -96,6 +98,17 @@ internal sealed class ResultCardForm : Form
         Controls.Add(_readingViewport);
 
         HandleCreated += (_, _) => ApplyWindowCorners();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (IsDisposed || !Visible) return;
+        UiDispatcher.PostAsync(() =>
+        {
+            if (IsDisposed || !Visible) return;
+            LayoutAndPosition(_currentText);
+        });
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -125,6 +138,7 @@ internal sealed class ResultCardForm : Form
         {
             BackColor = SystemInformation.HighContrast ? SystemColors.Window : SurfaceBottom;
             ForeColor = SystemInformation.HighContrast ? SystemColors.WindowText : TitleTextColor;
+            _readingViewport.RefreshTheme();
             Invalidate(true);
         }
     }
@@ -621,6 +635,7 @@ internal sealed class ResultCardForm : Form
     {
         if (disposing)
         {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             Region?.Dispose();
             Region = null;
             _countFont.Dispose();

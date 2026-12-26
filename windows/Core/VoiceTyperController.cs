@@ -259,14 +259,11 @@ internal sealed class VoiceTyperController : IDisposable
     public void SetResultCardKeyState(bool visible, bool enterArmed, bool dismissOnPaste = true) =>
         _hotkey.SetResultCardKeyState(visible, enterArmed, dismissOnPaste);
 
-    private bool _cardCopyPending;
-
-    /// <summary>结果卡片关闭收口：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。</summary>
+    /// <summary>结果卡片关闭收口：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。
+    /// 幂等守卫由应用级 <see cref="TextInsertionService.ScheduleDeferredClipboardRestore"/> 统一承担，避免控制器重建后孤立恢复任务。</summary>
     public void NotifyResultCardDismissed()
     {
         _hotkey.SetResultCardKeyState(false, false);
-        if (!_cardCopyPending) return;
-        _cardCopyPending = false;
         _text.ScheduleDeferredClipboardRestore(TextInsertionService.ReadOnlyClipboardRestoreDelay);
     }
 
@@ -736,7 +733,11 @@ internal sealed class VoiceTyperController : IDisposable
             return;
         }
 
-        if (_active is { Correcting: true } && slotHotkey.IsModifierOnly) return;
+        if (_active is { Correcting: true } && slotHotkey.IsModifierOnly)
+        {
+            _pendingAssistCancelSlot = slot;
+            return;
+        }
 
         switch (slotHotkey.ModeValue)
         {
@@ -775,6 +776,11 @@ internal sealed class VoiceTyperController : IDisposable
         {
             _pendingAssistCancelSlot = null;
             if (_active is { IsAssisting: true } pending && pending.Slot == slot) CancelByUser();
+            else if (_active is { Correcting: true } correcting && correcting.Slot == slot)
+            {
+                correcting.Session.SkipCorrection();
+                PreviewWarning?.Invoke(L10n.T("已跳过纠错，使用识别原文"));
+            }
             return;
         }
         if (_active is { } current && current.Slot != slot) return;
@@ -791,9 +797,9 @@ internal sealed class VoiceTyperController : IDisposable
             return;
         }
         if (_active is { IsAssisting: true }) return;
-        if (_active is { Correcting: true } && slotHotkey.IsModifierOnly)
+        if (_active is { Correcting: true })
         {
-            BeginRecording(_now(), slot);
+            // 仅响应本次等待期间新鲜按下的修饰键，避免录音自动收尾后松开旧修饰键误跳过校对。
             return;
         }
         if (_active is null && _blockedReason is { } reason)
@@ -830,6 +836,7 @@ internal sealed class VoiceTyperController : IDisposable
         var slotHotkey = _active?.HotkeyConfig ?? HotkeyConfigFor(slot);
         if (slotHotkey.ModeValue != HotkeyMode.Hold || !IsCapturing) return;
         _audio.StopWithoutResult();
+        _audio.ReleaseWarmSession();
         Finish(new Outcome.GestureDiscarded());
     }
 
@@ -1080,10 +1087,10 @@ internal sealed class VoiceTyperController : IDisposable
 
         if (utterance.Phase == Phase.Starting)
         {
-            // 麦克风还没打开：没有任何音频可识别，撤销启动。按住时长过了误触阈值说明用户多半已经开口，
-            // 要明确告诉用户没录到，否则 HUD 静默消失，用户会以为识别出了问题。
+            // 麦克风还没打开：没有任何音频可识别，撤销启动并释放上一轮遗留的热保持流。
             AppLog.Info("controller", "麦克风尚未就绪即结束录音，本次没有音频");
             _audio.StopWithoutResult();
+            _audio.ReleaseWarmSession();
             Finish(longPress ? new Outcome.NotReady() : new Outcome.Discarded());
             return;
         }
@@ -1283,7 +1290,7 @@ internal sealed class VoiceTyperController : IDisposable
             if (_watchdogs.MinFinalizeSamples > 0 && utterance.DeliveredSamples < _watchdogs.MinFinalizeSamples)
             {
                 AppLog.Info("controller", $"尾包汇齐后实际样本不足（{utterance.DeliveredSamples} < {_watchdogs.MinFinalizeSamples}），跳过终稿识别");
-                if (utterance.DeliveredSamples == 0) _audio.ReleaseWarmSession();
+                _audio.ReleaseWarmSession();
                 var longPress = Stopwatch.GetElapsedTime(utterance.Metrics.PressedAt, utterance.Metrics.ReleasedAt.Value) >= MinimumRecordingDuration;
                 Finish(longPress ? new Outcome.NotReady() : new Outcome.Discarded());
                 return;
@@ -1479,7 +1486,9 @@ internal sealed class VoiceTyperController : IDisposable
             return;
         }
         PreviewWarning?.Invoke(L10n.T("麦克风音频中断，已结束本次录音"));
+        // 断流意味着当前采集流可能已损坏：先标记结束，再释放热保持流，避免下一次听写复用坏流。
         _audio.Stop();
+        _audio.ReleaseWarmSession();
     }
 
     private void OnMaxRecordingDurationTimeout(Utterance utterance)
@@ -1593,14 +1602,15 @@ internal sealed class VoiceTyperController : IDisposable
             }
             : null;
 
+        var token = cts.Token;
         _ = Task.Run(async () =>
         {
             AssistOutcome outcome;
             try
             {
                 outcome = mode == AssistTask.Selection
-                    ? await assistant.AssistAsync(selectedText!, instruction, glossary, scene, editability, onModeResolved, onDelta, cts.Token).ConfigureAwait(false)
-                    : await assistant.GenerateAsync(instruction, glossary, scene, onDelta, cts.Token).ConfigureAwait(false);
+                    ? await assistant.AssistAsync(selectedText!, instruction, glossary, scene, editability, onModeResolved, onDelta, token).ConfigureAwait(false)
+                    : await assistant.GenerateAsync(instruction, glossary, scene, onDelta, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -1610,6 +1620,10 @@ internal sealed class VoiceTyperController : IDisposable
             {
                 AppLog.Warn("controller", $"改写与回复执行未捕获异常: {ex.GetType().Name}");
                 outcome = AssistOutcome.Fail(AssistFailureReason.Network);
+            }
+            finally
+            {
+                cts.Dispose();
             }
 
             var completedAt = _now();
@@ -1658,8 +1672,8 @@ internal sealed class VoiceTyperController : IDisposable
         if (utterance.AssistCts is { } rwCts)
         {
             utterance.AssistCts = null;
-            try { rwCts.Cancel(); } catch { }
-            rwCts.Dispose();
+            // 仅在此处取消，Dispose 交由后台任务 finally 执行，避免与 Task.Run 读取 Token 竞态。
+            try { rwCts.Cancel(); } catch (ObjectDisposedException) { }
         }
         CancelSilenceProbes();
         _hotkey.AcceptsCancelWhenInactive = false;
@@ -1847,7 +1861,6 @@ internal sealed class VoiceTyperController : IDisposable
                     ? RecognitionHistory.ResultSource.Reply
                     : RecognitionHistory.ResultSource.Rewrite;
                 var copied = _text.CopyTemporarilyToClipboard(finalText, TextInsertionService.ReadOnlyClipboardRestoreDelay, deferRestoreUntilDismiss: true);
-                _cardCopyPending = copied;
                 HistoryEntryReady?.Invoke(finalText, historySource, RecognitionHistory.ResultKind.ResultCard);
                 StateChanged?.Invoke(AppStateInfo.Idle);
                 var telemetry = new ResultCardTelemetry(
@@ -2096,9 +2109,9 @@ internal sealed class VoiceTyperController : IDisposable
         _pendingInsertTimer = null;
         _pendingInsert = null;
 
-        if (!_isRunning || _active is not null)
+        if (!_isRunning || _active is not null || IsCapturingSelection)
         {
-            // 继续等下去会和新的听写抢状态与剪贴板：改为只复制，结果不丢。
+            // 继续等下去会和新的听写或选区 L2 探测抢状态与剪贴板：改为只复制，结果不丢。
             FinishPendingByClipboard(pending);
             NotifyBusyIfChanged();
             return;

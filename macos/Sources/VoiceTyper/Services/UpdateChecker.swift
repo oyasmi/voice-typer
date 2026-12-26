@@ -85,12 +85,15 @@ enum UpdateChecker {
         return .upToDate(current: currentVersion)
     }
 
-    /// 校验发布页链接仅指向 https://github.com（防止响应被篡改导向非官方站点）。
+    /// 校验发布页链接仅指向 https://github.com/oyasmi/voice-typer/（无 userinfo，防止响应被篡改导向非官方仓库）。
     static func validatedReleaseURL(_ url: URL?) -> URL? {
         guard let url,
               url.scheme?.lowercased() == "https",
+              url.user == nil,
+              url.password == nil,
               let host = url.host?.lowercased(),
-              host == "github.com" || host == "www.github.com" else {
+              host == "github.com" || host == "www.github.com",
+              url.path.lowercased().hasPrefix("/oyasmi/voice-typer/") else {
             return nil
         }
         return url

@@ -267,6 +267,7 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         "windowsterminal", "wt", "cmd", "powershell", "pwsh", "conhost",
         "mintty", "alacritty", "wezterm-gui", "kitty", "hyper", "putty",
         "mobaxterm", "xshell", "tabby", "electerm", "conemu", "conemu64", "cmder",
+        "warp", "rio",
     };
 
     /// <summary>密码管理器进程黑名单（小写无 .exe）。</summary>
@@ -1053,9 +1054,12 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         // 前一行已校验过第三方敏感剪贴板，这里传 false 以允许本进程自排除序列号对应的已恢复剪贴板正常快照。
         var snapshot = TextInsertionService.SnapshotClipboard(treatExclusionAsSensitive: false);
         cancellationToken.ThrowIfCancellationRequested();
-        if (snapshot.ReadFailed || baselineSeq != GetClipboardSequenceNumber()
+        if (baselineSeq != GetClipboardSequenceNumber()
             || target != l1Snapshot.Target || target != _textInsertion.CaptureForegroundTarget())
             return SelectionCaptureResult.Conflict;
+        if (snapshot.ReadFailed)
+            // 共享热键下发送 Ctrl+C 前即发现旧剪贴板不可快照，退回普通听写而不阻断用户说话。
+            return l1Snapshot.IsSharedModeFallback ? SelectionCaptureResult.Unavailable : SelectionCaptureResult.Conflict;
 
         // 系统光标反映的是按键瞬间哪个文本输入持有键盘焦点，必须在发送 Ctrl+C 之前采样。
         var caretState = ProbeForegroundCaret(target.Window, out var focusWindow, out var caretWindow);
@@ -1070,14 +1074,42 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         int maxPolls = l1Snapshot.IsSharedModeFallback ? L2MaxPollIterationsShared : L2MaxPollIterationsDedicated;
         string? copiedText = null;
         uint? observed = null;
+        bool abortedByConflict = false;
         for (int i = 0; i <= maxPolls; i++)
         {
             var sequence = GetClipboardSequenceNumber();
             if (sequence != baselineSeq)
             {
-                observed ??= sequence;
-                if (!CanUseCopy(target, observed.Value) || CheckCurrentClipboardIsSensitive()
-                    || GetClipboardSequenceNumber() != observed.Value) return SelectionCaptureResult.Conflict;
+                // 宿主应用常分两步写入剪贴板（EmptyClipboard 递增一次，随后 SetClipboardData 再递增一次）：
+                // 在仍无第三方进程介入、前台目标未变且尚未读到正文前，允许更新到最新序列号继续读取。
+                if (observed is null || (copiedText is null && sequence != observed.Value))
+                {
+                    if (!CanAcceptIntermediateCopyOwner(target))
+                    {
+                        abortedByConflict = true;
+                        break;
+                    }
+                    observed = sequence;
+                }
+                else if (sequence != observed.Value)
+                {
+                    abortedByConflict = true;
+                    break;
+                }
+                if (CheckCurrentClipboardIsSensitive())
+                {
+                    abortedByConflict = true;
+                    break;
+                }
+                if (GetClipboardSequenceNumber() != observed.Value)
+                {
+                    if (copiedText is not null)
+                    {
+                        abortedByConflict = true;
+                        break;
+                    }
+                    continue;
+                }
                 if (!cancellationToken.IsCancellationRequested) copiedText = TryReadClipboardText();
                 if (copiedText is not null) break;
             }
@@ -1092,9 +1124,22 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         bool seqChanged = observed.HasValue;
         if (observed is uint version)
         {
-            if (!CanUseCopy(target, version)) return SelectionCaptureResult.Conflict;
-            RestoreAndMarkSelfExcluded(snapshot);
+            // 若观察到敏感内容或第三方明确抢写，绝不回滚新剪贴板；
+            // 若只是两阶段写入未完成或前台目标一致的空所有者写完，则尽力恢复原剪贴板。
+            if (!abortedByConflict && CanAcceptIntermediateCopyOwner(target) && GetClipboardSequenceNumber() == version)
+            {
+                RestoreAndMarkSelfExcluded(snapshot);
+            }
+            else if (abortedByConflict)
+            {
+                return SelectionCaptureResult.Conflict;
+            }
+            else if (!CanUseCopy(target, version))
+            {
+                return SelectionCaptureResult.Conflict;
+            }
         }
+        if (abortedByConflict) return SelectionCaptureResult.Conflict;
         if (cancellationToken.IsCancellationRequested) return SelectionCaptureResult.None;
 
         bool sameTarget = l1Snapshot.Target.ProcessId != 0
@@ -1144,6 +1189,16 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         GetWindowThreadProcessId(owner, out var ownerPid);
         return IsCopyCurrent(version, GetClipboardSequenceNumber(), target.ProcessId, ownerPid,
             target == _textInsertion.CaptureForegroundTarget());
+    }
+
+    /// <summary>允许 OpenClipboard(NULL) 产生的空所有者或目标进程本身写入，但严格拒绝其他非空第三方进程抢写。</summary>
+    private bool CanAcceptIntermediateCopyOwner(ForegroundTarget target)
+    {
+        if (target != _textInsertion.CaptureForegroundTarget()) return false;
+        var owner = GetClipboardOwner();
+        if (owner == IntPtr.Zero) return true;
+        GetWindowThreadProcessId(owner, out var ownerPid);
+        return ownerPid == 0 || ownerPid == target.ProcessId;
     }
 
     private void RestoreAndMarkSelfExcluded(TextInsertionService.ClipboardSnapshot snapshot)
@@ -1201,9 +1256,17 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
             var raw = dataObj.GetData(formatName, false);
             if (raw is MemoryStream ms && ms.Length >= 4)
             {
+                var origPos = ms.Position;
                 var buf = new byte[4];
                 ms.Position = 0;
-                if (ms.Read(buf, 0, 4) == 4) return BitConverter.ToInt32(buf, 0);
+                try
+                {
+                    if (ms.Read(buf, 0, 4) == 4) return BitConverter.ToInt32(buf, 0);
+                }
+                finally
+                {
+                    if (ms.CanSeek) ms.Position = origPos;
+                }
             }
             else if (raw is byte[] bytes && bytes.Length >= 4)
             {

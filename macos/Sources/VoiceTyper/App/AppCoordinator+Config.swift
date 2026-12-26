@@ -148,6 +148,7 @@ extension AppCoordinator {
             asrService.updateVocabulary(config.vocabulary)
         }
 
+        var didReevaluate = false
         if scope.requiresControllerHotUpdate, let controller = voiceTyperController {
             let apiKey: String?
             if scope.contains(.llm) || (scope.contains(.assist) && config.assist.llmSource != .custom) {
@@ -172,17 +173,37 @@ extension AppCoordinator {
                     assistAPIKey: assistKey,
                     scope: scope
                 )
+                if scope.requiresHotkeyRestart {
+                    isHotkeySuspendedByRecorder = false
+                }
             } catch {
                 // 仅当热键变更重启 tap 失败时会抛出：交由就绪重评统一落到错误态/重试路径。
+                isHotkeySuspendedByRecorder = false
                 AppLog.hotkey.error("热更新热键监听失败: \(error.localizedDescription, privacy: .public)")
+                didReevaluate = true
                 reevaluateReadiness()
             }
         }
 
+        // 若此前因热键录制挂起了全局监听且本次变更未重启 tap，统一复位并恢复监听。
+        if isHotkeySuspendedByRecorder, !scope.requiresHotkeyRestart {
+            isHotkeySuspendedByRecorder = false
+            do {
+                try voiceTyperController?.resumeHotkeyListening()
+            } catch {
+                AppLog.hotkey.error("保存配置后恢复热键监听失败，交由就绪重评重试: \(error.localizedDescription, privacy: .public)")
+            }
+            if !didReevaluate {
+                didReevaluate = true
+                reevaluateReadinessSoon()
+            }
+        }
+
+        syncResultCardKeyState()
         setupWindowController?.syncAppliedConfig(config)
         updateStatusUI()
         syncAuxiliaryWindows()
-        if scope.contains(.asr) || scope.contains(.hotkey) {
+        if !didReevaluate, scope.contains(.asr) || scope.contains(.hotkey) {
             reevaluateReadiness()
         }
     }

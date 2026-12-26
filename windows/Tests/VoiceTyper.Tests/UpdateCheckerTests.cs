@@ -89,6 +89,8 @@ public class UpdateCheckerTests
         var available = Assert.IsType<UpdateChecker.Outcome.UpdateAvailable>(outcome);
         Assert.Equal("https://github.com/oyasmi/voice-typer/releases", available.Release.PageUrl);
         Assert.Null(UpdateChecker.ValidatedReleaseUrl("http://github.com/oyasmi/voice-typer"));
+        Assert.Null(UpdateChecker.ValidatedReleaseUrl("https://github.com/attacker/fake-repo/releases/tag/v9.9.9"));
+        Assert.Null(UpdateChecker.ValidatedReleaseUrl("https://user@github.com/oyasmi/voice-typer/releases/tag/v9.9.9"));
         Assert.NotNull(UpdateChecker.ValidatedReleaseUrl("https://www.github.com/oyasmi/voice-typer/releases/tag/v3.8.0"));
     }
 }

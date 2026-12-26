@@ -65,16 +65,20 @@ internal static class UpdateChecker
         }
     }
 
-    /// <summary>校验发布页链接仅指向 https://github.com（防止响应被篡改导向非官方站点）。</summary>
+    /// <summary>校验发布页链接仅指向 https://github.com/oyasmi/voice-typer/（无 UserInfo，防止响应被篡改导向非官方仓库）。</summary>
     internal static string? ValidatedReleaseUrl(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw) || !Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri))
             return null;
         if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             return null;
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+            return null;
         var host = uri.Host;
         if (!string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(host, "www.github.com", StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (!uri.AbsolutePath.StartsWith("/oyasmi/voice-typer/", StringComparison.OrdinalIgnoreCase))
             return null;
         return uri.AbsoluteUri;
     }

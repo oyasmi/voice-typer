@@ -1599,6 +1599,8 @@ final class ResultCardController: NSWindowController {
 
     private(set) var currentText: String = ""
     private(set) var isCardVisible = false
+    private(set) var isEnterArmed = false
+    private(set) var isCopied = false
     private var activeTelemetry: ResultCardTelemetry?
     private var keycapKind: ResultCardKeycapKind = .enterOrEscClose
 
@@ -1680,6 +1682,22 @@ final class ResultCardController: NSWindowController {
                 guard let self, self.isCardVisible else { return }
                 let effectivePosition: HUDPosition = self.hudPosition == .hidden ? .bottomCenter : self.hudPosition
                 self.anchorResolver.refresh(for: effectivePosition)
+                if let window = self.window {
+                    let cardSize = RecordingHUDController.cardFrame(forWindowFrame: window.frame).size
+                    if effectivePosition == .nearCursor {
+                        self.anchorResolver.updateCaretPlacement(forCardHeight: cardSize.height)
+                    }
+                    let metrics = self.anchorResolver.layoutMetrics(
+                        for: cardSize.width,
+                        height: cardSize.height,
+                        position: effectivePosition,
+                        maxWidthOverride: Self.maxWidth(for: effectivePosition),
+                        maxScreenWidthRatio: Self.maxScreenWidthRatio,
+                        flipMouseWhenCramped: true
+                    )
+                    let cardFrame = NSRect(origin: metrics.origin, size: NSSize(width: metrics.width, height: cardSize.height))
+                    window.setFrame(RecordingHUDController.windowFrame(forCardFrame: cardFrame), display: true)
+                }
                 self.applyAppearance()
             }
         }
@@ -1709,6 +1727,8 @@ final class ResultCardController: NSWindowController {
         let text = presentation.text
         currentText = text
         isCardVisible = true
+        isEnterArmed = presentation.enterArmed
+        isCopied = presentation.copied
         activeTelemetry = presentation.telemetry
         keycapKind = presentation.keycap
 
@@ -1831,6 +1851,7 @@ final class ResultCardController: NSWindowController {
     func setEnterArmed(_ armed: Bool) {
         // 仅 enterOrEscClose 变体受外部打字降级，绝不覆写 pasteAndEscClose / replaceAndEscClose。
         guard isCardVisible, keycapKind == .enterOrEscClose else { return }
+        isEnterArmed = armed
         dismissHintBadge.setBadge(HUDShortcutBadge(
             key: armed ? "Enter / Esc" : "Esc",
             action: L("关闭")
@@ -1847,6 +1868,8 @@ final class ResultCardController: NSWindowController {
             return
         }
         isCardVisible = false
+        isEnterArmed = false
+        isCopied = false
         currentText = ""
         anchorResolver.clear()
         if let telemetry = activeTelemetry {

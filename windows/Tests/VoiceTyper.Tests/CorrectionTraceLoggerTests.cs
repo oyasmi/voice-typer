@@ -159,4 +159,15 @@ public class CorrectionTraceLoggerTests : IDisposable
         Assert.False(File.Exists(altPath));
         Assert.False(File.Exists(altPath + ".1"));
     }
+
+    [Theory]
+    [InlineData(@"\\attacker\share\trace.jsonl")]
+    [InlineData(@"\\?\C:\temp\trace.jsonl")]
+    [InlineData(@"//server/share/trace.jsonl")]
+    public void ResolvePath_RejectsUncAndDevicePaths(string unsafePath)
+    {
+        var fallback = Path.Combine(_tempDir, "fallback.jsonl");
+        Assert.Equal(fallback, CorrectionTraceLogger.ResolvePath(unsafePath, fallback));
+        Assert.False(CorrectionTraceLogger.IsSafeLocalPath(unsafePath));
+    }
 }

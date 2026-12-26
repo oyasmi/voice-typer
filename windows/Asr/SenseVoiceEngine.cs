@@ -301,6 +301,7 @@ internal sealed class SenseVoiceEngine : IAsrEngine
 
         var logitsTensor = logitsResult.AsTensor<float>();
         var shape = logitsTensor.Dimensions;
+        if (shape.Length == 0) return emptyValue;
         int vocabSize = shape[shape.Length - 1];
         if (vocabSize <= 0) return emptyValue;
         // 拿到推理输出的实际 shape 后校验 vocabSize，防止 CtcDecoder 静默跳过越界 id 导致"识别成功但缺字"。
@@ -320,8 +321,10 @@ internal sealed class SenseVoiceEngine : IAsrEngine
             logitsSpan = logitsTensor.ToArray();
         }
         logitsSpan = logitsSpan[..Math.Min(needed, logitsSpan.Length)];
+        int safeFrames = Math.Min(validFrames, logitsSpan.Length / vocabSize);
+        if (safeFrames <= 0) return emptyValue;
 
-        return decode(logitsSpan, validFrames, vocabSize);
+        return decode(logitsSpan, safeFrames, vocabSize);
     }
 
     private AcousticHintExtractor.TokenMetadata ResolvedHintMetadata() =>

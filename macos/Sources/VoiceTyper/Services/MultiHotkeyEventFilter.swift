@@ -22,8 +22,7 @@ struct MultiHotkeyEventFilter {
 
     private var primary: HotkeyEventFilter
     private var secondary: HotkeyEventFilter?
-    /// 当前物理上处于活跃态的槽位（仅记录单次按键按住期；toggle 录音的跨槽互斥由控制器兜底）。
-    private var activeSlot: HotkeySlot?
+    private(set) var activeSlot: HotkeySlot?
 
     init(primary: HotkeyConfig, secondary: HotkeyConfig? = nil) {
         self.primary = HotkeyEventFilter(hotkey: primary)
@@ -47,8 +46,8 @@ struct MultiHotkeyEventFilter {
             )
         }
 
-        // 若某槽位当前处于物理按住态：优先只路由给活跃槽位，同时对另一槽位仅放行配对 keyUp（防止漏清已吞键码），
-        // 绝不发射另一槽位的 .press（跨槽位互斥）。
+        // 若某槽位当前处于物理按住态：优先只路由给活跃槽位，同时对另一槽位放行配对 keyUp / flagsChanged
+        // （丢弃其动作），防止漏清已吞键码或修饰键卡死在 invalidated 状态，绝不发射另一槽位的 .press。
         if let active = activeSlot {
             switch active {
             case .dictation:
@@ -60,6 +59,9 @@ struct MultiHotkeyEventFilter {
                         actions: d.actions.map { SlottedHotkeyAction(slot: .dictation, action: $0) },
                         consume: d.consume || sec.consume
                     )
+                }
+                if case .flagsChanged = input {
+                    _ = secondary!.handle(input, acceptsCancelWhenInactive: false)
                 }
                 return Decision(
                     actions: d.actions.map { SlottedHotkeyAction(slot: .dictation, action: $0) },
@@ -74,6 +76,9 @@ struct MultiHotkeyEventFilter {
                         actions: d.actions.map { SlottedHotkeyAction(slot: .assist, action: $0) },
                         consume: d.consume || pri.consume
                     )
+                }
+                if case .flagsChanged = input {
+                    _ = primary.handle(input, acceptsCancelWhenInactive: false)
                 }
                 return Decision(
                     actions: d.actions.map { SlottedHotkeyAction(slot: .assist, action: $0) },

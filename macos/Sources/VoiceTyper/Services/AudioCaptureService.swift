@@ -256,12 +256,45 @@ final class AudioCaptureService: @unchecked Sendable {
     /// 本次录音实际使用的输入设备；`start` 成功后才有值，只在主线程读写。
     private(set) var activeInputDevice: ActiveInputDevice?
 
+    /// AVAudioEngine 回退路径每轮 tap 独占的缓冲与下混状态，由 tap 闭包单独持有，消除主线程与音频线程数据竞争。
+    private final class FallbackTapState: @unchecked Sendable {
+        let converter: AVAudioConverter
+        let useAdaptiveDownmix: Bool
+        var downmixer: AdaptiveMultichannelDownmixer?
+        var reusableMonoBuffer: AVAudioPCMBuffer?
+        var reusableConvertedBuffer: AVAudioPCMBuffer?
+
+        init(converter: AVAudioConverter, useAdaptiveDownmix: Bool, channelCount: Int) {
+            self.converter = converter
+            self.useAdaptiveDownmix = useAdaptiveDownmix
+            self.downmixer = useAdaptiveDownmix ? AdaptiveMultichannelDownmixer(channelCount: channelCount) : nil
+        }
+
+        func obtainMonoBuffer(minCapacity: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+            if let existing = reusableMonoBuffer, existing.frameCapacity >= minCapacity {
+                existing.frameLength = 0
+                return existing
+            }
+            let created = AVAudioPCMBuffer(pcmFormat: converter.inputFormat, frameCapacity: max(minCapacity, 512))
+            reusableMonoBuffer = created
+            return created
+        }
+
+        func obtainConvertedBuffer(targetFormat: AVAudioFormat, minCapacity: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+            if let existing = reusableConvertedBuffer, existing.frameCapacity >= minCapacity {
+                existing.frameLength = 0
+                return existing
+            }
+            let created = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: max(minCapacity, 512))
+            reusableConvertedBuffer = created
+            return created
+        }
+    }
+
     /// 是否优先使用原生 CoreAudio AUHAL 低延迟无锁采集后端；失败时自动回退到 AVAudioEngine。
     private let preferAUHAL: Bool
     /// 当前活跃的 AUHAL 采集后端；仅在录音期间存在（严格无 Pre-roll），`stop` 时立即释放。
     private var auhalEngine: AUHALCaptureEngine?
-    /// AVAudioEngine 回退路径使用的多声道自适应下混器（只在音频 tap 串行回调内读写）。
-    private var fallbackDownmixer: AdaptiveMultichannelDownmixer?
 
     /// 跨会话复用（仅作为 AUHAL 回退路径）；只在"上次钉过设备、这次要回到跟随系统默认"时整体重建（见 `bindInputDevice`）。
     /// 只在主线程替换，且只在未录音时替换。
@@ -293,8 +326,6 @@ final class AudioCaptureService: @unchecked Sendable {
     private var activeConverter: AVAudioConverter?
     /// 当前会话对应的设备 ID（用于配置变更时核验输入设备是否仍然存活）。
     private var activeDeviceID: AudioDeviceID?
-    /// Tap 回调复用的重采样输出缓冲，避免每次回调重复堆分配 `AVAudioPCMBuffer`。
-    private var reusableConvertedBuffer: AVAudioPCMBuffer?
     private var configurationChangeObserver: (any NSObjectProtocol)?
     /// 每次（重新）启动引擎递增；配置变更通知经 `main.async` 转发，可能在 stop / 重启之后
     /// 才到达，用它丢弃上一轮引擎的过期通知。只在主线程读写。
@@ -347,7 +378,6 @@ final class AudioCaptureService: @unchecked Sendable {
         hasReceivedAudio = false
         lastLevelDispatchNanos = 0
         pendingPeakLevel = 0
-        reusableConvertedBuffer = nil
         isRunning = true
         lock.unlock()
         hasRestartedForConfigurationChange = false
@@ -417,11 +447,14 @@ final class AudioCaptureService: @unchecked Sendable {
                 userInfo: [NSLocalizedDescriptionKey: L("没有可用的音频输入设备，请检查麦克风连接")]
             )
         }
-        // 多声道输入（≥2 通道，含 2ch/4ch/8ch USB 声卡或阵列麦）：优先建单声道 converter 并经
-        // `AdaptiveMultichannelDownmixer` 自适应选活下混，避免写死 Ch0 导致接在 Input 2 无声或等权混音衰减。
+        // 仅在非交错 float32 多声道（≥2 通道）时进入 `AdaptiveMultichannelDownmixer` 自适应选活下混，
+        // 避免对交错布局越界读取通道指针或对 Int16/Int32 格式因 floatChannelData 为空导致全程静音。
         let tapFormat: AVAudioFormat
         let converter: AVAudioConverter
+        let useAdaptiveDownmix: Bool
         if inputFormat.channelCount >= 2,
+           !inputFormat.isInterleaved,
+           inputFormat.commonFormat == .pcmFormatFloat32,
            let monoSourceFormat = AVAudioFormat(
                commonFormat: .pcmFormatFloat32,
                sampleRate: inputFormat.sampleRate,
@@ -431,14 +464,14 @@ final class AudioCaptureService: @unchecked Sendable {
            let monoConverter = AVAudioConverter(from: monoSourceFormat, to: targetFormat) {
             tapFormat = inputFormat
             converter = monoConverter
-            fallbackDownmixer = AdaptiveMultichannelDownmixer(channelCount: Int(inputFormat.channelCount))
+            useAdaptiveDownmix = true
         } else if let directConverter = AVAudioConverter(from: inputFormat, to: targetFormat) {
             if inputFormat.channelCount > 1 {
                 directConverter.channelMap = [0]
             }
             tapFormat = inputFormat
             converter = directConverter
-            fallbackDownmixer = nil
+            useAdaptiveDownmix = false
         } else {
             throw NSError(
                 domain: AppConstants.bundleIdentifier,
@@ -447,7 +480,11 @@ final class AudioCaptureService: @unchecked Sendable {
             )
         }
         activeConverter = converter
-        let useAdaptiveDownmix = inputFormat.channelCount >= 2 && converter.inputFormat.channelCount == 1
+        let tapState = FallbackTapState(
+            converter: converter,
+            useAdaptiveDownmix: useAdaptiveDownmix,
+            channelCount: Int(inputFormat.channelCount)
+        )
 
         // 先注册配置变更监听再启动引擎：钉住非默认设备时，AUHAL 可能在 prepare()/start() 期间就发出
         // 配置变更并自动停机；若晚于 start() 注册会漏接通知导致录音全程静音。
@@ -467,9 +504,9 @@ final class AudioCaptureService: @unchecked Sendable {
         }
 
         inputNode.removeTap(onBus: 0)
-        // converter 以不可变局部引用捕获进 tap 闭包，避免重启引擎时主线程写 / 音频线程读的竞态。
+        // 每轮 tap 状态对象由闭包独占捕获，避免重启引擎时主线程写 / 音频线程读的竞态。
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [weak self] buffer, _ in
-            self?.append(buffer: buffer, converter: converter, useAdaptiveDownmix: useAdaptiveDownmix)
+            self?.append(buffer: buffer, state: tapState)
         }
 
         engine.prepare()
@@ -606,7 +643,6 @@ final class AudioCaptureService: @unchecked Sendable {
             deliveryQueue.async { chunkHandler?(chunk) }
         }
         deliveryQueue.async { tailHandler?(tail) }
-        reusableConvertedBuffer = nil
         lock.unlock()
 
         logDroppedBuffersIfAny()
@@ -628,7 +664,6 @@ final class AudioCaptureService: @unchecked Sendable {
         guard isRunning else { lock.unlock(); return }
         isRunning = false
         _ = chunker.drain()
-        reusableConvertedBuffer = nil
         lock.unlock()
 
         logDroppedBuffersIfAny()
@@ -681,30 +716,20 @@ final class AudioCaptureService: @unchecked Sendable {
         return flushed
     }
 
-    private func obtainConvertedBuffer(minCapacity: AVAudioFrameCount) -> AVAudioPCMBuffer? {
-        if let existing = reusableConvertedBuffer, existing.frameCapacity >= minCapacity {
-            existing.frameLength = 0
-            return existing
-        }
-        let created = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: max(minCapacity, 512))
-        reusableConvertedBuffer = created
-        return created
-    }
-
-    private func append(buffer: AVAudioPCMBuffer, converter: AVAudioConverter, useAdaptiveDownmix: Bool) {
+    private func append(buffer: AVAudioPCMBuffer, state: FallbackTapState) {
         guard buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return }
 
         let sourceBuffer: AVAudioPCMBuffer
-        if useAdaptiveDownmix {
+        if state.useAdaptiveDownmix {
             guard let channels = buffer.floatChannelData,
-                  let monoBuf = AVAudioPCMBuffer(pcmFormat: converter.inputFormat, frameCapacity: buffer.frameLength),
+                  let monoBuf = state.obtainMonoBuffer(minCapacity: buffer.frameLength),
                   let dst = monoBuf.floatChannelData?.pointee else {
                 lock.lock(); droppedConversionFailedCount += 1; lock.unlock()
                 return
             }
             monoBuf.frameLength = buffer.frameLength
-            if fallbackDownmixer != nil {
-                fallbackDownmixer?.mixNonInterleaved(
+            if state.downmixer != nil {
+                state.downmixer?.mixNonInterleaved(
                     channels: channels,
                     frameCount: Int(buffer.frameLength),
                     into: dst
@@ -724,10 +749,12 @@ final class AudioCaptureService: @unchecked Sendable {
         }
         let targetFrameCapacity = AVAudioFrameCount(Double(sourceBuffer.frameLength) * ratio) + 64
 
-        guard let convertedBuffer = obtainConvertedBuffer(minCapacity: max(targetFrameCapacity, 1)) else {
+        guard let convertedBuffer = state.obtainConvertedBuffer(targetFormat: targetFormat, minCapacity: max(targetFrameCapacity, 1)) else {
             lock.lock(); droppedConversionFailedCount += 1; lock.unlock()
             return
         }
+
+        let converter = state.converter
 
         let inputState = AudioConverterInputState()
         var newSamples: [Float] = []

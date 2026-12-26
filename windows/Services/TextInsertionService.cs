@@ -639,6 +639,7 @@ internal sealed class TextInsertionService : ITextInserting
             var restored = new DataObject();
             foreach (var (format, data) in snapshot.Entries)
             {
+                if (data is MemoryStream ms && ms.CanSeek) ms.Position = 0;
                 restored.SetData(format, false, data);
             }
             if (applyExclusionFormats)

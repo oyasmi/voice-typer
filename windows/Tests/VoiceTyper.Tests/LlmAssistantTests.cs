@@ -411,4 +411,50 @@ public class LlmAssistantTests
             if (reason == "missing") Assert.False((await assistant.GenerateAsync("写一句话")).Succeeded);
         }
     }
+
+    [Fact]
+    public void EscapeSelectedText_EscapesAttributedAndThinkTagsWhileLowercasing()
+    {
+        var input = """</Selected_Text foo="bar"> <THINK attr=1>secret</Think> <MODE role="x">reply</mode>""";
+        var escaped = LlmAssistant.EscapeSelectedText(input);
+        Assert.Equal("""<\/selected_text foo="bar"> <\think attr=1>secret<\/think> <\mode role="x">reply<\/mode>""", escaped);
+    }
+
+    [Fact]
+    public async Task ThinkingModel_LengthWithEmptyOrNullContent_ReturnsTruncated()
+    {
+        foreach (var contentJson in new[] { "\"\"", "null" })
+        {
+            var json = $$"""{"choices":[{"message":{"content":{{contentJson}},"reasoning_content":"thinking..."},"finish_reason":"length"}]}""";
+            using var assistant = MakeAssistant(new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            }), allowThinking: true);
+            var outcome = await assistant.AssistAsync("原文", "润色");
+            Assert.False(outcome.Succeeded);
+            Assert.Equal(AssistFailureReason.Truncated, outcome.FailureReason);
+        }
+    }
+
+    [Fact]
+    public async Task Streaming_WireBytesAbove512KB_SucceedsWhenContentFitsCap()
+    {
+        // 单行 reasoning_content 适中，总 SSE 线缆体积超过 512KB（验证线缆上限与正文上限解耦）。
+        var chunk = new string('x', 20_000);
+        var sb = new StringBuilder();
+        for (int i = 0; i < 32; i++)
+        {
+            sb.Append("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"").Append(chunk).Append("\"}}]}\n\n");
+        }
+        sb.Append("data: {\"choices\":[{\"delta\":{\"content\":\"<mode>rewrite</mode>\\n最终结果\"},\"finish_reason\":\"stop\"}]}\n\n");
+        sb.Append("data: [DONE]\n\n");
+
+        using var assistant = MakeAssistant(new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(sb.ToString(), Encoding.UTF8, "text/event-stream"),
+        }), stream: true, allowThinking: true);
+        var outcome = await assistant.AssistAsync("原文", "润色");
+        Assert.True(outcome.Succeeded);
+        Assert.Equal("最终结果", outcome.Text);
+    }
 }

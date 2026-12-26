@@ -206,7 +206,9 @@ internal sealed class FluentButton : Button
         {
             fill = _pressed ? _palette.ButtonPressed : _hovered ? _palette.ButtonHover : _palette.ButtonBack;
             border = _palette.ButtonBorder;
-            textColor = _palette.ButtonText;
+            textColor = _palette.IsHighContrast && (_pressed || _hovered)
+                ? SystemColors.HighlightText
+                : _palette.ButtonText;
         }
 
         using var path = FluentSettingsTheme.CreateRoundedRect(rect, radius);

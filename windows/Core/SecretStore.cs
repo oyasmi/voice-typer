@@ -123,7 +123,15 @@ internal static class SecretStore
             }
 
             var plain = Encoding.UTF8.GetBytes(trimmed);
-            var protectedBytes = ProtectedData.Protect(plain, entropy, DataProtectionScope.CurrentUser);
+            byte[] protectedBytes;
+            try
+            {
+                protectedBytes = ProtectedData.Protect(plain, entropy, DataProtectionScope.CurrentUser);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
             // 原子替换：先写唯一临时文件再 File.Replace/Move，避免写一半崩溃留下截断的密钥文件。
             var tmp = $"{filePath}.{Guid.NewGuid():N}.tmp";
             try
@@ -158,7 +166,14 @@ internal static class SecretStore
             if (!File.Exists(filePath)) return (SecretReadStatus.NotSaved, "");
             var protectedBytes = File.ReadAllBytes(filePath);
             var plain = ProtectedData.Unprotect(protectedBytes, entropy, DataProtectionScope.CurrentUser);
-            return (SecretReadStatus.Ok, Encoding.UTF8.GetString(plain));
+            try
+            {
+                return (SecretReadStatus.Ok, Encoding.UTF8.GetString(plain));
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
         }
         catch (Exception ex)
         {

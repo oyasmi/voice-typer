@@ -9,11 +9,15 @@ final class HotkeyRecorderView: NSView {
     var onBeginRecording: (() -> Bool)?
     var onCapture: ((HotkeyConfig) -> Void)?
     var onCancelRecording: (() -> Void)?
+    /// 外部操作静默中止录制时调用（仅恢复全局热键监听，不清空外部提示文案）。
+    var onAbortRecording: (() -> Void)?
     /// 录制期间出现较长校验说明时回调给外侧提示区，避免挤在 240pt 录制框内被截断。
     var onValidationMessage: ((String) -> Void)?
 
     /// 自定义无障碍朗读名称；未指定时默认使用「听写热键录制器」。
     var accessibilityLabelText: String?
+    /// 按 Delete / ForwardDelete 时恢复的默认热键。
+    var defaultHotkey = HotkeyConfig()
 
     var config = HotkeyConfig() {
         didSet { updateAppearance() }
@@ -161,13 +165,14 @@ final class HotkeyRecorderView: NSView {
         }
     }
 
-    /// 外部操作（如点击预设热键按钮）接管热键更新时静默退出录制态：
-    /// 不触发 `onCancelRecording`，由新的保存流程负责恢复全局热键。
+    /// 外部操作（如点击预设热键按钮或切换触发方式）接管热键更新时静默退出录制态，
+    /// 恢复被挂起的全局热键监听，但保留调用方刚设置的状态提示文案。
     func abortRecordingSilently() {
         guard isRecording else { return }
         stopMonitor()
         isRecording = false
         updateAppearance()
+        onAbortRecording?()
     }
 
     private func startRecording() {
@@ -211,7 +216,7 @@ final class HotkeyRecorderView: NSView {
                 return
             }
             if code == deleteKeyCode || code == forwardDeleteKeyCode {
-                finish(HotkeyConfig(modifiers: [], key: "fn"))
+                finish(defaultHotkey)
                 return
             }
             guard let name = HotkeyService.keyName(for: code) else {
@@ -320,11 +325,13 @@ final class HotkeyRecorderView: NSView {
 /// SwiftUI 包装。
 struct HotkeyRecorder: NSViewRepresentable {
     let config: HotkeyConfig
+    var defaultHotkey: HotkeyConfig = HotkeyConfig()
     var cancelNonce: Int = 0
     var accessibilityLabel: String? = nil
     let onBegin: () -> Bool
     let onCapture: (HotkeyConfig) -> Void
     let onCancel: () -> Void
+    var onAbort: (() -> Void)? = nil
     var onValidationMessage: ((String) -> Void)? = nil
 
     final class Coordinator {
@@ -336,20 +343,24 @@ struct HotkeyRecorder: NSViewRepresentable {
     func makeNSView(context: Context) -> HotkeyRecorderView {
         context.coordinator.lastCancelNonce = cancelNonce
         let view = HotkeyRecorderView()
+        view.defaultHotkey = defaultHotkey
         view.accessibilityLabelText = accessibilityLabel
         view.onBeginRecording = onBegin
         view.onCapture = onCapture
         view.onCancelRecording = onCancel
+        view.onAbortRecording = onAbort
         view.onValidationMessage = onValidationMessage
         view.config = config
         return view
     }
 
     func updateNSView(_ view: HotkeyRecorderView, context: Context) {
+        view.defaultHotkey = defaultHotkey
         view.accessibilityLabelText = accessibilityLabel
         view.onBeginRecording = onBegin
         view.onCapture = onCapture
         view.onCancelRecording = onCancel
+        view.onAbortRecording = onAbort
         view.onValidationMessage = onValidationMessage
         if context.coordinator.lastCancelNonce != cancelNonce {
             context.coordinator.lastCancelNonce = cancelNonce

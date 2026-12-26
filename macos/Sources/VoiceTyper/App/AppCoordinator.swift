@@ -265,6 +265,7 @@ final class AppCoordinator {
     private func systemWillInterrupt() {
         pendingResumeReinstallWorkItem?.cancel()
         pendingResumeReinstallWorkItem = nil
+        needsHotkeyReinstallAfterDictation = false
         setupWindowController?.stopMicrophoneTestIfRunning()
         voiceTyperController?.interruptRecording()
     }
@@ -292,10 +293,21 @@ final class AppCoordinator {
         controller.suspendHotkeyListening()
         do {
             try controller.resumeHotkeyListening()
+            syncResultCardKeyState()
             AppLog.hotkey.info("系统唤醒 / 解锁，已重新安装热键监听")
         } catch {
             AppLog.hotkey.error("系统唤醒后重新安装热键监听失败，交由就绪重评重试: \(error.localizedDescription, privacy: .public)")
             reevaluateReadiness()
+        }
+    }
+
+    /// 热键监听重启或控制器重建后，重新把当前结果卡片的可见态同步回全局按键过滤器。
+    func syncResultCardKeyState() {
+        guard let controller = voiceTyperController else { return }
+        if let card = resultCardController, card.isCardVisible {
+            controller.setResultCardKeyState(visible: true, enterArmed: card.isEnterArmed, dismissOnPaste: card.isCopied)
+        } else {
+            controller.setResultCardKeyState(visible: false, enterArmed: false, dismissOnPaste: false)
         }
     }
 
@@ -315,8 +327,9 @@ final class AppCoordinator {
     }
 
     private func isAssistConfiguredForQuickToggle() -> Bool {
-        let correctionKey = appliedLLMAPIKey ?? KeychainStore.loadAPIKey(slot: .llmCorrection)
-        let assistKey = appliedAssistAPIKey ?? KeychainStore.loadAPIKey(slot: .llmAssist)
+        // 直接读取 KeychainStore（带进程内只读缓存），避免关闭改写后 applied*APIKey 置空串导致 ?? 回落失效。
+        let correctionKey = KeychainStore.loadAPIKey(slot: .llmCorrection)
+        let assistKey = KeychainStore.loadAPIKey(slot: .llmAssist)
         if case .success = AssistLLMResolver.resolve(
             correction: config.llm,
             correctionKey: correctionKey,

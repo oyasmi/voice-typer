@@ -436,7 +436,7 @@ internal sealed class RecordingHud : Form
         _widthFloor = 0;
         _shortcutBadge = null;
         if (Visible) Hide();
-        Opacity = _userOpacity;
+        Opacity = EffectiveOpacity;
     }
 
     /// <summary>显示流式 partial 文本。本地识别引擎给出的是<b>全量</b>预览，这里整体替换而非追加。</summary>
@@ -788,7 +788,7 @@ internal sealed class RecordingHud : Form
 
     // ─── 淡入淡出与形变插值 ────────────────────────────────────────
 
-    private bool CanFade => MotionEnabled && _userOpacity < 1.0 && IsHandleCreated;
+    private bool CanFade => MotionEnabled && EffectiveOpacity < 1.0 && IsHandleCreated;
 
     private void StartFade(double target, int durationMs)
     {
@@ -892,7 +892,7 @@ internal sealed class RecordingHud : Form
             {
                 Opacity = 0;
                 Show();
-                StartFade(_userOpacity, FadeInDurationMs);
+                StartFade(EffectiveOpacity, FadeInDurationMs);
             }
             else
             {
@@ -909,7 +909,7 @@ internal sealed class RecordingHud : Form
         else if (_hideAfterFade)
         {
             _hideAfterFade = false;
-            StartFade(_userOpacity, FadeInDurationMs);
+            StartFade(EffectiveOpacity, FadeInDurationMs);
         }
         Invalidate();
     }
@@ -1100,7 +1100,11 @@ internal sealed class RecordingHud : Form
     {
         _previewMeasurements.Clear();
         base.OnDpiChanged(e);
-        if (Visible) Relayout(allowMorph: false);
+        if (Visible)
+        {
+            if (_targetScreen is not null) ComputeAnchor(_targetScreen);
+            Relayout(allowMorph: false);
+        }
     }
 
     // ─── DWM / Region 双圆角策略（严格保留 HudCornerStrategyTests 不变量）──
@@ -1658,6 +1662,8 @@ internal sealed class RecordingHud : Form
         {
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnSystemDisplayOrPreferenceChanged;
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemDisplayOrPreferenceChanged;
+            Region?.Dispose();
+            Region = null;
             _animationTimer.Dispose();
             _transientHideTimer?.Dispose();
             _warningRestoreTimer?.Dispose();

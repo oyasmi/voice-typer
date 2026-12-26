@@ -421,4 +421,26 @@ public class LlmCorrectorTests
         var jsonReport = await jsonCorrector.CorrectWithReportAsync("原文");
         Assert.True(jsonReport.Outcome.DidFallBack);
     }
+
+    [Fact]
+    public async Task Correct_StripsUppercaseAsrTextTags_AndRejectsUnclosedLeak()
+    {
+        var strippedCorrector = MakeCorrector(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"choices\":[{\"message\":{\"content\":\"<ASR_TEXT>\\n修正后的文本\\n</asr_text>\"},\"finish_reason\":\"stop\"}]}"),
+        });
+        var stripped = await strippedCorrector.CorrectAsync("原始文本");
+        Assert.False(stripped.DidFallBack);
+        Assert.Equal("修正后的文本", stripped.Text);
+
+        var leakedCorrector = MakeCorrector(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"choices\":[{\"message\":{\"content\":\"<ASR_TEXT>未闭合标签内容\"},\"finish_reason\":\"stop\"}]}"),
+        });
+        var leaked = await leakedCorrector.CorrectAsync("原始文本");
+        Assert.True(leaked.DidFallBack);
+        Assert.Equal("原始文本", leaked.Text);
+    }
 }

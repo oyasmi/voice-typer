@@ -265,4 +265,28 @@ public class HotkeyStateMachineTests
         Assert.Equal(HotkeyAction.None, sm.ResetIfReleased(_ => false)); // 已作废：回到空闲但不再发松键
         Assert.False(sm.IsEngaged);
     }
+
+    [Fact]
+    public void EscCancel_ConsumesEscKeyUp_AndLeavesMainKeyCycleClean()
+    {
+        var sm = CtrlF2();
+        Assert.False(sm.IsActivelyRecording);
+
+        sm.OnKey(VK_LCONTROL, isDown: true);
+        Assert.Equal((HotkeyAction.Press, true), sm.OnKey(F2, isDown: true));
+        Assert.True(sm.IsActivelyRecording);
+
+        Assert.Equal((HotkeyAction.Cancel, true), sm.OnKey(VK_ESCAPE, isDown: true));
+        Assert.False(sm.IsActivelyRecording);
+        Assert.Equal((HotkeyAction.None, true), sm.OnKey(VK_ESCAPE, isDown: false));
+
+        // 抬起主键与修饰键后，下一次组合键周期必须正常触发。
+        Assert.Equal((HotkeyAction.None, true), sm.OnKey(F2, isDown: false));
+        Assert.Equal((HotkeyAction.None, false), sm.OnKey(VK_LCONTROL, isDown: false));
+        Assert.False(sm.IsEngaged);
+
+        sm.OnKey(VK_LCONTROL, isDown: true);
+        Assert.Equal((HotkeyAction.Press, true), sm.OnKey(F2, isDown: true));
+        Assert.Equal((HotkeyAction.Release, true), sm.OnKey(F2, isDown: false));
+    }
 }

@@ -82,6 +82,7 @@ public class AssistControllerTests
         public TextInsertionResult InsertResult = TextInsertionResult.Inserted;
         public TextInsertionResult ReplaceResult = TextInsertionResult.Inserted;
         public bool CanCopy = true;
+        private bool _hasDeferredCopyPending;
         public ForegroundTarget CurrentTarget = new(new IntPtr(101), 77);
         public readonly List<string> Inserted = new();
         public readonly List<string> Replaced = new();
@@ -125,11 +126,15 @@ public class AssistControllerTests
         {
             TemporaryCopies.Add((text, restoreAfter));
             DeferredTemporaryCopyFlags.Add(deferRestoreUntilDismiss);
+            _hasDeferredCopyPending = CanCopy && deferRestoreUntilDismiss;
             return CanCopy;
         }
 
         public void ScheduleDeferredClipboardRestore(TimeSpan delay)
         {
+            // 与真实 TextInsertionService 幂等守卫保持一致：仅当延迟恢复快照存在且尚未启动时才登记。
+            if (!_hasDeferredCopyPending) return;
+            _hasDeferredCopyPending = false;
             ScheduledDeferredRestores.Add(delay);
         }
 

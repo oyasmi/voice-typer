@@ -76,7 +76,8 @@ public class ModifierOnlyHotkeyTests
 
         sm.AcceptsCancelWhenInactive = true;
         Assert.Equal((HotkeyAction.Cancel, true), sm.OnKey(VK_ESCAPE, isDown: true));
-        Assert.Equal((HotkeyAction.None, false), sm.OnKey(VK_ESCAPE, isDown: false)); // 抬起放行
+        Assert.Equal((HotkeyAction.None, true), sm.OnKey(VK_ESCAPE, isDown: true)); // 长按自动重复配对吞掉
+        Assert.Equal((HotkeyAction.None, true), sm.OnKey(VK_ESCAPE, isDown: false)); // 抬起配对吞掉，避免泄漏给前台应用
     }
 
     [Fact]

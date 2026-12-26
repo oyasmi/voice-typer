@@ -317,7 +317,7 @@ internal sealed class HotkeyService : IHotkeyListening
     /// </summary>
     private void ReinstallOnHookThread(HotkeyConfig hotkey, int vk)
     {
-        bool wasEngaged = _coordinator?.IsAnyEngaged ?? false;
+        bool wasEngaged = _coordinator?.IsAnyActivelyRecording ?? false;
         var secondary = _secondaryHotkey;
         int secondaryVk = secondary is not null ? MapKeyToVk(secondary.Key) : 0;
         if (secondary is not null && secondaryVk == 0) secondary = null;
@@ -450,7 +450,7 @@ internal sealed class HotkeyService : IHotkeyListening
 
         private void DrainWork()
         {
-            while (_work.TryDequeue(out var action)) action();
+            while (_work.TryDequeue(out var action)) RunGuarded(action);
         }
 
         private static void RunGuarded(Action action)
@@ -462,20 +462,30 @@ internal sealed class HotkeyService : IHotkeyListening
         /// <summary>在钩子线程上同步执行，异常原样抛回调用方。必须从别的线程调用。</summary>
         public void Invoke(Action action)
         {
-            Exception? error = null;
-            using var done = new ManualResetEventSlim();
+            // 使用 TaskCompletionSource 而非 ManualResetEventSlim，避免等待超时释放事件后
+            // 钩子线程迟到调用 Set() 触发 ObjectDisposedException。
+            var tcs = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
             _work.Enqueue(() =>
             {
-                try { action(); }
-                catch (Exception ex) { error = ex; }
-                finally { done.Set(); }
+                try
+                {
+                    action();
+                    tcs.TrySetResult(null);
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
             });
             if (!PostThreadMessageW(_threadId, WM_APP, UIntPtr.Zero, IntPtr.Zero))
             {
                 throw new HotkeyServiceException(L10n.T("热键监听线程已退出"));
             }
-            if (!done.Wait(InvokeTimeout)) throw new HotkeyServiceException(L10n.T("热键监听线程没有响应"));
-            if (error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+            if (!tcs.Task.Wait(InvokeTimeout)) throw new HotkeyServiceException(L10n.T("热键监听线程没有响应"));
+            if (tcs.Task.IsFaulted && tcs.Task.Exception?.InnerException is { } inner)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(inner).Throw();
+            }
         }
 
         /// <summary>只能在钩子线程上调用。</summary>

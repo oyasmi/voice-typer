@@ -273,7 +273,8 @@ internal sealed class LlmAssistant : IAssistExecuting
         _client = new OpenAiChatClient(
             httpClient: httpClient,
             capabilityStore: capabilityStore,
-            maxStreamingResponseChars: 512 * 1024);
+            maxStreamingResponseChars: 512 * 1024,
+            maxStreamingWireBytes: 8 * 1024 * 1024);
     }
 
     public Task<AssistOutcome> AssistAsync(
@@ -517,37 +518,17 @@ internal sealed class LlmAssistant : IAssistExecuting
 
     // ─── XML 组装与防逃逸 ───────────────────────────────────────────
 
-    private static readonly Regex EscapeCloseSelectedText = new(@"</selected_text>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeOpenSelectedText = new(@"<selected_text>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeCloseInstruction = new(@"</instruction>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeOpenInstruction = new(@"<instruction>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeCloseEditability = new(@"</editability>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeOpenEditability = new(@"<editability>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeCloseMode = new(@"</mode>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeOpenMode = new(@"<mode>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeCloseOutputLimit = new(@"</output_limit>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeOpenOutputLimit = new(@"<output_limit>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeCloseScene = new(@"</scene>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeOpenScene = new(@"<scene>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeCloseGlossary = new(@"</glossary>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex EscapeOpenGlossary = new(@"<glossary>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex EscapeCloseProtocolTag = new(
+        @"</(selected_text|instruction|editability|mode|output_limit|scene|glossary|think)(\s[^>]*)?>",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex EscapeOpenProtocolTag = new(
+        @"<(selected_text|instruction|editability|mode|output_limit|scene|glossary|think)(\s[^>]*)?>",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     internal static string EscapeSelectedText(string text)
     {
-        var result = EscapeCloseSelectedText.Replace(text, @"<\/selected_text>");
-        result = EscapeOpenSelectedText.Replace(result, @"<\selected_text>");
-        result = EscapeCloseInstruction.Replace(result, @"<\/instruction>");
-        result = EscapeOpenInstruction.Replace(result, @"<\instruction>");
-        result = EscapeCloseEditability.Replace(result, @"<\/editability>");
-        result = EscapeOpenEditability.Replace(result, @"<\editability>");
-        result = EscapeCloseMode.Replace(result, @"<\/mode>");
-        result = EscapeOpenMode.Replace(result, @"<\mode>");
-        result = EscapeCloseOutputLimit.Replace(result, @"<\/output_limit>");
-        result = EscapeOpenOutputLimit.Replace(result, @"<\output_limit>");
-        result = EscapeCloseScene.Replace(result, @"<\/scene>");
-        result = EscapeOpenScene.Replace(result, @"<\scene>");
-        result = EscapeCloseGlossary.Replace(result, @"<\/glossary>");
-        result = EscapeOpenGlossary.Replace(result, @"<\glossary>");
+        var result = EscapeCloseProtocolTag.Replace(text, m => $@"<\/{m.Groups[1].Value.ToLowerInvariant()}{m.Groups[2].Value}>");
+        result = EscapeOpenProtocolTag.Replace(result, m => $@"<\{m.Groups[1].Value.ToLowerInvariant()}{m.Groups[2].Value}>");
         return result;
     }
 
@@ -771,10 +752,10 @@ internal sealed class LlmAssistant : IAssistExecuting
             return (false, null, null, false, AssistFailureReason.TagLeak);
         }
 
-        // 5. 空内容拒止。
+        // 5. 空内容拒止（若因长度上限截断导致正文为空，例如思考模型耗尽 token，优先报 Truncated）。
         if (string.IsNullOrWhiteSpace(content))
         {
-            return (false, null, null, false, AssistFailureReason.EmptyResponse);
+            return (false, null, null, false, finishReason == "length" ? AssistFailureReason.Truncated : AssistFailureReason.EmptyResponse);
         }
 
         // 6. 异常爆量与复读死循环熔断。

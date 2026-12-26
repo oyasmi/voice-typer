@@ -81,7 +81,8 @@ internal sealed class ModelDownloader : IModelDownloading
     private readonly string _destination;
     private readonly Func<string, IReadOnlyList<Uri>> _urlsFor;
     private readonly long _segmentedMinimumBytes;
-    private bool _segmentedDisabled;
+    // 按镜像 host 维度停用分段下载，避免单个镜像不支持 Range 时影响备用镜像。
+    private readonly HashSet<string> _segmentedDisabledHosts = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     // 响应头必须在此时限内到达：ModelScope 302 → OSS 重定向 + TLS 握手实测个位数秒级，
@@ -167,8 +168,17 @@ internal sealed class ModelDownloader : IModelDownloading
         var failures = new List<string>();
         var details = new List<string>();
         bool canRetry = false;
+        string? previousHost = null;
         for (var index = 0; index < urls.Length; index++)
         {
+            var currentHost = urls[index].Host ?? "";
+            if (previousHost is not null && !string.Equals(previousHost, currentHost, StringComparison.OrdinalIgnoreCase))
+            {
+                // 切换下载源前清理上一镜像遗留的碎片，避免不同源的 Range 字节被错误拼接。
+                TryDelete(Path.Combine(_destination, spec.Name + ".part"));
+                RemoveSegmentFiles(spec);
+            }
+            previousHost = currentHost;
             try
             {
                 await DownloadOneFromUrlAsync(spec, onProgress, ct, urls[index]).ConfigureAwait(false);
@@ -201,9 +211,10 @@ internal sealed class ModelDownloader : IModelDownloading
     {
         var destPath = Path.Combine(_destination, spec.Name);
         var partPath = Path.Combine(_destination, spec.Name + ".part");
+        var host = url.Host ?? "";
 
-        // 大文件先试分段并行。只有服务端不支持 Range 才降级；网络故障保留分段用于下次续传。
-        if (!_segmentedDisabled && spec.SizeHint >= _segmentedMinimumBytes)
+        // 大文件先试分段并行。不支持 Range 或出现瞬态网络错时先回落本镜像单连接，再考虑切换下一镜像。
+        if (!_segmentedDisabledHosts.Contains(host) && spec.SizeHint >= _segmentedMinimumBytes)
         {
             try
             {
@@ -216,7 +227,7 @@ internal sealed class ModelDownloader : IModelDownloading
                 AppLog.Warn("model", $"分段下载 {spec.Name} 校验失败，改用单连接重下");
                 TryDelete(partPath);
                 RemoveSegmentFiles(spec);
-                _segmentedDisabled = true;
+                _segmentedDisabledHosts.Add(host);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -230,7 +241,12 @@ internal sealed class ModelDownloader : IModelDownloading
             {
                 AppLog.Warn("model", $"分段下载 {spec.Name} 失败，停用分段并改用单连接: {DownloadFailure.Diagnostics(ex)}");
                 TryDelete(partPath);
-                _segmentedDisabled = true;
+                _segmentedDisabledHosts.Add(host);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("model", $"分段下载 {spec.Name} 遇到瞬态错误，先回落本源单连接: {DownloadFailure.Diagnostics(ex)}");
+                _segmentedDisabledHosts.Add(host);
             }
         }
 

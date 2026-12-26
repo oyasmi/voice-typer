@@ -113,7 +113,7 @@ final class SenseVoiceEngine: SenseVoiceRecognizing, @unchecked Sendable {
         // frameLength 触发的数组分配 trap。
         guard fbankOptions.sampleRate == AppConstants.targetSampleRate else {
             throw ConfigurationError.inconsistentDimensions(
-                LF("fs=%d，但采集链路固定 %d", fbankOptions.sampleRate, AppConstants.targetSampleRate)
+                LF("fs=%d，但采集链路固定 %d", Int(fbankOptions.sampleRate), Int(AppConstants.targetSampleRate))
             )
         }
 

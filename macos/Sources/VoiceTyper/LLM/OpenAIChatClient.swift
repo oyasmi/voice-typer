@@ -59,28 +59,51 @@ actor OpenAIChatClient {
     /// 区分缺少完成事件的正常 EOF 与达到长度上限。
     static let incompleteStream = "incomplete_stream"
 
+    /// 禁止自动跟随 HTTP 重定向（防止本地代理 307/308 把正文转发至其他主机或降级协议）。
+    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
     private let session: URLSession
     private let ownsSession: Bool
     private let capabilityStore: any LLMCapabilityStoring
     private let maxStreamingResponseBytes: Int
+    private let maxStreamingWireBytes: Int
+    private let redirectDelegate: NoRedirectDelegate?
 
     init(
         urlSession: URLSession? = nil,
-        sessionTimeoutCeiling: TimeInterval = 90.0,
+        sessionTimeoutCeiling: TimeInterval = 125.0,
         maxStreamingResponseBytes: Int = 512 * 1024,
+        maxStreamingWireBytes: Int? = nil,
         capabilityStore: any LLMCapabilityStoring = UserDefaultsLLMCapabilityStore.shared
     ) {
         self.capabilityStore = capabilityStore
         self.maxStreamingResponseBytes = maxStreamingResponseBytes
+        // 默认将 SSE 线协议总字节上限与累计正文上限解耦：流式每 token JSON 帧开销远高于正文字节。
+        // 若调用方未显式传入且仍使用较小正文上限（如单测构造），则保持 16 倍宽裕或至少等于传入上限。
+        self.maxStreamingWireBytes = maxStreamingWireBytes ?? max(maxStreamingResponseBytes, 8 * 1024 * 1024)
         if let urlSession {
             self.session = urlSession
             self.ownsSession = false
+            self.redirectDelegate = nil
         } else {
+            let delegate = NoRedirectDelegate()
+            let ceiling = max(125.0, sessionTimeoutCeiling)
             let sessionConfig = URLSessionConfiguration.ephemeral
-            sessionConfig.timeoutIntervalForRequest = sessionTimeoutCeiling
-            sessionConfig.timeoutIntervalForResource = sessionTimeoutCeiling
-            self.session = URLSession(configuration: sessionConfig)
+            sessionConfig.timeoutIntervalForRequest = ceiling
+            sessionConfig.timeoutIntervalForResource = ceiling
+            self.session = URLSession(configuration: sessionConfig, delegate: delegate, delegateQueue: nil)
             self.ownsSession = true
+            self.redirectDelegate = delegate
         }
     }
 
@@ -302,18 +325,58 @@ actor OpenAIChatClient {
             )
         }
         let urlRequest = try buildURLRequest(request, includeThinking: includeThinking, timeout: timeout)
-        let (data, response) = try await session.data(for: urlRequest)
-        guard let http = response as? HTTPURLResponse else {
-            throw LLMCorrector.LLMError.invalidResponse
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            if includeThinking, http.statusCode == 400 || http.statusCode == 422,
-               Self.isThinkingRejectionBody(data) {
-                throw LLMCorrector.LLMError.thinkingParameterRejected
+        let session = self.session
+        let maxBytes = self.maxStreamingResponseBytes
+        let boundedTimeout = max(0.5, timeout)
+        return try await withThrowingTaskGroup(of: RawCompletion.self) { group in
+            group.addTask {
+                let deadline = Date().addingTimeInterval(boundedTimeout)
+                let (asyncBytes, response) = try await session.bytes(for: urlRequest)
+                guard let http = response as? HTTPURLResponse else {
+                    throw LLMCorrector.LLMError.invalidResponse
+                }
+                guard (200..<300).contains(http.statusCode) else {
+                    if includeThinking, http.statusCode == 400 || http.statusCode == 422 {
+                        var errorBytes = Data()
+                        errorBytes.reserveCapacity(1024)
+                        for try await byte in asyncBytes {
+                            errorBytes.append(byte)
+                            if errorBytes.count >= 4096 { break }
+                        }
+                        if Self.isThinkingRejectionBody(errorBytes) {
+                            throw LLMCorrector.LLMError.thinkingParameterRejected
+                        }
+                    }
+                    throw LLMCorrector.LLMError.httpStatus(http.statusCode)
+                }
+                var data = Data()
+                var sinceCheck = 0
+                for try await byte in asyncBytes {
+                    data.append(byte)
+                    if data.count > maxBytes {
+                        throw LLMCorrector.LLMError.malformedResponse
+                    }
+                    sinceCheck += 1
+                    if sinceCheck >= 256 {
+                        sinceCheck = 0
+                        try Task.checkCancellation()
+                        if Date() > deadline { throw URLError(.timedOut) }
+                    }
+                }
+                try Task.checkCancellation()
+                return try Self.parseNonStreamingJSON(data)
             }
-            throw LLMCorrector.LLMError.httpStatus(http.statusCode)
+            group.addTask {
+                let nanos = UInt64(boundedTimeout * 1_000_000_000)
+                try await Task.sleep(nanoseconds: nanos)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else {
+                throw LLMCorrector.LLMError.malformedResponse
+            }
+            return result
         }
-        return try Self.parseNonStreamingJSON(data)
     }
 
     private func sendStreaming(
@@ -325,7 +388,8 @@ actor OpenAIChatClient {
     ) async throws -> RawCompletion {
         let urlRequest = try buildURLRequest(request, includeThinking: includeThinking, timeout: timeout)
         let session = self.session
-        let maxBytes = self.maxStreamingResponseBytes
+        let maxContentBytes = self.maxStreamingResponseBytes
+        let maxWireBytes = self.maxStreamingWireBytes
         let boundedTimeout = max(0.5, timeout)
         // 使用结构化任务组强兜底总墙钟超时：即使服务端流式中途卡死不再吐字节，也能按时取消 URLSession 并抛出超时。
         return try await withThrowingTaskGroup(of: RawCompletion.self) { group in
@@ -335,7 +399,8 @@ actor OpenAIChatClient {
                     urlRequest: urlRequest,
                     includeThinking: includeThinking,
                     timeout: boundedTimeout,
-                    maxStreamingResponseBytes: maxBytes,
+                    maxContentBytes: maxContentBytes,
+                    maxWireBytes: maxWireBytes,
                     previewSanitizer: previewSanitizer,
                     onPreview: onPreview
                 )
@@ -358,10 +423,12 @@ actor OpenAIChatClient {
         urlRequest: URLRequest,
         includeThinking: Bool,
         timeout: TimeInterval,
-        maxStreamingResponseBytes: Int,
+        maxContentBytes: Int,
+        maxWireBytes: Int,
         previewSanitizer: (@Sendable (String) -> String?)?,
         onPreview: (@Sendable (String) -> Void)?
     ) async throws -> RawCompletion {
+        let maxLineBytes = min(maxWireBytes, 256 * 1024)
         let deadline = Date().addingTimeInterval(timeout)
         let (asyncBytes, response) = try await session.bytes(for: urlRequest)
         guard let http = response as? HTTPURLResponse else {
@@ -388,7 +455,7 @@ actor OpenAIChatClient {
             var sinceCheck = 0
             for try await byte in asyncBytes {
                 body.append(byte)
-                if body.count > maxStreamingResponseBytes { throw LLMCorrector.LLMError.malformedResponse }
+                if body.count > maxContentBytes { throw LLMCorrector.LLMError.malformedResponse }
                 sinceCheck += 1
                 if sinceCheck >= 256 {
                     sinceCheck = 0
@@ -401,6 +468,7 @@ actor OpenAIChatClient {
         }
 
         var accumulated = ""
+        var accumulatedBytes = 0
         var lastEmittedPreview = ""
         var finishReason: String?
         var tokenUsage: LLMCorrector.TokenUsage?
@@ -457,6 +525,10 @@ actor OpenAIChatClient {
             }
             // 允许空增量和统计帧，正文类型错误则整次响应不可提交。
             if let piece = try streamString(delta["content"]), !piece.isEmpty {
+                accumulatedBytes += piece.utf8.count
+                if accumulatedBytes > maxContentBytes {
+                    throw LLMCorrector.LLMError.malformedResponse
+                }
                 accumulated += piece
                 if let onPreview {
                     let candidate = previewSanitizer != nil ? previewSanitizer?(accumulated) : accumulated
@@ -472,10 +544,10 @@ actor OpenAIChatClient {
         var done = false
         for try await byte in asyncBytes {
             totalBytesRead += 1
-            if totalBytesRead > maxStreamingResponseBytes {
+            if totalBytesRead > maxWireBytes {
                 throw LLMCorrector.LLMError.malformedResponse
             }
-            if !sawSSEDataEvent, rawFallbackBytes.count < maxStreamingResponseBytes {
+            if !sawSSEDataEvent, rawFallbackBytes.count < maxContentBytes {
                 rawFallbackBytes.append(byte)
             }
             if byte == 0x0A { // '\n'
@@ -490,6 +562,9 @@ actor OpenAIChatClient {
                 }
             } else {
                 lineBytes.append(byte)
+                if lineBytes.count > maxLineBytes {
+                    throw LLMCorrector.LLMError.malformedResponse
+                }
                 sinceCheck += 1
                 if sinceCheck >= 256 {
                     sinceCheck = 0
@@ -551,8 +626,7 @@ actor OpenAIChatClient {
         guard let json = responseObject as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
               let first = choices.first,
-              let message = first["message"] as? [String: Any],
-              let content = message["content"] as? String else {
+              let message = first["message"] as? [String: Any] else {
             throw LLMCorrector.LLMError.malformedResponse
         }
         // 兼容网关可能将流式请求降级为普通 JSON。正文存在不能抵消拒答或异常结束。
@@ -564,6 +638,17 @@ actor OpenAIChatClient {
             throw LLMCorrector.LLMError.malformedResponse
         }
         let reason = finish as? String
+        let sawReasoning = (message["reasoning_content"] as? String)?.isEmpty == false
+            || (message["thinking"] as? String)?.isEmpty == false
+        let content: String
+        if let text = message["content"] as? String {
+            content = text
+        } else if reason == "length", sawReasoning, !present(message["content"]) || (message["content"] is NSNull) {
+            // 推理模型将 max_tokens 全部耗尽在思考字段导致 content 为空/null 时，归类为截断而非格式损坏。
+            content = ""
+        } else {
+            throw LLMCorrector.LLMError.malformedResponse
+        }
         return RawCompletion(
             content: content,
             finishReason: reason?.isEmpty == false ? reason : Self.incompleteStream,

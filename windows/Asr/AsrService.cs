@@ -422,14 +422,17 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
     private async Task UnloadNowAsync(bool dueToIdle)
     {
         CancelIdleTimer();
+        var capturedGeneration = _loadGeneration;
+        if (dueToIdle && _inFlightLoad is not null) return;
 
         // 取走引用与 Dispose 都在 AsrPump 上完成：Dispose 必须与"推理仍在跑"这件事互斥，
         // 而正在执行中的 Recognize() 调用同样跑在 AsrPump 上——两者天然靠这条串行队列互斥，
         // 换到别的线程 Dispose 就可能与一次仍在进行的推理调用竞争同一个 ONNX session。
         var hadEngine = await _pump.PostAsync(() =>
         {
-            // 空闲卸载在入队后、执行前可能已有新会话开始：再查一次租约，有会话就放弃。
-            if (dueToIdle && Volatile.Read(ref _activeSessions) > 0) return false;
+            // 空闲卸载在入队后、执行前可能已有新会话开始或发起新一轮加载：再查一次租约与代号。
+            if (dueToIdle && (Volatile.Read(ref _activeSessions) > 0 || _loadGeneration != capturedGeneration || _inFlightLoad is not null))
+                return false;
             var old = TakeAndClearEngine();
             old?.Dispose();
             return old is not null;
@@ -535,6 +538,7 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
     private void ScheduleIdleUnloadIfNeeded()
     {
         CancelIdleTimer();
+        if (State != AsrState.Ready) return;
         if (_config.IdleUnloadMinutes <= 0) return;
         // 有存活会话时不计时；会话 Close 后由 SessionEnded 重新安排。
         if (Volatile.Read(ref _activeSessions) > 0) return;

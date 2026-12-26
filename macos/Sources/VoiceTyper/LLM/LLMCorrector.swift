@@ -114,6 +114,7 @@ actor LLMCorrector {
             urlSession: urlSession,
             sessionTimeoutCeiling: max(config.timeout, 25.0),
             maxStreamingResponseBytes: 256 * 1024,
+            maxStreamingWireBytes: 4 * 1024 * 1024,
             capabilityStore: capabilityStore
         )
     }
@@ -390,6 +391,7 @@ actor LLMCorrector {
         options: [.caseInsensitive]
     )
     private static let leakedTagMarkers = [
+        "<asr_text", "</asr_text>",
         "<asr_hints", "</asr_hints>", "<glossary", "</glossary>",
         "<scene", "</scene>", "<think", "</think>",
     ]
@@ -412,10 +414,9 @@ actor LLMCorrector {
         let echoRange = NSRange(text.startIndex..<text.endIndex, in: text)
         text = echoBlockPattern.stringByReplacingMatches(in: text, range: echoRange, withTemplate: "")
 
-        let lowered = text.lowercased()
         var earliestOpen: String.Index?
         for tag in streamingHiddenOpenTags {
-            if let range = lowered.range(of: tag) {
+            if let range = text.range(of: tag, options: .caseInsensitive) {
                 if earliestOpen == nil || range.lowerBound < earliestOpen! {
                     earliestOpen = range.lowerBound
                 }
@@ -464,7 +465,8 @@ actor LLMCorrector {
         content = echoBlockPattern.stringByReplacingMatches(in: content, range: fullRange, withTemplate: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if content.hasPrefix("<asr_text>"), content.hasSuffix("</asr_text>") {
+        if content.lowercased().hasPrefix("<asr_text>"), content.lowercased().hasSuffix("</asr_text>"),
+           content.count >= "<asr_text></asr_text>".count {
             content = String(content.dropFirst("<asr_text>".count).dropLast("</asr_text>".count))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }

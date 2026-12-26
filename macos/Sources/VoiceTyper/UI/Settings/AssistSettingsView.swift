@@ -33,11 +33,13 @@ struct AssistSettingsView: View {
                             Spacer()
                             HotkeyRecorder(
                                 config: vm.assistHotkeyConfig,
+                                defaultHotkey: AssistConfig.defaultHotkey,
                                 cancelNonce: vm.assistHotkeyRecordingCancelNonce,
                                 accessibilityLabel: L("改写与回复独立热键录制器"),
                                 onBegin: { vm.beginAssistHotkeyRecording() },
                                 onCapture: { vm.setDraftAssistRecordedHotkey($0) },
                                 onCancel: { vm.cancelAssistHotkeyRecording() },
+                                onAbort: { vm.resumeHotkeyAfterRecorderAbort() },
                                 onValidationMessage: { vm.reportAssistHotkeyValidationMessage($0) }
                             )
                             .frame(width: 240, height: 30)

@@ -62,16 +62,20 @@ internal sealed class OpenAiChatClient : IDisposable
     private readonly bool _ownsHttpClient;
     private readonly ILlmCapabilityStore _capabilityStore;
     private readonly int _maxStreamingResponseChars;
+    private readonly int _maxStreamingWireBytes;
 
     private sealed class ThinkingParameterRejectedException : Exception { }
 
     public OpenAiChatClient(
         HttpClient? httpClient = null,
         ILlmCapabilityStore? capabilityStore = null,
-        int maxStreamingResponseChars = 512 * 1024)
+        int maxStreamingResponseChars = 512 * 1024,
+        int? maxStreamingWireBytes = null)
     {
         _capabilityStore = capabilityStore ?? new InMemoryLlmCapabilityStore();
         _maxStreamingResponseChars = maxStreamingResponseChars;
+        // 分离 SSE 线协议总字节上限与累计正文上限：每 token 的 JSON 封装开销远大于正文字符。
+        _maxStreamingWireBytes = maxStreamingWireBytes ?? Math.Max(maxStreamingResponseChars, 8 * 1024 * 1024);
         if (httpClient is not null)
         {
             _http = httpClient;
@@ -79,7 +83,13 @@ internal sealed class OpenAiChatClient : IDisposable
         }
         else
         {
-            _http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            // 禁止自动跟随 HTTP 重定向，避免本地代理 307/308 把正文转发至外部主机或降级协议。
+            var handler = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            };
+            _http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
             _ownsHttpClient = true;
         }
     }
@@ -360,6 +370,7 @@ internal sealed class OpenAiChatClient : IDisposable
             var accumulated = new StringBuilder();
             var rawFallback = new MemoryStream();
             var lineBytes = new List<byte>(512);
+            int maxLineBytes = Math.Min(_maxStreamingWireBytes, 256 * 1024);
             string lastEmittedPreview = "";
             string? finishReason = null;
             LlmCorrector.TokenUsage? tokenUsage = null;
@@ -409,6 +420,10 @@ internal sealed class OpenAiChatClient : IDisposable
                         throw InvalidStream();
                     // 允许空增量和统计帧，正文类型错误则整次响应不可提交。
                     if (ReadStreamString(delta, "content") is not { Length: > 0 } piece) return false;
+                    if (accumulated.Length + piece.Length > _maxStreamingResponseChars)
+                    {
+                        throw InvalidStream();
+                    }
                     accumulated.Append(piece);
                     if (onPreview is not null)
                     {
@@ -433,7 +448,7 @@ internal sealed class OpenAiChatClient : IDisposable
                     int n = await stream.ReadAsync(readBuf, linkedCts.Token).ConfigureAwait(false);
                     if (n == 0) break;
                     totalBytesRead += n;
-                    if (totalBytesRead > _maxStreamingResponseChars)
+                    if (totalBytesRead > _maxStreamingWireBytes)
                     {
                         throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
                     }
@@ -458,6 +473,10 @@ internal sealed class OpenAiChatClient : IDisposable
                         else
                         {
                             lineBytes.Add(b);
+                            if (lineBytes.Count > maxLineBytes)
+                            {
+                                throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
+                            }
                         }
                     }
                 }
@@ -586,9 +605,7 @@ internal sealed class OpenAiChatClient : IDisposable
             }
             var first = choices[0];
             if (first.ValueKind != JsonValueKind.Object
-                || !first.TryGetProperty("message", out var messageEl) || messageEl.ValueKind != JsonValueKind.Object
-                || !messageEl.TryGetProperty("content", out var contentEl) || contentEl.ValueKind != JsonValueKind.String
-                || contentEl.GetString() is not { } content)
+                || !first.TryGetProperty("message", out var messageEl) || messageEl.ValueKind != JsonValueKind.Object)
             {
                 throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
             }
@@ -602,6 +619,24 @@ internal sealed class OpenAiChatClient : IDisposable
                 || Present(messageEl, "function_call") || ReadStreamString(messageEl, "refusal") is { Length: > 0 }
                 || finishReason is not (null or "" or "stop" or "length"))
                 throw InvalidStream();
+            bool sawReasoning = ReadStreamString(messageEl, "reasoning_content") is { Length: > 0 }
+                || ReadStreamString(messageEl, "thinking") is { Length: > 0 };
+            string content;
+            if (messageEl.TryGetProperty("content", out var contentEl) && contentEl.ValueKind == JsonValueKind.String
+                && contentEl.GetString() is { } text)
+            {
+                content = text;
+            }
+            else if (finishReason == "length" && sawReasoning
+                && (!messageEl.TryGetProperty("content", out var emptyEl) || emptyEl.ValueKind == JsonValueKind.Null))
+            {
+                // 推理模型将 max_tokens 耗尽在思考字段导致 content 为空/null 时，归类为截断而非格式损坏。
+                content = "";
+            }
+            else
+            {
+                throw new LlmException(LlmErrorKind.MalformedResponse, L10n.T("LLM 响应格式无法解析"));
+            }
             if (string.IsNullOrEmpty(finishReason)) finishReason = IncompleteStream;
             return new RawCompletion(content, finishReason, tokenUsage);
         }

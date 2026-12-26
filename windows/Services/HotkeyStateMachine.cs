@@ -64,6 +64,7 @@ internal sealed class HotkeyStateMachine
     private readonly HotkeyModifiers _expected;
     private readonly bool _modifierOnly;
     private readonly HashSet<int> _pressedModifierKeys = new();
+    private readonly HashSet<int> _consumedVks = new();
     private S _state = S.Idle;
     private bool _mainKeyDown;
     /// <summary><see cref="ResetIfReleased"/> 连续判定"物理上已松开"的次数。</summary>
@@ -130,9 +131,11 @@ internal sealed class HotkeyStateMachine
         else _pressedModifierKeys.Remove(vk);
     }
 
-    /// <summary>是否处于"已接管组合键"的任一状态（Engaged 或等待整组释放）——
-    /// 自愈重装时据此决定是否要替正在进行的听写补一个收尾信号。</summary>
+    /// <summary>是否处于"已接管组合键"的任一状态（Engaged 或等待整组释放）。</summary>
     public bool IsEngaged => _state is S.Engaged or S.AwaitingFullRelease or S.HoldingClean or S.Invalidated;
+
+    /// <summary>是否处于活跃按住录音态（重装钩子时据此决定是否发取消信号）。</summary>
+    public bool IsActivelyRecording => _state is S.Engaged or S.HoldingClean;
 
     public HotkeyModifiers CurrentModifiers
     {
@@ -165,6 +168,22 @@ internal sealed class HotkeyStateMachine
             else _pressedModifierKeys.Remove(vk);
         }
 
+        // 若此前已吞掉某非修饰键的按下事件（例如 Esc 取消），配对吞掉其自动重复与抬起事件，避免漏给前台应用。
+        if (!isModifier && _consumedVks.Contains(vk))
+        {
+            if (!isDown)
+            {
+                _consumedVks.Remove(vk);
+                if (isMainKey)
+                {
+                    _mainKeyDown = false;
+                    if (_state is S.Engaged or S.AwaitingFullRelease) _state = S.Idle;
+                }
+                return (HotkeyAction.None, true);
+            }
+            return (HotkeyAction.None, true);
+        }
+
         if (_modifierOnly) return OnKeyModifierOnly(vk, isDown, isModifier);
 
         var mods = CurrentModifiers;
@@ -183,6 +202,7 @@ internal sealed class HotkeyStateMachine
                 // 有听写进行中（识别阶段 / 切换模式的录音阶段）：Esc 取消并吞掉，不再传给前台应用。
                 if (isDown && escCancels && AcceptsCancelWhenInactive)
                 {
+                    _consumedVks.Add(vk);
                     return (HotkeyAction.Cancel, true);
                 }
                 // 修饰键不匹配的主键、或纯修饰键：放行，保持用户正常输入。
@@ -192,6 +212,7 @@ internal sealed class HotkeyStateMachine
                 if (isDown && escCancels)
                 {
                     _state = _mainKeyDown ? S.AwaitingFullRelease : S.Idle;
+                    _consumedVks.Add(vk);
                     return (HotkeyAction.Cancel, true);
                 }
                 if (isMainKey && !isDown)
@@ -254,6 +275,7 @@ internal sealed class HotkeyStateMachine
                 if (isDown && (!isModifier || OtherModifiersPressed()))
                 {
                     _state = S.Invalidated;
+                    if (esc) _consumedVks.Add(vk);
                     // Esc 是用户明确的取消意图，要给"已取消"反馈；其余键是组合快捷键，静默丢弃。
                     return (esc ? HotkeyAction.Cancel : HotkeyAction.GestureCancel, esc);
                 }
@@ -271,6 +293,7 @@ internal sealed class HotkeyStateMachine
                 }
                 if (isDown && esc && AcceptsCancelWhenInactive)
                 {
+                    _consumedVks.Add(vk);
                     return (HotkeyAction.Cancel, true);
                 }
                 return (HotkeyAction.None, false);
@@ -311,6 +334,7 @@ internal sealed class HotkeyStateMachine
         var wasRecording = _state is S.Engaged or S.HoldingClean;
         _state = S.Idle;
         _mainKeyDown = false;
+        _consumedVks.Clear();
         _pressedModifierKeys.RemoveWhere(vk => !isPhysicallyDown(vk));
         return wasRecording ? HotkeyAction.Release : HotkeyAction.None;
     }

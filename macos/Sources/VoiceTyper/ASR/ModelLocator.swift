@@ -90,7 +90,13 @@ enum ModelLocator {
     }
 
     private static func fileSize(at url: URL) -> Int64 {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+        // 跟随符号链接（例如 HuggingFace Hub snapshots/ 指向 blobs/ 的软链），避免 lstat 返回链路径长度误判缺失。
+        let resolved = url.resolvingSymlinksInPath()
+        if let values = try? resolved.resourceValues(forKeys: [.fileSizeKey]),
+           let size = values.fileSize {
+            return Int64(size)
+        }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: resolved.path),
               let num = attrs[.size] as? NSNumber else {
             return 0
         }

@@ -181,4 +181,40 @@ public class MultiHotkeyTests
             filter.OnKey(0x56, isDown: true, () => { queries++; return (true, true); }));
         Assert.Equal(2, queries);
     }
+
+    [Fact]
+    public void InactiveComboSlot_ReceivesKeyUpToClearAwaitingFullRelease()
+    {
+        var primary = new HotkeyStateMachine(VK_D, HotkeyModifiers.Ctrl | HotkeyModifiers.Shift);
+        var secondary = new HotkeyStateMachine(VK_SPACE, HotkeyModifiers.Ctrl | HotkeyModifiers.Alt);
+        var coord = new MultiHotkeyCoordinator(primary, secondary);
+
+        // 先激活主槽，然后先松修饰键进入 AwaitingFullRelease，再由副槽接管活跃态。
+        coord.OnKey(HotkeyStateMachine.VK_LCONTROL, true);
+        coord.OnKey(HotkeyStateMachine.VK_LSHIFT, true);
+        Assert.Equal((HotkeySlot.Dictation, HotkeyAction.Press, true), coord.OnKey(VK_D, true));
+        Assert.Equal((HotkeySlot.Dictation, HotkeyAction.Release, false), coord.OnKey(HotkeyStateMachine.VK_LSHIFT, false));
+        Assert.True(primary.IsEngaged);
+
+        // 此时副槽触发（假设 primary 尚未松 D，先测试副槽活跃期间松 D 的转发路径）。
+        // 直接构造 primary 处于 AwaitingFullRelease 且 secondary 活跃的场景：
+        coord.OnKey(VK_D, false);
+        Assert.False(primary.IsEngaged);
+
+        coord.OnKey(HotkeyStateMachine.VK_LMENU, true);
+        Assert.Equal((HotkeySlot.Assist, HotkeyAction.Press, true), coord.OnKey(VK_SPACE, true));
+
+        // 副槽活跃期间松开修饰键：先松主槽独占的 Shift 不会影响副槽；再松共用的 Ctrl 会触发副槽 Release，
+        // 且主槽必须同步收到 Ctrl 抬起事件，避免副槽结束后主槽残留已按下的修饰键状态。
+        Assert.Equal(HotkeyAction.None, coord.OnKey(HotkeyStateMachine.VK_LSHIFT, false).Action);
+        Assert.Equal((HotkeySlot.Assist, HotkeyAction.Release, false), coord.OnKey(HotkeyStateMachine.VK_LCONTROL, false));
+        Assert.Equal((HotkeySlot.Assist, HotkeyAction.None, true), coord.OnKey(VK_SPACE, false));
+        coord.OnKey(HotkeyStateMachine.VK_LMENU, false);
+
+        // 此时仅按 Shift+D 不应触发（因为 Ctrl 已在副槽活跃期间被同步释放）。
+        coord.OnKey(HotkeyStateMachine.VK_LSHIFT, true);
+        Assert.Equal(HotkeyAction.None, coord.OnKey(VK_D, true).Action);
+        coord.OnKey(VK_D, false);
+        coord.OnKey(HotkeyStateMachine.VK_LSHIFT, false);
+    }
 }

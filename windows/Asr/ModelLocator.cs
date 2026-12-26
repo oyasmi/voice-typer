@@ -67,7 +67,19 @@ internal static class ModelLocator
 
     private static bool FileHasAtLeastBytes(string path, long minBytes)
     {
-        try { return File.Exists(path) && new FileInfo(path).Length >= minBytes; }
+        try
+        {
+            if (!File.Exists(path)) return false;
+            // 跟随符号链接（如 HuggingFace Hub snapshots/ 软链），避免 FileInfo.Length 返回 0 误判缺失。
+            var info = new FileInfo(path);
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                var target = File.ResolveLinkTarget(path, returnFinalTarget: true);
+                if (target is null || !target.Exists) return false;
+                return target is FileInfo targetFile && targetFile.Length >= minBytes;
+            }
+            return info.Length >= minBytes;
+        }
         catch { return false; }
     }
 

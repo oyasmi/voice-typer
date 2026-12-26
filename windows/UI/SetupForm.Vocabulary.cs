@@ -329,6 +329,10 @@ internal sealed partial class SetupForm
             return;
         }
         _vocabularyGrid.EndEdit();
+        if (!string.IsNullOrEmpty(_vocabularySearchInput.Text))
+        {
+            _vocabularySearchInput.Text = "";
+        }
         var index = _vocabularyGrid.Rows.Add("", "", "");
         _vocabularyGrid.Rows[index].Height = LogicalToDeviceUnits(34);
         _vocabularyGridFrame.Visible = true;
@@ -392,6 +396,11 @@ internal sealed partial class SetupForm
         for (int i = 0; i < rows.Count && i < _vocabularyGrid.Rows.Count; i++)
         {
             var visible = VocabularyRows.MatchesSearch(rows[i], query);
+            // 正在单元格内编辑时不要中途隐藏当前行，避免按键输入导致编辑态被强行中断。
+            if (!visible && _vocabularyGrid.IsCurrentCellInEditMode && _vocabularyGrid.CurrentCell?.RowIndex == i)
+            {
+                continue;
+            }
             if (_vocabularyGrid.Rows[i].Visible != visible)
             {
                 if (!visible && _vocabularyGrid.CurrentCell?.RowIndex == i)

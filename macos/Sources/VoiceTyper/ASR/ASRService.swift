@@ -112,10 +112,8 @@ final class ASRService {
         if reloadNeeded {
             Task { [weak self] in
                 guard let self else { return }
-                // 引擎还没在内存里，就没有什么"重新加载"可言——只需重新确认新目录下
-                // 的文件在不在。否则改一次 model_dir 就会违背「启动时不预加载」的设置，
-                // 把 ~510MB 拉进内存。
-                if self.currentEngine() == nil {
+                // 加载进行中、引擎已在内存里或默认开启启动预加载时均走 reload，避免在飞加载吞掉新配置。
+                if !self.isLoadInFlight, self.currentEngine() == nil, !self.config.preloadOnLaunch {
                     await self.prepareWithoutLoading()
                 } else {
                     await self.reload()
@@ -160,7 +158,8 @@ final class ASRService {
     }
 
     func preload() async {
-        guard state != .loading, state != .ready else { return }
+        // 已有加载在飞时不设置 reloadRequestedWhileLoading，避免紧接触发无意义的二次重载。
+        guard !isLoadInFlight, state != .loading, state != .ready else { return }
         await requestLoad(unloadFirst: false)
     }
 

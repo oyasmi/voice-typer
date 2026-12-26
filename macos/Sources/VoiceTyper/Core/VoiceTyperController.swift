@@ -293,6 +293,9 @@ final class VoiceTyperController {
     private var isRunning = false
     /// 单独修饰键（hold）按下时确因焦点在密码框而跳过录音的标记，供干净单击松开时定向提示。
     private var pendingModifierSecureRefusal = false
+    /// 仅当识别/校对/改写等待期收到一次新鲜的单独修饰键按下时登记，防止录音因上限/断流/换设备
+    /// 自动结束之后，用户松开仍按住的修饰键误取消改写或误跳过校对。
+    private var pendingPostRecordingActionSlot: HotkeySlot?
     /// 异步 L2 选区捕获代号与触发槽位：捕获期间松键 / 按 Esc / 手势作废时递增代号以作废迟到回调。
     private var pendingCaptureGeneration: UInt64 = 0
     private var pendingCaptureSlot: HotkeySlot?
@@ -371,12 +374,9 @@ final class VoiceTyperController {
     }
 
     /// 结果卡片关闭收口：解除全局键控拦截，并从关闭时刻起启动 30 秒剪贴板延迟恢复倒计时。
-    private var cardCopyPending = false
-
+    /// 幂等守卫由应用级 `textInsertionService.scheduleDeferredClipboardRestore` 统一承担，避免控制器重建后孤立恢复任务。
     func notifyResultCardDismissed() {
         hotkeyService.setResultCardKeyState(visible: false, enterArmed: false, dismissOnPaste: false)
-        guard cardCopyPending else { return }
-        cardCopyPending = false
         textInsertionService.scheduleDeferredClipboardRestore(after: TextInsertionService.readOnlyClipboardRestoreDelay)
     }
     var isStarted: Bool { isRunning }
@@ -626,6 +626,7 @@ final class VoiceTyperController {
     }
 
     func stop() {
+        pendingPostRecordingActionSlot = nil
         cancelPendingSelectionCapture()
         hotkeyService.acceptsCancelWhenInactive = false
         hotkeyService.setResultCardKeyState(visible: false, enterArmed: false, dismissOnPaste: false)
@@ -703,11 +704,19 @@ final class VoiceTyperController {
         // - 改写与回复/生成 LLM 等待期 = 取消本次请求，原选区保持不变（严禁上屏口令！）。
         if let utterance = active, utterance.phase == .recognizing {
             if utterance.isAssisting {
-                if !slotHotkey.isModifierOnly { cancelByUser() }
+                if slotHotkey.isModifierOnly {
+                    pendingPostRecordingActionSlot = slot
+                } else {
+                    cancelByUser()
+                }
                 return
             }
             if utterance.session.isCorrecting {
-                if !slotHotkey.isModifierOnly { skipCorrectionByUser() }
+                if slotHotkey.isModifierOnly {
+                    pendingPostRecordingActionSlot = slot
+                } else {
+                    skipCorrectionByUser()
+                }
                 return
             }
         }
@@ -748,19 +757,21 @@ final class VoiceTyperController {
             return
         }
 
+        if pendingPostRecordingActionSlot == slot {
+            pendingPostRecordingActionSlot = nil
+            if let utterance = active, utterance.phase == .recognizing, utterance.slot == slot {
+                if utterance.isAssisting {
+                    cancelByUser()
+                } else if utterance.session.isCorrecting {
+                    skipCorrectionByUser()
+                }
+            }
+            return
+        }
+
         if slotHotkey.isModifierOnly, let utterance = active, utterance.phase == .recognizing {
-            if utterance.isAssisting {
-                cancelByUser()
-                return
-            }
-            if utterance.session.isCorrecting {
-                skipCorrectionByUser()
-                return
-            }
-            if slotHotkey.mode == .hold {
-                emit(.warning(L("上一段听写尚未完成")))
-                return
-            }
+            // 仅响应本次等待期间新鲜按下产生的动作，忽略录音自动收尾后仍按住的旧修饰键松开事件。
+            return
         }
 
         switch slotHotkey.mode {
@@ -785,6 +796,9 @@ final class VoiceTyperController {
     /// 单独修饰键（hold 模式）或 Fn 在按住期间被用作组合快捷键：静默丢弃本次录音，不弹任何提示。
     private func discardByGesture(slot: HotkeySlot) {
         pendingModifierSecureRefusal = false
+        if pendingPostRecordingActionSlot == slot {
+            pendingPostRecordingActionSlot = nil
+        }
         if isCapturingSelection, slot == pendingCaptureSlot {
             cancelPendingSelectionCapture()
             return
@@ -1102,6 +1116,7 @@ final class VoiceTyperController {
     /// 松键后的补录窗口立即取消补录定时器并停麦，保留松键前已完成音频继续识别、禁止恢复后继续补采；
     /// 已进入识别阶段的任务沿用现有焦点与目标复核。
     func interruptRecording() {
+        pendingPostRecordingActionSlot = nil
         if isCapturingSelection { cancelPendingSelectionCapture() }
         guard let utterance = active, utterance.phase == .recording else { return }
         if utterance.isStoppingCapture {
@@ -1143,6 +1158,10 @@ final class VoiceTyperController {
 
     private func startStuckKeyWatchdog(for utterance: Utterance) {
         guard utterance.hotkeyConfig.mode == .hold else { return }
+        // 在同步开麦返回后立即采样一次物理按键态，避免首轮 250ms 轮询前丢事件导致看门狗永久失活。
+        if HotkeyPhysicalState.isHeld(utterance.hotkeyConfig, flags: physicalHotkeyFlags()) {
+            utterance.stuckKeyObservedHeld = true
+        }
         let id = utterance.id
         let timer = Timer(timeInterval: stuckKeyPollInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pollHotkeyPhysicalState(utteranceID: id) }
@@ -1172,6 +1191,7 @@ final class VoiceTyperController {
 
     /// 用户按 Esc 主动取消（录音中、识别中、改写与回复等待期、L2 捕获期均受理）。
     private func cancelByUser() {
+        pendingPostRecordingActionSlot = nil
         if isCapturingSelection {
             cancelPendingSelectionCapture()
             return
@@ -1640,6 +1660,7 @@ final class VoiceTyperController {
     private func finish(_ outcome: Outcome) {
         guard let utterance = active else { return }
         active = nil
+        pendingPostRecordingActionSlot = nil
         defer { notifySessionActivityIfChanged() }
         utterance.cancelTimers()
         hotkeyService.acceptsCancelWhenInactive = false
@@ -1800,7 +1821,6 @@ final class VoiceTyperController {
                     restoreAfter: TextInsertionService.readOnlyClipboardRestoreDelay,
                     deferRestoreUntilDismiss: true
                 )
-                cardCopyPending = copied
                 emit(.resultAvailable(finalText, .resultCard, historySource))
                 let telemetry = ResultCardTelemetry(
                     sessionID: metrics.sessionID,

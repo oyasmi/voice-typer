@@ -871,8 +871,22 @@ final class SelectionCaptureService {
                 ?? context.frontmostPID.flatMap({ Self.focusedElementOfApplication(pid: $0, timeout: Self.verifyAliveTimeout) }) else {
             return true
         }
-        if Self.inspectReadOnlySignal(of: element) == .readOnly {
-            return false
+        let deadline = DispatchTime.now().uptimeNanoseconds &+ 40_000_000
+        let role = Self.axRole(of: element)
+        let isWebVerifyPath = role == "AXWebArea" || context.expectedRangeLength == nil
+        let initialSignal = Self.inspectReadOnlySignal(of: element)
+        if initialSignal == .readOnly {
+            let editableAncestor = Self.hasEditableAncestor(
+                startingAt: element,
+                startingRole: role,
+                stopAtWebArea: true,
+                deadline: deadline
+            )
+            // 网页 contenteditable 场景下焦点元素常为 AXWebArea/AXStaticText（自身报告只读），
+            // 须继续经 TextMarker 或祖先链确认可编辑性，避免误杀合法的原地改写。
+            if !editableAncestor && !isWebVerifyPath {
+                return false
+            }
         }
 
         // 复制来源也可能在等待期间恢复 AX 能力，已知选区消失时不可追加到光标。
@@ -894,10 +908,30 @@ final class SelectionCaptureService {
 
         // 网页 TextMarker 捕获路径（expectedRangeLength == nil）若标准属性未读到文本，再做一次短预算 TextMarker 复读。
         if currentText == nil, context.expectedRangeLength == nil {
-            let role = Self.axRole(of: element)
-            let deadline = DispatchTime.now().uptimeNanoseconds &+ 40_000_000
             if let webHit = Self.extractWebTextMarkerSelection(from: element, initialRole: role, deadline: deadline) {
+                if webHit.elementSignal == .readOnly && !webHit.ancestorHasEditable {
+                    return false
+                }
                 currentText = webHit.text
+            } else if initialSignal == .readOnly {
+                return false
+            }
+        } else if initialSignal == .readOnly && isWebVerifyPath
+                    && !Self.hasEditableAncestor(startingAt: element, startingRole: role, stopAtWebArea: true, deadline: deadline) {
+            // 若未进入 TextMarker 且自身与祖先均不可编辑，仍拒绝原地写回。
+            if role == "AXWebArea" {
+                let marker = Self.copyAttribute(element, "AXSelectedTextMarkerRange")
+                let (_, nodeSignal, nodeAncestorEditable) = Self.resolveWebSelectionReadOnlyContext(
+                    markerOwner: element,
+                    markerRange: marker,
+                    fallbackElement: element,
+                    deadline: deadline
+                )
+                if nodeSignal == .readOnly && !nodeAncestorEditable {
+                    return false
+                }
+            } else {
+                return false
             }
         }
 
@@ -941,9 +975,12 @@ final class SelectionCaptureService {
         let baselineChangeCount = pasteboard.changeCount
         guard !Task.isCancelled, pid != nil, pid == l1Snapshot.pid,
               pid == NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              !snapshot.skipRestore, !snapshot.items.contains(where: { $0.dataByType.isEmpty }),
               initialCount == snapshot.changeCount,
               initialCount == baselineChangeCount else { return .conflict }
+        if snapshot.skipRestore || snapshot.items.contains(where: { $0.dataByType.isEmpty }) {
+            // 共享热键下发送 Ctrl/Cmd+C 前即发现旧剪贴板不可完整快照，退回普通听写而不阻断用户说话。
+            return l1Snapshot.isSharedModeFallback ? .unavailable : .conflict
+        }
         guard simulateCopy() else {
             return .unavailable
         }

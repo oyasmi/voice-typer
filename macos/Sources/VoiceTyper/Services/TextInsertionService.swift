@@ -216,7 +216,7 @@ final class TextInsertionService {
            NSWorkspace.shared.frontmostApplication?.processIdentifier != expectedFrontmostPID {
             return .focusChanged
         }
-        return insertUsingPasteboard(text: text, expectedPID: expectedFrontmostPID) ? .inserted(.paste) : .failed
+        return insertUsingPasteboard(text: text, expectedPID: expectedFrontmostPID)
     }
 
     /// 供 `SelectionCaptureService` L2 安全复制复用的剪贴板快照。
@@ -247,7 +247,7 @@ final class TextInsertionService {
             AppLog.app.warning("AX 写入超时未得到回复，结果未确认，不再走粘贴兜底")
             return .unconfirmed
         case .notApplicable:
-            return insertUsingPasteboard(text: text) ? .inserted(.paste) : .failed
+            return insertUsingPasteboard(text: text, expectedPID: expectedFrontmostPID)
         }
     }
 
@@ -623,7 +623,7 @@ final class TextInsertionService {
         return AXValueGetValue(value, .cfRange, &range) ? range : nil
     }
 
-    private func insertUsingPasteboard(text: String, expectedPID: pid_t? = nil) -> Bool {
+    private func insertUsingPasteboard(text: String, expectedPID: pid_t? = nil) -> TextInsertionResult {
         // 取消上一次的剪贴板恢复任务，避免与本次操作冲突
         pendingRestoreTask?.cancel()
         pendingRestoreTask = nil
@@ -635,15 +635,19 @@ final class TextInsertionService {
             // 否则失败之余还会把用户原剪贴板永久丢失。
             restorePasteboardContentsUnconditionally(backup)
             pendingRestore = nil
-            return false
+            return .failed
         }
 
         let changeCount = pasteboard.changeCount
-        guard (expectedPID == nil || expectedPID == NSWorkspace.shared.frontmostApplication?.processIdentifier),
-              simulatePaste() else {
+        if let expectedPID, NSWorkspace.shared.frontmostApplication?.processIdentifier != expectedPID {
             restorePasteboardIfNeeded(snapshot: backup, expectedText: text, expectedChangeCount: changeCount)
             pendingRestore = nil
-            return false
+            return .focusChanged
+        }
+        guard simulatePaste() else {
+            restorePasteboardIfNeeded(snapshot: backup, expectedText: text, expectedChangeCount: changeCount)
+            pendingRestore = nil
+            return .failed
         }
 
         pendingRestore = PendingRestore(snapshot: backup, writtenText: text, writtenChangeCount: changeCount)
@@ -656,7 +660,7 @@ final class TextInsertionService {
             after: Self.pasteRestoreDelay
         )
 
-        return true
+        return .inserted(.paste)
     }
 
     /// 取备份快照：若仍处于上一次粘贴兜底的临时恢复窗口内、且剪贴板未被用户改动，

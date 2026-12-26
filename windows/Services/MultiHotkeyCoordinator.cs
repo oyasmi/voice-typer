@@ -34,6 +34,8 @@ internal sealed class MultiHotkeyCoordinator
 
     public bool IsAnyEngaged => _primary.IsEngaged || (_secondary?.IsEngaged ?? false);
 
+    public bool IsAnyActivelyRecording => _primary.IsActivelyRecording || (_secondary?.IsActivelyRecording ?? false);
+
     public void SeedModifier(int vk)
     {
         _primary.SeedModifier(vk);
@@ -49,21 +51,26 @@ internal sealed class MultiHotkeyCoordinator
             return (HotkeySlot.Dictation, action, consume);
         }
 
-        // 若某槽位当前已接管物理按键：仅路由给活跃槽位，另一槽位只同步修饰键状态防漂移。
+        // 若某槽位当前已接管物理按键：仅路由给活跃槽位，另一槽位同步修饰键并在 keyUp 时清理残留等待状态，
+        // 避免组合键松键顺序交错导致非活跃槽卡死在 AwaitingFullRelease。
         if (_activeSlot == HotkeySlot.Dictation)
         {
             var (action, consume) = _primary.OnKey(vk, isDown);
-            _secondary.TrackModifierOnly(vk, isDown);
+            bool otherConsume = false;
+            if (!isDown) (_, otherConsume) = _secondary.OnKey(vk, isDown: false);
+            else _secondary.TrackModifierOnly(vk, isDown);
             UpdateActiveSlot(HotkeySlot.Dictation, action);
-            return (HotkeySlot.Dictation, action, consume);
+            return (HotkeySlot.Dictation, action, consume || otherConsume);
         }
 
         if (_activeSlot == HotkeySlot.Assist)
         {
             var (action, consume) = _secondary.OnKey(vk, isDown);
-            _primary.TrackModifierOnly(vk, isDown);
+            bool otherConsume = false;
+            if (!isDown) (_, otherConsume) = _primary.OnKey(vk, isDown: false);
+            else _primary.TrackModifierOnly(vk, isDown);
             UpdateActiveSlot(HotkeySlot.Assist, action);
-            return (HotkeySlot.Assist, action, consume);
+            return (HotkeySlot.Assist, action, consume || otherConsume);
         }
 
         // 无活跃槽位：优先检查主槽位（含 AcceptsCancelWhenInactive 时的 Esc 取消）。
@@ -170,32 +177,39 @@ internal sealed class ResultCardKeyFilter
     private const int VkReturn = 0x0D;
     private const int VkV = 0x56;
 
-    private volatile bool _isVisible;
-    private volatile bool _isEnterArmed;
-    private volatile bool _dismissOnPaste;
+    private const int FlagVisible = 1 << 0;
+    private const int FlagEnterArmed = 1 << 1;
+    private const int FlagDismissOnPaste = 1 << 2;
+
+    // 打包为单一 volatile 位掩码，确保 UI 线程与钩子线程之间状态切换原子可见。
+    private volatile int _flags;
     private readonly HashSet<int> _consumedVks = new();
 
-    public bool IsVisible => _isVisible;
-    public bool IsEnterArmed => _isEnterArmed;
+    public bool IsVisible => (_flags & FlagVisible) != 0;
+    public bool IsEnterArmed => (_flags & FlagEnterArmed) != 0;
 
     public void SetState(bool visible, bool enterArmed, bool dismissOnPaste = true)
     {
-        _dismissOnPaste = dismissOnPaste;
-        _isEnterArmed = visible && enterArmed;
-        _isVisible = visible;
+        int next = 0;
+        if (visible) next |= FlagVisible;
+        if (visible && enterArmed) next |= FlagEnterArmed;
+        if (dismissOnPaste) next |= FlagDismissOnPaste;
+        _flags = next;
     }
 
     public void Reset()
     {
-        _isVisible = false;
-        _isEnterArmed = false;
+        _flags = 0;
         _consumedVks.Clear();
     }
 
     /// <summary>仅在可见卡片且按键为 Esc / 武装态 Enter / 粘贴关闭态 V 时才需要查询修饰键，避免全局打字期无谓调用 Win32。</summary>
-    public bool NeedsModifierQuery(int vk, bool isDown) =>
-        isDown && _isVisible && !_consumedVks.Contains(vk)
-        && (vk == VkEscape || (vk == VkReturn && _isEnterArmed) || (vk == VkV && _dismissOnPaste));
+    public bool NeedsModifierQuery(int vk, bool isDown)
+    {
+        int f = _flags;
+        return isDown && (f & FlagVisible) != 0 && !_consumedVks.Contains(vk)
+            && (vk == VkEscape || (vk == VkReturn && (f & FlagEnterArmed) != 0) || (vk == VkV && (f & FlagDismissOnPaste) != 0));
+    }
 
     public (ResultCardKeyAction Action, bool Consume) OnKey(
         int vk,
@@ -210,7 +224,10 @@ internal sealed class ResultCardKeyFilter
         return OnKey(vk, isDown, hasModifiers: false, isPureCtrl: false);
     }
 
-    public (ResultCardKeyAction Action, bool Consume) OnKey(int vk, bool isDown, bool hasModifiers, bool isPureCtrl = false)
+    public (ResultCardKeyAction Action, bool Consume) OnKey(int vk, bool isDown, bool hasModifiers, bool isPureCtrl = false) =>
+        OnKey(vk, isDown, hasModifiers, isPureCtrl, isRepeat: false);
+
+    public (ResultCardKeyAction Action, bool Consume) OnKey(int vk, bool isDown, bool hasModifiers, bool isPureCtrl, bool isRepeat)
     {
         if (!isDown)
         {
@@ -221,10 +238,16 @@ internal sealed class ResultCardKeyFilter
 
         if (_consumedVks.Contains(vk))
         {
-            return (ResultCardKeyAction.None, true);
+            if (isRepeat)
+            {
+                return (ResultCardKeyAction.None, true);
+            }
+            // 若曾丢失抬起事件（如 UAC 弹窗切走），下次全新按下时清理旧消费标记避免永久吞键。
+            _consumedVks.Remove(vk);
         }
 
-        if (!_isVisible)
+        int f = _flags;
+        if ((f & FlagVisible) == 0)
         {
             return (ResultCardKeyAction.None, false);
         }
@@ -236,31 +259,28 @@ internal sealed class ResultCardKeyFilter
 
         if (!hasModifiers && vk == VkEscape)
         {
-            _isVisible = false;
-            _isEnterArmed = false;
+            _flags = f & ~(FlagVisible | FlagEnterArmed);
             _consumedVks.Add(vk);
             return (ResultCardKeyAction.DismissEsc, true);
         }
 
-        if (!hasModifiers && _isEnterArmed && vk == VkReturn)
+        if (!hasModifiers && (f & FlagEnterArmed) != 0 && vk == VkReturn)
         {
-            _isVisible = false;
-            _isEnterArmed = false;
+            _flags = f & ~(FlagVisible | FlagEnterArmed);
             _consumedVks.Add(vk);
             return (ResultCardKeyAction.DismissEnter, true);
         }
 
         // 用户按纯 Ctrl+V 粘贴时放行按键（不消费），同时自动关闭结果卡片。
-        if (_dismissOnPaste && isPureCtrl && vk == VkV)
+        if ((f & FlagDismissOnPaste) != 0 && isPureCtrl && vk == VkV)
         {
-            _isVisible = false;
-            _isEnterArmed = false;
+            _flags = f & ~(FlagVisible | FlagEnterArmed);
             return (ResultCardKeyAction.DismissPaste, false);
         }
 
-        if (_isEnterArmed)
+        if ((f & FlagEnterArmed) != 0)
         {
-            _isEnterArmed = false;
+            _flags = f & ~FlagEnterArmed;
             return (ResultCardKeyAction.EnterDisarmed, false);
         }
 

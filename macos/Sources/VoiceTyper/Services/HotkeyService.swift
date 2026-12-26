@@ -420,7 +420,18 @@ final class HotkeyService: @unchecked Sendable {
             let primaryHeld = HotkeyPhysicalState.isHeld(session.primaryHotkey, flags: flags)
             let secondaryHeld = session.secondaryHotkey.map { HotkeyPhysicalState.isHeld($0, flags: flags) } ?? false
             if !primaryHeld && !secondaryHeld {
+                let staleSlot = session.filter.activeSlot
                 session.filter.reset()
+                if let staleSlot {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        if let onSlotRelease = self.onSlotRelease {
+                            onSlotRelease(staleSlot)
+                        } else if staleSlot == .dictation {
+                            self.onRelease?()
+                        }
+                    }
+                }
             }
         }
     }

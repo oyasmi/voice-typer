@@ -31,4 +31,12 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertEqual(UpdateChecker.compare([3, 10, 0], [3, 9, 9]), .orderedDescending)
         XCTAssertEqual(UpdateChecker.compare([4], [3, 99, 99]), .orderedDescending)
     }
+
+    func testValidatedReleaseURLRequiresOfficialRepoWithoutUserInfo() {
+        XCTAssertNotNil(UpdateChecker.validatedReleaseURL(URL(string: "https://github.com/oyasmi/voice-typer/releases/tag/v3.8.0")))
+        XCTAssertNotNil(UpdateChecker.validatedReleaseURL(URL(string: "https://www.github.com/oyasmi/voice-typer/releases")))
+        XCTAssertNil(UpdateChecker.validatedReleaseURL(URL(string: "http://github.com/oyasmi/voice-typer/releases")))
+        XCTAssertNil(UpdateChecker.validatedReleaseURL(URL(string: "https://github.com/attacker/other/releases/tag/v9.9.9")))
+        XCTAssertNil(UpdateChecker.validatedReleaseURL(URL(string: "https://user@github.com/oyasmi/voice-typer/releases/tag/v9.9.9")))
+    }
 }
