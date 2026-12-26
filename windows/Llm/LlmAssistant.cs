@@ -111,7 +111,7 @@ internal static class AssistModeParser
         while (idx < text.Length)
         {
             char c = text[idx];
-            if (c is ' ' or '\t')
+            if (c is ' ' or '\t' or '\u3000')
             {
                 idx++;
             }
@@ -202,12 +202,6 @@ internal static class AssistStreamParser
         }
 
         var stripped = ThinkBlockPattern.Replace(raw, "");
-        int unclosedThink = stripped.IndexOf("<think", StringComparison.OrdinalIgnoreCase);
-        if (unclosedThink >= 0)
-        {
-            return new StreamInspectResult(null, false, null);
-        }
-
         var rest = stripped.TrimStart(' ', '\t', '\r', '\n');
         if (rest.Length == 0)
         {
@@ -218,6 +212,13 @@ internal static class AssistStreamParser
         if (rest[0] != '<')
         {
             return new StreamInspectResult(null, true, LlmAssistant.SanitizedStreamingPreview(rest));
+        }
+
+        var lower = rest.ToLowerInvariant();
+        // 仅在正文开始前遇到首部未闭合 <think（或其前缀）时缓冲，避免正文中间出现 <think 阻塞流式决策。
+        if (lower.StartsWith("<think", StringComparison.Ordinal))
+        {
+            return new StreamInspectResult(null, false, null);
         }
 
         // 已匹配完整首行 <mode>…</mode>
@@ -237,9 +238,10 @@ internal static class AssistStreamParser
             return new StreamInspectResult(null, true, LlmAssistant.SanitizedStreamingPreview(rest));
         }
 
-        // 仅当仍可能是 "<mode>..." 前缀时继续缓冲
-        var lower = rest.ToLowerInvariant();
-        if ("<mode>".StartsWith(lower, StringComparison.Ordinal) || lower.StartsWith("<mode>", StringComparison.Ordinal))
+        // 仅当仍可能是 "<mode>..." 或 "<think>..." 前缀时继续缓冲
+        if ("<mode>".StartsWith(lower, StringComparison.Ordinal)
+            || lower.StartsWith("<mode>", StringComparison.Ordinal)
+            || "<think>".StartsWith(lower, StringComparison.Ordinal))
         {
             return new StreamInspectResult(null, false, null);
         }
@@ -261,6 +263,8 @@ internal sealed class LlmAssistant : IAssistExecuting
 
     public ResolvedLlmConfig Config => _config;
     public AssistSourceTag SourceTag => AssistMetricsTags.FromSource(_config.Source);
+
+    public void WarmUp() => _client.WarmUp(_config.ChatCompletionsUrl);
 
     public LlmAssistant(
         ResolvedLlmConfig config,
@@ -609,7 +613,9 @@ internal sealed class LlmAssistant : IAssistExecuting
     private static readonly Regex ThinkOpenTagPattern = new(@"<think(?:\s[^>]*)?>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex ThinkClosePattern = new(@"</think>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex ThinkBlockPattern = new(@"<think(?:\s[^>]*)?>[\s\S]*?</think>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex FencedCodeBlockPattern = new(@"```[\s\S]*?```", RegexOptions.Compiled);
     private static readonly Regex InlineCodeSpanPattern = new(@"`[^`\r\n]+`", RegexOptions.Compiled);
+    private const string DividerCharacters = "-=*_|:+~#─═━·—…./\\";
     private static readonly Regex LeakedProtocolTagPattern = new(
         @"</?(selected_text|instruction|glossary|scene|editability|mode|output_limit|rewritten_text|think)(?:\s[^>]*)?>|<(selected_text|instruction|glossary|scene|editability|mode|output_limit|rewritten_text|think)\b",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -729,13 +735,16 @@ internal sealed class LlmAssistant : IAssistExecuting
 
         content = TrimEdges(content, preserveLeadingIndent);
 
-        // 3. 合法最外层成对包装剥离。
-        content = StripOuterWrapper(content, "<rewritten_text>", "</rewritten_text>", preserveLeadingIndent);
-        content = StripOuterWrapper(content, "<output>", "</output>", preserveLeadingIndent);
-
-        // 4. 协议标签 / 残余 <think> / 正文 <mode> 泄漏检查（继承行内代码与原选区包含豁免）。
-        var checkTarget = InlineCodeSpanPattern.Replace(content, "");
+        // 3. 合法最外层成对包装剥离（原选区已含 <output 标签时保留，避免误剥正文）。
         var originalLower = originalSelectedText?.ToLowerInvariant() ?? "";
+        content = StripOuterWrapper(content, "<rewritten_text>", "</rewritten_text>", preserveLeadingIndent);
+        if (!OriginalContainsTag(originalLower, "output"))
+        {
+            content = StripOuterWrapper(content, "<output>", "</output>", preserveLeadingIndent);
+        }
+
+        // 4. 协议标签 / 残余 <think> / 正文 <mode> 泄漏检查（剥离围栏与行内代码，并继承原选区包含豁免）。
+        var checkTarget = InlineCodeSpanPattern.Replace(FencedCodeBlockPattern.Replace(content, ""), "");
         if (ThinkOpenTagPattern.IsMatch(checkTarget)
             && !ThinkClosePattern.IsMatch(checkTarget)
             && !OriginalContainsTag(originalLower, "think"))
@@ -787,7 +796,7 @@ internal sealed class LlmAssistant : IAssistExecuting
         while (idx < trimmedEnd.Length)
         {
             char c = trimmedEnd[idx];
-            if (c is ' ' or '\t')
+            if (c is ' ' or '\t' or '\u3000')
             {
                 idx++;
             }
@@ -823,7 +832,7 @@ internal sealed class LlmAssistant : IAssistExecuting
             || originalLower.Contains($"</{tagName}", StringComparison.Ordinal));
 
     private static bool HasLeadingHorizontalIndent(string? text) =>
-        text is { Length: > 0 } && (text[0] == ' ' || text[0] == '\t');
+        text is { Length: > 0 } && text[0] is ' ' or '\t' or '\u3000';
 
     /// <summary>
     /// 仅对可编辑直接替换路径生效的选区首尾空白/换行「信封还原」与 CRLF 归一。
@@ -840,7 +849,7 @@ internal sealed class LlmAssistant : IAssistExecuting
         while (leadEnd < original.Length)
         {
             char c = original[leadEnd];
-            if (c is ' ' or '\t')
+            if (c is ' ' or '\t' or '\u3000')
             {
                 leadEnd++;
             }
@@ -861,14 +870,14 @@ internal sealed class LlmAssistant : IAssistExecuting
             ? original[lastLeadBreakAfter..leadEnd]
             : original[..leadEnd];
 
-        bool rewrittenStartsHorizontal = rewritten[0] is ' ' or '\t';
+        bool rewrittenStartsHorizontal = rewritten[0] is ' ' or '\t' or '\u3000';
         string prefix = leadingBlankLines + (rewrittenStartsHorizontal ? "" : leadingHorizontal);
 
         int tailStart = original.Length;
         while (tailStart > leadEnd)
         {
             char c = original[tailStart - 1];
-            if (c is ' ' or '\t' or '\r' or '\n')
+            if (c is ' ' or '\t' or '\u3000' or '\r' or '\n')
             {
                 tailStart--;
             }
@@ -973,7 +982,7 @@ internal sealed class LlmAssistant : IAssistExecuting
                     {
                         int start = i - neededMatches + 1;
                         var unit = text.Substring(start, period);
-                        if (!string.IsNullOrWhiteSpace(unit))
+                        if (!string.IsNullOrWhiteSpace(unit) && !IsDividerOnly(unit))
                         {
                             bool inOriginal = originalSelectedText is not null
                                 && originalSelectedText.Contains(unit, StringComparison.Ordinal);
@@ -992,6 +1001,16 @@ internal sealed class LlmAssistant : IAssistExecuting
             }
         }
         return false;
+    }
+
+    private static bool IsDividerOnly(string unit)
+    {
+        foreach (char c in unit)
+        {
+            if (char.IsWhiteSpace(c)) continue;
+            if (!DividerCharacters.Contains(c, StringComparison.Ordinal)) return false;
+        }
+        return true;
     }
 
     // ─── 固定 16 组 Few-Shot（与 macOS LLMAssistant.swift 逐字一致） ───

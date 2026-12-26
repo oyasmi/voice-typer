@@ -78,6 +78,29 @@ actor OpenAIChatClient {
     private let maxStreamingResponseBytes: Int
     private let maxStreamingWireBytes: Int
     private let redirectDelegate: NoRedirectDelegate?
+    private static let warmUpInterval: TimeInterval = 30.0
+    private static let warmUpTimeout: TimeInterval = 3.0
+    private var lastWarmUpAt: CFAbsoluteTime = 0
+
+    /// 无密钥、无正文的 HEAD / 预连接（30 秒节流，3 秒超时，失败静默忽略）。
+    func warmUp(chatCompletionsURL: URL) {
+        let now = CFAbsoluteTimeGetCurrent()
+        guard lastWarmUpAt == 0 || (now - lastWarmUpAt) >= Self.warmUpInterval else { return }
+        lastWarmUpAt = now
+        guard let originURL = URL(string: "/", relativeTo: chatCompletionsURL)?.absoluteURL else { return }
+        var req = URLRequest(url: originURL)
+        req.httpMethod = "HEAD"
+        req.timeoutInterval = Self.warmUpTimeout
+        let request = req
+        let session = self.session
+        Task.detached(priority: .utility) {
+            do {
+                _ = try await session.data(for: request)
+            } catch {
+                // 预热失败仅放弃连接复用，不影响后续正式请求。
+            }
+        }
+    }
 
     init(
         urlSession: URLSession? = nil,

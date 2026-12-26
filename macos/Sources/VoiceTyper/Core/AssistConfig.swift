@@ -631,9 +631,10 @@ enum ResultDisposition {
     private static let replyRequest = try! NSRegularExpression(pattern: #"^(?:(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方).*|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请))|(?:please )?(?:reply to (?:him|her|this)|draft a reply(?: .*)?))$"#)
     private static let directQuestion = try! NSRegularExpression(pattern: #"^(?:(?:解释|说明)(?:一下|下|这| ).*|总结一下(?:这(?:段|句)(?:话|代码)?|我该做什么)?|(?:这|那|他|她|这里|这个|这段|这句|这句话|这段话|这个函数|这段代码|这段报错|这句话到底)?(?:是)?(?:什么意思|干嘛的)|(?:有没有|有什么)语病吗?|(?:这里|这个|这段|这句|它|他|她).*(?:为什么.+|有什么.+|是什么|吗|多少人|哪天)|(?:please )?(?:explain |what does |what is |why ).+)$"#)
     private static let adviceOrFacts = try! NSRegularExpression(pattern: #"^(?:(?:我|我们)?(?:应该|该|要)?(?:怎么|如何)(?:称呼|回复|理解|回答|处理|判断|使用).*|(?:你觉得|你认为|你建议).+(?:合适|更好|可行|怎么样|吗)|(?:一共|总共|总计)(?:有|是|需要)?(?:多少|几).{1,8}|(?:有|包含|包括)哪些.{1,16})$"#)
-    private static let editRequest = try! NSRegularExpression(pattern: #"改成|改为|改写|替换|翻译|翻成|润色|缩写|扩写|改得|改一下|总结成"#)
+    private static let editRequest = try! NSRegularExpression(pattern: #"改成|改为|改写|替换|翻译|翻成|润色|缩写|精简|扩写|续写|重构|整理成|转成|加注释|改错别字|修正标点|改得|改一下|总结成|\b(?:translate|rewrite|polish|rephrase|refactor|proofread|shorten|expand)\b"#)
     private static let preserveTokens = try! NSRegularExpression(pattern: #"翻译|翻成|润色|校对|translate|proofread|polish"#)
-    private static let placeholder = try! NSRegularExpression(pattern: #"%[@ds]|\$?\{[a-zA-Z0-9_]+\}"#)
+    private static let positionalPlaceholder = try! NSRegularExpression(pattern: #"%(?!\d+\$)[-+ #0]*(?:\d+)?(?:\.\d+)?(?:ll|hh|l|h|z|t)?[@dDuUxXoOfeEgGcCsSp]"#)
+    private static let namedOrIndexedPlaceholder = try! NSRegularExpression(pattern: #"%\d+\$[-+ #0]*(?:\d+)?(?:\.\d+)?(?:ll|hh|l|h|z|t)?[@dDuUxXoOfeEgGcCsSp]|\$?\{[a-zA-Z0-9_]+(?::[^}\r\n]+)?\}"#)
 
     /// 仅对判断副本消除引文和口头停顿，不修改送给模型的原始指令。
     static func isExplicitReply(_ instruction: String) -> Bool {
@@ -666,13 +667,20 @@ enum ResultDisposition {
         let visible = NSRange(unquoted.startIndex..., in: unquoted)
         if replacePlaceholder.firstMatch(in: unquoted, range: visible) != nil,
            keepPlaceholder.firstMatch(in: unquoted, range: visible) == nil { return false }
-        func tokens(_ text: String) -> [String] {
-            placeholder.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+        func tokens(_ regex: NSRegularExpression, in text: String) -> [String] {
+            regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
                 Range($0.range, in: text).map { String(text[$0]) }
             }
         }
-        let expected = tokens(original)
-        return !expected.isEmpty && expected != tokens(output)
+        let expectedPositional = tokens(positionalPlaceholder, in: original)
+        if !expectedPositional.isEmpty, expectedPositional != tokens(positionalPlaceholder, in: output) {
+            return true
+        }
+        let expectedNamed = tokens(namedOrIndexedPlaceholder, in: original)
+        if !expectedNamed.isEmpty, expectedNamed.sorted() != tokens(namedOrIndexedPlaceholder, in: output).sorted() {
+            return true
+        }
+        return false
     }
 
     /// 只允许明确改写自动提交，独立的回复短句不能因模型误标而覆盖原文。

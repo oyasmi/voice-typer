@@ -1178,6 +1178,11 @@ internal sealed class AudioCaptureService : IAudioCapturing
         {
             sampleProvider = new MultichannelToMonoSampleProvider(sampleProvider);
         }
+        // 原生 16kHz 单声道直接旁路重采样器，省去每帧过滤与缓冲拷贝开销。
+        if (sampleProvider.WaveFormat.SampleRate == AppConstants.TargetSampleRate)
+        {
+            return sampleProvider;
+        }
         return new WdlResamplingSampleProvider(sampleProvider, AppConstants.TargetSampleRate);
     }
 

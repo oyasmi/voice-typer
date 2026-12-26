@@ -113,4 +113,54 @@ public class AudioChunkerTests
         double expectedRms = 0.4 / Math.Sqrt(2.0);
         Assert.InRange(Math.Sqrt(outSq / frames), expectedRms * 0.98, expectedRms * 1.02);
     }
+
+    private sealed class RateSampleProvider : NAudio.Wave.ISampleProvider
+    {
+        public NAudio.Wave.WaveFormat WaveFormat { get; }
+        public RateSampleProvider(int sampleRate, int channels) =>
+            WaveFormat = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, channels);
+        public int Read(float[] buffer, int offset, int count) => 0;
+    }
+
+    [Fact]
+    public void MultichannelDownmix_RejectsLowNoiseBelowFloor_AndNormalizesBlockDuration()
+    {
+        var floorMixer = new MultichannelToMonoSampleProvider(new RateSampleProvider(48_000, 4));
+        const int frames = 480;
+        var interleaved = new float[frames * 4];
+        var output = new float[frames];
+        for (int b = 0; b < 10; b++)
+        {
+            Array.Clear(interleaved);
+            for (int f = 0; f < frames; f++) interleaved[f * 4 + 1] = 5e-4f;
+            floorMixer.MixInterleaved(interleaved, frames, output, sampleRate: 48_000);
+        }
+        // 低于 1e-3 底噪门限时保持 4 路等权平均 (0.25x)，不误锁定噪声通道。
+        Assert.InRange(output[^1], 5e-4f * 0.24f, 5e-4f * 0.26f);
+
+        // 相同物理时长（120ms）：10ms×12 与 20ms×6 的稳态单通道输出应接近一致。
+        var m10 = new MultichannelToMonoSampleProvider(new RateSampleProvider(48_000, 4));
+        var m20 = new MultichannelToMonoSampleProvider(new RateSampleProvider(48_000, 4));
+        var b10 = new float[480 * 4]; var o10 = new float[480];
+        var b20 = new float[960 * 4]; var o20 = new float[960];
+        for (int f = 0; f < 480; f++) b10[f * 4 + 1] = 0.5f;
+        for (int f = 0; f < 960; f++) b20[f * 4 + 1] = 0.5f;
+        for (int i = 0; i < 12; i++) m10.MixInterleaved(b10, 480, o10);
+        for (int i = 0; i < 6; i++) m20.MixInterleaved(b20, 960, o20);
+        Assert.InRange(Math.Abs(o10[^1] - o20[^1]), 0f, 0.03f);
+    }
+
+    [Fact]
+    public void BuildResamplingChain_BypassesResamplerWhenInputIs16kHz()
+    {
+        var fmt16 = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(16_000, 1);
+        var buf16 = AudioCaptureService.CreateInputBuffer(fmt16);
+        var chain16 = AudioCaptureService.BuildResamplingChain(buf16, 1);
+        Assert.IsNotType<NAudio.Wave.SampleProviders.WdlResamplingSampleProvider>(chain16);
+
+        var fmt48 = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(48_000, 1);
+        var buf48 = AudioCaptureService.CreateInputBuffer(fmt48);
+        var chain48 = AudioCaptureService.BuildResamplingChain(buf48, 1);
+        Assert.IsType<NAudio.Wave.SampleProviders.WdlResamplingSampleProvider>(chain48);
+    }
 }

@@ -12,6 +12,7 @@ private final class AUHALRenderContext: @unchecked Sendable {
     let wakeSource: DispatchSourceUserDataAdd
     let channelCount: Int
     let maxFrames: Int
+    let sampleRate: Double
     let channelBuffers: [UnsafeMutablePointer<Float>]
     let channel0Ptr: UnsafeMutablePointer<Float>
     /// 多声道自适应下混输出与状态缓冲（全部在启动时预分配，实时回调零堆分配、零锁、零 ARC）。
@@ -35,13 +36,15 @@ private final class AUHALRenderContext: @unchecked Sendable {
         ringBuffer: SPSCAudioRingBuffer,
         wakeSource: DispatchSourceUserDataAdd,
         channelCount: Int,
-        maxFrames: Int
+        maxFrames: Int,
+        sampleRate: Double
     ) {
         self.audioUnit = audioUnit
         self.ringBuffer = ringBuffer
         self.wakeSource = wakeSource
         self.channelCount = max(1, channelCount)
         self.maxFrames = max(512, maxFrames)
+        self.sampleRate = max(1.0, sampleRate)
 
         var buffers: [UnsafeMutablePointer<Float>] = []
         buffers.reserveCapacity(self.channelCount)
@@ -131,9 +134,10 @@ private final class AUHALRenderContext: @unchecked Sendable {
         }
         let activeFloor: Float = AdaptiveMultichannelDownmixer.activeFloor
         let activeRatio: Float = AdaptiveMultichannelDownmixer.activeRelativeRatio
-        let emaAttack: Float = AdaptiveMultichannelDownmixer.emaAttack
-        let emaRelease: Float = AdaptiveMultichannelDownmixer.emaRelease
-        let smoothAlpha: Float = AdaptiveMultichannelDownmixer.weightSmoothAlpha
+        let dt = max(Double(frameCount) / sampleRate, 1e-4)
+        let emaAttack = Float(1.0 - exp(-dt / AdaptiveMultichannelDownmixer.tauAttack))
+        let emaRelease = Float(1.0 - exp(-dt / AdaptiveMultichannelDownmixer.tauRelease))
+        let smoothAlpha = Float(1.0 - exp(-dt / AdaptiveMultichannelDownmixer.tauWeight))
         let rampLimit = min(frameCount, AdaptiveMultichannelDownmixer.rampFrames)
 
         var peakEma: Float = 0
@@ -485,24 +489,36 @@ final class AUHALCaptureEngine: @unchecked Sendable {
         )
         let allocatedMaxFrames = max(Int(maxFramesPerSlice), 4096)
 
-        // 构造单声道重采样器（实时回调中直接提取 Ch0 写入 SPSC 环形缓冲，消费队列做采样率转换）。
+        // 构造单声道缓冲；硬件已是原生 16kHz 时旁路 AVAudioConverter 零额外重采样开销。
+        let bypassConverter = abs(hardwareFormat.mSampleRate - targetFormat.sampleRate) < 0.5
         guard let monoHardwareFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: hardwareFormat.mSampleRate,
             channels: 1,
             interleaved: false
         ),
-              let audioConverter = AVAudioConverter(from: monoHardwareFormat, to: targetFormat),
               let srcPCM = AVAudioPCMBuffer(
                   pcmFormat: monoHardwareFormat,
                   frameCapacity: AVAudioFrameCount(Self.readBatchFrames)
               ) else {
             throw EngineError.converterCreationFailed
         }
-        let ratio = targetFormat.sampleRate / hardwareFormat.mSampleRate
-        let outCap = AVAudioFrameCount(max(512.0, Double(Self.readBatchFrames) * ratio + 128.0))
-        guard let dstPCM = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCap) else {
-            throw EngineError.converterCreationFailed
+        let audioConverter: AVAudioConverter?
+        let dstPCM: AVAudioPCMBuffer?
+        if bypassConverter {
+            audioConverter = nil
+            dstPCM = nil
+        } else {
+            guard let createdConverter = AVAudioConverter(from: monoHardwareFormat, to: targetFormat) else {
+                throw EngineError.converterCreationFailed
+            }
+            let ratio = targetFormat.sampleRate / hardwareFormat.mSampleRate
+            let outCap = AVAudioFrameCount(max(512.0, Double(Self.readBatchFrames) * ratio + 128.0))
+            guard let createdDst = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCap) else {
+                throw EngineError.converterCreationFailed
+            }
+            audioConverter = createdConverter
+            dstPCM = createdDst
         }
 
         // 环形缓冲覆盖 ≥ 2 秒硬件输入（即使消费线程偶发抖动也不丢帧）。
@@ -519,7 +535,8 @@ final class AUHALCaptureEngine: @unchecked Sendable {
             ringBuffer: ring,
             wakeSource: source,
             channelCount: Int(hardwareFormat.mChannelsPerFrame),
-            maxFrames: allocatedMaxFrames
+            maxFrames: allocatedMaxFrames,
+            sampleRate: hardwareFormat.mSampleRate
         )
         let retainedContext = Unmanaged.passRetained(renderContext)
         renderContextRef = retainedContext
@@ -627,8 +644,21 @@ final class AUHALCaptureEngine: @unchecked Sendable {
     // MARK: - 消费者队列处理
 
     private func drainRingBufferOnConsumerQueue() {
-        guard let ringBuffer, let converter, let srcBuf = sourcePCMBuffer, let dstBuf = convertedPCMBuffer,
+        guard let ringBuffer, let srcBuf = sourcePCMBuffer,
               let srcPtr = srcBuf.floatChannelData?.pointee else { return }
+
+        guard let converter, let dstBuf = convertedPCMBuffer else {
+            // 原生 16kHz 旁路路径：直接从环形缓冲输出单声道样本。
+            while true {
+                let readCount = ringBuffer.read(into: srcPtr, maxCount: Self.readBatchFrames)
+                guard readCount > 0 else { break }
+                let outputSamples = Array(UnsafeBufferPointer(start: srcPtr, count: readCount))
+                var rms: Float = 0
+                vDSP_rmsqv(outputSamples, 1, &rms, vDSP_Length(outputSamples.count))
+                onSamples?(outputSamples, rms)
+            }
+            return
+        }
 
         while true {
             let readCount = ringBuffer.read(into: srcPtr, maxCount: Self.readBatchFrames)

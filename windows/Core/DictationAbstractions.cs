@@ -128,6 +128,7 @@ internal interface ISelectionCapturing
 internal interface IAssistExecuting : IDisposable
 {
     AssistSourceTag SourceTag { get; }
+    void WarmUp() { }
     Task<AssistOutcome> AssistAsync(
         string selectedText,
         string instruction,

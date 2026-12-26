@@ -119,6 +119,14 @@ actor LLMCorrector {
         )
     }
 
+    nonisolated func warmUp() {
+        let client = self.client
+        let url = self.config.chatCompletionsURL
+        Task(priority: .utility) {
+            await client.warmUp(chatCompletionsURL: url)
+        }
+    }
+
     private static func loadSystemPrompt() -> String {
         guard let url = Bundle.main.url(forResource: "correction", withExtension: "md"),
               let content = try? String(contentsOf: url, encoding: .utf8) else {

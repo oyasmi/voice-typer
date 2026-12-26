@@ -96,6 +96,34 @@ internal sealed class OpenAiChatClient : IDisposable
 
     public HttpClient HttpClient => _http;
 
+    private static readonly TimeSpan WarmUpInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan WarmUpTimeout = TimeSpan.FromSeconds(3);
+    private long _lastWarmUpTimestamp;
+
+    /// <summary>无密钥、无正文的 HEAD / 预连接（30 秒节流，3 秒超时，失败静默忽略）。</summary>
+    public void WarmUp(Uri chatCompletionsUrl)
+    {
+        var now = Stopwatch.GetTimestamp();
+        var prev = Volatile.Read(ref _lastWarmUpTimestamp);
+        if (prev != 0 && Stopwatch.GetElapsedTime(prev, now) < WarmUpInterval) return;
+        if (Interlocked.CompareExchange(ref _lastWarmUpTimestamp, now, prev) != prev) return;
+        _ = Task.Run(() => WarmUpAsync(chatCompletionsUrl));
+    }
+
+    private async Task WarmUpAsync(Uri chatCompletionsUrl)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Head, new Uri(chatCompletionsUrl, "/"));
+            using var cts = new CancellationTokenSource(WarmUpTimeout);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Debug("llm", $"连接预热未成功（忽略）: {ex.GetType().Name}");
+        }
+    }
+
     public static Dictionary<string, object> BuildPayload(
         string model,
         IReadOnlyList<(string Role, string Content)> messages,

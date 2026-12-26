@@ -150,10 +150,6 @@ enum AssistStreamParser {
 
         let fullRange = NSRange(raw.startIndex..<raw.endIndex, in: raw)
         let stripped = thinkBlockPattern.stringByReplacingMatches(in: raw, range: fullRange, withTemplate: "")
-        if stripped.lowercased().contains("<think") {
-            return StreamInspectResult(mode: nil, isModeDecided: false, preview: nil)
-        }
-
         let rest = dropLeadingWhitespace(stripped)
         guard !rest.isEmpty else {
             return StreamInspectResult(mode: nil, isModeDecided: false, preview: nil)
@@ -161,6 +157,12 @@ enum AssistStreamParser {
 
         if rest.first != "<" {
             return StreamInspectResult(mode: nil, isModeDecided: true, preview: LLMAssistant.sanitizedStreamingPreview(for: rest))
+        }
+
+        let lower = rest.lowercased()
+        // 仅在正文开始前遇到首部未闭合 `<think`（或其前缀）时缓冲，避免正文中间出现 `<think` 阻塞流式决策。
+        if lower.hasPrefix("<think") {
+            return StreamInspectResult(mode: nil, isModeDecided: false, preview: nil)
         }
 
         let restRange = NSRange(rest.startIndex..<rest.endIndex, in: rest)
@@ -177,8 +179,7 @@ enum AssistStreamParser {
             return StreamInspectResult(mode: nil, isModeDecided: true, preview: LLMAssistant.sanitizedStreamingPreview(for: rest))
         }
 
-        let lower = rest.lowercased()
-        if "<mode>".hasPrefix(lower) || lower.hasPrefix("<mode>") {
+        if "<mode>".hasPrefix(lower) || lower.hasPrefix("<mode>") || "<think>".hasPrefix(lower) {
             return StreamInspectResult(mode: nil, isModeDecided: false, preview: nil)
         }
 
@@ -241,6 +242,14 @@ actor LLMAssistant {
     }
 
     // MARK: - 公开执行入口
+
+    nonisolated func warmUp() {
+        let client = self.client
+        let url = self.config.chatCompletionsURL
+        Task(priority: .utility) {
+            await client.warmUp(chatCompletionsURL: url)
+        }
+    }
 
     func assist(
         selectedText: String,
@@ -602,10 +611,15 @@ actor LLMAssistant {
         pattern: "<think(?:\\s[^>]*)?>[\\s\\S]*?</think>",
         options: [.caseInsensitive]
     )
+    private static let fencedCodeBlockPattern = try! NSRegularExpression(
+        pattern: "```[\\s\\S]*?```",
+        options: []
+    )
     private static let inlineCodeSpanPattern = try! NSRegularExpression(
         pattern: "`[^`\\r\\n]+`",
         options: []
     )
+    private static let dividerCharacters = Set<Character>("-=*_|:+~#─═━·—…./\\")
     private static let leakedProtocolTagPattern = try! NSRegularExpression(
         pattern: "</?(selected_text|instruction|glossary|scene|editability|mode|output_limit|rewritten_text|think)(?:\\s[^>]*)?>|<(selected_text|instruction|glossary|scene|editability|mode|output_limit|rewritten_text|think)\\b",
         options: [.caseInsensitive]
@@ -736,14 +750,16 @@ actor LLMAssistant {
 
         content = trimEdges(content, preserveLeadingIndent: preserveLeadingIndent)
 
-        // 3. 合法最外层成对包装剥离。
-        content = stripOuterWrapper(content, open: "<rewritten_text>", close: "</rewritten_text>", preserveLeadingIndent: preserveLeadingIndent)
-        content = stripOuterWrapper(content, open: "<output>", close: "</output>", preserveLeadingIndent: preserveLeadingIndent)
-
-        // 4. 协议标签 / 残余 `<think>` / 正文 `<mode>` 泄漏检查（继承行内反引号与原选区包含豁免）。
-        let checkTarget = stripInlineCodeSpans(content)
-        let checkRange = NSRange(checkTarget.startIndex..<checkTarget.endIndex, in: checkTarget)
+        // 3. 合法最外层成对包装剥离（原选区已含 <output 标签时保留，避免误剥正文）。
         let originalLower = originalSelectedText?.lowercased() ?? ""
+        content = stripOuterWrapper(content, open: "<rewritten_text>", close: "</rewritten_text>", preserveLeadingIndent: preserveLeadingIndent)
+        if !originalContainsTag(originalLower, tagName: "output") {
+            content = stripOuterWrapper(content, open: "<output>", close: "</output>", preserveLeadingIndent: preserveLeadingIndent)
+        }
+
+        // 4. 协议标签 / 残余 `<think>` / 正文 `<mode>` 泄漏检查（剥离围栏与行内代码，并继承原选区包含豁免）。
+        let checkTarget = stripCodeSpans(content)
+        let checkRange = NSRange(checkTarget.startIndex..<checkTarget.endIndex, in: checkTarget)
         if thinkOpenTagPattern.firstMatch(in: checkTarget, range: checkRange) != nil,
            thinkClosePattern.firstMatch(in: checkTarget, range: checkRange) == nil,
            !originalContainsTag(originalLower, tagName: "think") {
@@ -783,9 +799,11 @@ actor LLMAssistant {
         return .success(ValidatedAssistOutput(text: content, mode: parsedMode, isTruncated: false))
     }
 
-    private static func stripInlineCodeSpans(_ text: String) -> String {
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return inlineCodeSpanPattern.stringByReplacingMatches(in: text, range: range, withTemplate: "")
+    private static func stripCodeSpans(_ text: String) -> String {
+        let fencedRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        let withoutFenced = fencedCodeBlockPattern.stringByReplacingMatches(in: text, range: fencedRange, withTemplate: "")
+        let inlineRange = NSRange(withoutFenced.startIndex..<withoutFenced.endIndex, in: withoutFenced)
+        return inlineCodeSpanPattern.stringByReplacingMatches(in: withoutFenced, range: inlineRange, withTemplate: "")
     }
 
     private static func extractedTagName(from match: NSTextCheckingResult, in text: String) -> String? {
@@ -812,7 +830,7 @@ actor LLMAssistant {
         var lastLeadBreakAfter: String.UnicodeScalarView.Index?
         while leadEnd < origScalars.endIndex {
             let s = origScalars[leadEnd]
-            if s == " " || s == "\t" {
+            if s == " " || s == "\t" || s == "\u{3000}" {
                 leadEnd = origScalars.index(after: leadEnd)
             } else if s == "\r" || s == "\n" {
                 leadEnd = origScalars.index(after: leadEnd)
@@ -835,7 +853,7 @@ actor LLMAssistant {
 
         let rewrittenStartsHorizontal: Bool = {
             guard let first = rewritten.unicodeScalars.first else { return false }
-            return first == " " || first == "\t"
+            return first == " " || first == "\t" || first == "\u{3000}"
         }()
         let prefix = leadingBlankLines + (rewrittenStartsHorizontal ? "" : leadingHorizontal)
 
@@ -843,7 +861,7 @@ actor LLMAssistant {
         while tailStart > leadEnd {
             let prev = origScalars.index(before: tailStart)
             let s = origScalars[prev]
-            if s == " " || s == "\t" || s == "\r" || s == "\n" {
+            if s == " " || s == "\t" || s == "\u{3000}" || s == "\r" || s == "\n" {
                 tailStart = prev
             } else {
                 break
@@ -901,7 +919,7 @@ actor LLMAssistant {
 
     private static func hasLeadingHorizontalIndent(_ text: String?) -> Bool {
         guard let first = text?.unicodeScalars.first else { return false }
-        return first == " " || first == "\t"
+        return first == " " || first == "\t" || first == "\u{3000}"
     }
 
     private static func trimEdges(_ text: String, preserveLeadingIndent: Bool) -> String {
@@ -922,7 +940,7 @@ actor LLMAssistant {
         var idx = lineStart
         while idx < end {
             let scalar = scalars[idx]
-            if scalar == " " || scalar == "\t" {
+            if scalar == " " || scalar == "\t" || scalar == "\u{3000}" {
                 idx = scalars.index(after: idx)
             } else if scalar == "\r" || scalar == "\n" {
                 idx = scalars.index(after: idx)
@@ -975,7 +993,9 @@ actor LLMAssistant {
                     if run >= neededMatches {
                         let start = i - neededMatches + 1
                         let unit = String(chars[start..<(start + period)])
-                        if !unit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let nonEmptyUnit = unit.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let isDividerOnly = nonEmptyUnit.allSatisfy { dividerCharacters.contains($0) }
+                        if !nonEmptyUnit.isEmpty && !isDividerOnly {
                             let inOriginal = originalSelectedText?.contains(unit) ?? false
                             if !inOriginal {
                                 return true

@@ -1158,6 +1158,11 @@ internal sealed class VoiceTyperController : IDisposable
             // 说话期间并行建好纠错服务的连接，识别完成后的请求直接复用。
             _llm?.WarmUp();
         }
+        else
+        {
+            // 改写与回复同样在口述期间预热 TLS 连接，缩短松键后首字延迟。
+            _assistant?.WarmUp();
+        }
         var slotHotkey = HotkeyConfigFor(slot);
         var metrics = new DictationMetrics
         {

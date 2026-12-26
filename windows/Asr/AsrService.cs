@@ -71,6 +71,7 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
     /// <summary>当前存活（尚未 Close）的会话数。UI 线程写、pump 线程读，所以用 Volatile/Interlocked。
     /// 大于 0 时不得空闲卸载：会话持有的引擎实例不能在它还在用时被 Dispose。</summary>
     private int _activeSessions;
+    private IAsrEngine? _calibratingEngine;
     /// <summary>自动校准的预览窗口（采样点）；null 表示尚未校准。只在 UI 线程读写。</summary>
     private int? _calibratedWindowSamples;
     /// <summary>校准结果对应的 (模型文件, 线程数)；二者不变时重载/冷恢复复用结果，不再重测。</summary>
@@ -300,6 +301,8 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
         // 先登记会话再发起冷加载。引擎同步就绪时，校准也必须让位给用户的首句。
         CancelIdleTimer();
         Interlocked.Increment(ref _activeSessions);
+        // 若后台自校准正在运行，立即请求中止以免阻塞用户首轮预览/终稿。
+        Volatile.Read(ref _calibratingEngine)?.Abort();
         try
         {
             // SuspendedForIdle 下引擎已被 Dispose 且引用置 null，必须真正发起加载，
@@ -491,14 +494,24 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
             rtf = await _pump.PostAsync(() =>
             {
                 if (Volatile.Read(ref _activeSessions) > 0) return deferred;
-                // 与预览 / 终稿一样，开跑前清掉上一段会话可能留下的中止标志（见 IAsrEngine.Abort）。
-                engine.ResetAbort();
-                var silence = new float[5 * AppConstants.TargetSampleRate];
-                engine.Recognize(silence); // 预热
-                var sw = Stopwatch.StartNew();
-                engine.Recognize(silence);
-                sw.Stop();
-                return sw.Elapsed.TotalSeconds / 5.0;
+                Volatile.Write(ref _calibratingEngine, engine);
+                try
+                {
+                    // 与预览 / 终稿一样，开跑前清掉上一段会话可能留下的中止标志（见 IAsrEngine.Abort）。
+                    engine.ResetAbort();
+                    var silence = new float[5 * AppConstants.TargetSampleRate];
+                    engine.Recognize(silence); // 预热
+                    if (Volatile.Read(ref _activeSessions) > 0) return deferred;
+                    var sw = Stopwatch.StartNew();
+                    engine.Recognize(silence);
+                    sw.Stop();
+                    if (Volatile.Read(ref _activeSessions) > 0) return deferred;
+                    return sw.Elapsed.TotalSeconds / 5.0;
+                }
+                finally
+                {
+                    Interlocked.CompareExchange(ref _calibratingEngine, null, engine);
+                }
             }).ConfigureAwait(true);
         }
         catch (Exception ex)

@@ -1244,6 +1244,11 @@ final class VoiceTyperController {
             },
             now: now
         )
+        if isRewrite {
+            llmAssistant?.warmUp()
+        } else {
+            llmCorrector?.warmUp()
+        }
         let slotHotkey = hotkeyConfig(for: slot)
         nextUtteranceID &+= 1
         let id = nextUtteranceID

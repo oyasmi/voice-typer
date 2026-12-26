@@ -86,4 +86,38 @@ final class AudioChunkerTests: XCTestCase {
         let expected = 0.4 / sqrt(2.0)
         XCTAssertEqual(rms, expected, accuracy: expected * 0.02)
     }
+
+    func testAdaptiveDownmixerRejectsNoiseBelowFloorAndNormalizesBlockDuration() {
+        // 1. 低于 1e-3 底噪门限的信号不应触发单通道收敛（保持 4 路均匀权重 0.25）。
+        var floorMixer = AdaptiveMultichannelDownmixer(channelCount: 4, sampleRate: 48_000)
+        let frames = 480
+        var c0 = [Float](repeating: 0, count: frames)
+        var c1 = [Float](repeating: 5e-4, count: frames)
+        var c2 = [Float](repeating: 0, count: frames)
+        var c3 = [Float](repeating: 0, count: frames)
+        var out = [Float](repeating: 0, count: frames)
+        for _ in 0..<10 {
+            c0.withUnsafeMutableBufferPointer { p0 in
+                c1.withUnsafeMutableBufferPointer { p1 in
+                    c2.withUnsafeMutableBufferPointer { p2 in
+                        c3.withUnsafeMutableBufferPointer { p3 in
+                            var ptrs = [p0.baseAddress!, p1.baseAddress!, p2.baseAddress!, p3.baseAddress!]
+                            ptrs.withUnsafeMutableBufferPointer { arr in
+                                out.withUnsafeMutableBufferPointer { dst in
+                                    floorMixer.mixNonInterleaved(channels: arr.baseAddress!, frameCount: frames, into: dst.baseAddress!)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(out[frames - 1], 5e-4 * 0.25, accuracy: 1e-5)
+
+        // 2. 10ms×2 与 20ms×1 经过相同物理时长后 EMA 权重收敛应接近一致。
+        let alpha10 = AdaptiveMultichannelDownmixer.blockAlpha(frameCount: 480, sampleRate: 48_000, tau: AdaptiveMultichannelDownmixer.tauAttack)
+        let alpha20 = AdaptiveMultichannelDownmixer.blockAlpha(frameCount: 960, sampleRate: 48_000, tau: AdaptiveMultichannelDownmixer.tauAttack)
+        let twoStep = 1.0 - (1.0 - alpha10) * (1.0 - alpha10)
+        XCTAssertEqual(twoStep, alpha20, accuracy: 1e-4)
+    }
 }

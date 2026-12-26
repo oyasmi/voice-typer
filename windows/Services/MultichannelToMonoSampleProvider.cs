@@ -15,12 +15,18 @@ namespace VoiceTyper.Services;
 /// </summary>
 internal sealed class MultichannelToMonoSampleProvider : ISampleProvider
 {
-    internal const float ActiveFloor = 1e-4f;
+    internal const float ActiveFloor = 1e-3f;
     internal const float ActiveRelativeRatio = 0.25f; // -12 dB
-    private const float EmaAttack = 0.5f;
-    private const float EmaRelease = 0.08f;
-    private const float WeightSmoothAlpha = 0.35f;
+    internal const double TauAttack = 0.0144;
+    internal const double TauRelease = 0.12;
+    internal const double TauWeight = 0.0232;
     private const int RampFrames = 64;
+
+    private static float BlockAlpha(int frames, double sampleRate, double tau)
+    {
+        double dt = Math.Max(frames / Math.Max(1.0, sampleRate), 1e-4);
+        return (float)(1.0 - Math.Exp(-dt / tau));
+    }
 
     private readonly ISampleProvider _source;
     private readonly int _channels;
@@ -67,9 +73,13 @@ internal sealed class MultichannelToMonoSampleProvider : ISampleProvider
     }
 
     /// <summary>纯数值自适应下混入口，供单测直接调用验证权重收敛与防衰减特性。</summary>
-    internal void MixInterleaved(ReadOnlySpan<float> interleaved, int frames, Span<float> output, int outputOffset = 0)
+    internal void MixInterleaved(ReadOnlySpan<float> interleaved, int frames, Span<float> output, int outputOffset = 0, double? sampleRate = null)
     {
         if (frames <= 0) return;
+        double effectiveRate = sampleRate ?? WaveFormat.SampleRate;
+        float emaAttack = BlockAlpha(frames, effectiveRate, TauAttack);
+        float emaRelease = BlockAlpha(frames, effectiveRate, TauRelease);
+        float weightSmoothAlpha = BlockAlpha(frames, effectiveRate, TauWeight);
 
         // 1. 计算本块各声道 RMS 并更新快起慢落 EMA。
         float peakEma = 0f;
@@ -82,7 +92,7 @@ internal sealed class MultichannelToMonoSampleProvider : ISampleProvider
                 sumSq += s * (double)s;
             }
             float blockRms = (float)Math.Sqrt(sumSq / frames);
-            float alpha = blockRms >= _emaRms[c] ? EmaAttack : EmaRelease;
+            float alpha = blockRms >= _emaRms[c] ? emaAttack : emaRelease;
             _emaRms[c] += alpha * (blockRms - _emaRms[c]);
             if (_emaRms[c] > peakEma) peakEma = _emaRms[c];
         }
@@ -118,7 +128,7 @@ internal sealed class MultichannelToMonoSampleProvider : ISampleProvider
         for (int c = 0; c < _channels; c++)
         {
             _prevWeights[c] = _weights[c];
-            _weights[c] += WeightSmoothAlpha * (_targetWeights[c] - _weights[c]);
+            _weights[c] += weightSmoothAlpha * (_targetWeights[c] - _weights[c]);
             weightSum += _weights[c];
         }
         if (weightSum > 1e-6f)

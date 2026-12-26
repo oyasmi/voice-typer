@@ -171,11 +171,14 @@ internal static class ResultDisposition
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex AdviceOrFacts = new(@"^(?:(?:我|我们)?(?:应该|该|要)?(?:怎么|如何)(?:称呼|回复|理解|回答|处理|判断|使用).*|(?:你觉得|你认为|你建议).+(?:合适|更好|可行|怎么样|吗)|(?:一共|总共|总计)(?:有|是|需要)?(?:多少|几).{1,8}|(?:有|包含|包括)哪些.{1,16})$",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-    private static readonly Regex EditRequest = new(@"改成|改为|改写|替换|翻译|翻成|润色|缩写|扩写|改得|改一下|总结成",
+    private static readonly Regex EditRequest = new(@"改成|改为|改写|替换|翻译|翻成|润色|缩写|精简|扩写|续写|重构|整理成|转成|加注释|改错别字|修正标点|改得|改一下|总结成|\b(?:translate|rewrite|polish|rephrase|refactor|proofread|shorten|expand)\b",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex PreserveTokens = new(@"翻译|翻成|润色|校对|translate|proofread|polish",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-    private static readonly Regex Placeholder = new(@"%[@ds]|\$?\{[a-zA-Z0-9_]+\}",
+    // 无索引位置占位符（如 %@、%d、%.2f）要求顺序与数量严格一致；命名/索引占位符允许重排但禁止增删改名。
+    private static readonly Regex PositionalPlaceholder = new(@"%(?!\d+\$)[-+ #0]*(?:\d+)?(?:\.\d+)?(?:ll|hh|l|h|z|t)?[@dDuUxXoOfeEgGcCsSp]",
+        RegexOptions.CultureInvariant);
+    private static readonly Regex NamedOrIndexedPlaceholder = new(@"%\d+\$[-+ #0]*(?:\d+)?(?:\.\d+)?(?:ll|hh|l|h|z|t)?[@dDuUxXoOfeEgGcCsSp]|\$?\{[a-zA-Z0-9_]+(?::[^}\r\n]+)?\}",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     // 仅处理判断副本，保留原始口述供模型理解引文与自纠。
@@ -203,8 +206,19 @@ internal static class ResultDisposition
         if (original is null || output is null || !PreserveTokens.IsMatch(command)) return false;
         var unquoted = Quotes.Replace(command, "…");
         if (ReplacePlaceholder.IsMatch(unquoted) && !KeepPlaceholder.IsMatch(unquoted)) return false;
-        var expected = Placeholder.Matches(original);
-        return expected.Count > 0 && !expected.Select(m => m.Value).SequenceEqual(Placeholder.Matches(output).Select(m => m.Value));
+        var expectedPositional = PositionalPlaceholder.Matches(original).Select(m => m.Value).ToList();
+        if (expectedPositional.Count > 0
+            && !expectedPositional.SequenceEqual(PositionalPlaceholder.Matches(output).Select(m => m.Value), StringComparer.Ordinal))
+        {
+            return true;
+        }
+        var expectedNamed = NamedOrIndexedPlaceholder.Matches(original).Select(m => m.Value).OrderBy(v => v, StringComparer.Ordinal).ToList();
+        if (expectedNamed.Count > 0
+            && !expectedNamed.SequenceEqual(NamedOrIndexedPlaceholder.Matches(output).Select(m => m.Value).OrderBy(v => v, StringComparer.Ordinal), StringComparer.Ordinal))
+        {
+            return true;
+        }
+        return false;
     }
 
     // 先按可编辑性和模式分类，再只向卡片降级。缺少标签不能证明用户授权改写。

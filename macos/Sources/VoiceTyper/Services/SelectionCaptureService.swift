@@ -1284,6 +1284,19 @@ final class SelectionCaptureService {
             }
             guard DispatchTime.now().uptimeNanoseconds < deadline else { break }
 
+            // 若宿主支持 AXLengthForTextMarkerRange 且返回 0，直接跳过高开销字符串读取。
+            var lengthObj: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(
+                target,
+                "AXLengthForTextMarkerRange" as CFString,
+                markerRange,
+                &lengthObj
+            ) == .success,
+               let lengthNum = lengthObj as? NSNumber,
+               lengthNum.intValue == 0 {
+                continue
+            }
+
             var textObj: CFTypeRef?
             let status = AXUIElementCopyParameterizedAttributeValue(
                 target,
@@ -1490,8 +1503,16 @@ final class SelectionCaptureService {
         var cutEnabled: Bool?
         var pasteEnabled: Bool?
 
-        // 跳过索引 0（ Apple 菜单），遍历顶层菜单；命中含 ⌘C 或 ⌘X 的「编辑」菜单后立刻收尾返回。
-        for index in 1..<barItems.count {
+        // 跳过索引 0（ Apple 菜单）；绝大多数 macOS 应用将「编辑」菜单放在索引 3，优先探测以减少 IPC。
+        var probeIndices: [Int] = []
+        probeIndices.reserveCapacity(max(0, barItems.count - 1))
+        if barItems.count > 3 {
+            probeIndices.append(3)
+        }
+        for index in 1..<barItems.count where index != 3 {
+            probeIndices.append(index)
+        }
+        for index in probeIndices {
             guard DispatchTime.now().uptimeNanoseconds < deadline else { break }
             let barItem = barItems[index]
             AXUIElementSetMessagingTimeout(barItem, Self.menuBarElementTimeout)

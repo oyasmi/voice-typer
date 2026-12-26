@@ -149,31 +149,7 @@ internal sealed class LlmCorrector : IDisposable
             maxStreamingWireBytes: 4 * 1024 * 1024);
     }
 
-    private static readonly TimeSpan WarmUpInterval = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan WarmUpTimeout = TimeSpan.FromSeconds(3);
-    private long _lastWarmUpTimestamp;
-
-    public void WarmUp()
-    {
-        var now = Stopwatch.GetTimestamp();
-        if (_lastWarmUpTimestamp != 0 && Stopwatch.GetElapsedTime(_lastWarmUpTimestamp, now) < WarmUpInterval) return;
-        _lastWarmUpTimestamp = now;
-        _ = Task.Run(WarmUpAsync);
-    }
-
-    private async Task WarmUpAsync()
-    {
-        try
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Head, new Uri(_config.ChatCompletionsUrl, "/"));
-            using var cts = new CancellationTokenSource(WarmUpTimeout);
-            using var response = await _client.HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Debug("llm", $"连接预热未成功（忽略）: {ex.GetType().Name}");
-        }
-    }
+    public void WarmUp() => _client.WarmUp(_config.ChatCompletionsUrl);
 
     private static string LoadSystemPrompt()
     {

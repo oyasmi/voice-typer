@@ -75,28 +75,35 @@ private final class AudioConverterInputState: @unchecked Sendable {
 /// - 立体声麦 / 笔记本多麦阵列同时拾音（各通道平滑能量在最强通道 -12 dB 以内）时等权平均保留阵列增益；
 /// - 权重按块平滑并在块首 64 帧线性斜坡过渡，停顿期保持已识别的活跃通道掩码，消除切通道爆音。
 struct AdaptiveMultichannelDownmixer {
-    static let activeFloor: Float = 1e-4
+    static let activeFloor: Float = 1e-3
     static let activeRelativeRatio: Float = 0.25 // -12 dB
-    static let emaAttack: Float = 0.5
-    static let emaRelease: Float = 0.08
-    static let weightSmoothAlpha: Float = 0.35
+    static let tauAttack: Double = 0.0144
+    static let tauRelease: Double = 0.12
+    static let tauWeight: Double = 0.0232
     static let rampFrames: Int = 64
 
     let channelCount: Int
+    let sampleRate: Double
     private var emaRms: [Float]
     private var weights: [Float]
     private var targetWeights: [Float]
     private var prevWeights: [Float]
     private var hasDetectedActive = false
 
-    init(channelCount: Int) {
+    init(channelCount: Int, sampleRate: Double = 48_000) {
         let count = max(1, channelCount)
         self.channelCount = count
+        self.sampleRate = max(1.0, sampleRate)
         let uniform = 1.0 / Float(count)
         self.emaRms = [Float](repeating: 0, count: count)
         self.weights = [Float](repeating: uniform, count: count)
         self.targetWeights = [Float](repeating: uniform, count: count)
         self.prevWeights = [Float](repeating: uniform, count: count)
+    }
+
+    static func blockAlpha(frameCount: Int, sampleRate: Double, tau: Double) -> Float {
+        let dt = max(Double(frameCount) / max(1.0, sampleRate), 1e-4)
+        return Float(1.0 - exp(-dt / tau))
     }
 
     /// 对非交错多声道指针进行自适应下混，结果写入 `destination`。
@@ -111,11 +118,15 @@ struct AdaptiveMultichannelDownmixer {
             return
         }
 
+        let emaAttack = Self.blockAlpha(frameCount: frameCount, sampleRate: sampleRate, tau: Self.tauAttack)
+        let emaRelease = Self.blockAlpha(frameCount: frameCount, sampleRate: sampleRate, tau: Self.tauRelease)
+        let weightSmoothAlpha = Self.blockAlpha(frameCount: frameCount, sampleRate: sampleRate, tau: Self.tauWeight)
+
         var peakEma: Float = 0
         for c in 0..<channelCount {
             var blockRms: Float = 0
             vDSP_rmsqv(channels[c], 1, &blockRms, vDSP_Length(frameCount))
-            let alpha = blockRms >= emaRms[c] ? Self.emaAttack : Self.emaRelease
+            let alpha = blockRms >= emaRms[c] ? emaAttack : emaRelease
             emaRms[c] += alpha * (blockRms - emaRms[c])
             if emaRms[c] > peakEma { peakEma = emaRms[c] }
         }
@@ -143,7 +154,7 @@ struct AdaptiveMultichannelDownmixer {
         var weightSum: Float = 0
         for c in 0..<channelCount {
             prevWeights[c] = weights[c]
-            weights[c] += Self.weightSmoothAlpha * (targetWeights[c] - weights[c])
+            weights[c] += weightSmoothAlpha * (targetWeights[c] - weights[c])
             weightSum += weights[c]
         }
         if weightSum > 1e-6 {
@@ -264,10 +275,10 @@ final class AudioCaptureService: @unchecked Sendable {
         var reusableMonoBuffer: AVAudioPCMBuffer?
         var reusableConvertedBuffer: AVAudioPCMBuffer?
 
-        init(converter: AVAudioConverter, useAdaptiveDownmix: Bool, channelCount: Int) {
+        init(converter: AVAudioConverter, useAdaptiveDownmix: Bool, channelCount: Int, sampleRate: Double) {
             self.converter = converter
             self.useAdaptiveDownmix = useAdaptiveDownmix
-            self.downmixer = useAdaptiveDownmix ? AdaptiveMultichannelDownmixer(channelCount: channelCount) : nil
+            self.downmixer = useAdaptiveDownmix ? AdaptiveMultichannelDownmixer(channelCount: channelCount, sampleRate: sampleRate) : nil
         }
 
         func obtainMonoBuffer(minCapacity: AVAudioFrameCount) -> AVAudioPCMBuffer? {
@@ -483,7 +494,8 @@ final class AudioCaptureService: @unchecked Sendable {
         let tapState = FallbackTapState(
             converter: converter,
             useAdaptiveDownmix: useAdaptiveDownmix,
-            channelCount: Int(inputFormat.channelCount)
+            channelCount: Int(inputFormat.channelCount),
+            sampleRate: inputFormat.sampleRate
         )
 
         // 先注册配置变更监听再启动引擎：钉住非默认设备时，AUHAL 可能在 prepare()/start() 期间就发出

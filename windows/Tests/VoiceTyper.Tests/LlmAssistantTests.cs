@@ -457,4 +457,27 @@ public class LlmAssistantTests
         Assert.True(outcome.Succeeded);
         Assert.Equal("最终结果", outcome.Text);
     }
+
+    [Fact]
+    public async Task WarmUp_SendsKeylessHeadOnce_AndThrottlesRepeats()
+    {
+        var requests = new System.Collections.Concurrent.ConcurrentQueue<HttpRequestMessage>();
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var assistant = MakeAssistant(new StubHandler((req, _) =>
+        {
+            requests.Enqueue(req);
+            first.TrySetResult();
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }));
+
+        assistant.WarmUp();
+        assistant.WarmUp();
+        await first.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(50);
+
+        var req = Assert.Single(requests);
+        Assert.Equal(HttpMethod.Head, req.Method);
+        Assert.Equal("https://rewrite-stub.invalid/", req.RequestUri!.ToString());
+        Assert.Null(req.Headers.Authorization);
+    }
 }

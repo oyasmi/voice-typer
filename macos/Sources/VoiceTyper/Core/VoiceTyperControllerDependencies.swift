@@ -142,6 +142,7 @@ extension SelectionCapturing {
 /// 改写与回复 / 生成执行器抽象，供 `VoiceTyperController` 脱离真实网络单测。
 protocol AssistExecuting: Sendable {
     var sourceTag: DictationMetrics.AssistSourceTag { get }
+    func warmUp()
     func assist(
         selectedText: String,
         instruction: String,
@@ -160,6 +161,8 @@ protocol AssistExecuting: Sendable {
 }
 
 extension AssistExecuting {
+    func warmUp() {}
+
     func assist(
         selectedText: String,
         instruction: String,

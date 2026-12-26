@@ -56,6 +56,7 @@ final class ASRService {
     /// 由 `makeSession()` / `sessionEnded()` 成对维护，防止按需 `load()` 完成或
     /// `updateConfig()` 在录音进行中重新挂起空闲卸载计时器。
     private nonisolated(unsafe) var _activeSessionCount = 0
+    private nonisolated(unsafe) var _isWarmingUp = false
     /// 活跃听写期间持有的低延迟活动声明：防止 `LSUIElement` 后台常驻进程在电池模式下被系统调度到 E-core 降频。
     private var activeDictationActivity: NSObjectProtocol?
 
@@ -214,6 +215,19 @@ final class ASRService {
         return _activeSessionCount > 0
     }
 
+    private nonisolated func setWarmingUp(_ warming: Bool) {
+        engineLock.lock()
+        _isWarmingUp = warming
+        engineLock.unlock()
+    }
+
+    private func abortWarmupIfRunning() {
+        engineLock.lock()
+        let engineToAbort = _isWarmingUp ? _engine : nil
+        engineLock.unlock()
+        engineToAbort?.abort()
+    }
+
     private func incrementActiveSessions() -> Int {
         engineLock.lock()
         _activeSessionCount += 1
@@ -291,6 +305,8 @@ final class ASRService {
                 asrQueue.async { [weak self] in
                     guard let self, !self.hasActiveSessions(),
                           let engine = self.currentEngine() as? SenseVoiceEngine else { return }
+                    self.setWarmingUp(true)
+                    defer { self.setWarmingUp(false) }
                     engine.resetAbort()
                     _ = try? engine.recognize([Float](repeating: 0, count: 8000))
                 }
@@ -371,6 +387,7 @@ final class ASRService {
                 reason: "VoiceTyper active dictation"
             )
         }
+        abortWarmupIfRunning()
         idleScheduler.cancel() // 录音期间持有活跃会话租约，结束后由 sessionEnded() 重新安排空闲卸载
         if state != .ready && state != .loading {
             Task { await preload() }
