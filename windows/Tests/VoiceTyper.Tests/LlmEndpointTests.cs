@@ -63,4 +63,15 @@ public class LlmEndpointTests
         Assert.Equal(LlmEndpoint.ErrorKind.InsecurePlaintextHost, result.Error);
         Assert.Contains("example.com", result.ErrorMessage);
     }
+
+    [Theory]
+    [InlineData("http://localhost:11434/v1", true)]
+    [InlineData("http://127.0.0.1:11434/v1", true)]
+    [InlineData("http://[::1]:11434/v1", true)]
+    [InlineData("http://192.168.1.20:11434/v1", false)]
+    [InlineData("https://api.openai.com/v1", false)]
+    public void AllowsEmptyApiKey_OnlyForLoopback(string baseUrl, bool expected)
+    {
+        Assert.Equal(expected, LlmEndpoint.AllowsEmptyApiKey(baseUrl));
+    }
 }

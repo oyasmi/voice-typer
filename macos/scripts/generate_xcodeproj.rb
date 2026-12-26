@@ -17,6 +17,9 @@ YAMS_MINIMUM_VERSION = '6.2.1'
 ORT_VERSION = '1.24.2'
 ORT_DYLIB_NAME = "libonnxruntime.#{ORT_VERSION}.dylib"
 ORT_DYLIB_REL_PATH = "Vendor/onnxruntime/lib/#{ORT_DYLIB_NAME}"
+PACKAGE_RESOLVED_REL = 'project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
+package_resolved_path = File.join(PROJECT_PATH, PACKAGE_RESOLVED_REL)
+saved_package_resolved = File.exist?(package_resolved_path) ? File.binread(package_resolved_path) : nil
 
 FileUtils.rm_rf(PROJECT_PATH)
 
@@ -204,5 +207,10 @@ scheme.add_build_target(app_target)
 scheme.add_test_target(test_target)
 scheme.set_launch_target(app_target)
 scheme.save_as(PROJECT_PATH, TARGET_NAME, true)
+
+if saved_package_resolved
+  FileUtils.mkdir_p(File.dirname(package_resolved_path))
+  File.binwrite(package_resolved_path, saved_package_resolved)
+end
 
 puts "Generated #{PROJECT_PATH}"

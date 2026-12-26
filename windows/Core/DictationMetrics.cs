@@ -47,7 +47,7 @@ internal sealed class AsrSessionTimings
     public bool? TailSpeech;
     /// <summary>终稿的解码方式、最优路径上的热词命中次数与解码耗时；没有终稿推理为 null / 0。</summary>
     public DecodeStats.DecodeMode? DecodeMode;
-    internal enum LlmFallbackKind { None, Auth, Timeout, RateLimited, Network, Server }
+    internal enum LlmFallbackKind { None, Auth, Timeout, RateLimited, Network, Empty, Server }
     public LlmFallbackKind LlmFallback;
     public int HotwordHits;
     public long DecodeTicks;
@@ -435,6 +435,7 @@ internal sealed class DictationMetrics
                 AsrSessionTimings.LlmFallbackKind.Timeout => "timeout",
                 AsrSessionTimings.LlmFallbackKind.RateLimited => "rate_limited",
                 AsrSessionTimings.LlmFallbackKind.Network => "network",
+                AsrSessionTimings.LlmFallbackKind.Empty => "empty",
                 AsrSessionTimings.LlmFallbackKind.Server => "server",
                 _ => "other",
             }));

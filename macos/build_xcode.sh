@@ -226,6 +226,17 @@ verify_zip_bundle() {
     rm -rf "$check_dir"
     return 1
   fi
+  for rel in \
+    "Contents/Info.plist" \
+    "Contents/Resources/correction.md" \
+    "Contents/Resources/assist.md" \
+    "Contents/Resources/generate.md"; do
+    if [ ! -s "$check_dir/$APP_NAME.app/$rel" ]; then
+      echo "错误: 最终 ZIP 中缺少或为空的关键资源: $APP_NAME.app/$rel" >&2
+      rm -rf "$check_dir"
+      return 1
+    fi
+  done
   local link_count broken=0
   link_count=$(find "$check_dir" -type l | wc -l | tr -d ' ')
   while IFS= read -r link; do

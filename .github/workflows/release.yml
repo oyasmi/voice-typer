@@ -68,12 +68,26 @@ jobs:
           if rb_versions != [mac_version]:
               sys.exit(f"macos/scripts/generate_xcodeproj.rb 版本 ({rb_versions}) 与 project.pbxproj ({mac_version}) 不一致")
 
+          major, minor, patch = (int(x) for x in mac_version.split("."))
+          expected_build = str(major * 10000 + minor * 100 + patch)
+          pbx_builds = sorted(set(re.findall(r"CURRENT_PROJECT_VERSION\s*=\s*([^;]+);", pbxproj)))
+          rb_builds = sorted(set(re.findall(r"CURRENT_PROJECT_VERSION['\"]\s*(?:,|\s*\]\s*=)\s*['\"]([^'\"]+)['\"]", gen_rb)))
+          if [b.strip().strip('"') for b in pbx_builds] != [expected_build] or rb_builds != [expected_build]:
+              sys.exit(f"macOS CURRENT_PROJECT_VERSION 期望 {expected_build}，实际 pbxproj={pbx_builds} rb={rb_builds}")
+
           # 2. 读取 Windows 四处版本号（VoiceTyper.csproj / app.manifest / build.bat / VoiceTyper.iss）
           tree = ET.parse("windows/VoiceTyper.csproj")
           win_ver_el = tree.getroot().find(".//Version")
           if win_ver_el is None or not (win_ver_el.text and win_ver_el.text.strip()):
               sys.exit("windows/VoiceTyper.csproj 中未找到 <Version>")
           win_version = win_ver_el.text.strip()
+          win_asm = tree.getroot().find(".//AssemblyVersion")
+          win_file = tree.getroot().find(".//FileVersion")
+          expected_quad = f"{win_version}.0"
+          if win_asm is None or (win_asm.text or "").strip() != expected_quad:
+              sys.exit(f"windows/VoiceTyper.csproj <AssemblyVersion> 期望 {expected_quad}，实际 {win_asm.text if win_asm is not None else None}")
+          if win_file is None or (win_file.text or "").strip() != expected_quad:
+              sys.exit(f"windows/VoiceTyper.csproj <FileVersion> 期望 {expected_quad}，实际 {win_file.text if win_file is not None else None}")
 
           if mac_version != win_version:
               sys.exit(f"两端版本号不一致: macOS={mac_version}, Windows={win_version}")
@@ -249,6 +263,13 @@ jobs:
             Invoke-WebRequest -UseBasicParsing `
               -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl" `
               -OutFile $islPath
+            if (-not (Test-Path -LiteralPath $islPath) -or (Get-Item -LiteralPath $islPath).Length -le 0) {
+              throw "ChineseSimplified.isl 下载后为空。"
+            }
+            $islContent = Get-Content -LiteralPath $islPath -Raw
+            if ($islContent -notmatch '\[LangOptions\]') {
+              throw "ChineseSimplified.isl 内容异常：缺少 [LangOptions] 段。"
+            }
           }
 
       - name: Restore & run fast tests
@@ -261,9 +282,25 @@ jobs:
         run: ./scripts/fetch_model.ps1
 
       - name: Run model tests
+        shell: pwsh
         env:
           VOICETYPER_REQUIRE_MODEL: "1"
-        run: dotnet test VoiceTyper.sln -c Release --no-build --filter "Category=Model" --logger "console;verbosity=normal"
+        run: |
+          $ErrorActionPreference = "Stop"
+          $logPath = Join-Path $env:RUNNER_TEMP "windows-model-tests.log"
+          dotnet test VoiceTyper.sln -c Release --no-build --filter "Category=Model" --logger "console;verbosity=normal" 2>&1 | Tee-Object -FilePath $logPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows 模型测试执行失败（exit=$LASTEXITCODE）。"
+          }
+          $summary = Select-String -Path $logPath -Pattern 'Passed:\s*(\d+),\s*Skipped:\s*(\d+)' | Select-Object -Last 1
+          if (-not $summary) {
+            throw "未能从模型测试输出解析通过/跳过计数。"
+          }
+          $passed = [int]$summary.Matches[0].Groups[1].Value
+          $skipped = [int]$summary.Matches[0].Groups[2].Value
+          if ($passed -le 0 -or $skipped -ne 0) {
+            throw "模型测试计数异常：passed=$passed skipped=$skipped（要求 passed>0 且 skipped=0）。"
+          }
 
       - name: Build & package installers and portable zips
         shell: cmd

@@ -150,6 +150,9 @@ internal sealed class RecordingHud : Form
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
         TopMost = true;
+        AccessibleName = "VoiceTyper";
+        AccessibleDescription = L10n.T("语音输入状态指示");
+        AccessibleRole = AccessibleRole.StatusBar;
         _userOpacity = Math.Clamp(uiConfig.Opacity, ConfigLimits.OpacityMin, ConfigLimits.OpacityMax);
         Opacity = EffectiveOpacity;
         _placement = uiConfig.HudPositionValue;
@@ -620,6 +623,12 @@ internal sealed class RecordingHud : Form
     {
         _statusText = text;
         _statusWarning = false;
+        // 仅播报通用阶段文案，严禁把识别预览或选区正文写入无障碍名称。
+        AccessibleName = text;
+        if (IsHandleCreated)
+        {
+            AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+        }
     }
 
     private void SetPreviewSource(string text)

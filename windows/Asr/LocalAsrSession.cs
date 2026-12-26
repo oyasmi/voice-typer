@@ -575,16 +575,16 @@ internal sealed class LocalAsrSession : IDictationSession
             {
                 _previewInFlight = false;
                 var deliveredAt = _getTimestamp();
-                // 被中止的在飞预览不计入正常预览统计，避免误抬高 PreviewRuns（对齐 macOS）。
-                bool abortedByStop = error is not null && (_closed || _previewsStopped || _isFinalizing);
-                if (!abortedByStop)
+                // 被中止或晚于收尾/停止预览才完成的在飞预览不计入正常预览统计（对齐 macOS）。
+                bool stopped = _closed || _previewsStopped || _isFinalizing;
+                if (!stopped)
                 {
                     Timings.PreviewRuns++;
                     Timings.PreviewMaxTicks = Math.Max(Timings.PreviewMaxTicks, elapsed);
                     Timings.PreviewTotalTicks += deliveredAt - scheduledAt;
                     _previewNotBefore = deliveredAt + elapsed / 2;
                 }
-                if (_closed || _previewsStopped || _isFinalizing) return;
+                if (stopped) return;
 
                 if (error is not null)
                 {
@@ -760,7 +760,7 @@ internal sealed class LocalAsrSession : IDictationSession
 
         OnPartial?.Invoke(text);
         OnCorrectionStarted?.Invoke();
-        Timings.LlmStartedAt = Stopwatch.GetTimestamp();
+        Timings.LlmStartedAt = _getTimestamp();
         _ = CorrectAndFinishAsync(text, activeHints);
     }
 
@@ -847,7 +847,7 @@ internal sealed class LocalAsrSession : IDictationSession
         catch (OperationCanceledException)
         {
             if (!_correctionSkipped || _closed) return; // 会话已取消：丢弃迟到的纠错结果。
-            Timings.LlmCompletedAt = Stopwatch.GetTimestamp();
+            Timings.LlmCompletedAt = _getTimestamp();
             Timings.LlmResult = AsrSessionTimings.LlmOutcome.Skipped;
             OnFinal?.Invoke(text);
             return;
@@ -859,7 +859,7 @@ internal sealed class LocalAsrSession : IDictationSession
             correctionCts.Dispose();
         }
         if (_closed) return;
-        Timings.LlmCompletedAt = Stopwatch.GetTimestamp();
+        Timings.LlmCompletedAt = _getTimestamp();
         Timings.LlmRetriedWithoutThinking = report.Thinking == LlmCorrector.ThinkingParameterUsage.RejectedThenOmitted;
         if (TraceDraft is { } draft)
         {
@@ -877,6 +877,7 @@ internal sealed class LocalAsrSession : IDictationSession
                 "timeout" => AsrSessionTimings.LlmFallbackKind.Timeout,
                 "rate_limited" => AsrSessionTimings.LlmFallbackKind.RateLimited,
                 "network" => AsrSessionTimings.LlmFallbackKind.Network,
+                "empty" => AsrSessionTimings.LlmFallbackKind.Empty,
                 _ => AsrSessionTimings.LlmFallbackKind.Server,
             };
             // 控制器据此在成功提示上附带"已使用识别原文"的说明（InsertedWithCorrectionFallback）；

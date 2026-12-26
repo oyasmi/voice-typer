@@ -74,7 +74,11 @@ enum KeychainStore {
         }
 
         let legacyResult = readLegacy()
-        guard case .success(let legacyKey) = legacyResult, !legacyKey.isEmpty else {
+        guard case .success(let rawLegacyKey) = legacyResult else {
+            return legacyResult
+        }
+        let legacyKey = rawLegacyKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !legacyKey.isEmpty else {
             return legacyResult
         }
 
@@ -86,7 +90,8 @@ enum KeychainStore {
             break
         }
 
-        if case .success(let verified) = readNew(), verified == legacyKey {
+        if case .success(let verified) = readNew(),
+           verified.trimmingCharacters(in: .whitespacesAndNewlines) == legacyKey {
             deleteLegacy()
             AppLog.app.info("已将独立密钥从旧槽位迁移到 assist_llm_api_key")
         } else {

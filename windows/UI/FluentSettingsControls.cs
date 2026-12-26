@@ -248,6 +248,17 @@ internal sealed class FluentNavButton : Button
 
     public SetupTab Tab { get; }
 
+    protected override AccessibleObject CreateAccessibilityInstance() => new FluentNavButtonAccessibleObject(this);
+
+    private sealed class FluentNavButtonAccessibleObject : ControlAccessibleObject
+    {
+        private readonly FluentNavButton _owner;
+        public FluentNavButtonAccessibleObject(FluentNavButton owner) : base(owner) => _owner = owner;
+        public override AccessibleRole Role => AccessibleRole.PageTab;
+        public override AccessibleStates State =>
+            base.State | (_owner.Selected ? AccessibleStates.Selected : AccessibleStates.None);
+    }
+
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Selected
     {
@@ -257,6 +268,11 @@ internal sealed class FluentNavButton : Button
             if (_selected == value) return;
             _selected = value;
             Invalidate();
+            if (IsHandleCreated)
+            {
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+                if (_selected) AccessibilityNotifyClients(AccessibleEvents.Selection, -1);
+            }
         }
     }
 
@@ -369,6 +385,17 @@ internal sealed class FluentDisclosureButton : Button
     private int _cachedDpi;
     private Size _cachedPreferredSize;
 
+    protected override AccessibleObject CreateAccessibilityInstance() => new FluentDisclosureButtonAccessibleObject(this);
+
+    private sealed class FluentDisclosureButtonAccessibleObject : ControlAccessibleObject
+    {
+        private readonly FluentDisclosureButton _owner;
+        public FluentDisclosureButtonAccessibleObject(FluentDisclosureButton owner) : base(owner) => _owner = owner;
+        public override AccessibleRole Role => AccessibleRole.PushButton;
+        public override AccessibleStates State =>
+            base.State | (_owner.Expanded ? AccessibleStates.Expanded : AccessibleStates.Collapsed);
+    }
+
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Expanded
     {
@@ -378,6 +405,10 @@ internal sealed class FluentDisclosureButton : Button
             if (_expanded == value) return;
             _expanded = value;
             Invalidate();
+            if (IsHandleCreated)
+            {
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+            }
         }
     }
 
@@ -669,6 +700,10 @@ internal sealed class FluentSlider : Control
             if (_value == clamped) return;
             _value = clamped;
             Invalidate();
+            if (IsHandleCreated)
+            {
+                AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
+            }
             ValueChanged?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -938,6 +973,16 @@ internal sealed class FluentProgressBar : Control
     private FluentSettingsPalette _palette = FluentSettingsTheme.Current;
     private int _value;
 
+    protected override AccessibleObject CreateAccessibilityInstance() => new FluentProgressBarAccessibleObject(this);
+
+    private sealed class FluentProgressBarAccessibleObject : ControlAccessibleObject
+    {
+        private readonly FluentProgressBar _owner;
+        public FluentProgressBarAccessibleObject(FluentProgressBar owner) : base(owner) => _owner = owner;
+        public override AccessibleRole Role => AccessibleRole.ProgressBar;
+        public override string Value => $"{_owner.Value}%";
+    }
+
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int Value
     {
@@ -948,6 +993,10 @@ internal sealed class FluentProgressBar : Control
             if (_value == clamped) return;
             _value = clamped;
             Invalidate();
+            if (IsHandleCreated)
+            {
+                AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
+            }
         }
     }
 

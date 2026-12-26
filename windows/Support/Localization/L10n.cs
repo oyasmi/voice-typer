@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace VoiceTyper.Support;
 
@@ -50,16 +51,43 @@ internal static class AppLanguageExtensions
 internal static partial class L10n
 {
     private static readonly object _gate = new();
+    private static readonly AsyncLocal<AppLanguage?> _testOverride = new();
     private static AppLanguage _current = AppLanguage.Zh;
 
     public static AppLanguage Current
     {
-        get { lock (_gate) { return _current; } }
+        get
+        {
+            if (_testOverride.Value is { } overridden) return overridden;
+            lock (_gate) { return _current; }
+        }
     }
 
     public static void SetLanguage(AppLanguage language)
     {
         lock (_gate) { _current = language; }
+    }
+
+    /// <summary>仅限单元测试：在当前异步执行流内临时覆写语言，避免并发测试相互污染全局状态。</summary>
+    internal static IDisposable UseLanguageForTest(AppLanguage language)
+    {
+        var previous = _testOverride.Value;
+        _testOverride.Value = language;
+        return new LanguageOverrideScope(previous);
+    }
+
+    private sealed class LanguageOverrideScope : IDisposable
+    {
+        private readonly AppLanguage? _previous;
+        private int _disposed;
+        public LanguageOverrideScope(AppLanguage? previous) => _previous = previous;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                _testOverride.Value = _previous;
+            }
+        }
     }
 
     /// <summary>

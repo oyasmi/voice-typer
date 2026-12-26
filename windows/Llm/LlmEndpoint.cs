@@ -93,6 +93,20 @@ internal static class LlmEndpoint
     /// <summary>便利入口：忽略具体失败原因，仅返回可用的请求地址。</summary>
     public static Uri? ChatCompletionsUrl(string baseUrl) => Resolve(baseUrl).Url;
 
+    /// <summary>仅本机回环地址（Ollama / vLLM 等本地推理服务）允许省略 API Key。</summary>
+    public static bool AllowsEmptyApiKey(string baseUrl)
+    {
+        var resolved = Resolve(baseUrl);
+        if (resolved.Url is null) return false;
+        var host = resolved.Url.Host.ToLowerInvariant();
+        if (host.StartsWith('[') && host.EndsWith(']')) host = host[1..^1];
+        if (host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal) || host == "::1")
+        {
+            return true;
+        }
+        return IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip);
+    }
+
     private static bool IsAllowedPlaintextHost(string rawHost)
     {
         var host = rawHost.ToLowerInvariant();

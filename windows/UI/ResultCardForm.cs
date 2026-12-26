@@ -208,6 +208,10 @@ internal sealed class ResultCardForm : Form
         _countText = presentation.Copied ? L10n.P("{0} 字", _currentText.Length, _currentText.Length) : L10n.T("可从近期识别历史复制");
         AccessibleName = _titleText;
         AccessibleDescription = _copied ? L10n.T("粘贴") : _countText;
+        if (IsHandleCreated)
+        {
+            AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+        }
 
         int initialDpi = DeviceDpi;
         LayoutAndPosition(_currentText);

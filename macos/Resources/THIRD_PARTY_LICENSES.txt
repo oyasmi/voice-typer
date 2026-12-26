@@ -14,15 +14,11 @@ Powered by SenseVoice-Small (FunAudioLLM / 阿里达摩院 FunASR)
 
 推理引擎
 --------
-ONNX Runtime
+ONNX Runtime 1.24.2 (C API)
 Copyright (c) Microsoft Corporation.
 MIT License
 https://github.com/microsoft/onnxruntime/blob/main/LICENSE
-
-onnxruntime-swift-package-manager
-Copyright (c) Microsoft Corporation.
-MIT License
-https://github.com/microsoft/onnxruntime-swift-package-manager
+由微软官方 NuGet 包 Microsoft.ML.OnnxRuntime 1.24.2 提取并校验 SHA-256。
 
 特征提取算法参考
 ----------------

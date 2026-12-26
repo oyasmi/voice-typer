@@ -381,4 +381,24 @@ public class HotwordDecodingTests
         "克劳德", "乔布斯", "马斯克", "黄仁勋", "雷军", "字节跳动", "阿里巴巴", "腾讯会议", "小红书", "哔哩哔哩",
         "深度求索", "通义千问", "文心一言", "豆包", "Kimi", "月之暗面", "智谱清言", "讯飞", "搜狗", "百度网盘",
     };
+
+    [Fact]
+    public void HotwordCompiler_DeduplicatesIdenticalSequencesAcrossSurfaces()
+    {
+        var trie = new TokenTrie(new[] { "<unk>", "<s>", "</s>", "Voi", "ce", "Ty", "per" });
+        var vocab = new VocabularyConfig
+        {
+            Entries = new List<VocabularyEntry>
+            {
+                new("VoiceTyper") { Aliases = new List<string> { "VoiceTyper" } },
+                new("VoiceTyper"),
+            },
+        };
+        var output = HotwordCompiler.Compile(vocab, trie);
+        Assert.True(output.Sequences.Count > 0);
+        var unique = output.Sequences.Select(s => string.Join(",", s)).ToHashSet();
+        Assert.Equal(unique.Count, output.Sequences.Count);
+        Assert.Equal(output.Sequences.Count, output.Report.SequenceCount);
+        Assert.All(output.Report.Entries, e => Assert.Equal(HotwordCompileReport.Status.Biased, e.Status));
+    }
 }

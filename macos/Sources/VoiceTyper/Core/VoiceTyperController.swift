@@ -689,7 +689,7 @@ final class VoiceTyperController {
         let pressedAt = now()
         guard isRunning else { return }
         let slotHotkey = hotkeyConfig(for: slot)
-        if let blockedReason {
+        if active == nil, let blockedReason {
             if !slotHotkey.isModifierOnly { emit(.blocked(blockedReason)) }
             return
         }
@@ -1715,8 +1715,13 @@ final class VoiceTyperController {
             result = .assistFailed
         case .failed(let message):
             if utterance.intent.usesAssistant {
-                // 改写与回复指令识别失败时绝不把指令片段粘贴或当成正文。
-                let safeMessage = message == L("麦克风音频中断，原文未修改")
+                // 改写与回复指令识别失败时绝不把指令片段粘贴或当成正文；保留明确的麦克风/采集错误提示。
+                let preservedMicMessages: Set<String> = [
+                    L("麦克风音频中断，原文未修改"),
+                    L("麦克风音频中断，已结束本次录音"),
+                    L("开始录音失败"),
+                ]
+                let safeMessage = preservedMicMessages.contains(message)
                     ? message
                     : L("处理失败，原文未修改")
                 emit(.finished(.error(safeMessage)))

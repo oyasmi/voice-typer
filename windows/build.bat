@@ -94,9 +94,9 @@ if not "%VOICETYPER_SIGN_THUMBPRINT%"=="" (
     if "%VOICETYPER_TIMESTAMP_URL%"=="" set VOICETYPER_TIMESTAMP_URL=http://timestamp.digicert.com
     echo Signing build outputs with thumbprint %VOICETYPER_SIGN_THUMBPRINT% ...
     for %%R in (win-x64 win-arm64) do (
-        signtool.exe sign /sha1 %VOICETYPER_SIGN_THUMBPRINT% /fd SHA256 /tr %VOICETYPER_TIMESTAMP_URL% /td SHA256 "dist\%%R\VoiceTyper.exe"
+        signtool.exe sign /sha1 %VOICETYPER_SIGN_THUMBPRINT% /fd SHA256 /tr %VOICETYPER_TIMESTAMP_URL% /td SHA256 "dist\%%R\VoiceTyper.exe" "dist\%%R\VoiceTyper.dll"
         if errorlevel 1 (
-            echo [ERROR] signtool failed for dist\%%R\VoiceTyper.exe
+            echo [ERROR] signtool failed for dist\%%R\VoiceTyper.exe or VoiceTyper.dll
             if "%~1"=="" pause
             exit /b 1
         )

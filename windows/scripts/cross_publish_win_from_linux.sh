@@ -32,6 +32,7 @@ required_files=(
     VoiceTyper.exe VoiceTyper.dll VoiceTyper.deps.json VoiceTyper.runtimeconfig.json
     onnxruntime.dll Microsoft.ML.OnnxRuntime.dll NAudio.Core.dll NAudio.Wasapi.dll
     YamlDotNet.dll Assets/icon.ico Resources/correction.md
+    Resources/assist.md Resources/generate.md THIRD_PARTY_LICENSES.txt
 )
 
 for rid in "${rids[@]}"; do

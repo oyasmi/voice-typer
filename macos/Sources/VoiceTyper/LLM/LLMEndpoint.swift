@@ -66,6 +66,22 @@ enum LLMEndpoint {
         try? resolve(baseURL).get()
     }
 
+    /// 仅本机回环地址（Ollama / vLLM 等本地推理服务）允许省略 API Key。
+    static func allowsEmptyAPIKey(for baseURL: String) -> Bool {
+        guard case .success(let url) = resolve(baseURL),
+              let rawHost = url.host?.lowercased() else {
+            return false
+        }
+        var host = rawHost
+        if host.hasPrefix("["), host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        }
+        if host == "localhost" || host.hasSuffix(".localhost") || host == "::1" {
+            return true
+        }
+        return IPv4Address(host)?.isLoopback == true
+    }
+
     private static func isAllowedPlaintextHost(_ rawHost: String) -> Bool {
         var host = rawHost.lowercased()
         if host.hasPrefix("["), host.hasSuffix("]") {

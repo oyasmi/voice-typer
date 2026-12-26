@@ -775,6 +775,11 @@ internal static partial class L10n
             "Inference output is missing ctc_logits or encoder_out_lens",
         ["模型输出 vocab 维度({0}) 与词表大小({1}) 不一致"] =
             "Model output vocab dimension ({0}) does not match vocabulary size ({1})",
+        ["语音输入状态指示"] = "Voice typing status indicator",
+        ["试说输入框"] = "Practice dictation box",
+        ["点击此处开始试说…"] = "Click here and start speaking…",
+        ["模型下载进度"] = "Model download progress",
+        ["实时音量"] = "Live volume level",
     };
 
     /// <summary>英文单复数文案表（供 <see cref="P"/> 使用）。</summary>

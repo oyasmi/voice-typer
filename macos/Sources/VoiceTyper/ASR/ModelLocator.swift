@@ -68,7 +68,7 @@ enum ModelLocator {
 
         let cmvnURL = dir.appendingPathComponent("am.mvn")
         var tokensURL = dir.appendingPathComponent("tokens.json")
-        if !fm.fileExists(atPath: tokensURL.path) {
+        if !fm.fileExists(atPath: tokensURL.path) || fileSize(at: tokensURL) <= 0 {
             tokensURL = dir.appendingPathComponent("tokens.txt")
         }
         guard fm.fileExists(atPath: cmvnURL.path), fileSize(at: cmvnURL) > 0,

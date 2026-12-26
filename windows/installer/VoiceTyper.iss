@@ -20,6 +20,7 @@ AppId={{B7E4C2A1-6F3D-4E9B-9A2C-1D8F5E6A3B70}
 AppName=VoiceTyper
 AppVersion={#AppVersion}
 AppPublisher=VoiceTyper
+AppMutex=Local\VoiceTyper.Unified.SingleInstance
 DefaultDirName={localappdata}\Programs\VoiceTyper
 DefaultGroupName=VoiceTyper
 DisableProgramGroupPage=yes

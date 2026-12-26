@@ -10,6 +10,12 @@ set -euo pipefail
 
 DEST_DIR="$HOME/Library/Application Support/VoiceTyper/models/sensevoice-small"
 BASE_URL="https://www.modelscope.cn/api/v1/models/iic/SenseVoiceSmall-onnx/repo"
+FALLBACK_BASES=(
+  "https://huggingface.co/DennisHuang648/SenseVoiceSmall-onnx/resolve/main"
+  "https://hf-mirror.com/DennisHuang648/SenseVoiceSmall-onnx/resolve/main"
+)
+CURRENT_PART=""
+trap 'if [ -n "${CURRENT_PART:-}" ]; then rm -f "$CURRENT_PART"; fi' EXIT
 
 mkdir -p "$DEST_DIR"
 
@@ -35,15 +41,34 @@ for entry in "${FILES[@]}"; do
   fi
 
   echo "下载: $name"
-  curl -fL --retry 3 -o "$dest.part" "${BASE_URL}?Revision=master&FilePath=${name}"
+  CURRENT_PART="$dest.part"
+  rm -f "$CURRENT_PART"
+  downloaded=0
+  for url in \
+    "${BASE_URL}?Revision=master&FilePath=${name}" \
+    "${FALLBACK_BASES[0]}/${name}" \
+    "${FALLBACK_BASES[1]}/${name}"; do
+    if curl -fL --retry 2 --connect-timeout 15 -o "$CURRENT_PART" "$url"; then
+      actual_sha=$(shasum -a 256 "$CURRENT_PART" | awk '{print $1}')
+      if [ "$actual_sha" = "$expected_sha" ]; then
+        downloaded=1
+        break
+      fi
+      echo "校验不匹配（尝试下一个镜像）: $name (实际 $actual_sha)" >&2
+    else
+      echo "镜像下载失败（尝试下一个镜像）: $url" >&2
+    fi
+    rm -f "$CURRENT_PART"
+  done
 
-  actual_sha=$(shasum -a 256 "$dest.part" | awk '{print $1}')
-  if [ "$actual_sha" != "$expected_sha" ]; then
-    echo "校验失败: $name (期望 ${expected_sha}，实际 $actual_sha)" >&2
-    rm -f "$dest.part"
+  if [ "$downloaded" -ne 1 ]; then
+    echo "所有下载源均失败或校验不通过: $name" >&2
+    rm -f "$CURRENT_PART"
+    CURRENT_PART=""
     exit 1
   fi
-  mv "$dest.part" "$dest"
+  mv "$CURRENT_PART" "$dest"
+  CURRENT_PART=""
   echo "  校验通过: $name"
 done
 

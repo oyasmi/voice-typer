@@ -599,4 +599,49 @@ public class LocalAsrSessionBehaviorTests
         public void SetLanguage(AsrLanguage language) { }
         public void Dispose() { }
     }
+
+    [Fact]
+    public void LatePreviewAfterStopPreviews_DoesNotIncrementPreviewRuns()
+    {
+        using var ui = new TestUiQueue();
+        using var pump = new AsrPump();
+        var previewEntered = new ManualResetEventSlim(false);
+        var releasePreview = new ManualResetEventSlim(false);
+        var engine = new SampleCapturingEngine(samples =>
+        {
+            if (samples.Length <= 8000)
+            {
+                previewEntered.Set();
+                releasePreview.Wait(TimeSpan.FromSeconds(5));
+            }
+        });
+        long fakeTick = 1000;
+        var session = new LocalAsrSession(
+            pump,
+            () => engine,
+            llmCorrector: null,
+            previewWindowSamples: 16000,
+            post: ui.Post,
+            getTimestamp: () => Interlocked.Add(ref fakeTick, 10));
+
+        try
+        {
+            var speech = new float[6400]; // 400ms
+            Array.Fill(speech, 0.25f);
+            ui.Invoke(() => session.SendAudio(ToBytes(speech)));
+            Assert.True(previewEntered.Wait(TimeSpan.FromSeconds(5)));
+
+            // 在飞预览尚未完成时停止预览，再放行推理完成。
+            ui.Invoke(() => session.StopPreviews());
+            releasePreview.Set();
+            Thread.Sleep(80);
+            Assert.Equal(0, session.Timings.PreviewRuns);
+            Assert.True(Volatile.Read(ref fakeTick) > 1000);
+        }
+        finally
+        {
+            releasePreview.Set();
+            ui.Invoke(session.Close);
+        }
+    }
 }

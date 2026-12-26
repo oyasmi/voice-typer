@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using VoiceTyper.Asr;
 using VoiceTyper.Core;
@@ -71,6 +72,7 @@ internal sealed class OnboardingForm : Form
 
     /// <summary>设备下拉框已为本次进入麦克风步骤填充过。填充一次后不再随每次刷新重置，免得打断用户的选择。</summary>
     private bool _deviceListLoaded;
+    private int _deviceEnumGeneration;
     private bool _populatingDevices;
     private bool _themeRefreshQueued;
     private bool _fittedOnce;
@@ -121,6 +123,7 @@ internal sealed class OnboardingForm : Form
         _content.AutoScroll = true;
 
         _backButton.Text = L10n.T("上一步");
+        _backButton.AccessibleName = L10n.T("上一步");
         _backButton.Kind = FluentButtonKind.Secondary;
         _backButton.AutoSize = false;
         _backButton.Click += (_, _) => _model.GoBack();
@@ -128,6 +131,7 @@ internal sealed class OnboardingForm : Form
         _primaryButton.Kind = FluentButtonKind.Primary;
         _primaryButton.AutoSize = false;
         _primaryButton.Click += (_, _) => _model.GoForward();
+        AcceptButton = _primaryButton;
 
         _footerPanel.Controls.AddRange(new Control[] { _backButton, _primaryButton });
 
@@ -161,10 +165,13 @@ internal sealed class OnboardingForm : Form
         _trialBox.Multiline = true;
         _trialBox.ScrollBars = ScrollBars.Vertical;
         _trialBox.BorderStyle = BorderStyle.FixedSingle;
+        _trialBox.AccessibleName = L10n.T("试说输入框");
+        _trialBox.PlaceholderText = L10n.T("点击此处开始试说…");
 
         _deviceCaption.AutoSize = true;
         _deviceCaption.Text = L10n.T("麦克风设备：");
         _deviceCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+        _deviceCombo.AccessibleName = L10n.T("麦克风设备：");
         _deviceCombo.SelectedIndexChanged += (_, _) =>
         {
             if (_populatingDevices || _deviceCombo.SelectedItem is not MicChoice choice) return;
@@ -425,9 +432,11 @@ internal sealed class OnboardingForm : Form
         _backButton.Enabled = _model.CanGoBack;
         _backButton.Visible = _model.CanGoBack;
         _primaryButton.Text = _model.PrimaryActionTitle;
+        _primaryButton.AccessibleName = _model.PrimaryActionTitle;
         _primaryButton.Kind = step == OnboardingStep.Trial && _model.Trial.Kind != OnboardingTrialKind.Succeeded
             ? FluentButtonKind.Secondary
             : FluentButtonKind.Primary;
+        AcceptButton = step == OnboardingStep.Trial ? null : _primaryButton;
         LayoutFooterButtons();
 
         _shown.Clear();
@@ -436,6 +445,7 @@ internal sealed class OnboardingForm : Form
             // 离开麦克风步骤：关掉测试（指示灯不能一直亮着），下次进来重新列设备。
             _micTest.Stop();
             _deviceListLoaded = false;
+            _deviceEnumGeneration++;
         }
 
         // 重排前重置滚动偏移，避免跨步骤残留上一步的滚动位置。
@@ -630,8 +640,10 @@ internal sealed class OnboardingForm : Form
         };
         _detailLabel.ForeColor = _theme.TextSecondary;
         _actionButton.Text = L10n.T("重新检测");
+        _actionButton.AccessibleName = L10n.T("重新检测");
         _actionButton.Kind = FluentButtonKind.Secondary;
         _secondaryButton.Text = L10n.T("打开麦克风设置");
+        _secondaryButton.AccessibleName = L10n.T("打开麦克风设置");
 
         Place(_statusLabel, S(20));
         _statusLabel.Size = new Size(_contentInnerWidth, S(26));
@@ -659,25 +671,41 @@ internal sealed class OnboardingForm : Form
         return _micTest.Bottom;
     }
 
-    /// <summary>进入麦克风步骤（或点「重新检测」）时列一次输入设备，选中当前保存的那个。</summary>
+    /// <summary>进入麦克风步骤（或点「重新检测」）时在后台线程列一次输入设备，避免音频枚举阻塞 UI。</summary>
     private void PopulateDevicesIfNeeded()
     {
         if (_deviceListLoaded) return;
         _deviceListLoaded = true;
-        _populatingDevices = true;
-        try
+        var selectedValue = _model.InputDevice;
+        var generation = ++_deviceEnumGeneration;
+        _ = Task.Run(() =>
         {
-            var choices = MicChoice.Build(_model.InputDevice);
-            _deviceCombo.BeginUpdate();
-            _deviceCombo.Items.Clear();
-            foreach (var choice in choices) _deviceCombo.Items.Add(choice);
-            _deviceCombo.SelectedItem = choices.First(c => c.Value == _model.InputDevice);
-            _deviceCombo.EndUpdate();
-        }
-        finally
-        {
-            _populatingDevices = false;
-        }
+            var choices = MicChoice.Build(selectedValue);
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                BeginInvoke(() =>
+                {
+                    if (IsDisposed || generation != _deviceEnumGeneration || _model.Step != OnboardingStep.Microphone) return;
+                    _populatingDevices = true;
+                    try
+                    {
+                        _deviceCombo.BeginUpdate();
+                        _deviceCombo.Items.Clear();
+                        foreach (var choice in choices) _deviceCombo.Items.Add(choice);
+                        var target = choices.FirstOrDefault(c => c.Value == _model.InputDevice) ?? choices.FirstOrDefault();
+                        if (target is not null) _deviceCombo.SelectedItem = target;
+                        _deviceCombo.EndUpdate();
+                    }
+                    finally
+                    {
+                        _populatingDevices = false;
+                    }
+                });
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        });
     }
 
     public void MicTestLevel(float rms) => _micTest.ReportLevel(rms);
@@ -742,6 +770,7 @@ internal sealed class OnboardingForm : Form
         Control anchor = _statusLabel;
         if (downloading)
         {
+            _progress.AccessibleName = L10n.T("模型下载进度");
             _progress.Size = new Size(Math.Min(_contentInnerWidth, S(460)), S(6));
             PlaceBelow(_progress, _statusLabel, 12);
             anchor = _progress;
@@ -754,6 +783,7 @@ internal sealed class OnboardingForm : Form
         if (downloading)
         {
             _actionButton.Text = L10n.T("取消下载");
+            _actionButton.AccessibleName = L10n.T("取消下载");
             _actionButton.Kind = FluentButtonKind.Secondary;
             _actionButton.Size = _actionButton.GetPreferredSize(Size.Empty);
             PlaceBelow(_actionButton, _detailLabel, 12);
@@ -762,6 +792,7 @@ internal sealed class OnboardingForm : Form
         else if (_model.AsrState is AsrState.ModelMissing or AsrState.Failed)
         {
             _actionButton.Text = !string.IsNullOrEmpty(_model.DownloadError) ? L10n.T("重试下载") : L10n.T("开始下载模型");
+            _actionButton.AccessibleName = _actionButton.Text;
             _actionButton.Kind = FluentButtonKind.Primary;
             _actionButton.Size = _actionButton.GetPreferredSize(Size.Empty);
             PlaceBelow(_actionButton, _detailLabel, 12);
@@ -787,6 +818,7 @@ internal sealed class OnboardingForm : Form
 
         if (_model.Trial.Kind == OnboardingTrialKind.Recording)
         {
+            _progress.AccessibleName = L10n.T("实时音量");
             _progress.Value = (int)Math.Round(Math.Clamp(MathF.Sqrt(Math.Max(0f, _model.TrialLevel) * 12f), 0f, 1f) * 100);
             _progress.Size = new Size(_contentInnerWidth, S(8));
             PlaceBelow(_progress, _trialBox, 10);
@@ -851,6 +883,17 @@ internal sealed class OnboardingForm : Form
     {
         if (_model.Step != OnboardingStep.Trial || _model.Trial.Kind != OnboardingTrialKind.Recording) return;
         _progress.Value = (int)Math.Round(Math.Clamp(MathF.Sqrt(Math.Max(0f, rms) * 12f), 0f, 1f) * 100);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _deviceEnumGeneration++;
+            _micTest.Stop();
+            _model.OnStepChanged = null;
+        }
+        base.Dispose(disposing);
     }
 
     private void HandleAction()

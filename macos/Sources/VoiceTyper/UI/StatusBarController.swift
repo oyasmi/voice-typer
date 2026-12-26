@@ -418,7 +418,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         } else {
             llmMenuItem.title = L("智能校对")
         }
-        llmMenuItem.isEnabled = state.llmConfigured && !state.isBusy
+        llmMenuItem.isEnabled = !state.isBusy
         assistMenuItem.state = state.assistEnabled ? .on : .off
         assistMenuItem.title = state.assistConfigured
             ? L("改写与回复")

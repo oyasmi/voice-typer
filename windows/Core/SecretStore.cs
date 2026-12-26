@@ -85,12 +85,12 @@ internal static class SecretStore
         }
 
         var legacyResult = readLegacy();
-        if (legacyResult.Status != SecretReadStatus.Ok || string.IsNullOrEmpty(legacyResult.ApiKey))
+        var legacyKey = (legacyResult.ApiKey ?? "").Trim();
+        if (legacyResult.Status != SecretReadStatus.Ok || legacyKey.Length == 0)
         {
             return legacyResult;
         }
 
-        var legacyKey = legacyResult.ApiKey;
         if (!writeNew(legacyKey))
         {
             AppLog.Warn("secret", "迁移独立密钥到新槽位失败，本次继续使用旧槽位密钥，下次启动重试");
@@ -98,7 +98,7 @@ internal static class SecretStore
         }
 
         var verified = readNew();
-        if (verified.Status != SecretReadStatus.Ok || !string.Equals(verified.ApiKey, legacyKey, StringComparison.Ordinal))
+        if (verified.Status != SecretReadStatus.Ok || !string.Equals((verified.ApiKey ?? "").Trim(), legacyKey, StringComparison.Ordinal))
         {
             AppLog.Warn("secret", "迁移独立密钥回读校验未通过，保留旧槽位不删除，本次继续使用旧槽位密钥");
             return (SecretReadStatus.Ok, legacyKey);

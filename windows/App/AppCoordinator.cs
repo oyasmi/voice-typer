@@ -415,13 +415,10 @@ internal sealed class AppCoordinator : IDisposable
         bool keyChanged = newApiKey is not null;
         bool assistKeyChanged = newAssistApiKey is not null;
         bool audioDeviceChanged = !string.Equals(_config.Audio.InputDevice, draft.Audio.InputDevice, StringComparison.Ordinal);
-        bool audioChanged = !AudioConfigEquals(_config.Audio, draft.Audio);
-        bool sectionsChanged = !(AsrConfigEquals(_config.Asr, draft.Asr) && LlmConfigEquals(_config.Llm, draft.Llm)
-            && HotkeyConfigEquals(_config.Hotkey, draft.Hotkey) && !audioChanged
-            && _config.Vocabulary.ContentEquals(draft.Vocabulary)
-            && _config.Assist.ValueEquals(draft.Assist));
+        var scope = ConfigUpdatePolicy.Diff(_config, draft, keyChanged, assistKeyChanged);
+        bool keepWarmChanged = _config.Audio.KeepWarm != draft.Audio.KeepWarm;
 
-        if ((keyChanged || assistKeyChanged || sectionsChanged) && IsDictating)
+        if ((keyChanged || assistKeyChanged || scope.BlocksDuringDictation()) && IsDictating)
         {
             // 尚未写任何东西就拒绝。
             throw new InvalidOperationException(L10n.T("正在录音/识别/输入，请等待当前听写完成后再保存此项设置"));
@@ -470,18 +467,20 @@ internal sealed class AppCoordinator : IDisposable
         }
 
         if (keyChanged)
-            _cachedCorrApiKey = string.IsNullOrEmpty(newApiKey) ? (SecretReadStatus.NotSaved, "") : (SecretReadStatus.Ok, newApiKey!);
+        {
+            var trimmed = newApiKey!.Trim();
+            _cachedCorrApiKey = trimmed.Length == 0 ? (SecretReadStatus.NotSaved, "") : (SecretReadStatus.Ok, trimmed);
+        }
         if (assistKeyChanged)
-            _cachedAssistApiKey = string.IsNullOrEmpty(newAssistApiKey) ? (SecretReadStatus.NotSaved, "") : (SecretReadStatus.Ok, newAssistApiKey!);
+        {
+            var trimmed = newAssistApiKey!.Trim();
+            _cachedAssistApiKey = trimmed.Length == 0 ? (SecretReadStatus.NotSaved, "") : (SecretReadStatus.Ok, trimmed);
+        }
 
-        bool requiresControllerRebuild = !HotkeyConfigEquals(_config.Hotkey, draft.Hotkey)
-            || _config.Assist.Enabled != draft.Assist.Enabled
-            || _config.Assist.TriggerValue != draft.Assist.TriggerValue
-            || !HotkeyConfigEquals(_config.Assist.Hotkey, draft.Assist.Hotkey)
-            || _config.Audio.KeepWarm != draft.Audio.KeepWarm;
+        bool requiresControllerRebuild = scope.RequiresHotkeyRestart() || keepWarmChanged;
         bool modelDirChanged = !string.Equals(_config.Asr.ModelDir, draft.Asr.ModelDir, StringComparison.Ordinal);
 
-        if (keyChanged || assistKeyChanged || sectionsChanged)
+        if (keyChanged || assistKeyChanged || scope.RequiresControllerHotUpdate())
         {
             if (requiresControllerRebuild || _controller is null)
             {
@@ -542,22 +541,6 @@ internal sealed class AppCoordinator : IDisposable
             : L10n.T("请先在「智能纠错」页填写 API Key，或切换为「完全独立配置」。"),
         _ => L10n.T("模型配置不完整。"),
     };
-
-    private static bool AsrConfigEquals(AsrConfig a, AsrConfig b) =>
-        a.Language == b.Language && a.Threads == b.Threads && a.ModelDir == b.ModelDir
-        && a.PreviewWindowSeconds == b.PreviewWindowSeconds && a.IdleUnloadMinutes == b.IdleUnloadMinutes
-        && a.PreloadOnLaunch == b.PreloadOnLaunch;
-
-    private static bool LlmConfigEquals(LlmConfig a, LlmConfig b) =>
-        a.Enabled == b.Enabled && a.BaseUrl == b.BaseUrl && a.Model == b.Model
-        && a.Temperature.Equals(b.Temperature) && a.MaxTokens == b.MaxTokens && a.Timeout.Equals(b.Timeout)
-        && a.Stream == b.Stream && a.TraceLog == b.TraceLog && a.TraceLogPath == b.TraceLogPath;
-
-    private static bool HotkeyConfigEquals(HotkeyConfig a, HotkeyConfig b) =>
-        a.Key == b.Key && a.Modifiers.SequenceEqual(b.Modifiers) && a.ModeValue == b.ModeValue;
-
-    private static bool AudioConfigEquals(AudioConfig a, AudioConfig b) =>
-        a.InputDevice == b.InputDevice && a.KeepWarm == b.KeepWarm;
 
     private void ReloadAndReevaluate()
     {
@@ -943,9 +926,12 @@ internal sealed class AppCoordinator : IDisposable
         controller.MicrophoneReady = () =>
         {
             _microphoneReady = true;
-            if (_config.UI.ReadySound) ReadyCuePlayer.Play();
-            // 防闪烁延迟还没到：交给计时器到点后直接显示"录音中"。
-            if (_hudShowTimer is null) ShowHudRecording(controller);
+            // 防闪烁延迟还没到：交给计时器到点后随「录音中」浮窗一起提示，避免短按误响。
+            if (_hudShowTimer is null)
+            {
+                if (_config.UI.ReadySound) ReadyCuePlayer.Play();
+                ShowHudRecording(controller);
+            }
             // 引导页的"录音中"也以麦克风真正出声为准。
             ForwardToOnboarding(new OnboardingDictationEvent.RecordingStarted());
         };
@@ -1088,7 +1074,11 @@ internal sealed class AppCoordinator : IDisposable
         {
             CancelPendingHudShow();
             if (_currentState.State != AppState.Recording) return;
-            if (_microphoneReady) ShowHudRecording(controller);
+            if (_microphoneReady)
+            {
+                if (_config.UI.ReadySound) ReadyCuePlayer.Play();
+                ShowHudRecording(controller);
+            }
             else _hud?.ShowPreparing(theme, preparingStatus);
         };
         _hudShowTimer = timer;
@@ -1797,10 +1787,14 @@ internal sealed class AppCoordinator : IDisposable
         }
     }
 
-    private bool IsLlmConfiguredForQuickToggle() =>
-        !string.IsNullOrWhiteSpace(_config.Llm.BaseUrl)
-        && !string.IsNullOrWhiteSpace(_config.Llm.Model)
-        && LoadCachedApiKey(SecretSlot.LlmCorrection) is { Status: SecretReadStatus.Ok, ApiKey.Length: > 0 };
+    private bool IsLlmConfiguredForQuickToggle()
+    {
+        if (string.IsNullOrWhiteSpace(_config.Llm.BaseUrl) || string.IsNullOrWhiteSpace(_config.Llm.Model))
+            return false;
+        var keyResult = LoadCachedApiKey(SecretSlot.LlmCorrection);
+        var key = keyResult.Status == SecretReadStatus.Ok ? (keyResult.ApiKey ?? "").Trim() : "";
+        return key.Length > 0 || LlmEndpoint.AllowsEmptyApiKey(_config.Llm.BaseUrl);
+    }
 
     private void RefreshTrayInputDevicesAsync()
     {

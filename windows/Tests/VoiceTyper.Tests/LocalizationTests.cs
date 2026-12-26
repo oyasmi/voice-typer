@@ -263,8 +263,7 @@ public class LocalizationTests
     [Fact]
     public void LookupFallsBackToChineseWhenUntranslated()
     {
-        L10n.SetLanguage(AppLanguage.En);
-        try
+        using (L10n.UseLanguageForTest(AppLanguage.En))
         {
             Assert.Equal("这条文案不存在于英文表", L10n.T("这条文案不存在于英文表"));
             Assert.Equal("Ready", L10n.T("就绪"));
@@ -274,9 +273,33 @@ public class LocalizationTests
             Assert.Equal("Exported 1 vocabulary entry.", L10n.P("已导出 {0} 条词汇。", 1, 1));
             Assert.Equal("Exported 3 vocabulary entries.", L10n.P("已导出 {0} 条词汇。", 3, 3));
         }
-        finally
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task UseLanguageForTest_IsolatesConcurrentAsyncFlows()
+    {
+        var ready = new System.Threading.Tasks.TaskCompletionSource(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new System.Threading.Tasks.TaskCompletionSource(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var enTask = System.Threading.Tasks.Task.Run(async () =>
         {
-            L10n.SetLanguage(AppLanguage.Zh);
+            using (L10n.UseLanguageForTest(AppLanguage.En))
+            {
+                ready.SetResult();
+                await release.Task;
+                Assert.Equal(AppLanguage.En, L10n.Current);
+                Assert.Equal("Ready", L10n.T("就绪"));
+            }
+        });
+
+        await ready.Task;
+        using (L10n.UseLanguageForTest(AppLanguage.Zh))
+        {
+            Assert.Equal(AppLanguage.Zh, L10n.Current);
+            Assert.Equal("就绪", L10n.T("就绪"));
+            release.SetResult();
+            await enTask;
+            Assert.Equal(AppLanguage.Zh, L10n.Current);
         }
     }
 

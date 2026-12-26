@@ -318,7 +318,7 @@ final class AppCoordinator {
             language: config.asr.language,
             inputDevice: config.audio.inputDevice,
             llmEnabled: config.llm.enabled,
-            llmConfigured: !config.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            llmConfigured: isLLMConfiguredForQuickToggle(),
             llmTraceLog: config.llm.traceLog,
             assistEnabled: config.assist.enabled,
             assistConfigured: isAssistConfiguredForQuickToggle(),
@@ -445,7 +445,13 @@ final class AppCoordinator {
             self?.applyQuickSetting { $0.audio.inputDevice = value }
         }
         statusBarController.onToggleLLM = { [weak self] in
-            self?.applyQuickSetting { $0.llm.enabled.toggle() }
+            guard let self else { return }
+            if !self.config.llm.enabled, !self.isLLMConfiguredForQuickToggle() {
+                self.userOpenedSetup = true
+                self.setupControllerIfNeeded(forceShow: true, preferredTab: .recognition)
+                return
+            }
+            self.applyQuickSetting { $0.llm.enabled.toggle() }
         }
         statusBarController.onToggleAssist = { [weak self] in
             guard let self else { return }
@@ -462,8 +468,20 @@ final class AppCoordinator {
         }
     }
 
+    private func isLLMConfiguredForQuickToggle() -> Bool {
+        let baseURL = config.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = config.llm.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !baseURL.isEmpty, !model.isEmpty else { return false }
+        let key = KeychainStore.loadAPIKey(slot: .llmCorrection).trimmingCharacters(in: .whitespacesAndNewlines)
+        return !key.isEmpty || LLMEndpoint.allowsEmptyAPIKey(for: baseURL)
+    }
+
     /// 菜单点击「最近结果」条目：写入普通纯文本，并根据系统返回值提示结果。
     private func copyHistoryEntry(_ id: UUID) {
+        guard !isDictating else {
+            recordingHUDController?.showError(L("请等待当前听写完成后再复制"))
+            return
+        }
         guard let entry = dictationHistory.entries.first(where: { $0.id == id }) else { return }
         if textInsertionService.copyToClipboard(text: entry.text) {
             recordingHUDController?.showCopiedToClipboard()
@@ -1043,7 +1061,7 @@ final class AppCoordinator {
         }
         modelDownloadCoordinator.onSucceeded = { [weak self] in
             guard let self else { return }
-            await self.asrService.reload()
+            await self.prepareEngineForLaunch()
             self.reevaluateReadiness()
         }
         modelDownloadCoordinator.onCancelled = { [weak self] in

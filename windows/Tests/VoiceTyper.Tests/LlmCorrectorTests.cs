@@ -384,10 +384,8 @@ public class LlmCorrectorTests
     [Fact]
     public async Task Timeout_UnderEnglishLocalization_ClassifiesAsTimeoutNotNetwork()
     {
-        var previous = VoiceTyper.Support.L10n.Current;
-        try
+        using (VoiceTyper.Support.L10n.UseLanguageForTest(VoiceTyper.Support.AppLanguage.En))
         {
-            VoiceTyper.Support.L10n.Apply(VoiceTyper.Support.AppLanguage.En);
             var corrector = MakeCorrector(_ => throw new TaskCanceledException("simulated timeout"));
             var report = await corrector.CorrectWithReportAsync("hello world");
             Assert.True(report.Outcome.DidFallBack);
@@ -395,10 +393,6 @@ public class LlmCorrectorTests
 
             var assistTimeoutEx = new LlmException(LlmErrorKind.Timeout, VoiceTyper.Support.L10n.T("LLM 请求超时"));
             Assert.Equal(AssistFailureReason.Timeout, LlmAssistant.ClassifyFailure(assistTimeoutEx));
-        }
-        finally
-        {
-            VoiceTyper.Support.L10n.Apply(previous);
         }
     }
 

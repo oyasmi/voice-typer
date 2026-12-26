@@ -17,6 +17,9 @@ struct RecognitionSettingsView: View {
                     Text(L("10 分钟")).tag(10)
                     Text(L("30 分钟")).tag(30)
                     Text(L("从不")).tag(0)
+                    if ![5, 10, 30, 0].contains(vm.idleUnloadMinutes) {
+                        Text(LF("%d 分钟", vm.idleUnloadMinutes)).tag(vm.idleUnloadMinutes)
+                    }
                 }
 
                 Toggle(L("启动时预加载模型"), isOn: Binding(
@@ -93,7 +96,7 @@ struct RecognitionSettingsView: View {
                             .accessibilityLabel(L("最大 Token"))
                             .frame(width: 68)
                             .multilineTextAlignment(.trailing)
-                        Stepper("", value: $vm.llmMaxTokens, in: 64...4096, step: 64)
+                        Stepper("", value: $vm.llmMaxTokens, in: 64...8192, step: 64)
                             .labelsHidden()
                             .accessibilityLabel(L("调整最大 Token"))
                     }
@@ -105,7 +108,7 @@ struct RecognitionSettingsView: View {
                             .accessibilityLabel(L("超时（秒）"))
                             .frame(width: 56)
                             .multilineTextAlignment(.trailing)
-                        Stepper("", value: $vm.llmTimeout, in: 1...30, step: 1)
+                        Stepper("", value: $vm.llmTimeout, in: 1...120, step: 1)
                             .labelsHidden()
                             .accessibilityLabel(L("调整超时秒数"))
                     }

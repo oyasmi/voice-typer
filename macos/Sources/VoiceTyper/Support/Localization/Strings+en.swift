@@ -137,6 +137,8 @@ extension L10n {
         "超时（秒）": "Timeout (seconds)",
         "测试校对": "Test Proofreading",
         "智能校对": "AI Proofreading",
+        "%d 分钟": "%d min",
+        "请等待当前听写完成后再复制": "Wait for the current dictation to finish before copying",
         "用 OpenAI 兼容接口对识别结果做二次校对（修正同音错字、口语填充词等）。留空 Base URL 则不启用。":
             "Runs the recognized text through an OpenAI-compatible endpoint to fix homophone errors, filler words and the like. Leave the base URL empty to keep it off.",
         "SenseVoice-Small · int8 · 已就绪": "SenseVoice-Small · int8 · ready",

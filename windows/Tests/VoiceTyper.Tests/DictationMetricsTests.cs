@@ -171,5 +171,8 @@ public class DictationMetricsTests
         var line = m.SummaryLine();
         Assert.Contains("finalize_timeout=1", line);
         Assert.Contains("llm_fail=timeout", line);
+
+        m.Timings.LlmFallback = AsrSessionTimings.LlmFallbackKind.Empty;
+        Assert.Contains("llm_fail=empty", m.SummaryLine());
     }
 }

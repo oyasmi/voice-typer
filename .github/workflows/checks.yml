@@ -1,0 +1,237 @@
+name: Cross-platform consistency checks
+
+# 轻量静态门禁（Ubuntu）：覆盖版本号对齐、双端提示词逐字节一致、Xcode 工程同步、
+# Python 离线评估脚本单测，以及 macOS 本地化与括号配对静态检查。
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Consistency & static checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Verify version parity (6 places + build/assembly versions)
+        run: |
+          python3 - <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+
+          pbxproj = open("macos/VoiceTyper.xcodeproj/project.pbxproj", encoding="utf-8").read()
+          mac_versions = sorted(set(re.findall(r"MARKETING_VERSION\s*=\s*([^;]+);", pbxproj)))
+          if len(mac_versions) != 1:
+              sys.exit(f"macOS MARKETING_VERSION 不唯一: {mac_versions}")
+          ver = mac_versions[0].strip().strip('"')
+
+          gen_rb = open("macos/scripts/generate_xcodeproj.rb", encoding="utf-8").read()
+          rb_versions = sorted(set(re.findall(r"MARKETING_VERSION['\"]\s*(?:,|\s*\]\s*=)\s*['\"]([^'\"]+)['\"]", gen_rb)))
+          if rb_versions != [ver]:
+              sys.exit(f"generate_xcodeproj.rb 版本不一致: {rb_versions} vs {ver}")
+
+          major, minor, patch = (int(x) for x in ver.split("."))
+          expected_build = str(major * 10000 + minor * 100 + patch)
+          pbx_builds = sorted(set(re.findall(r"CURRENT_PROJECT_VERSION\s*=\s*([^;]+);", pbxproj)))
+          rb_builds = sorted(set(re.findall(r"CURRENT_PROJECT_VERSION['\"]\s*(?:,|\s*\]\s*=)\s*['\"]([^'\"]+)['\"]", gen_rb)))
+          if [b.strip().strip('"') for b in pbx_builds] != [expected_build] or rb_builds != [expected_build]:
+              sys.exit(f"CURRENT_PROJECT_VERSION 不一致: pbx={pbx_builds} rb={rb_builds} expected={expected_build}")
+
+          root = ET.parse("windows/VoiceTyper.csproj").getroot()
+          win_ver = (root.findtext(".//Version") or "").strip()
+          win_asm = (root.findtext(".//AssemblyVersion") or "").strip()
+          win_file = (root.findtext(".//FileVersion") or "").strip()
+          if win_ver != ver or win_asm != f"{ver}.0" or win_file != f"{ver}.0":
+              sys.exit(f"VoiceTyper.csproj 版本不一致: {win_ver}/{win_asm}/{win_file} vs {ver}")
+
+          manifest = open("windows/app.manifest", encoding="utf-8").read()
+          m_manifest = re.search(r'<assemblyIdentity\b[^>]*\bversion="([0-9]+\.[0-9]+\.[0-9]+)(?:\.[0-9]+)?"', manifest)
+          if not m_manifest or m_manifest.group(1) != ver:
+              sys.exit(f"app.manifest 版本不一致: {m_manifest.group(1) if m_manifest else None} vs {ver}")
+
+          bat = open("windows/build.bat", encoding="utf-8").read()
+          m_bat = re.search(r'set\s+VERSION=([0-9]+\.[0-9]+\.[0-9]+)', bat)
+          if not m_bat or m_bat.group(1) != ver:
+              sys.exit(f"build.bat 版本不一致: {m_bat.group(1) if m_bat else None} vs {ver}")
+
+          iss = open("windows/installer/VoiceTyper.iss", encoding="utf-8").read()
+          m_iss = re.search(r'#define\s+AppVersion\s+"([^"]+)"', iss)
+          if not m_iss or m_iss.group(1) != ver:
+              sys.exit(f"VoiceTyper.iss 版本不一致: {m_iss.group(1) if m_iss else None} vs {ver}")
+
+          print(f"Version parity OK: {ver} (build {expected_build})")
+          PY
+
+      - name: Verify shared prompt byte identity
+        run: |
+          set -euo pipefail
+          for name in correction.md assist.md generate.md; do
+            diff -u "macos/Resources/$name" "windows/Resources/$name"
+          done
+          echo "All prompt files match byte-for-byte."
+
+      - name: Verify bidirectional Xcode project Swift file sync
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          pbx = open("macos/VoiceTyper.xcodeproj/project.pbxproj", encoding="utf-8").read()
+          pbx_swift = set(re.findall(r"\b([A-Za-z0-9_+.-]+\.swift)\b", pbx))
+          pbx_swift.discard("sourcecode.swift")
+          disk_swift = {
+              fn for root in ("macos/Sources", "macos/Tests")
+              for _, _, fns in os.walk(root) for fn in fns if fn.endswith(".swift")
+          }
+          missing_in_pbx = sorted(disk_swift - pbx_swift)
+          missing_on_disk = sorted(pbx_swift - disk_swift)
+          if missing_in_pbx or missing_on_disk:
+              sys.exit(f"pbxproj sync mismatch: missing_in_pbx={missing_in_pbx}, missing_on_disk={missing_on_disk}")
+          print(f"pbxproj sync OK: {len(disk_swift)} Swift files")
+          PY
+
+      - name: Run Python eval desktop unit tests
+        run: python3 -B macos/scripts/test_eval_desktop.py
+
+      - name: Run macOS L10n & Swift brace balance static checks
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          errors = []
+
+          def parse_swift_str(s, idx):
+              idx += 1
+              out = []
+              while idx < len(s):
+                  ch = s[idx]
+                  if ch == "\\":
+                      nxt = s[idx + 1]
+                      if nxt == "n": out.append("\n")
+                      elif nxt == "t": out.append("\t")
+                      elif nxt == "r": out.append("\r")
+                      elif nxt == '"': out.append('"')
+                      elif nxt == "\\": out.append("\\")
+                      elif nxt == "u" and s[idx + 2] == "{":
+                          end = s.index("}", idx + 3)
+                          out.append(chr(int(s[idx + 3:end], 16)))
+                          idx = end + 1
+                          continue
+                      else:
+                          out.append(nxt)
+                      idx += 2
+                      continue
+                  if ch == '"':
+                      return "".join(out), idx + 1
+                  out.append(ch)
+                  idx += 1
+              raise ValueError("unterminated string")
+
+          en_text = open("macos/Sources/VoiceTyper/Support/Localization/Strings+en.swift", encoding="utf-8").read()
+          pairs = {}
+          i = 0
+          while i < len(en_text):
+              m = re.search(r'"(?:\\.|[^"\\])*"\s*:\s*"(?:\\.|[^"\\])*"', en_text[i:])
+              if not m:
+                  break
+              k, nxt = parse_swift_str(en_text, i + m.start())
+              q = en_text.index('"', en_text.index(":", nxt) + 1)
+              v, end = parse_swift_str(en_text, q)
+              pairs[k] = v
+              i = end
+
+          ph_re = re.compile(r'%(?:\d+\$)?[-+ #0]*\d*(?:\.\d+)?(?:ll|hh|l|h|z|t)?[@dDuUxXoOfeEgGcCsSp%]')
+          for k, v in pairs.items():
+              if sorted(x for x in ph_re.findall(k) if x != "%%") != sorted(x for x in ph_re.findall(v) if x != "%%"):
+                  errors.append(f"Placeholder mismatch: {k!r} vs {v!r}")
+              for bad in ("...", "cancelled", "Save and Apply", "HUD"):
+                  if bad in v:
+                      errors.append(f"Style lint ({bad}): {v!r}")
+              if re.search(r"[，。；：？！（）【】「」]", v):
+                  errors.append(f"Fullwidth punct: {v!r}")
+
+          for dp, _, fns in os.walk("macos/Sources"):
+              for fn in fns:
+                  if not fn.endswith(".swift"):
+                      continue
+                  txt = open(os.path.join(dp, fn), encoding="utf-8").read()
+                  for m in re.finditer(r'\b(?:L|LF)\(\s*"((?:\\.|[^"\\])*)"', txt):
+                      k, _ = parse_swift_str('"' + m.group(1) + '"', 0)
+                      if k not in pairs:
+                          errors.append(f"Missing L10n key in {fn}: {k!r}")
+
+          def check_balance(path):
+              s = open(path, encoding="utf-8").read()
+              i, n = 0, len(s)
+              b = p = sq = 0
+              while i < n:
+                  c = s[i]
+                  if c == "/" and i + 1 < n and s[i + 1] == "/":
+                      while i < n and s[i] != "\n": i += 1
+                      continue
+                  if c == "/" and i + 1 < n and s[i + 1] == "*":
+                      d = 1; i += 2
+                      while i < n and d > 0:
+                          if s[i] == "/" and i + 1 < n and s[i + 1] == "*": d += 1; i += 2; continue
+                          if s[i] == "*" and i + 1 < n and s[i + 1] == "/": d -= 1; i += 2; continue
+                          i += 1
+                      continue
+                  h = 0; j = i
+                  while j < n and s[j] == "#": h += 1; j += 1
+                  if j < n and s[j] == '"':
+                      multi = s[j:j + 3] == '"""'
+                      delim = '"""' if multi else '"'
+                      esc = "\\" + ("#" * h)
+                      end = delim + ("#" * h)
+                      i = j + len(delim)
+                      while i < n:
+                          if s.startswith(esc + "(", i):
+                              i += len(esc) + 2; ip = 1
+                              while i < n and ip > 0:
+                                  if s[i] == "(": ip += 1
+                                  elif s[i] == ")": ip -= 1
+                                  elif s[i] == '"':
+                                      i += 1
+                                      while i < n and s[i] != '"':
+                                          if s[i] == "\\": i += 2; continue
+                                          i += 1
+                                  i += 1
+                              continue
+                          if s.startswith(esc, i) and i + len(esc) < n:
+                              i += len(esc) + 1; continue
+                          if s.startswith(end, i):
+                              i += len(end); break
+                          i += 1
+                      continue
+                  if c == "{": b += 1
+                  elif c == "}": b -= 1
+                  elif c == "(": p += 1
+                  elif c == ")": p -= 1
+                  elif c == "[": sq += 1
+                  elif c == "]": sq -= 1
+                  if b < 0 or p < 0 or sq < 0:
+                      return f"{path}: negative balance b={b} p={p} sq={sq}"
+                  i += 1
+              if (b, p, sq) != (0, 0, 0):
+                  return f"{path}: nonzero balance b={b} p={p} sq={sq}"
+              return None
+
+          count = 0
+          for root in ("macos/Sources", "macos/Tests"):
+              for dp, _, fns in os.walk(root):
+                  for fn in fns:
+                      if fn.endswith(".swift"):
+                          count += 1
+                          err = check_balance(os.path.join(dp, fn))
+                          if err:
+                              errors.append(err)
+
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print(f"Static checks OK: {len(pairs)} L10n pairs, {count} Swift files balanced.")
+          PY

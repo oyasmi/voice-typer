@@ -490,7 +490,7 @@ final class RecordingHUDController: NSWindowController {
 
     /// 用户从「最近结果」菜单复制后的确认。用户主动操作，不受「不显示」影响。
     func showCopiedToClipboard() {
-        guard phase != .recording, phase != .recognizing else { return }
+        guard phase != .recording, phase != .recognizing, phase != .readingSelection else { return }
         showTransient(
             status: L("已复制到剪贴板"),
             message: "",
@@ -504,6 +504,7 @@ final class RecordingHUDController: NSWindowController {
 
     /// 识别跑通但结果为空的一次性提示。
     func showNoSpeech() {
+        guard phase != .readingSelection else { return }
         let detail = L("没听到说话内容，请确认麦克风未静音、输入设备选择正确。")
         showTransient(
             status: L("没有识别到内容"),
@@ -518,7 +519,7 @@ final class RecordingHUDController: NSWindowController {
 
     /// "已取消"提示浮层，约 1.0s 后自动隐藏（用户按 Esc 取消录音）。
     func showCanceled() {
-        guard !suppressesProgressHUD else { return }
+        guard !suppressesProgressHUD, phase != .readingSelection else { return }
         showTransient(
             status: L("已取消"),
             message: "",
@@ -1482,6 +1483,11 @@ final class RecordingHUDController: NSWindowController {
         let highContrast = HUDMotion.increaseContrast
         opticalBorderView.setHighContrast(highContrast)
         keycapBadgeView.setHighContrast(highContrast)
+        if HUDMotion.reduceMotion {
+            stopShimmer()
+        } else if isCorrecting, phase == .recognizing, warningRestoreWorkItem == nil {
+            startShimmer()
+        }
         if warningRestoreWorkItem == nil {
             statusLabel.textColor = effectiveStatusTextColor
         }

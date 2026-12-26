@@ -165,6 +165,7 @@ internal static class HotwordCompiler
     {
         var startedAt = Stopwatch.GetTimestamp();
         var collected = new List<int[]>();
+        var seenSequences = new HashSet<string>(StringComparer.Ordinal);
         var entries = new List<(string, HotwordCompileReport.Status)>();
 
         foreach (var entry in vocabulary.Entries)
@@ -181,11 +182,18 @@ internal static class HotwordCompiler
                     case SurfaceKind.Sequences:
                         foreach (var sequence in result.Sequences)
                         {
+                            var key = string.Join(",", sequence);
+                            if (seenSequences.Contains(key))
+                            {
+                                added = true;
+                                continue;
+                            }
                             if (collected.Count >= MaxTotalSequences)
                             {
                                 hitLimit = true;
                                 break;
                             }
+                            seenSequences.Add(key);
                             collected.Add(sequence);
                             added = true;
                         }
