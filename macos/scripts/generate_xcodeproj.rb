@@ -30,8 +30,8 @@ project.root_object.development_region = 'zh-Hans'
 project.root_object.known_regions = %w[zh-Hans en Base]
 project.build_configuration_list.set_setting('SWIFT_VERSION', '6.0')
 project.build_configuration_list.set_setting('MACOSX_DEPLOYMENT_TARGET', '14.0')
-project.build_configuration_list.set_setting('MARKETING_VERSION', '3.7.1')
-project.build_configuration_list.set_setting('CURRENT_PROJECT_VERSION', '30701')
+project.build_configuration_list.set_setting('MARKETING_VERSION', '3.7.2')
+project.build_configuration_list.set_setting('CURRENT_PROJECT_VERSION', '30702')
 
 app_target = project.new_target(:application, TARGET_NAME, :osx, '14.0')
 app_target.product_name = TARGET_NAME
@@ -58,8 +58,8 @@ app_target.build_configurations.each do |config|
   settings['CODE_SIGN_STYLE'] = 'Automatic'
   settings['SWIFT_VERSION'] = '6.0'
   settings['MACOSX_DEPLOYMENT_TARGET'] = '14.0'
-  settings['MARKETING_VERSION'] = '3.7.1'
-  settings['CURRENT_PROJECT_VERSION'] = '30701'
+  settings['MARKETING_VERSION'] = '3.7.2'
+  settings['CURRENT_PROJECT_VERSION'] = '30702'
   # 强化运行时是被 notarytool 公证接受的前提条件（见 macos/DEVELOPMENT.md「签名与公证」）。
   # 与是否使用 Developer ID 签名无关：即使沿用默认的 ad-hoc 本机签名，Xcode 也允许打开
   # 这个开关，只是 ad-hoc 产物本来就无法通过公证——打开它不影响本机开发/测试流程。
