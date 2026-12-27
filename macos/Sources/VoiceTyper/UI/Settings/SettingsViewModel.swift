@@ -1514,7 +1514,7 @@ final class SettingsViewModel {
         let summaryMessage = (added > 0 || merged > 0)
             ? LF("已导入 %d 条新增、%d 条合并。", added, merged)
             : L("未发现可导入的新词汇。")
-        let summaryKind: FeedbackKind = (added > 0 || merged > 0) ? .success : .info
+        let summaryKind: SettingsMessageKind = (added > 0 || merged > 0) ? .success : .info
         commitVocabulary(preserveMessage: added > 0 || merged > 0)
         vocabularyMessage = summaryMessage
         vocabularyMessageKind = summaryKind

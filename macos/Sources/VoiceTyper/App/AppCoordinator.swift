@@ -101,7 +101,7 @@ final class AppCoordinator {
     /// 系统唤醒 / 解锁尾沿防抖任务（0.35s）：避免先到的 `didWake` 吃掉真正有效的 `screenIsUnlocked`。
     private var pendingResumeReinstallWorkItem: DispatchWorkItem?
     /// 设置页热键录制器主动挂起全局热键期间的保护标志，防止锁屏解锁擅自提前恢复 tap。
-    private var isHotkeySuspendedByRecorder = false
+    var isHotkeySuspendedByRecorder = false
     /// 唤醒发生在识别/校对进行中时延后到本段听写收尾后补装热键监听。
     private var needsHotkeyReinstallAfterDictation = false
     /// 系统睡眠/锁屏通知观察者（RAII 自动在释放时反注册，兼容 Swift 6 nonisolated deinit）。
@@ -841,7 +841,7 @@ final class AppCoordinator {
     }
 
     /// 投递到主线程下一轮再重评：调用方正处在别的对象的流程中间（窗口关闭、引擎状态变化）时用它。
-    private func reevaluateReadinessSoon() {
+    func reevaluateReadinessSoon() {
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated { self?.reevaluateReadiness() }
         }
