@@ -994,7 +994,7 @@ actor LLMAssistant {
                         let start = i - neededMatches + 1
                         let unit = String(chars[start..<(start + period)])
                         let nonEmptyUnit = unit.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let isDividerOnly = nonEmptyUnit.allSatisfy { dividerCharacters.contains($0) }
+                        let isDividerOnly = nonEmptyUnit.allSatisfy { $0.isWhitespace || dividerCharacters.contains($0) }
                         if !nonEmptyUnit.isEmpty && !isDividerOnly {
                             let inOriginal = originalSelectedText?.contains(unit) ?? false
                             if !inOriginal {

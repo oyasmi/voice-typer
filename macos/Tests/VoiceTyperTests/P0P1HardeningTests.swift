@@ -331,9 +331,11 @@ final class P0P1HardeningTests: XCTestCase {
     }
 
     func testUpdateCheckerValidatesHostAndComparesPrereleaseVersions() {
-        XCTAssertNotNil(UpdateChecker.validatedReleaseURL(URL(string: "https://github.com/owner/repo/releases/tag/v3.6.7")))
+        XCTAssertNotNil(UpdateChecker.validatedReleaseURL(URL(string: "https://github.com/oyasmi/voice-typer/releases/tag/v3.6.7")))
+        XCTAssertNil(UpdateChecker.validatedReleaseURL(URL(string: "https://github.com/owner/repo/releases/tag/v3.6.7")))
+        XCTAssertNil(UpdateChecker.validatedReleaseURL(URL(string: "https://user@github.com/oyasmi/voice-typer/releases/tag/v3.6.7")))
         XCTAssertNil(UpdateChecker.validatedReleaseURL(URL(string: "https://evil.example.com/releases")))
-        XCTAssertNil(UpdateChecker.validatedReleaseURL(URL(string: "http://github.com/owner/repo/releases")))
+        XCTAssertNil(UpdateChecker.validatedReleaseURL(URL(string: "http://github.com/oyasmi/voice-typer/releases")))
 
         XCTAssertEqual(UpdateChecker.compareVersionStrings("3.6.7", "3.6.7-beta.1"), .orderedDescending)
         XCTAssertEqual(UpdateChecker.compareVersionStrings("3.6.7-rc.1", "3.6.7-beta.2"), .orderedDescending)

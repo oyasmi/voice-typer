@@ -83,6 +83,7 @@ final class AssistControllerTests: XCTestCase {
         private(set) var temporaryCopies: [(text: String, restoreAfter: TimeInterval)] = []
         private(set) var deferredTemporaryCopyFlags: [Bool] = []
         private(set) var scheduledDeferredRestoreDelays: [TimeInterval] = []
+        private var hasDeferredCopyPending = false
         var insertResult: TextInsertionResult = .inserted(.accessibility)
         var replaceResult: TextInsertionResult = .inserted(.paste)
         var canCopy = true
@@ -116,10 +117,14 @@ final class AssistControllerTests: XCTestCase {
         ) -> Bool {
             temporaryCopies.append((text, restoreAfter))
             deferredTemporaryCopyFlags.append(deferRestoreUntilDismiss)
+            hasDeferredCopyPending = canCopy && deferRestoreUntilDismiss
             return canCopy
         }
 
         func scheduleDeferredClipboardRestore(after delay: TimeInterval) {
+            // 与真实 TextInsertionService 幂等守卫保持一致：仅当延迟恢复快照存在且尚未启动时才登记。
+            guard hasDeferredCopyPending else { return }
+            hasDeferredCopyPending = false
             scheduledDeferredRestoreDelays.append(delay)
         }
     }
