@@ -287,19 +287,33 @@ jobs:
           VOICETYPER_REQUIRE_MODEL: "1"
         run: |
           $ErrorActionPreference = "Stop"
-          $logPath = Join-Path $env:RUNNER_TEMP "windows-model-tests.log"
-          dotnet test VoiceTyper.sln -c Release --no-build --filter "Category=Model" --logger "console;verbosity=normal" 2>&1 | Tee-Object -FilePath $logPath
+          $trxPath = Join-Path $env:RUNNER_TEMP "windows-model-tests.trx"
+          if (Test-Path -LiteralPath $trxPath) {
+            Remove-Item -LiteralPath $trxPath -Force
+          }
+          dotnet test VoiceTyper.sln -c Release --no-build --filter "Category=Model" `
+            --logger "console;verbosity=normal" `
+            --logger "trx;LogFileName=windows-model-tests.trx" `
+            --results-directory $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) {
             throw "Windows 模型测试执行失败（exit=$LASTEXITCODE）。"
           }
-          $summary = Select-String -Path $logPath -Pattern 'Passed:\s*(\d+),\s*Skipped:\s*(\d+)' | Select-Object -Last 1
-          if (-not $summary) {
-            throw "未能从模型测试输出解析通过/跳过计数。"
+          if (-not (Test-Path -LiteralPath $trxPath -PathType Leaf)) {
+            throw "未能找到模型测试结果文件：$trxPath"
           }
-          $passed = [int]$summary.Matches[0].Groups[1].Value
-          $skipped = [int]$summary.Matches[0].Groups[2].Value
-          if ($passed -le 0 -or $skipped -ne 0) {
-            throw "模型测试计数异常：passed=$passed skipped=$skipped（要求 passed>0 且 skipped=0）。"
+          [xml]$trx = Get-Content -LiteralPath $trxPath -Raw -Encoding utf8
+          $counters = $trx.TestRun.ResultSummary.Counters
+          if (-not $counters) {
+            throw "未能从模型测试 TRX 解析计数摘要。"
+          }
+          $total = [int]$counters.total
+          $passed = [int]$counters.passed
+          $failed = [int]$counters.failed
+          $notExecuted = [int]$counters.notExecuted
+          $skipped = $total - $passed - $failed
+          Write-Host "Model tests: total=$total passed=$passed failed=$failed notExecuted=$notExecuted skipped=$skipped"
+          if ($passed -le 0 -or $failed -ne 0 -or $notExecuted -ne 0 -or $skipped -ne 0) {
+            throw "模型测试计数异常：total=$total passed=$passed failed=$failed notExecuted=$notExecuted skipped=$skipped（要求 passed>0 且无失败/跳过）。"
           }
 
       - name: Build & package installers and portable zips
