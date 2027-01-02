@@ -1,6 +1,6 @@
 # VoiceTyper macOS 架构总账
 
-> **定位**：本文是 `macos/`（Apple Silicon，macOS 14+，Swift 6）的现行架构权威总账（当前源码版本 **3.7.2**）。具体跨平台功能规格见 [dev-docs/specs/](../dev-docs/specs/README.md)，真机验收清单见 [dev-docs/verification/](../dev-docs/verification/README.md)，构建与配置字段见 [DEVELOPMENT.md](DEVELOPMENT.md)，早期批次逐轮实施明细可从 git 历史查阅。
+> **定位**：本文是 `macos/`（Apple Silicon，macOS 14+，Swift 6）的现行架构权威总账（当前源码版本 **3.7.3**）。具体跨平台功能规格见 [dev-docs/specs/](../dev-docs/specs/README.md)，真机验收清单见 [dev-docs/verification/](../dev-docs/verification/README.md)，构建与配置字段见 [DEVELOPMENT.md](DEVELOPMENT.md)，早期批次逐轮实施明细可从 git 历史查阅。
 
 ---
 
@@ -89,7 +89,7 @@ VoiceTyper macOS 为**单进程、前后端一体、默认完全离线**的菜�
 | D9 | HUD 渲染与「不显示」语义 | **严禁对 `NSVisualEffectView` 做 `layer.transform`**；HUD 保持完全鼠标穿透（`ignoresMouseEvents = true`）；「不显示」仅隐藏过程态，保留错误、无语音与主动复制提示。 |
 | D10 | 版本更新 | 仅菜单手动「检查更新…」，**不引入 Sparkle、不做后台联网轮询**。 |
 | D11 | 改写与回复边界 | 新装默认开启（`assist.enabled = true`，未配置 AI 时共享热键仅做零延迟只读 L1 保护选区，跳过 L2 剪贴板），遵循 `INV-1`–`INV-6`（零静默读屏、零指令污染、选区可编辑性硬上限、原地替换走 `replaceSelection` 一步撤销、回复与只读/无法确认走不抢焦点 `ResultCardController` + 顶部重复制按钮 + 关卡后 30s 剪贴板恢复）。 |
-| D12 | 版本号口径 | 双端同步发布，当前源码版本号 **3.7.2**（CI `release.yml` 强制校验 `MARKETING_VERSION` 与 Windows `<Version>` 一致）。 |
+| D12 | 版本号口径 | 双端同步发布，当前源码版本号 **3.7.3**（CI `release.yml` 强制校验 `MARKETING_VERSION` 与 Windows `<Version>` 一致）。 |
 
 ---
 
@@ -127,6 +127,7 @@ VoiceTyper macOS 为**单进程、前后端一体、默认完全离线**的菜�
 | **3.7.0** | 共享热键与结果保护、意图评估与选区可靠性加固（异常响应拦截、多段选区与占位符守卫、可取消慢选区探测） | [006](../dev-docs/specs/006-safe-assist/design.md) · [007](../dev-docs/specs/007-intent-and-responsiveness/design.md) · [008](../dev-docs/specs/008-assist-reliability/design.md) | 已随 `v3.7.0` 发布；原生宿主与真机行为按清单持续验收 |
 | **3.7.1** | 常驻稳定性与响应加固（首包/断流保护、麦测自动停表、冷启动静音裁剪修复）与双端三批对齐（多镜像下载、20 条独立历史窗、诊断面板、自适应多声道下混、2s 剪贴板恢复、就绪提示音与 CI 门禁） | [常驻稳定性审查](../dev-docs/reviews/desktop-stability-performance.md) · 本总账下方补充 | Linux 静态语法与双语本地化键集检查通过；macOS 原生编译、单元测试与 Apple Silicon 真机待 CI/真机验证 |
 | **3.7.2** | 核心稳定性/安全加固、CI 门禁与双端对齐、连接预热/预热抢占/16 kHz 旁路/下混归一化与 Assist 本地保护细化 | [008](../dev-docs/specs/008-assist-reliability/design.md) · 本总账「核心加固、门禁对齐与性能优化补充（2026-12-27）」 | Linux 静态核验通过（141/141 文件同步与配平、`Strings+en.swift` 611 键零缺失）；macOS 原生编译、测试与真机待验收 |
+| **3.7.3** | 五步首启 AI 引导与 `assist.enabled` 默认开启、方案 A 服务商解耦、多屏光标防漂移、结果卡复制与历史加词、嵌套热词 `anchorDepth` 与免补录提速、剪贴板/推理模型兼容及可观测性 2.0 | [009](../dev-docs/specs/009-ux-speed-observability/design.md) · 本总账「开箱 AI 引导、配置减负、低延迟与可观测性补充（2027-01-02）」 | macOS Apple Silicon 原生 `xcodebuild test` 539/540 通过（含真实模型金标准）、0 编译警告，`checks.yml` 全绿；多屏与权限续接真机观感待复核 |
 
 ## 选区与结果保护补充
 

@@ -14,7 +14,7 @@
 | `006` | [共享热键的中断、写回与结果保护](./006-safe-assist/design.md) | 未发布 | macOS + Windows | 双端已实施，补充 004 和 005。Windows 定向逻辑测试已通过，待原生验收 |
 | `007` | [共享热键的意图评估与响应体验](./007-intent-and-responsiveness/design.md) | 未发布 | macOS + Windows | 新增 120 条合成任务、双端意图保护和耗时指标，优化 Windows 录音与显示。[实验结果和待验项](./007-intent-and-responsiveness/acceptance.md) |
 | `008` | [选区任务可靠性与口语质量](./008-assist-reliability/design.md) | 3.7.2 · 2026-12-27 | macOS + Windows | 复制与提交保护、选区与口语判定、等待取消、卡片提示，以及占位符拆分/编辑动词/分隔线豁免/围栏代码/`<output>` 保护/`\u3000` 缩进/首部 `<think` 流式收敛已实施并更新 `assist_cases.json`，真实模型及原生宿主待验 |
-| `009` | [开箱即用 AI 引导、配置减负、低延迟加固与零文本可观测性](./009-ux-speed-observability/design.md) | 3.8.0 · 2027-01-02 | macOS + Windows | `assist.enabled` 默认开启与 5 步引导 AI 配置、方案 A 服务商解耦、回环免 Key、`Esc` 统一作废、多屏光标防漂移、ORT/音频/嵌套热词/零 LOH 提速、推理模型兼容、零文本可观测性 2.0 与 CI 供应链加固 |
+| `009` | [开箱即用 AI 引导、配置减负、低延迟加固与零文本可观测性](./009-ux-speed-observability/design.md) | 3.7.3 · 2027-01-02 | macOS + Windows | `assist.enabled` 默认开启与 5 步引导 AI 配置、方案 A 服务商解耦、回环免 Key、`Esc` 统一作废、多屏光标防漂移、ORT/音频/嵌套热词/零 LOH 提速、推理模型兼容、零文本可观测性 2.0 与 CI 供应链加固 |
 
 > 下一个新建规格编号从 **`010`** 开始，按时间顺序递增，编号永不复用。
 
