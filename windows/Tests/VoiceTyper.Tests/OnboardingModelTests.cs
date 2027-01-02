@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using VoiceTyper.Asr;
 using VoiceTyper.Core;
+using VoiceTyper.Support;
 using Xunit;
 
 namespace VoiceTyper.Tests;

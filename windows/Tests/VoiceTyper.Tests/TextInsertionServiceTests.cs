@@ -142,6 +142,7 @@ public class TextInsertionServiceTests
         }
     }
 
+#pragma warning disable WFO1001
     private sealed class FakeClipboardDataObject : System.Windows.Forms.IDataObject
     {
         private readonly Dictionary<string, object> _entries;
@@ -160,6 +161,7 @@ public class TextInsertionServiceTests
         public void SetData(Type format, object? data) { }
         public void SetData(object? data) { }
     }
+#pragma warning restore WFO1001
 
     /// <summary>16MB 硬上限不允许首项豁免，且被跳过的 IDisposable 对象必须立即释放防止 GDI/流句柄滞留。</summary>
     [Fact]

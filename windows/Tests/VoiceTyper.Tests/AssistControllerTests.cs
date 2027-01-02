@@ -1563,13 +1563,13 @@ public class AssistControllerTests
         {
             cfg.Assist.Enabled = true;
             cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
-        }, includeAssistant: false);
+        }, injectAssistant: false);
         h.Selection.SyncL1Result = SelectionCaptureResult.Unavailable;
-        h.Selection.ShouldFallbackInSharedMode = true;
+        h.Selection.SharedModeShouldFallback = true;
 
         h.Hotkey.Press(HotkeySlot.Dictation);
         Assert.Equal(1, h.Selection.SyncL1Calls);
-        Assert.Equal(0, h.Selection.AsyncCaptureCalls);
+        Assert.Equal(0, h.Selection.AsyncCalls);
         Assert.Equal(1, h.Audio.StartCount);
         Assert.IsType<VoiceTyperController.SessionIntent.Dictate>(h.Controller.ActiveSessionIntent);
 
