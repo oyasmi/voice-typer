@@ -8,6 +8,7 @@ struct VocabularySettingsView: View {
     @Bindable var vm: SettingsViewModel
     @State private var selection = Set<VocabularyRow.ID>()
     @State private var showingHistorySheet = false
+    @State private var historySheetInitialID: DictationHistory.Entry.ID?
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable {
@@ -83,7 +84,10 @@ struct VocabularySettingsView: View {
                 Button(L("导入…")) { presentImportPanel() }
                 Button(L("导出…")) { presentExportPanel() }
                     .disabled(vm.vocabularyRows.isEmpty)
-                Button(L("从最近结果添加…")) { showingHistorySheet = true }
+                Button(L("从最近结果添加…")) {
+                    historySheetInitialID = nil
+                    showingHistorySheet = true
+                }
             }
 
             trialBox
@@ -107,9 +111,14 @@ struct VocabularySettingsView: View {
         }
         // 输入框还有焦点时切走分页或关窗，focusedField 不一定变化：在这里补一次提交，免得刚敲的字丢失。
         .onDisappear { vm.commitVocabulary() }
+        .onAppear { consumePendingHistoryEntry() }
+        .onChange(of: vm.pendingHistoryEntryIDForVocabulary) { _, _ in
+            consumePendingHistoryEntry()
+        }
         .sheet(isPresented: $showingHistorySheet) {
             VocabularyFromHistorySheet(
                 entries: vm.recentResults(),
+                initialSelectedID: historySheetInitialID,
                 onAdd: { term, heard in
                     vm.addVocabularyFromHistory(term: term, heard: heard)
                     showingHistorySheet = false
@@ -117,6 +126,13 @@ struct VocabularySettingsView: View {
                 onCancel: { showingHistorySheet = false }
             )
         }
+    }
+
+    private func consumePendingHistoryEntry() {
+        guard let targetID = vm.pendingHistoryEntryIDForVocabulary else { return }
+        vm.pendingHistoryEntryIDForVocabulary = nil
+        historySheetInitialID = targetID
+        showingHistorySheet = true
     }
 
     private static var biasHelp: String {
@@ -261,9 +277,10 @@ struct VocabularySettingsView: View {
     }
 }
 
-/// 「从最近结果添加」：选一条最近结果，在其中选中被认错的片段，填上正确写法。
+/// 「从最近结果添加」：选一条最近结果，可选划选被认错的片段，填入正确写法即可添加。
 private struct VocabularyFromHistorySheet: View {
     let entries: [DictationHistory.Entry]
+    let initialSelectedID: DictationHistory.Entry.ID?
     let onAdd: (_ term: String, _ heard: String) -> Void
     let onCancel: () -> Void
 
@@ -290,7 +307,7 @@ private struct VocabularyFromHistorySheet: View {
                 .frame(height: 140)
 
                 if let entry = entries.first(where: { $0.id == selectedID }) {
-                    Text(L("在下面的文字里选中被认错的部分："))
+                    Text(L("可选：在下面的文字里选中被认错的部分（留空也可直接填写正确写法）："))
                         .font(.callout)
                     SelectableTextView(text: entry.text, selection: $heard)
                         .frame(height: 72)
@@ -300,7 +317,7 @@ private struct VocabularyFromHistorySheet: View {
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
                     GridRow {
                         Text(L("听起来像"))
-                        Text(heard.isEmpty ? L("（先在上面选中片段）") : heard)
+                        Text(heard.isEmpty ? L("（可选，在上面选中错词片段）") : heard)
                             .foregroundStyle(heard.isEmpty ? .secondary : .primary)
                     }
                     GridRow {
@@ -324,13 +341,15 @@ private struct VocabularyFromHistorySheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button(L("添加")) { onAdd(term, heard) }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || heard.isEmpty)
+                    .disabled(term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(20)
         .frame(width: 480)
         .onAppear {
-            if selectedID == nil {
+            if let initialSelectedID, entries.contains(where: { $0.id == initialSelectedID }) {
+                selectedID = initialSelectedID
+            } else if selectedID == nil {
                 selectedID = entries.first?.id
             }
         }

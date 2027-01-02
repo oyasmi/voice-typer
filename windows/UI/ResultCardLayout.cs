@@ -137,6 +137,16 @@ internal static class ResultCardLayout
         int maxTop = Math.Max(minTop, workBottom - cardHeight - screenMargin);
         return Math.Clamp(desiredTop, minTop, maxTop);
     }
+
+    /// <summary>
+    /// 多屏 NearCursor 回退判定：取不到文本插入点而回退鼠标坐标时，仅当鼠标与前台焦点窗口位于同一显示器
+    /// （或无法取得前台窗口所在显示器）时才跟随鼠标；否则回退前台焦点窗口所在屏工作区底部居中，防止跨屏漂移。
+    /// </summary>
+    public static bool ShouldFollowMouseFallback(string? foregroundScreenDeviceName, string? cursorScreenDeviceName)
+    {
+        if (string.IsNullOrEmpty(foregroundScreenDeviceName)) return true;
+        return string.Equals(foregroundScreenDeviceName, cursorScreenDeviceName, StringComparison.OrdinalIgnoreCase);
+    }
 }
 
 /// <summary>

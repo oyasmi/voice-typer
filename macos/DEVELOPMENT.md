@@ -152,8 +152,8 @@ llm:
   stream: false               # true = 开启 SSE 流式校对进度预览（默认关闭）
   trace_log: false            # true = 本机独立记录日常校对诊断日志（默认关闭；绝不记录改写与回复文本）
   trace_log_path: ""          # 留空 = /tmp/voice_typer/correction_trace.jsonl
-assist:                       # 选中文本改写与回复（dev-docs/specs/005-assist-mode/design.md），Windows 同一 schema；旧 rewrite: 启动时自动向前迁移
-  enabled: false              # 默认关闭，关闭时零选区探测开销
+assist:                       # 选中文本改写与回复（dev-docs/specs/005-assist-mode/design.md & 009），Windows 同一 schema；旧 rewrite: 启动时自动向前迁移
+  enabled: true               # 新装默认开启（未配置 AI 模型时共享热键仅做快速只读 L1 保护选区，零 L2 开销）
   trigger: "shared_hotkey"    # shared_hotkey（L1 AX + 菜单门控安全 L2）/ dedicated_hotkey（L1 + 安全 L2 ⌘C）
   generate_without_selection: false  # 仅 dedicated_hotkey 生效：无选区时按指令直接生成内容（原 allow_without_selection）
   max_selection_chars: 8000   # 500–20000；超限拒止，绝不退回普通听写覆盖文档

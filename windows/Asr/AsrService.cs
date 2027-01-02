@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -72,6 +73,8 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
     /// 大于 0 时不得空闲卸载：会话持有的引擎实例不能在它还在用时被 Dispose。</summary>
     private int _activeSessions;
     private IAsrEngine? _calibratingEngine;
+    /// <summary>每次活跃会话抢占后台自校准时递增，用于区分「被会话 Abort 抢占」与真实推理异常。</summary>
+    private int _calibrationPreemptGeneration;
     /// <summary>自动校准的预览窗口（采样点）；null 表示尚未校准。只在 UI 线程读写。</summary>
     private int? _calibratedWindowSamples;
     /// <summary>校准结果对应的 (模型文件, 线程数)；二者不变时重载/冷恢复复用结果，不再重测。</summary>
@@ -301,7 +304,8 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
         // 先登记会话再发起冷加载。引擎同步就绪时，校准也必须让位给用户的首句。
         CancelIdleTimer();
         Interlocked.Increment(ref _activeSessions);
-        // 若后台自校准正在运行，立即请求中止以免阻塞用户首轮预览/终稿。
+        // 若后台自校准正在运行，标记抢占代号并立即请求中止，以免阻塞用户首轮预览/终稿。
+        Interlocked.Increment(ref _calibrationPreemptGeneration);
         Volatile.Read(ref _calibratingEngine)?.Abort();
         try
         {
@@ -462,17 +466,18 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
         if (dueToIdle && Volatile.Read(ref _activeSessions) > 0) _ = PreloadAsync();
     }
 
+    internal const int CalibrationWarmupSamples = AppConstants.TargetSampleRate / 2;      // 0.5s
+    internal const int CalibrationMeasureSamples = AppConstants.TargetSampleRate * 5 / 2; // 2.5s
+    private const double CalibrationMeasureSeconds = 2.5;
+
     /// <summary>
-    /// 用 5 秒静音张量测本机 RTF，据此按耗时预算选预览窗口（<see cref="ChoosePreviewWindowSeconds"/>）——
-    /// 不改识别算法，只是调一个服务端本来就有的参数（<c>asr.preview_window</c>）。
-    /// 跑两次、取第二次：第一次推理要分配内存池并触发各种惰性初始化，测出来的是冷启动而不是稳态。
+    /// 用 0.5 秒静音预热 + 2.5 秒静音测速测算本机 RTF，据此按耗时预算选预览窗口（<see cref="ChoosePreviewWindowSeconds"/>）——
+    /// 不改识别算法，只调既有参数（<c>asr.preview_window</c>）。
+    /// 先预热再测速：首次推理需要分配内存池并触发惰性初始化，单独计时 2.5 秒测速阶段才能反映稳态速度。
     /// 用户显式指定了非 0 值时不需要校准（见 <see cref="EffectivePreviewWindowSamples"/>）；
     /// 模型文件与线程数没变时复用上次结果，空闲卸载后的冷恢复不再多跑一次。
-    /// 推理在 <see cref="AsrPump"/> 上，结果在 UI 线程续体里写回字段。
-    /// <b>让位规则</b>：校准任务在 pump 任务真正开跑的那一刻检查有没有活跃会话——
-    /// 有就把本次校准记入 <see cref="_pendingCalibration"/> 并立即返回，等 <see cref="SessionEnded"/>
-    /// 后再补跑。串行队列没有优先级，两遍合成基准推理（1–3s）排在前面的话，恰好撞上
-    /// 「引擎刚加载完就按热键」的用户的第一次预览与终稿。
+    /// <b>让位规则</b>：校准任务在运行前及被活跃会话抢占中止时均不写死默认窗口，而是记入
+    /// <see cref="_pendingCalibration"/> 待 <see cref="SessionEnded"/> 后自动补跑。
     /// </summary>
     private async Task CalibratePreviewWindowIfNeededAsync(IAsrEngine engine, string key)
     {
@@ -488,36 +493,54 @@ internal sealed class AsrService : IDictationSessionFactory, IDisposable
 
         // NaN 作为「让位」哨兵：实测 RTF 不可能是 NaN（Elapsed.TotalSeconds ≥ 0）。
         const double deferred = double.NaN;
+        int capturedPreemptGen = Volatile.Read(ref _calibrationPreemptGeneration);
+        bool WasPreempted() =>
+            Volatile.Read(ref _activeSessions) > 0
+            || Volatile.Read(ref _calibrationPreemptGeneration) != capturedPreemptGen;
+
         double rtf;
         try
         {
             rtf = await _pump.PostAsync(() =>
             {
-                if (Volatile.Read(ref _activeSessions) > 0) return deferred;
+                if (WasPreempted()) return deferred;
                 Volatile.Write(ref _calibratingEngine, engine);
+                float[] silence = ArrayPool<float>.Shared.Rent(CalibrationMeasureSamples);
                 try
                 {
+                    Array.Clear(silence, 0, CalibrationMeasureSamples);
                     // 与预览 / 终稿一样，开跑前清掉上一段会话可能留下的中止标志（见 IAsrEngine.Abort）。
                     engine.ResetAbort();
-                    var silence = new float[5 * AppConstants.TargetSampleRate];
-                    engine.Recognize(silence); // 预热
-                    if (Volatile.Read(ref _activeSessions) > 0) return deferred;
+                    if (WasPreempted()) return deferred;
+                    engine.Recognize(silence.AsSpan(0, CalibrationWarmupSamples)); // 0.5s 预热
+                    if (WasPreempted()) return deferred;
                     var sw = Stopwatch.StartNew();
-                    engine.Recognize(silence);
+                    engine.Recognize(silence.AsSpan(0, CalibrationMeasureSamples)); // 2.5s 测速
                     sw.Stop();
-                    if (Volatile.Read(ref _activeSessions) > 0) return deferred;
-                    return sw.Elapsed.TotalSeconds / 5.0;
+                    if (WasPreempted()) return deferred;
+                    return sw.Elapsed.TotalSeconds / CalibrationMeasureSeconds;
+                }
+                catch (Exception) when (WasPreempted())
+                {
+                    // 被活跃会话 Abort() 抢占中止：让位等待会话结束后补跑，绝不写死默认窗口。
+                    return deferred;
                 }
                 finally
                 {
+                    ArrayPool<float>.Shared.Return(silence);
                     Interlocked.CompareExchange(ref _calibratingEngine, null, engine);
                 }
             }).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
-            // 最可能的来源：推迟期间引擎已被空闲卸载/重载掉。已有校准就保留（换引擎后 key 会变、
-            // 自然重测），没有才落默认值，避免一次性的 ObjectDisposedException 把好结果冲掉。
+            if (WasPreempted())
+            {
+                _pendingCalibration = (engine, key);
+                TryRunPendingCalibration();
+                return;
+            }
+            // 非抢占导致的异常（例如引擎已被空闲卸载/重载）：已有校准就保留，没有才落默认值。
             AppLog.Warn("asr", $"预览窗口自校准失败: {ex.Message}");
             if (_calibratedWindowSamples is null)
             {

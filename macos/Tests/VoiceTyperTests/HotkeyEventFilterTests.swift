@@ -264,10 +264,14 @@ final class HotkeyEventFilterTests: XCTestCase {
         XCTAssertEqual(up(&f, space), HotkeyEventFilter.Decision(actions: [], consume: true))
     }
 
-    /// 组合键激活后先松修饰键、仅按住主键时，物理状态仍判为按住。
+    /// 组合键激活后先松修饰键、仅按住主键时，物理状态仍判为按住；主键已松开时即使修饰键仍按着也必须判为未按住。
     func testPhysicalStateKeepsComboHeldWhileMainKeyIsDown() {
         let combo = HotkeyConfig(modifiers: ["option"], key: "space", mode: .hold)
         XCTAssertTrue(HotkeyPhysicalState.isHeld(combo, flags: 0, keyStateProvider: { $0 == CGKeyCode(kVK_Space) }))
         XCTAssertFalse(HotkeyPhysicalState.isHeld(combo, flags: 0, keyStateProvider: { _ in false }))
+        XCTAssertFalse(
+            HotkeyPhysicalState.isHeld(combo, flags: CGEventFlags.maskAlternate.rawValue, keyStateProvider: { _ in false }),
+            "主键已松开时不得因修饰键仍按着误判仍处于按住态"
+        )
     }
 }

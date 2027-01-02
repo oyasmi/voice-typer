@@ -411,6 +411,22 @@
       ],
       "expected": ["X", "X"],
       "expected_hits": 0
+    },
+    {
+      "name": "nested_long_hotword_retains_tail_bias",
+      "note": "嵌套长热词：4 token 前缀热词 ABCD 命中锁定后，继续延伸匹配 6 token 热词 ABCDXY 的后半段仍可获得增量偏置胜出",
+      "preset": "standard",
+      "hotwords": [["A", "B", "C", "D"], ["A", "B", "C", "D", "X", "Y"]],
+      "frames": [
+        {"A": 0.0},
+        {"B": 0.0},
+        {"C": 0.0},
+        {"D": 0.0},
+        {"张": 0.0, "X": -0.9},
+        {"三": 0.0, "Y": -0.9}
+      ],
+      "expected": ["A", "B", "C", "D", "X", "Y"],
+      "expected_hits": 2
     }
   ]
 }

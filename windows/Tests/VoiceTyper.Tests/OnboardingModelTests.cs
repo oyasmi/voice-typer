@@ -17,6 +17,7 @@ public class OnboardingModelTests
         model.GoForward();
         model.GoForward();
         model.GoForward();
+        model.GoForward();
         Assert.Equal(OnboardingStep.Trial, model.Step);
         return model;
     }
@@ -32,9 +33,56 @@ public class OnboardingModelTests
         model.GoForward();
         Assert.Equal(OnboardingStep.Microphone, model.Step);
         Assert.True(model.CanGoBack);
+        model.GoForward();
+        Assert.Equal(OnboardingStep.Model, model.Step);
+        model.GoForward();
+        Assert.Equal(OnboardingStep.AiSetup, model.Step);
+        Assert.False(model.HasValidAiConfigInput);
+        Assert.True(model.AiEnableAssist);
+        Assert.True(model.AiEnableCorrection);
+        Assert.Equal(L10n.T("暂时跳过（先用本地离线听写）"), model.PrimaryActionTitle);
+
+        model.GoForward();
+        Assert.Equal(OnboardingStep.Trial, model.Step);
         model.GoBack();
-        Assert.Equal(OnboardingStep.Welcome, model.Step);
-        Assert.Equal(2, refreshes); // 用户很可能刚从系统设置切回来：每次换步都重新探测
+        Assert.Equal(OnboardingStep.AiSetup, model.Step);
+        Assert.Equal(5, refreshes);
+    }
+
+    [Fact]
+    public void AiSetupStep_PresetsAndLoopbackEmptyKeyControlPrimaryAction()
+    {
+        var model = new OnboardingModel();
+        model.GoForward(); // Microphone
+        model.GoForward(); // Model
+        model.GoForward(); // AiSetup
+        Assert.Equal(OnboardingStep.AiSetup, model.Step);
+
+        var deepSeek = VoiceTyper.Llm.LlmProviderPreset.All[1];
+        model.ApplyAiPreset(deepSeek);
+        Assert.Equal(deepSeek.BaseUrl, model.AiBaseUrl);
+        Assert.Equal(deepSeek.RecommendedModel, model.AiModel);
+        Assert.False(model.AiBaseUrlAllowsEmptyKey);
+        Assert.False(model.HasValidAiConfigInput);
+
+        model.AiApiKey = "sk-test";
+        Assert.True(model.HasValidAiConfigInput);
+        Assert.Equal(L10n.T("保存并下一步"), model.PrimaryActionTitle);
+
+        // 本机 Ollama 回环允许留空 API Key
+        model.AiApiKey = "";
+        var ollama = VoiceTyper.Llm.LlmProviderPreset.All[4];
+        model.ApplyAiPreset(ollama);
+        Assert.True(model.AiBaseUrlAllowsEmptyKey);
+        Assert.True(model.HasValidAiConfigInput);
+        Assert.Equal(L10n.T("保存并下一步"), model.PrimaryActionTitle);
+
+        var draft = model.BuildAiSetupDraft();
+        Assert.Equal(ollama.BaseUrl, draft.BaseUrl);
+        Assert.Equal(ollama.RecommendedModel, draft.Model);
+        Assert.Equal("", draft.ApiKey);
+        Assert.True(draft.EnableAssist);
+        Assert.True(draft.EnableCorrection);
     }
 
     [Fact]

@@ -37,6 +37,7 @@ enum OnboardingStep: Int, CaseIterable {
     case welcome
     case permissions
     case model
+    case aiSetup
     case trial
 
     var title: String {
@@ -44,9 +45,19 @@ enum OnboardingStep: Int, CaseIterable {
         case .welcome: return L("欢迎")
         case .permissions: return L("系统权限")
         case .model: return L("语音模型")
+        case .aiSetup: return L("AI 增强")
         case .trial: return L("试一试")
         }
     }
+}
+
+/// 引导页「AI 增强」步骤提交的主服务商与功能开关草稿。
+struct OnboardingAISetupDraft: Equatable {
+    let baseURL: String
+    let apiKey: String
+    let model: String
+    let enableAssist: Bool
+    let enableCorrection: Bool
 }
 
 /// 「试一试」这一步的实时结果。
@@ -103,6 +114,18 @@ final class OnboardingViewModel {
     /// 其他应用开启了「安全输入」、组合键热键暂时收不到时的说明；否则为 nil。
     var secureInputWarning: String?
 
+    // MARK: AI 增强（第 4 步）
+
+    var aiBaseURL = ""
+    var aiAPIKey = ""
+    var aiModel = ""
+    var aiEnableAssist = true
+    var aiEnableCorrection = true
+    var aiTesting = false
+    var aiSaving = false
+    var aiMessage = ""
+    var aiMessageKind: SettingsMessageKind = .info
+
     // MARK: 试一试
 
     var trial: OnboardingTrialState = .idle
@@ -126,6 +149,10 @@ final class OnboardingViewModel {
     var onStartModelDownload: (() -> Void)?
     var onCancelModelDownload: (() -> Void)?
     var onSelectInterfaceLanguage: ((AppLanguage) -> Void)?
+    var onRelaunchToContinueOnboarding: (() -> Void)?
+    var onTestAIConnection: ((LLMConfig, String) async -> Result<LLMCorrector.TestResult, SimpleMessageError>)?
+    var onSaveAISetup: ((OnboardingAISetupDraft) async throws -> Void)?
+    var onSkipAISetup: (() -> Void)?
     var onFinish: (() -> Void)?
 
     // MARK: - 派生状态
@@ -151,11 +178,29 @@ final class OnboardingViewModel {
         return L("语音模型还没准备好，请等待或回到上一步重试下载。")
     }
 
+    var aiBaseURLAllowsEmptyKey: Bool {
+        LLMEndpoint.allowsEmptyAPIKey(for: aiBaseURL)
+    }
+
+    /// 用户是否已填写可直接保存的 AI 服务商连接信息（本机回环地址允许免填 API Key）。
+    var hasValidAIConfigInput: Bool {
+        let trimmedURL = aiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedModel = aiModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedKey = aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedURL.isEmpty, !trimmedModel.isEmpty else { return false }
+        guard case .success = LLMEndpoint.resolve(trimmedURL) else { return false }
+        return !trimmedKey.isEmpty || LLMEndpoint.allowsEmptyAPIKey(for: trimmedURL)
+    }
+
     /// 底部主按钮文案。
     var primaryActionTitle: String {
         switch step {
         case .welcome, .permissions, .model:
             return L("下一步")
+        case .aiSetup:
+            return hasValidAIConfigInput
+                ? L("保存并下一步")
+                : L("暂时跳过（先用本地离线听写）")
         case .trial:
             if case .succeeded = trial { return L("完成") }
             return L("先跳过")
@@ -166,19 +211,130 @@ final class OnboardingViewModel {
 
     // MARK: - 流程控制
 
+    func loadInitialAISetup(config: AppConfig, apiKey: String) {
+        let trimmedURL = config.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        aiBaseURL = trimmedURL
+        aiAPIKey = apiKey
+        // 未配置过服务商时保持模型留空，避免默认占位值误触发「保存并下一步」状态。
+        aiModel = trimmedURL.isEmpty ? "" : config.llm.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        aiEnableAssist = trimmedURL.isEmpty ? true : config.assist.enabled
+        aiEnableCorrection = trimmedURL.isEmpty ? true : config.llm.enabled
+        aiMessage = ""
+        aiMessageKind = .info
+    }
+
+    func applyAIPreset(_ preset: LLMProviderPreset) {
+        aiBaseURL = preset.baseURL
+        aiModel = preset.recommendedModel
+        aiMessage = ""
+        aiMessageKind = .info
+    }
+
+    func testAIConnection() {
+        let trimmedURL = aiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedModel = aiModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedKey = aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedURL.isEmpty else {
+            aiMessage = L("请先选择预设或填写 Base URL。")
+            aiMessageKind = .error
+            return
+        }
+        if case .failure(let error) = LLMEndpoint.resolve(trimmedURL) {
+            aiMessage = error.localizedDescription
+            aiMessageKind = .error
+            return
+        }
+        guard !trimmedModel.isEmpty else {
+            aiMessage = L("请填写模型名称。")
+            aiMessageKind = .error
+            return
+        }
+        if trimmedKey.isEmpty, !LLMEndpoint.allowsEmptyAPIKey(for: trimmedURL) {
+            aiMessage = L("请填写 API Key（本机 localhost 服务可留空）。")
+            aiMessageKind = .error
+            return
+        }
+        let llm = LLMConfig(enabled: true, baseURL: trimmedURL, model: trimmedModel)
+        aiTesting = true
+        aiMessage = L("正在测试连接…")
+        aiMessageKind = .info
+        let startedAt = Date()
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.onTestAIConnection?(llm, trimmedKey)
+                ?? .failure(SimpleMessageError(message: L("内部错误：测试通道不可用")))
+            let elapsed = Date().timeIntervalSince(startedAt)
+            self.aiTesting = false
+            switch outcome {
+            case .success(let result):
+                self.aiMessage = LF("连接成功（耗时 %.2f 秒）。返回结果：%@", elapsed, result.text)
+                self.aiMessageKind = .success
+            case .failure(let error):
+                self.aiMessage = LF("连接失败：%@（耗时 %.2f 秒）。", error.message, elapsed)
+                self.aiMessageKind = .error
+            }
+        }
+    }
+
     func goBack() {
+        guard !aiSaving else { return }
         guard let previous = OnboardingStep(rawValue: step.rawValue - 1) else { return }
         step = previous
         refreshOnStepChange()
     }
 
     func goForward() {
+        guard !aiSaving else { return }
+        if step == .aiSetup {
+            submitAIStepAndAdvance()
+            return
+        }
         guard let next = OnboardingStep(rawValue: step.rawValue + 1) else {
             finish()
             return
         }
         step = next
         refreshOnStepChange()
+    }
+
+    func submitAIStepAndAdvance() {
+        guard !aiSaving else { return }
+        guard hasValidAIConfigInput else {
+            aiMessage = ""
+            onSkipAISetup?()
+            step = .trial
+            refreshOnStepChange()
+            return
+        }
+        let draft = OnboardingAISetupDraft(
+            baseURL: aiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            apiKey: aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
+            model: aiModel.trimmingCharacters(in: .whitespacesAndNewlines),
+            enableAssist: aiEnableAssist,
+            enableCorrection: aiEnableCorrection
+        )
+        guard let onSaveAISetup else {
+            step = .trial
+            refreshOnStepChange()
+            return
+        }
+        aiSaving = true
+        aiMessage = L("正在保存 AI 配置…")
+        aiMessageKind = .info
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await onSaveAISetup(draft)
+                self.aiSaving = false
+                self.aiMessage = ""
+                self.step = .trial
+                self.refreshOnStepChange()
+            } catch {
+                self.aiSaving = false
+                self.aiMessage = LF("保存失败：%@", error.localizedDescription)
+                self.aiMessageKind = .error
+            }
+        }
     }
 
     func finish() {

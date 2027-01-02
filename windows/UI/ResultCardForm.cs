@@ -34,10 +34,16 @@ internal sealed class ResultCardForm : Form
     private static readonly Color SecondaryTextColor = Color.FromArgb(148, 152, 164);
 
     public Action<ResultCardDismissReason>? OnDismissRequested;
+    /// <summary>点击头部「复制」按钮时调用，返回是否成功写入剪贴板。</summary>
+    public Func<string, bool>? OnCopyRequested;
+    /// <summary>卡片经由点击「复制」按钮更新复制状态时通知协调器更新全局热键过滤器。</summary>
+    public Action<bool>? OnCopiedStateChanged;
     private ResultCardTelemetry? _activeTelemetry;
 
     private readonly FluentReadingViewport _readingViewport;
+    private readonly CardCopyButton _copyButton;
     private readonly CardCloseButton _closeButton;
+    private readonly System.Windows.Forms.Timer _copyResetTimer = new() { Interval = 1500 };
     private readonly Font _titleFont;
     private readonly Font _countFont;
     private readonly Font _keycapKeyFont;
@@ -86,6 +92,17 @@ internal sealed class ResultCardForm : Form
         _measureFormat = (StringFormat)StringFormat.GenericTypographic.Clone();
         _measureFormat.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap;
 
+        _copyButton = new CardCopyButton
+        {
+            AccessibleName = L10n.T("复制"),
+        };
+        _copyButton.Click += (_, _) => HandleCopyClicked();
+        _copyResetTimer.Tick += (_, _) =>
+        {
+            _copyResetTimer.Stop();
+            if (!IsDisposed) _copyButton.SetCopiedFeedback(false);
+        };
+
         _closeButton = new CardCloseButton
         {
             AccessibleName = L10n.T("关闭"),
@@ -94,6 +111,7 @@ internal sealed class ResultCardForm : Form
 
         _readingViewport = new FluentReadingViewport();
 
+        Controls.Add(_copyButton);
         Controls.Add(_closeButton);
         Controls.Add(_readingViewport);
 
@@ -146,7 +164,9 @@ internal sealed class ResultCardForm : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (e.Button == MouseButtons.Left)
+        // 仅在头部标题栏或底栏空白区允许拖拽卡片，避免正文阅读区边缘划选文字时误拖。
+        bool inDragZone = e.Y < _readingViewport.Top || e.Y > _readingViewport.Bottom;
+        if (e.Button == MouseButtons.Left && inDragZone)
         {
             _isDragging = true;
             _dragStartScreen = Cursor.Position;
@@ -187,6 +207,9 @@ internal sealed class ResultCardForm : Form
 
     public void ShowResult(ResultCardPresentation presentation)
     {
+        _copyResetTimer.Stop();
+        _copyButton.SetCopiedFeedback(false);
+        _copyButton.AccessibleName = L10n.T("复制");
         _currentText = presentation.Text ?? string.Empty;
         _keycapKind = presentation.Keycap;
         _enterArmed = presentation.EnterArmed;
@@ -240,6 +263,7 @@ internal sealed class ResultCardForm : Form
 
     public void DismissCard(ResultCardDismissReason reason = ResultCardDismissReason.Close, bool notifyDismiss = true)
     {
+        _copyResetTimer.Stop();
         if (!Visible) return;
         Hide();
         if (_activeTelemetry is { } telemetry)
@@ -297,6 +321,14 @@ internal sealed class ResultCardForm : Form
             closeSize,
             closeSize);
 
+        int copyHeight = S(24);
+        int copyWidth = _copyButton.MeasureDesiredWidth(DeviceDpi);
+        _copyButton.Bounds = new Rectangle(
+            _closeButton.Left - S(6) - copyWidth,
+            padY + (headerH - copyHeight) / 2,
+            copyWidth,
+            copyHeight);
+
         _readingViewport.Bounds = new Rectangle(padX, padY + headerH + gap, bodyWidth, measuredBodyH);
         _readingViewport.CommitInnerLayout();
 
@@ -308,9 +340,8 @@ internal sealed class ResultCardForm : Form
                 wa.Right - margin - width,
                 wa.Bottom - S(ResultCardLayout.BottomInsetDip) - totalHeight);
         }
-        else if (effectivePlacement == HudPlacement.NearCursor)
+        else if (effectivePlacement == HudPlacement.NearCursor && _lastAnchorPoint is { } anchor)
         {
-            var anchor = _lastAnchorPoint ?? ResolveNearCursorAnchor();
             int top = ResultCardLayout.ResolveNearCursorTop(
                 anchor.Y,
                 totalHeight,
@@ -333,24 +364,35 @@ internal sealed class ResultCardForm : Form
         ApplyWindowCorners();
     }
 
-    private static Point ResolveNearCursorAnchor()
-    {
-        if (CaretLocator.TryGetScreenRect(out var caret))
-        {
-            return new Point(caret.Left + caret.Width / 2, caret.Bottom);
-        }
-        return Cursor.Position;
-    }
-
     private Screen ResolveTargetScreen()
     {
         try
         {
             if (_placement == HudPlacement.NearCursor)
             {
-                var anchor = ResolveNearCursorAnchor();
-                _lastAnchorPoint = anchor;
-                return Screen.FromPoint(anchor);
+                if (CaretLocator.TryGetScreenRect(out var caret))
+                {
+                    var caretAnchor = new Point(caret.Left + caret.Width / 2, caret.Bottom);
+                    _lastAnchorPoint = caretAnchor;
+                    return Screen.FromPoint(caretAnchor);
+                }
+                var cursor = Cursor.Position;
+                var cursorScreen = Screen.FromPoint(cursor);
+                var fgNear = GetForegroundWindow();
+                if (fgNear != IntPtr.Zero)
+                {
+                    var fgScreen = Screen.FromHandle(fgNear);
+                    if (!ResultCardLayout.ShouldFollowMouseFallback(fgScreen.DeviceName, cursorScreen.DeviceName))
+                    {
+                        // 鼠标停在非焦点副屏时锁定前台焦点窗口所在屏幕底部居中，不跨屏漂移。
+                        _lastAnchorPoint = null;
+                        return fgScreen;
+                    }
+                    _lastAnchorPoint = cursor;
+                    return fgScreen;
+                }
+                _lastAnchorPoint = cursor;
+                return cursorScreen;
             }
             _lastAnchorPoint = null;
             var fg = GetForegroundWindow();
@@ -360,7 +402,41 @@ internal sealed class ResultCardForm : Form
         {
             // 落回主屏。
         }
+        _lastAnchorPoint = null;
         return Screen.PrimaryScreen ?? Screen.AllScreens[0];
+    }
+
+    private void HandleCopyClicked()
+    {
+        if (!Visible || string.IsNullOrEmpty(_currentText)) return;
+        bool copied;
+        if (OnCopyRequested is not null)
+        {
+            copied = OnCopyRequested(_currentText);
+        }
+        else
+        {
+            try
+            {
+                Clipboard.SetText(_currentText);
+                copied = true;
+            }
+            catch
+            {
+                copied = false;
+            }
+        }
+        if (!copied) return;
+        if (!_copied)
+        {
+            _copied = true;
+            _countText = L10n.P("{0} 字", _currentText.Length, _currentText.Length);
+            OnCopiedStateChanged?.Invoke(true);
+            Invalidate();
+        }
+        _copyButton.SetCopiedFeedback(true);
+        _copyResetTimer.Stop();
+        _copyResetTimer.Start();
     }
 
     private void ApplyWindowCorners()
@@ -501,7 +577,7 @@ internal sealed class ResultCardForm : Form
         DrawSparkleGlyph(g, badgeRect, highContrast ? SystemColors.HighlightText : Color.FromArgb(245, 255, 255, 255));
 
         float titleX = badgeRect.Right + S(9f);
-        float titleRight = Math.Max(titleX, _closeButton.Left - S(8f));
+        float titleRight = Math.Max(titleX, _copyButton.Left - S(8f));
         var titleRect = new RectangleF(titleX, padY, Math.Max(0, titleRight - titleX), headerH);
         using var titleBrush = new SolidBrush(highContrast ? SystemColors.WindowText : TitleTextColor);
         g.DrawString(_titleText, _titleFont, titleBrush, titleRect, _titleFormat);
@@ -640,6 +716,8 @@ internal sealed class ResultCardForm : Form
         if (disposing)
         {
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            _copyResetTimer.Stop();
+            _copyResetTimer.Dispose();
             Region?.Dispose();
             Region = null;
             _countFont.Dispose();
@@ -647,6 +725,124 @@ internal sealed class ResultCardForm : Form
             _measureFormat.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    /// <summary>Fluent 2 极简圆角「复制 / 已复制」按钮（不抢前台焦点、带悬停与成功态反馈）。</summary>
+    private sealed class CardCopyButton : Control
+    {
+        private bool _hovering;
+        private bool _pressed;
+        private bool _copiedFeedback;
+        private readonly Font _font;
+
+        public CardCopyButton()
+        {
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw
+                | ControlStyles.SupportsTransparentBackColor
+                | ControlStyles.UserPaint,
+                true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+            TabStop = false;
+            _font = UiFonts.Get(8.25f, bold: true);
+        }
+
+        private float S(float dip) => dip * DeviceDpi / 96f;
+
+        public void SetCopiedFeedback(bool copied)
+        {
+            if (_copiedFeedback == copied) return;
+            _copiedFeedback = copied;
+            AccessibleName = copied ? L10n.T("已复制") : L10n.T("复制");
+            Invalidate();
+        }
+
+        public int MeasureDesiredWidth(int dpi)
+        {
+            var scale = Math.Max(1f, dpi / 96f);
+            var labelA = TextRenderer.MeasureText(L10n.T("复制"), _font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+            var labelB = TextRenderer.MeasureText(L10n.T("已复制"), _font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+            return Math.Max((int)Math.Round(56 * scale), Math.Max(labelA, labelB) + (int)Math.Round(18 * scale));
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_MOUSEACTIVATE)
+            {
+                m.Result = (IntPtr)MA_NOACTIVATE;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _hovering = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hovering = false;
+            _pressed = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                _pressed = true;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_pressed)
+            {
+                _pressed = false;
+                Invalidate();
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            bool highContrast = SystemInformation.HighContrast;
+
+            var rect = new RectangleF(1f, 1f, Math.Max(1f, Width - 2f), Math.Max(1f, Height - 2f));
+            var bg = highContrast
+                ? ((_hovering || _pressed) ? SystemColors.Highlight : SystemColors.Window)
+                : Color.FromArgb(_pressed ? 44 : (_hovering ? 30 : 18), 255, 255, 255);
+            var borderColor = highContrast
+                ? SystemColors.WindowText
+                : Color.FromArgb(_hovering ? 72 : 42, 255, 255, 255);
+
+            using (var path = BuildRoundedPath(rect, S(5f)))
+            using (var brush = new SolidBrush(bg))
+            using (var pen = new Pen(borderColor, 1f))
+            {
+                g.FillPath(brush, path);
+                g.DrawPath(pen, path);
+            }
+
+            var fg = highContrast
+                ? ((_hovering || _pressed) ? SystemColors.HighlightText : SystemColors.WindowText)
+                : (_copiedFeedback ? Color.FromArgb(84, 214, 128) : Color.FromArgb(228, 255, 255, 255));
+            var label = _copiedFeedback ? L10n.T("已复制") : L10n.T("复制");
+            TextRenderer.DrawText(g, label, _font, ClientRectangle, fg,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
     }
 
     /// <summary>Fluent 2 极简圆角关闭按钮（不抢前台焦点、带悬停/按下微亮态、零焦点虚线框）。</summary>

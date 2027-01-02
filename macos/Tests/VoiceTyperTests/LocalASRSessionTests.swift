@@ -864,6 +864,57 @@ final class LocalASRSessionTests: XCTestCase {
         XCTAssertNotNil(session.timings.finalizeInferenceCompletedAt)
     }
 
+    func testAdaptiveVoiceDetectorDetectsConsecutiveImpulsiveBurstAcrossChunkBoundary() {
+        var detector = AdaptiveVoiceDetector()
+
+        // 块 1 末尾 50ms 子窗（2400..<3200）出现单发脉冲：尚未确认连续，返回 false。
+        var chunk1 = [Float](repeating: 0, count: 3_200)
+        chunk1[2_500] = 0.60
+        XCTAssertFalse(detector.containsSpeech(chunk1))
+
+        // 紧接着块 2 首个 50ms 子窗（0..<800）出现脉冲：跨块连续双子窗，保守判为语音。
+        var chunk2 = [Float](repeating: 0, count: 3_200)
+        chunk2[100] = 0.60
+        XCTAssertTrue(detector.containsSpeech(chunk2))
+
+        // 中间隔静音子窗的两发孤立脉冲仍视为瞬态敲击忽略。
+        var chunk3 = [Float](repeating: 0, count: 3_200)
+        chunk3[2_500] = 0.60
+        XCTAssertFalse(detector.containsSpeech(chunk3))
+
+        var chunk4 = [Float](repeating: 0, count: 3_200)
+        chunk4[900] = 0.60
+        XCTAssertFalse(detector.containsSpeech(chunk4))
+    }
+
+    func testCanSkipReleaseTailCaptureTracksSpeechSilenceFlushAndResumedSpeech() async {
+        let engine = GatedFakeEngine()
+        engine.textForCall = { _ in "你好" }
+        let session = LocalASRSession(asrQueue: makeQueue(), engineAccessor: { engine }, llmCorrector: nil)
+
+        // 初始纯静音阶段不可跳过补录。
+        XCTAssertFalse(session.canSkipReleaseTailCapture)
+        session.sendAudio(silence(count: 3_200))
+        XCTAssertFalse(session.canSkipReleaseTailCapture)
+
+        // 说话中不可跳过。
+        session.sendAudio(speech(count: 6_400))
+        XCTAssertFalse(session.canSkipReleaseTailCapture)
+        await poll { engine.callCount >= 1 }
+
+        // 停口 200ms 触发停口收尾刷新后可跳过 150ms 补录等待。
+        session.sendAudio(silence(count: 3_200))
+        await poll { session.canSkipReleaseTailCapture }
+        XCTAssertTrue(session.canSkipReleaseTailCapture)
+
+        // 再次开口说话立即恢复不可跳过。
+        session.sendAudio(speech(count: 3_200))
+        XCTAssertFalse(session.canSkipReleaseTailCapture)
+
+        session.close()
+        XCTAssertFalse(session.canSkipReleaseTailCapture)
+    }
+
     private final class CapturedContent: @unchecked Sendable {
         private let lock = NSLock()
         private var content: String?

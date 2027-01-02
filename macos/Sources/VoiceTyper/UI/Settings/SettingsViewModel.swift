@@ -173,7 +173,7 @@ final class SettingsViewModel {
     var recognitionBusy = false
 
     // MARK: 改写与回复（草稿，显式保存）
-    var assistEnabled = false
+    var assistEnabled = AssistConfig().enabled
     var assistTrigger: AssistTrigger = .sharedHotkey
     var assistGenerateWithoutSelection = false
     var assistMaxSelectionChars = AssistConfig.defaultMaxSelectionChars
@@ -185,7 +185,7 @@ final class SettingsViewModel {
     var assistLLMTemperature = AssistConfig.defaultTemperature
     var assistLLMMaxTokens = AssistConfig.defaultMaxTokens
     var assistLLMTimeout = AssistConfig.defaultTimeout
-    var assistLLMStream = false
+    var assistLLMStream = AssistLLMConfig().stream
     var assistLLMAllowThinking = false
     var assistMessage = ""
     var assistMessageKind: SettingsMessageKind = .info
@@ -246,6 +246,8 @@ final class SettingsViewModel {
     var vocabularyTrialInput = ""
     var vocabularyMessage = ""
     var vocabularyMessageKind: SettingsMessageKind = .info
+    /// 外部（如历史窗口「添加为词汇…」）请求自动打开加词面板并预选指定记录。
+    var pendingHistoryEntryIDForVocabulary: UUID?
 
     // MARK: 注入的回调
     var onRequestPermission: ((PermissionKind) -> Void)?
@@ -327,10 +329,26 @@ final class SettingsViewModel {
         recognitionMessage = ""
     }
 
-    func applyLLMPreset(_ preset: LLMProviderPreset) {
-        llmEnabled = true
+    func applyLLMPreset(_ preset: LLMProviderPreset, enableCorrection: Bool = true) {
+        if enableCorrection {
+            llmEnabled = true
+        }
         llmBaseURL = preset.baseURL
         llmModel = preset.recommendedModel
+    }
+
+    /// 识别页中的主服务商连接三要素（Base URL / 模型 / API Key）是否存在尚未保存的修改。
+    var isSharedProviderDraftDirty: Bool {
+        let trimmedURL = llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedModel = llmModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedURL != loadedConfig.llm.baseURL
+            || trimmedModel != loadedConfig.llm.model
+            || llmAPIKey != loadedLLMAPIKey
+    }
+
+    /// 「改写与回复」页是否可提交保存：含本页草稿改动，或复用主服务商时识别页的主服务商连接草稿有改动。
+    var hasPendingAssistSave: Bool {
+        isAssistDraftDirty || (assistLLMSource != .custom && isSharedProviderDraftDirty)
     }
 
     // MARK: - 改写与回复草稿与校验
@@ -393,20 +411,20 @@ final class SettingsViewModel {
         )
     }
 
-    /// 供「改写」页复用摘要与测试改写使用：按当前已保存的校对模型 + 改写草稿解析。
+    /// 供「改写与回复」页复用摘要、校验与测试使用：优先读取当前窗口内的主服务商草稿状态。
     func resolveDraftAssistLLM() -> Result<ResolvedLLMConfig, AssistConfigIssue> {
         AssistLLMResolver.resolve(
-            correction: loadedConfig.llm,
-            correctionKey: loadedLLMAPIKey,
+            correction: draftLLMConfig(),
+            correctionKey: llmAPIKey,
             assist: draftAssistConfig(),
             assistKey: assistLLMAPIKey
         )
     }
 
     var sharedCorrectionSummary: String {
-        let url = loadedConfig.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let model = loadedConfig.llm.model.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !url.isEmpty else { return L("尚未配置智能校对服务商") }
+        let url = llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = llmModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else { return L("尚未配置主 AI 服务商") }
         if assistLLMSource == .reuseCorrection {
             return model.isEmpty ? url : "\(url) · \(model)"
         }
@@ -414,7 +432,7 @@ final class SettingsViewModel {
     }
 
     var hasSharedCorrectionProvider: Bool {
-        !loadedConfig.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func assistConfigIssueMessage(_ issue: AssistConfigIssue) -> String {
@@ -578,6 +596,16 @@ final class SettingsViewModel {
             }
         }
 
+        let shouldSyncSharedProvider = draft.llmSource != .custom && isSharedProviderDraftDirty
+        let draftSharedLLM = draftLLMConfig()
+        if shouldSyncSharedProvider, !draftSharedLLM.baseURL.isEmpty {
+            if case .failure(let error) = LLMEndpoint.resolve(draftSharedLLM.baseURL) {
+                assistMessage = LF("%@设置未保存。", error.localizedDescription)
+                assistMessageKind = .error
+                return
+            }
+        }
+
         assistBusy = true
         assistMessage = L("正在保存并应用改写与回复设置…")
         assistMessageKind = .info
@@ -586,12 +614,17 @@ final class SettingsViewModel {
         let previousAssistKeyResult: Result<String, KeychainStore.KeychainReadError> = shouldTouchAssistKey
             ? loadAPIKeySlot(.llmAssist)
             : .success(loadedAssistAPIKey)
+        let sharedAPIKey = llmAPIKey
+        let shouldTouchSharedKey = shouldSyncSharedProvider && (sharedAPIKey != loadedLLMAPIKey)
+        let previousSharedKeyResult: Result<String, KeychainStore.KeychainReadError> = shouldTouchSharedKey
+            ? loadAPIKeySlot(.llmCorrection)
+            : .success(loadedLLMAPIKey)
         let previousTask = lastConfigSaveTask
         let nextTask = Task { @MainActor [weak self] in
             await previousTask?.value
             guard let self else { return }
-            if shouldTouchAssistKey {
-                switch self.saveAPIKeySlot(assistAPIKey, .llmAssist) {
+            if shouldTouchSharedKey {
+                switch self.saveAPIKeySlot(sharedAPIKey, .llmCorrection) {
                 case .success:
                     break
                 case .failure(let error):
@@ -601,13 +634,36 @@ final class SettingsViewModel {
                     return
                 }
             }
+            if shouldTouchAssistKey {
+                switch self.saveAPIKeySlot(assistAPIKey, .llmAssist) {
+                case .success:
+                    break
+                case .failure(let error):
+                    if shouldTouchSharedKey, case .success(let previousKey) = previousSharedKeyResult {
+                        _ = self.saveAPIKeySlot(previousKey, .llmCorrection)
+                    }
+                    self.assistMessage = error.localizedDescription
+                    self.assistMessageKind = .error
+                    self.assistBusy = false
+                    return
+                }
+            }
             var config = self.loadedConfig
             config.assist = draft
+            if shouldSyncSharedProvider {
+                config.llm.baseURL = draftSharedLLM.baseURL
+                config.llm.model = draftSharedLLM.model
+            }
             do {
                 try await self.onSaveConfig?(config)
                 let applied = config.validated()
                 self.loadedConfig = applied
                 self.loadedAssistAPIKey = assistAPIKey
+                if shouldSyncSharedProvider {
+                    self.loadedLLMAPIKey = sharedAPIKey
+                    self.llmBaseURL = applied.llm.baseURL
+                    self.llmModel = applied.llm.model
+                }
                 self.assistEnabled = applied.assist.enabled
                 self.assistTrigger = applied.assist.trigger
                 self.assistGenerateWithoutSelection = applied.assist.generateWithoutSelection
@@ -630,6 +686,13 @@ final class SettingsViewModel {
                         _ = self.saveAPIKeySlot(previousKey, .llmAssist)
                     } else {
                         AppLog.app.error("保存改写设置失败，且无法读取保存前的改写 API Key，跳过 Keychain 回滚以避免误删")
+                    }
+                }
+                if shouldTouchSharedKey {
+                    if case .success(let previousKey) = previousSharedKeyResult {
+                        _ = self.saveAPIKeySlot(previousKey, .llmCorrection)
+                    } else {
+                        AppLog.app.error("保存改写设置失败，且无法读取保存前的主服务商 API Key，跳过 Keychain 回滚以避免误删")
                     }
                 }
                 self.assistMessage = LF("保存失败：%@", error.localizedDescription)
@@ -943,13 +1006,24 @@ final class SettingsViewModel {
 
     func testLLMCorrection() {
         let draft = draftLLMConfig()
-        guard draft.enabled, !draft.baseURL.trimmingCharacters(in: .whitespaces).isEmpty else {
-            recognitionMessage = L("请先启用智能校对并填写 Base URL。")
+        guard !draft.baseURL.trimmingCharacters(in: .whitespaces).isEmpty else {
+            recognitionMessage = L("请先填写 Base URL。")
             recognitionMessageKind = .error
             return
         }
         if case .failure(let error) = LLMEndpoint.resolve(draft.baseURL) {
             recognitionMessage = error.localizedDescription
+            recognitionMessageKind = .error
+            return
+        }
+        guard !draft.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            recognitionMessage = L("请填写模型名称。")
+            recognitionMessageKind = .error
+            return
+        }
+        let trimmedKey = llmAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedKey.isEmpty, !LLMEndpoint.allowsEmptyAPIKey(for: draft.baseURL) {
+            recognitionMessage = L("请填写 API Key（本机 localhost 服务可留空）。")
             recognitionMessageKind = .error
             return
         }
@@ -994,10 +1068,12 @@ final class SettingsViewModel {
 
     func saveRecognitionSettings(onSuccess: (@MainActor () -> Void)? = nil) {
         let draftLLM = draftLLMConfig()
-        if draftLLM.enabled, case .failure(let error) = LLMEndpoint.resolve(draftLLM.baseURL) {
-            recognitionMessage = LF("%@设置未保存。", error.localizedDescription)
-            recognitionMessageKind = .error
-            return
+        if draftLLM.enabled || !draftLLM.baseURL.isEmpty {
+            if case .failure(let error) = LLMEndpoint.resolve(draftLLM.baseURL) {
+                recognitionMessage = LF("%@设置未保存。", error.localizedDescription)
+                recognitionMessageKind = .error
+                return
+            }
         }
         let targetLanguage = language
         recognitionBusy = true

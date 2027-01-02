@@ -142,7 +142,7 @@ actor OpenAIChatClient {
         previewSanitizer: (@Sendable (String) -> String?)? = nil,
         onPreview: (@Sendable (String) -> Void)? = nil
     ) async -> (result: Result<OpenAIChatResponse, Error>, thinkingParameter: LLMCorrector.ThinkingParameterUsage) {
-        if request.allowThinking {
+        if request.allowThinking || Self.usesMaxCompletionTokensProtocol(model: request.model) {
             do {
                 let raw = try await sendOnce(
                     request,
@@ -275,6 +275,35 @@ actor OpenAIChatClient {
         return String(describing: type(of: error))
     }
 
+    private static let r1TokenPattern = try! NSRegularExpression(
+        pattern: "(?:^|[-_/:.])r1(?:$|[-_/:.])",
+        options: [.caseInsensitive]
+    )
+
+    /// 识别要求使用 `max_completion_tokens` 且限制 `temperature` / 禁止私有 `thinking` 字段的 OpenAI 推理模型族
+    ///（`o1` / `o3` / `o4` / `gpt-5`，兼容 `provider/model` 前缀形式）。
+    static func usesMaxCompletionTokensProtocol(model: String) -> Bool {
+        let lowered = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lowered.isEmpty else { return false }
+        let base = lowered.split(separator: "/").last.map(String.init) ?? lowered
+        let families = ["o1", "o3", "o4", "gpt-5"]
+        return families.contains { family in
+            base == family || base.hasPrefix("\(family)-") || base.hasPrefix("\(family).")
+        }
+    }
+
+    /// 识别明显属于默认开启且通常不可关闭思考的推理模型，用于为校对请求预留更充裕的输出 token 预算。
+    static func isLikelyAlwaysThinkingModel(model: String) -> Bool {
+        if usesMaxCompletionTokensProtocol(model: model) { return true }
+        let lowered = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lowered.isEmpty else { return false }
+        if lowered.contains("reasoner") || lowered.contains("thinking") || lowered.contains("qwq") {
+            return true
+        }
+        let range = NSRange(lowered.startIndex..<lowered.endIndex, in: lowered)
+        return r1TokenPattern.firstMatch(in: lowered, range: range) != nil
+    }
+
     static func buildPayload(
         model: String,
         messages: [[String: String]],
@@ -283,14 +312,22 @@ actor OpenAIChatClient {
         includeThinking: Bool,
         stream: Bool
     ) -> [String: Any] {
+        let usesReasoningProtocol = usesMaxCompletionTokensProtocol(model: model)
         var payload: [String: Any] = [
             "model": model,
             "messages": messages,
-            "temperature": temperature,
-            "max_tokens": maxTokens,
         ]
-        if includeThinking {
-            payload["thinking"] = ["type": "disabled"]
+        if usesReasoningProtocol {
+            payload["max_completion_tokens"] = maxTokens
+            if abs(temperature - 1.0) < 1e-9 {
+                payload["temperature"] = temperature
+            }
+        } else {
+            payload["temperature"] = temperature
+            payload["max_tokens"] = maxTokens
+            if includeThinking {
+                payload["thinking"] = ["type": "disabled"]
+            }
         }
         if stream {
             payload["stream"] = true
@@ -325,7 +362,10 @@ actor OpenAIChatClient {
         if request.stream {
             urlRequest.setValue("text/event-stream, application/json", forHTTPHeaderField: "Accept")
         }
-        urlRequest.setValue("Bearer \(request.apiKey)", forHTTPHeaderField: "Authorization")
+        let trimmedKey = request.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty {
+            urlRequest.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: payload)
         urlRequest.timeoutInterval = timeout
         return urlRequest

@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Numerics;
 
@@ -54,6 +55,7 @@ internal sealed class FbankFrontend
     private readonly FbankOptions _opts;
     public int FrameLength { get; }
     public int FrameShift { get; }
+    public int NumMelBins => _opts.NumMelBins;
     private readonly int _fftSize;
     private readonly float[] _window;
     private readonly float[][] _melFilters;
@@ -126,77 +128,122 @@ internal sealed class FbankFrontend
         _melBinRanges = ranges;
     }
 
+    /// <summary>估算给定样本数可产出的 fbank 帧数；不足一帧返回 0。</summary>
+    public int EstimateFrameCount(int sampleCount) =>
+        sampleCount < FrameLength ? 0 : (sampleCount - FrameLength) / FrameShift + 1;
+
     /// <param name="waveform">原始 float32 采样，范围 [-1, 1]（尚未按 knf 约定乘以 32768）。</param>
     /// <returns><c>[numFrames][numMelBins]</c> 的对数 mel 能量；样本不足一帧时返回空数组。</returns>
     public float[][] Compute(ReadOnlySpan<float> waveform)
     {
-        int n = waveform.Length;
-        if (n < FrameLength) return Array.Empty<float[]>();
+        int numFrames = EstimateFrameCount(waveform.Length);
+        if (numFrames <= 0) return Array.Empty<float[]>();
 
-        int numFrames = (n - FrameLength) / FrameShift + 1;
-        var result = new float[numFrames][];
-
-        var real = new float[_fftSize];
-        var imag = new float[_fftSize];
-        int numFFTBins = _fftSize / 2;
-        // 每帧预计算一次功率谱并使用 SIMD 向量化点积，消除 80 个重叠梅尔滤波器间的重复平方和。
-        var power = new float[numFFTBins];
-
-        for (int f = 0; f < numFrames; f++)
+        int numMelBins = _opts.NumMelBins;
+        var pool = ArrayPool<float>.Shared;
+        float[] flat = pool.Rent(numFrames * numMelBins);
+        try
         {
-            int start = f * FrameShift;
-            // knf 约定的 int16 量级缩放，逐帧就地完成（不再整段复制一份放大后的波形）。
-            for (int i = 0; i < FrameLength; i++) real[i] = waveform[start + i] * 32768.0f;
-            for (int i = FrameLength; i < _fftSize; i++) real[i] = 0f;
-            Array.Clear(imag, 0, _fftSize);
-
-            if (_opts.RemoveDCOffset)
+            ComputeFlat(waveform, flat.AsSpan(0, numFrames * numMelBins));
+            var result = new float[numFrames][];
+            for (int f = 0; f < numFrames; f++)
             {
-                float mean = 0;
-                for (int i = 0; i < FrameLength; i++) mean += real[i];
-                mean /= FrameLength;
-                for (int i = 0; i < FrameLength; i++) real[i] -= mean;
+                var row = new float[numMelBins];
+                flat.AsSpan(f * numMelBins, numMelBins).CopyTo(row);
+                result[f] = row;
             }
-
-            if (_opts.PreemphCoeff != 0)
-            {
-                // Kaldi 的预加重按倒序原地修改：x[i] -= coeff*x[i-1]（i 从高到低），
-                // 最后单独处理 x[0] -= coeff*x[0]。顺序不可颠倒，否则会用到"未来"的已修改值。
-                float coeff = (float)_opts.PreemphCoeff;
-                for (int i = FrameLength - 1; i > 0; i--)
-                {
-                    real[i] -= coeff * real[i - 1];
-                }
-                real[0] -= coeff * real[0];
-            }
-
-            for (int i = 0; i < FrameLength; i++) real[i] *= _window[i];
-
-            _fft.Forward(real, imag);
-
-            ComputePowerSpectrum(real, imag, power);
-
-            var melEnergies = new float[_opts.NumMelBins];
-            for (int bin = 0; bin < _opts.NumMelBins; bin++)
-            {
-                var (lo, hi) = _melBinRanges[bin];
-                if (hi < lo)
-                {
-                    melEnergies[bin] = MathF.Log(LogFloor);
-                    continue;
-                }
-                var weights = _melFilters[bin];
-                float sum = DotProduct(power.AsSpan(lo, hi - lo + 1), weights);
-                melEnergies[bin] = MathF.Log(MathF.Max(sum, LogFloor));
-            }
-            result[f] = melEnergies;
+            return result;
         }
-        return result;
+        finally
+        {
+            pool.Return(flat);
+        }
     }
 
-    private static void ComputePowerSpectrum(float[] real, float[] imag, float[] power)
+    /// <summary>
+    /// 将 fbank 特征直接写入行主序连续缓冲 <c>[numFrames * NumMelBins]</c>，
+    /// 复用池化 FFT/功率谱工作缓冲，消除每 10ms 帧的锯齿数组分配。
+    /// </summary>
+    public int ComputeFlat(ReadOnlySpan<float> waveform, Span<float> destination)
     {
-        int n = power.Length;
+        int numFrames = EstimateFrameCount(waveform.Length);
+        if (numFrames <= 0) return 0;
+
+        int numMelBins = _opts.NumMelBins;
+        if (destination.Length < numFrames * numMelBins)
+        {
+            throw new ArgumentException("fbank 输出缓冲容量不足", nameof(destination));
+        }
+
+        int numFFTBins = _fftSize / 2;
+        var pool = ArrayPool<float>.Shared;
+        float[] real = pool.Rent(_fftSize);
+        float[] imag = pool.Rent(_fftSize);
+        // 每帧预计算一次功率谱并使用 SIMD 向量化点积，消除 80 个重叠梅尔滤波器间的重复平方和。
+        float[] power = pool.Rent(numFFTBins);
+        float logFloorValue = MathF.Log(LogFloor);
+        try
+        {
+            for (int f = 0; f < numFrames; f++)
+            {
+                int start = f * FrameShift;
+                // knf 约定的 int16 量级缩放，逐帧就地完成（不再整段复制一份放大后的波形）。
+                for (int i = 0; i < FrameLength; i++) real[i] = waveform[start + i] * 32768.0f;
+                for (int i = FrameLength; i < _fftSize; i++) real[i] = 0f;
+                Array.Clear(imag, 0, _fftSize);
+
+                if (_opts.RemoveDCOffset)
+                {
+                    float mean = 0;
+                    for (int i = 0; i < FrameLength; i++) mean += real[i];
+                    mean /= FrameLength;
+                    for (int i = 0; i < FrameLength; i++) real[i] -= mean;
+                }
+
+                if (_opts.PreemphCoeff != 0)
+                {
+                    // Kaldi 的预加重按倒序原地修改：x[i] -= coeff*x[i-1]（i 从高到低），
+                    // 最后单独处理 x[0] -= coeff*x[0]。顺序不可颠倒，否则会用到"未来"的已修改值。
+                    float coeff = (float)_opts.PreemphCoeff;
+                    for (int i = FrameLength - 1; i > 0; i--)
+                    {
+                        real[i] -= coeff * real[i - 1];
+                    }
+                    real[0] -= coeff * real[0];
+                }
+
+                for (int i = 0; i < FrameLength; i++) real[i] *= _window[i];
+
+                _fft.Forward(real, imag);
+
+                ComputePowerSpectrum(real, imag, power, numFFTBins);
+
+                var rowOut = destination.Slice(f * numMelBins, numMelBins);
+                for (int bin = 0; bin < numMelBins; bin++)
+                {
+                    var (lo, hi) = _melBinRanges[bin];
+                    if (hi < lo)
+                    {
+                        rowOut[bin] = logFloorValue;
+                        continue;
+                    }
+                    var weights = _melFilters[bin];
+                    float sum = DotProduct(power.AsSpan(lo, hi - lo + 1), weights);
+                    rowOut[bin] = MathF.Log(MathF.Max(sum, LogFloor));
+                }
+            }
+            return numFrames;
+        }
+        finally
+        {
+            pool.Return(power);
+            pool.Return(imag);
+            pool.Return(real);
+        }
+    }
+
+    private static void ComputePowerSpectrum(float[] real, float[] imag, float[] power, int n)
+    {
         int i = 0;
         if (Vector.IsHardwareAccelerated && n >= Vector<float>.Count)
         {

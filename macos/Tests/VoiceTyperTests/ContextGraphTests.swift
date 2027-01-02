@@ -72,6 +72,28 @@ final class ContextGraphTests: XCTestCase {
         XCTAssertEqual(graph.bias(state), 3.0)
     }
 
+    /// 嵌套长热词达到 Dmax 锁定后，继续延伸的后半段仍按相对锚点深度 `anchorDepth` 获得增量偏置。
+    func testNestedLongHotwordRetainsTailBiasBeyondMaxScoredDepth() {
+        let graph = ContextGraph(sequences: [[1, 2, 3, 4], [1, 2, 3, 4, 5, 6]], perTokenBias: b, maxScoredDepth: 4)
+        let prefixDone = walk(graph, [1, 2, 3, 4])
+        XCTAssertEqual(prefixDone.committed, 6.0)
+        XCTAssertEqual(prefixDone.anchorDepth, 4)
+        XCTAssertEqual(prefixDone.hits, 1)
+
+        // 延伸第 5 个 token 获得 +1b 暂存分，第 6 个 token 命中锁定并累进 committed。
+        XCTAssertEqual(graph.bias(walk(graph, [1, 2, 3, 4, 5])), 7.5)
+        let fullDone = walk(graph, [1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(fullDone.committed, 9.0)
+        XCTAssertEqual(fullDone.anchorDepth, 6)
+        XCTAssertEqual(fullDone.hits, 2)
+
+        // 后半段中途失配：撤回后半段暂存分，保留前半段已锁定分数并重置 anchorDepth。
+        let failedTail = walk(graph, [1, 2, 3, 4, 5, 9])
+        XCTAssertEqual(failedTail.committed, 6.0)
+        XCTAssertEqual(failedTail.anchorDepth, 0)
+        XCTAssertEqual(graph.bias(failedTail), 6.0)
+    }
+
     func testRootAndChildTokensAreSortedAndUnique() {
         let graph = ContextGraph(sequences: [[5, 1], [3, 2], [5, 4], [3, 2, 9]], perTokenBias: b, maxScoredDepth: 4)
         XCTAssertEqual(graph.rootTokens, [3, 5])

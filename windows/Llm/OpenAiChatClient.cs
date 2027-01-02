@@ -7,6 +7,7 @@ using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using VoiceTyper.Support;
@@ -124,6 +125,47 @@ internal sealed class OpenAiChatClient : IDisposable
         }
     }
 
+    private static readonly Regex R1TokenPattern = new(
+        @"(?:^|[-_/:.])r1(?:$|[-_/:.])",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// 识别要求使用 <c>max_completion_tokens</c> 且限制 <c>temperature</c> / 禁止私有 <c>thinking</c> 字段的 OpenAI 推理模型族
+    /// （<c>o1</c> / <c>o3</c> / <c>o4</c> / <c>gpt-5</c>，兼容 <c>provider/model</c> 前缀形式）。
+    /// </summary>
+    public static bool UsesMaxCompletionTokensProtocol(string? model)
+    {
+        var lowered = (model ?? "").Trim().ToLowerInvariant();
+        if (lowered.Length == 0) return false;
+        int slash = lowered.LastIndexOf('/');
+        var baseName = slash >= 0 ? lowered[(slash + 1)..] : lowered;
+        foreach (var family in new[] { "o1", "o3", "o4", "gpt-5" })
+        {
+            if (baseName == family
+                || baseName.StartsWith(family + "-", StringComparison.Ordinal)
+                || baseName.StartsWith(family + ".", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>识别明显属于默认开启且通常不可关闭思考的推理模型，用于为校对请求预留更充裕的输出 token 预算。</summary>
+    public static bool IsLikelyAlwaysThinkingModel(string? model)
+    {
+        if (UsesMaxCompletionTokensProtocol(model)) return true;
+        var lowered = (model ?? "").Trim().ToLowerInvariant();
+        if (lowered.Length == 0) return false;
+        if (lowered.Contains("reasoner", StringComparison.Ordinal)
+            || lowered.Contains("thinking", StringComparison.Ordinal)
+            || lowered.Contains("qwq", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        return R1TokenPattern.IsMatch(lowered);
+    }
+
     public static Dictionary<string, object> BuildPayload(
         string model,
         IReadOnlyList<(string Role, string Content)> messages,
@@ -138,16 +180,28 @@ internal sealed class OpenAiChatClient : IDisposable
             serializedMessages.Add(new { role, content });
         }
 
+        bool usesReasoningProtocol = UsesMaxCompletionTokensProtocol(model);
         var payload = new Dictionary<string, object>
         {
             ["model"] = model,
             ["messages"] = serializedMessages,
-            ["temperature"] = temperature,
-            ["max_tokens"] = maxTokens,
         };
-        if (includeThinking)
+        if (usesReasoningProtocol)
         {
-            payload["thinking"] = new Dictionary<string, string> { ["type"] = "disabled" };
+            payload["max_completion_tokens"] = maxTokens;
+            if (Math.Abs(temperature - 1.0) < 1e-9)
+            {
+                payload["temperature"] = temperature;
+            }
+        }
+        else
+        {
+            payload["temperature"] = temperature;
+            payload["max_tokens"] = maxTokens;
+            if (includeThinking)
+            {
+                payload["thinking"] = new Dictionary<string, string> { ["type"] = "disabled" };
+            }
         }
         if (stream)
         {
@@ -165,7 +219,7 @@ internal sealed class OpenAiChatClient : IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (request.AllowThinking)
+        if (request.AllowThinking || UsesMaxCompletionTokensProtocol(request.Model))
         {
             reportThinkingUsage?.Invoke(LlmCorrector.ThinkingParameterUsage.OmittedByCache);
             var raw = await SendOnceAsync(
@@ -256,7 +310,11 @@ internal sealed class OpenAiChatClient : IDisposable
 
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, request.ChatCompletionsUrl);
         httpRequest.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", request.ApiKey);
+        var trimmedKey = (request.ApiKey ?? "").Trim();
+        if (trimmedKey.Length > 0)
+        {
+            httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", trimmedKey);
+        }
 
         using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token, cancellationToken);
@@ -338,7 +396,11 @@ internal sealed class OpenAiChatClient : IDisposable
 
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, request.ChatCompletionsUrl);
         httpRequest.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", request.ApiKey);
+        var trimmedStreamKey = (request.ApiKey ?? "").Trim();
+        if (trimmedStreamKey.Length > 0)
+        {
+            httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", trimmedStreamKey);
+        }
         httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 

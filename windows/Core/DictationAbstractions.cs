@@ -118,6 +118,9 @@ internal interface ISelectionCapturing
     /// <summary>在控制器启动且启用改写时预热后台 UIA 工作线程，避免首次按热键被冷启动吃掉超时预算。</summary>
     void Warmup() { }
     Task<SelectionCaptureResult> CaptureL1Async(int maxChars, CancellationToken cancellationToken);
+    /// <summary>支持按需关闭 Chromium/Electron 慢激活重试的 L1 探测重载（默认兼容既有测试替身）。</summary>
+    Task<SelectionCaptureResult> CaptureL1Async(int maxChars, bool allowActivationRetry, CancellationToken cancellationToken) =>
+        CaptureL1Async(maxChars, cancellationToken);
     /// <summary>复用主热键模式下 L1 未命中时，判断是否应安全触发条件 L2 剪贴板兜底。</summary>
     bool ShouldFallbackToClipboardInSharedMode(SelectionCaptureResult l1Result) => false;
     Task<SelectionCaptureResult> CaptureAsync(bool allowClipboardFallback, int maxChars, CancellationToken cancellationToken = default);
@@ -165,6 +168,8 @@ internal interface IDictationSession
     AsrSessionTimings Timings { get; }
     /// <summary>仅在启用校对诊断记录且进入校对阶段时填充的轻量草稿。</summary>
     CorrectionTraceDraft? TraceDraft => null;
+    /// <summary>停口静音已完成收尾刷新时为 true，非蓝牙输入松键可安全跳过 150ms 补录等待直接进终稿。</summary>
+    bool CanSkipReleaseTailCapture => false;
     void SendAudio(byte[] data);
     /// <summary>松键后停止预览，但继续接受尾音；不改变终稿音频。</summary>
     void StopPreviews() { }

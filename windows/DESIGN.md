@@ -93,8 +93,8 @@ TrayApplicationContext
 | D5 | 文本插入与热键 | 维持**剪贴板 + `SendInput`**（UIA 跨生态写入不可靠）；默认热键为单独的**右 Ctrl**（Windows 拿不到 Fn 扫描码）；单钩子线程驱动双槽互斥与卡片热键。 |
 | D6 | 空闲卸载与预加载 | 与 macOS 统一：**`preload_on_launch = true`**、**`idleUnloadMinutes = 0`（从不）**；卸载后可选 `SetProcessWorkingSetSize` 归还工作集；预览窗口首次按 RTF 自校准 6–9s。 |
 | D7 | 低延迟采集与热保持 | 弃用高开销 `WasapiCapture` 包装，改薄封装 **`AudioClient`/`AudioCaptureClient`**（20ms 缓冲 + 零指示灯预激活）+ 可关的 **15s 连续听写热保持**（`audio.keep_warm`）+ 可选内存 WAV **就绪提示音**（`ui.ready_sound`，默认 `false`）。 |
-| D8 | 改写与回复边界 | 默认关闭（`assist.enabled = false`），遵循 `INV-1`–`INV-6`；L1 用原生 COM UIA（`Document` 只读启发式仅限浏览器进程），结果卡片用 `ReadingRichTextBox` + 裁剪隐藏原生滚动条 + `FluentOverlayScrollBar`。完全不暴露 UIA 的微信 4.x（`weixin`）在 L2 命中后以系统光标确认输入焦点（`AS-D30`）：光标存活可见才判 `editable`，写回前复核光标仍存活；只放行原地替换，不阻断上屏。 |
-| D9 | 有意平台分歧 | 与 macOS 保持一致契约，但保留合理平台差异：无 TCC 权限门（改由 UIPI 提权检测）、`.part` 长度续传、系统级剪贴板排除格式、托盘/设置侧栏 7 页（含独立「模型」「历史」入口）、界面保留「智能纠错」与「改写与回复」并存表述。 |
+| D8 | 改写与回复边界 | 新装默认开启（`assist.enabled = true`，未配置 AI 时共享热键仅做快速只读 L1 保护选区，跳过 L2 与慢激活），遵循 `INV-1`–`INV-6`；L1 用原生 COM UIA（`Document` 只读启发式仅限浏览器进程），结果卡片用 `ReadingRichTextBox` + 裁剪隐藏原生滚动条 + `FluentOverlayScrollBar` + 顶部重复制按钮。完全不暴露 UIA 的微信 4.x（`weixin`）在 L2 命中后以系统光标确认输入焦点（`AS-D30`）：光标存活可见才判 `editable`，写回前复核光标仍存活；只放行原地替换，不阻断上屏。 |
+| D9 | 有意平台分歧 | 与 macOS 保持一致契约，但保留合理平台差异：无 TCC 权限门（改由 UIPI 提权检测）、`.part` 长度续传、系统级剪贴板排除格式、托盘/设置侧栏 7 页（含独立「模型」「历史」入口），界面术语已与 macOS 统一为「智能校对」与「改写与回复」。 |
 
 ---
 
@@ -151,3 +151,12 @@ UIA 激活重试可取消，发起读取前核对前台窗口。单独统计提�
 - **无障碍、打包与 CI 对齐**：`FluentNavButton`/`FluentDisclosureButton`/`FluentSlider`/`FluentProgressBar`、`RecordingHud`、`ResultCardForm` 与 `OnboardingForm` 补齐 UIA 无障碍对象与状态通知（严守零文本播报）；引导页后台异步枚举设备并增加 `AcceptButton` 与 `Dispose` 解绑；`VoiceTyper.iss` 增补 `AppMutex`，`build.bat` 同步签名 `VoiceTyper.dll`，发布验收纳入 `assist.md`/`generate.md`/`THIRD_PARTY_LICENSES.txt`；`release.yml` 补齐构建号与 `ChineseSimplified.isl` 校验及模型测试零跳过门禁；新增 `ConfigUpdatePolicy.cs`、`HotwordCompiler` 跨写法去重、`LlmFallbackKind.Empty`、`L10n.UseLanguageForTest`（`AsyncLocal`）与本机回环免 Key 快捷切换。
 - **性能与 Assist 判定**：`OpenAiChatClient.WarmUp` 统一供纠错与改写复用并在开麦时预热；`AsrService` 两遍自校准之间重检会话并支持 `Abort()` 抢占；`BuildResamplingChain` 原生 16 kHz 旁路重采样器；`MultichannelToMonoSampleProvider` 底噪门限升至 `1e-3` 并按块时长归一化 EMA（`tau = 0.0144 / 0.12 / 0.0232`）；同步 [008 规格](../dev-docs/specs/008-assist-reliability/design.md) 细化规则与 `assist_cases.json`。
 - **验证口径**：C/E（Linux）：`make windows-check` 0 错误、`make windows`（`win-x64` / `win-arm64`）交叉发布通过、非 STA 纯逻辑测试 **763/763 通过**（排除 `Model`、`OptIn`、WinForms STA 与 Win32 光标生命周期测试）；V（Windows x64/arm64 原生 STA、多 DPI、钩子/硬件与 24h/72h 常驻）待验收。附注既有 NuGet 告警：`YamlDotNet 16.3.0`（`NU1903` / `GHSA-r5w3-c3gf-w53h`）留待独立升级评估。
+
+## 开箱 AI 引导、配置减负、ORT/音频对齐与可观测性补充（2027-01-02）
+
+对照 [009 规格](../dev-docs/specs/009-ux-speed-observability/design.md) 完成双端体验、性能与健壮性迭代：
+
+- **开箱体验、幽灵草稿根治与多屏交互**：`assist.enabled` 新装默认开启并升级五步 Fluent 2 首启引导（新增「AI 增强」配置步）；方案 A 解耦主服务商连接卡片与 `llm.enabled`，统一界面术语为「智能校对」，移除违规「打开配置目录」按钮，为空闲卸载提供快捷预设并升级托盘「关于」弹窗；`SetupForm.OnFormClosing` 在 `_dirty` 时弹出原生 `TaskDialog` 三选一确认（放弃更改即清零 `_dirty` 解除托盘菜单置灰锁死），文本/滑块脏检查增加 150ms 防抖；`AssistLlmResolver` 贯通本机回环免 Key；`NearCursor` 回退鼠标时约束在前台焦点窗口所在显示器防双屏漂移；`ResultCardForm` 增加可点击「复制」按钮并收敛拖拽热区，`RecognitionHistoryForm` 增加「添加为词汇…」直达并支持无 `Heard` 直接加新词。
+- **ORT 对齐、音频采集与算法提速**：`SenseVoiceEngine` 补齐 `EnableMemoryPattern = false`、`InterOpNumThreads = 1`、`session.force_spinning_stop = "1"` 与 ≥10s `shrinkRunOptions`；修复 `AsrService` 自校准被会话抢占锁死 9s 缺陷（转入 `_pendingCalibration` 补跑并瘦身为 `0.5s+2.5s`）；`FbankFrontend.ComputeFlat` + `LfrCmvn` 接入 `ArrayPool` 消除每 10ms 小数组风暴与预览 LOH 分配，`CtcDecoder.RowArgmax` 增加 `Vector<float>` 分块预筛；修复 `AudioCaptureService.Stop()` 尾音丢包竞态、Win11 `"SWD"` 总线蓝牙麦误分类与内置麦静音过滤，15s 热保持复用 `MultichannelToMonoSampleProvider` 声道权重与缓冲，常规采集按安全帧数拉取防 WDL 10ms 短读 EOS flush，`ReadyCuePlayer` 异步投递防阻塞 UI；同步双端嵌套热词 `anchorDepth`、单遍 SIMD 束搜索、`<asr_hints>` 邻字重锚定与非蓝牙停口免 150ms 补录。
+- **状态机、跨宿主安全、可观测性与供应链**：`_pendingInsert` 等待期支持 `Esc` 立即作废并拦截 `BeginRecording` 重入；剪贴板快照严守 16MB 硬上限并及时 `Dispose` 跳过对象，增设 L2 150ms 迟到写回滚；拦截 IDE 空选区整行复制与内置终端 `Ctrl+C` (`SIGINT`)，补齐 Office 共享 L2 白名单；`Alt`/`Win` 组合热键补 `0xFF` 哑键掩码，钩子健康检查结合鼠标活跃度并保护按住录音期；同步 OpenAI `o1/o3/o4/gpt-5` 协议兼容、问号/称谓意图守卫与 `DictationMetrics` 可观测性 2.0；`ChineseSimplified.isl` 入库消除 `release.yml` 浮动拉取，`YamlDotNet` 升级至 `18.1.2`（消除 `NU1903`），移除测试工程数值夹具软跳过。
+- **验证口径**：S（macOS 环境跨平台静态门禁）：`checks.yml` 全套检查通过（160 个 C# 文件括号配平、625 `L10n` + 8 `L10n.P` 键零缺失/占位符对齐、内置 `ChineseSimplified.isl` BOM 与段校验通过、共享夹具在 macOS 对等单测 100% 跑通）；C/E（Windows `.NET 10` 编译、Fast/Model 自动化测试与 `YamlDotNet 18.1.2` 还原）待 Windows CI 执行；V（Windows x64 / arm64 真机、多 DPI 与多宿主）待真机验收。

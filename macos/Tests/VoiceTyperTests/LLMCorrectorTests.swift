@@ -562,6 +562,7 @@ final class SettingsViewModelTests: XCTestCase {
         let vm = SettingsViewModel()
         vm.llmEnabled = true
         vm.llmBaseURL = "https://stub.invalid/v1"
+        vm.llmAPIKey = "sk-test-stub"
         vm.onTestLLMCorrection = { _, _ in
             try? await Task.sleep(nanoseconds: 20_000_000)
             return .success(LLMCorrector.TestResult(text: "修正后的文本", thinkingParameter: .sent))
@@ -584,6 +585,7 @@ final class SettingsViewModelTests: XCTestCase {
         let vm = SettingsViewModel()
         vm.llmEnabled = true
         vm.llmBaseURL = "https://stub.invalid/v1"
+        vm.llmAPIKey = "sk-test-stub"
         vm.onTestLLMCorrection = { _, _ in
             .failure(SimpleMessageError(message: "LLM API 错误 (401)"))
         }
@@ -612,6 +614,79 @@ final class SettingsViewModelTests: XCTestCase {
         vm.discardLLMDraft()
         XCTAssertFalse(vm.llmStream)
         XCTAssertFalse(vm.isLLMDraftDirty)
+    }
+
+    func testReasoningModelProtocolPayloadBudgetAndAttributedThinkStripping() async {
+        // 1. OpenAI o1/o3/o4/gpt-5 族使用 max_completion_tokens、省略非 1.0 temperature 且不发 thinking
+        XCTAssertTrue(OpenAIChatClient.usesMaxCompletionTokensProtocol(model: "o1-mini"))
+        XCTAssertTrue(OpenAIChatClient.usesMaxCompletionTokensProtocol(model: "openai/o3-mini"))
+        XCTAssertTrue(OpenAIChatClient.usesMaxCompletionTokensProtocol(model: "o4-mini"))
+        XCTAssertTrue(OpenAIChatClient.usesMaxCompletionTokensProtocol(model: "gpt-5"))
+        XCTAssertTrue(OpenAIChatClient.usesMaxCompletionTokensProtocol(model: "gpt-5-mini"))
+        XCTAssertFalse(OpenAIChatClient.usesMaxCompletionTokensProtocol(model: "gpt-4o-mini"))
+        XCTAssertFalse(OpenAIChatClient.usesMaxCompletionTokensProtocol(model: "deepseek-reasoner"))
+
+        let reasoningPayload = OpenAIChatClient.buildPayload(
+            model: "o3-mini",
+            messages: [["role": "user", "content": "hi"]],
+            temperature: 0.2,
+            maxTokens: 1200,
+            includeThinking: true,
+            stream: false
+        )
+        XCTAssertEqual(reasoningPayload["max_completion_tokens"] as? Int, 1200)
+        XCTAssertNil(reasoningPayload["max_tokens"])
+        XCTAssertNil(reasoningPayload["temperature"])
+        XCTAssertNil(reasoningPayload["thinking"])
+
+        let tempOnePayload = OpenAIChatClient.buildPayload(
+            model: "gpt-5",
+            messages: [["role": "user", "content": "hi"]],
+            temperature: 1.0,
+            maxTokens: 1200,
+            includeThinking: true,
+            stream: false
+        )
+        XCTAssertEqual(tempOnePayload["temperature"] as? Double, 1.0)
+
+        // 2. 不可关思考的推理模型放宽校对动态 token 预算下限至少 +1024
+        XCTAssertGreaterThanOrEqual(
+            LLMCorrector.effectiveMaxTokens(for: "短句测试", configuredMaxTokens: 800, model: "deepseek-reasoner"),
+            1824
+        )
+        XCTAssertGreaterThanOrEqual(
+            LLMCorrector.effectiveMaxTokens(for: "短句测试", configuredMaxTokens: 800, model: "deepseek-r1"),
+            1824
+        )
+        XCTAssertEqual(
+            LLMCorrector.effectiveMaxTokens(for: "短句测试", configuredMaxTokens: 800, model: "gpt-4o-mini"),
+            800
+        )
+
+        // 3. 空 API Key（本机 Ollama）不发 Authorization 头，且带属性 <think ...> 正常剥离
+        var capturedAuthHeader: String?
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [StubURLProtocol.self]
+        StubURLProtocol.responseHeaders = ["Content-Type": "application/json"]
+        StubURLProtocol.failure = nil
+        StubURLProtocol.handler = { req in
+            capturedAuthHeader = req.value(forHTTPHeaderField: "Authorization")
+            return (200, #"{"choices":[{"message":{"content":"<think lang=\"zh\">推理过程</think>\n修正后正文"},"finish_reason":"stop"}]}"#)
+        }
+        let corrector = LLMCorrector(
+            config: .init(
+                chatCompletionsURL: URL(string: "http://127.0.0.1:11434/v1/chat/completions")!,
+                apiKey: "   ",
+                model: "deepseek-r1",
+                temperature: 0.0,
+                maxTokens: 800,
+                timeout: 5.0
+            ),
+            urlSession: URLSession(configuration: sessionConfig)
+        )
+        let outcome = await corrector.correct("原始正文")
+        XCTAssertNil(capturedAuthHeader, "本机空 API Key 时必须省略 Authorization 请求头")
+        XCTAssertEqual(outcome.text, "修正后正文")
     }
 }
 

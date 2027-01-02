@@ -443,4 +443,22 @@ final class SelectionCaptureTests: XCTestCase {
         XCTAssertEqual(SelectionCaptureService.emptyProbe(rangeLength: 0, confirmedEmpty: true), .none)
         XCTAssertEqual(SelectionCaptureService.emptyProbe(rangeLength: nil, confirmedEmpty: false), .unavailable)
     }
+
+    func testExpandedActivationListsDedicatedIdeSkipAndLateCopyGuard() {
+        XCTAssertEqual(SelectionCaptureService.accessibilityActivationAttribute(for: "org.mozilla.firefox"), "AXEnhancedUserInterface")
+        XCTAssertEqual(SelectionCaptureService.accessibilityActivationAttribute(for: "app.zen-browser.zen"), "AXEnhancedUserInterface")
+        XCTAssertEqual(SelectionCaptureService.accessibilityActivationAttribute(for: "com.bytedance.lark"), "AXManualAccessibility")
+
+        // 独立热键在 IDE 空光标确认无选区时不发 L2 ⌘C，避免误复制整行，保证可触发无选区生成
+        XCTAssertTrue(SelectionCaptureService.shouldSkipDedicatedClipboardFallback(bundleID: "com.microsoft.vscode", confirmedEmptyByAX: true))
+        XCTAssertTrue(SelectionCaptureService.shouldSkipDedicatedClipboardFallback(bundleID: "com.jetbrains.intellij", confirmedEmptyByAX: true))
+        XCTAssertFalse(SelectionCaptureService.shouldSkipDedicatedClipboardFallback(bundleID: "com.microsoft.vscode", confirmedEmptyByAX: false))
+        XCTAssertFalse(SelectionCaptureService.shouldSkipDedicatedClipboardFallback(bundleID: "com.tencent.xinwechat", confirmedEmptyByAX: true))
+
+        // L2 模拟复制退出后短窗内迟到写入守卫
+        XCTAssertTrue(SelectionCaptureService.shouldRestoreLateCopy(baselineChangeCount: 10, currentChangeCount: 11, sameTarget: true, hasSensitiveTypes: false))
+        XCTAssertFalse(SelectionCaptureService.shouldRestoreLateCopy(baselineChangeCount: 10, currentChangeCount: 10, sameTarget: true, hasSensitiveTypes: false))
+        XCTAssertFalse(SelectionCaptureService.shouldRestoreLateCopy(baselineChangeCount: 10, currentChangeCount: 11, sameTarget: false, hasSensitiveTypes: false))
+        XCTAssertFalse(SelectionCaptureService.shouldRestoreLateCopy(baselineChangeCount: 10, currentChangeCount: 11, sameTarget: true, hasSensitiveTypes: true))
+    }
 }

@@ -267,4 +267,81 @@ public class ResamplerStreamingTests
         Assert.True(output.Count > OutRate / 10, $"输出样本过短: {output.Count}");
         Assert.Contains(output, s => Math.Abs(s) > 0.01f);
     }
+
+    [Theory]
+    [InlineData(48_000, 1)]
+    [InlineData(48_000, 2)]
+    [InlineData(48_000, 4)]
+    [InlineData(44_100, 2)]
+    public void SafeFramedStreamingWithFinalFlush_PreservesHighSnrAndFullLength(int sampleRate, int channels)
+    {
+        var signal = MakeSignal(sampleRate, channels);
+        var oneShot = Run(signal, sampleRate, channels, _ => 1_000_000);
+
+        var format = WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, channels);
+        var input = new BufferedWaveProvider(format)
+        {
+            BufferDuration = TimeSpan.FromSeconds(10),
+            DiscardOnBufferOverflow = true,
+            ReadFully = false,
+        };
+        var chain = AudioCaptureService.BuildResamplingChain(input, channels);
+        var streamed = new List<float>();
+        var bytes = ToBytes(signal);
+        int frameBytes = 4 * channels;
+        int blockFrames = sampleRate / 100; // 10ms 采集块
+
+        for (int offset = 0; offset < bytes.Length;)
+        {
+            int count = Math.Min(blockFrames * frameBytes, bytes.Length - offset);
+            input.AddSamples(bytes, offset, count);
+            offset += count;
+            int safeFrames = AudioCaptureService.ComputeSafeOutputFrames(input.BufferedBytes, format, OutRate);
+            if (safeFrames > 0)
+            {
+                AudioCaptureService.DrainResampled(chain, (buffer, n) =>
+                {
+                    for (int i = 0; i < n; i++) streamed.Add(buffer[i]);
+                }, safeFrames);
+            }
+        }
+        // 模拟 Stop() 时的最后一次完整排空 flush。
+        AudioCaptureService.DrainResampled(chain, (buffer, n) =>
+        {
+            for (int i = 0; i < n; i++) streamed.Add(buffer[i]);
+        });
+
+        var (snr, _) = Compare(oneShot, streamed);
+        double expected = Seconds * OutRate;
+        double deviation = Math.Abs(streamed.Count - expected) / expected;
+        Assert.True(deviation < 0.01, $"总样本偏差 {deviation:P2} 超过 1%");
+        Assert.True(snr >= 40, $"{sampleRate}Hz x{channels} 安全拉取流式重采样 SNR={snr:F1}dB 低于 40dB");
+    }
+
+    [Fact]
+    public void MultichannelResetBufferOnly_PreservesActiveChannelWeightsAcrossWarmReuse()
+    {
+        var format = WaveFormat.CreateIeeeFloatWaveFormat(16_000, 4);
+        var input = new BufferedWaveProvider(format) { ReadFully = false };
+        var downmixer = new MultichannelToMonoSampleProvider(input.ToSampleProvider());
+
+        // 仅 Ch1 有 0.4 幅值信号，其余 3 通道静音；经过数个块后权重应收敛至 Ch1≈1.0。
+        const int frames = 400;
+        var chunk = new float[frames * 4];
+        for (int f = 0; f < frames; f++) chunk[f * 4 + 1] = 0.4f;
+        var output = new float[frames];
+        for (int b = 0; b < 8; b++)
+        {
+            input.AddSamples(ToBytes(chunk), 0, chunk.Length * 4);
+            Assert.Equal(frames, downmixer.Read(output, 0, frames));
+        }
+        Assert.True(output[^1] > 0.36f, $"收敛前尾值偏低: {output[^1]}");
+
+        // 热保持复用重置：清零内部临时缓冲但保留已收敛权重，新句首帧直接无衰减输出。
+        input.ClearBuffer();
+        downmixer.ResetBufferOnly();
+        input.AddSamples(ToBytes(chunk), 0, chunk.Length * 4);
+        Assert.Equal(frames, downmixer.Read(output, 0, frames));
+        Assert.True(output[0] > 0.36f, $"热保持复用后首帧不应回落衰减，实际 {output[0]}");
+    }
 }

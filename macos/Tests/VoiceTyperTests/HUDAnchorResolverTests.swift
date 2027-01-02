@@ -110,6 +110,46 @@ final class HUDAnchorResolverTests: XCTestCase {
         surface.updateAppearance(opacity: 0.85, reduceTransparency: true, increaseContrast: true)
     }
 
+    func testNearCursorDoesNotDriftToSecondaryScreenWhenMouseIsOffFocusScreen() {
+        let primaryScreen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let secondaryScreen = CGRect(x: 1512, y: 0, width: 1920, height: 1080)
+        let screens = [primaryScreen, secondaryScreen]
+        let focusedOnPrimary = CGRect(x: 120, y: 120, width: 900, height: 680)
+
+        // 鼠标停在副屏，但焦点窗口在主屏：必须锁定主屏并清空 mouseAnchor。
+        let crossScreen = HUDAnchorResolver.resolveNearCursorFallback(
+            mouse: CGPoint(x: 2400, y: 500),
+            focusedWindowFrame: focusedOnPrimary,
+            screenFrames: screens
+        )
+        XCTAssertEqual(crossScreen.screenIndex, 0)
+        XCTAssertNil(crossScreen.mouseAnchor)
+
+        // mouseAnchor 为 nil 时，nearCursor 回退到焦点屏底部居中，不漂移到副屏。
+        let layout = HUDAnchorResolver.computeLayout(
+            position: .nearCursor,
+            requestedWidth: 320,
+            height: 44,
+            visibleFrame: screenVisible,
+            topSafeAreaInset: 37,
+            caretAnchor: nil,
+            caretPlacement: .below,
+            mouseAnchor: nil
+        )
+        XCTAssertEqual(layout.origin.x, screenVisible.midX - 160, accuracy: 0.5)
+        XCTAssertEqual(layout.origin.y, screenVisible.minY + RecordingHUDController.screenBottomOffset, accuracy: 0.5)
+
+        // 鼠标与焦点窗口在同一屏幕时，保持跟随鼠标位置。
+        let sameScreenMouse = CGPoint(x: 600, y: 400)
+        let sameScreen = HUDAnchorResolver.resolveNearCursorFallback(
+            mouse: sameScreenMouse,
+            focusedWindowFrame: focusedOnPrimary,
+            screenFrames: screens
+        )
+        XCTAssertEqual(sameScreen.screenIndex, 0)
+        XCTAssertEqual(sameScreen.mouseAnchor, sameScreenMouse)
+    }
+
     func testSetupWindowIsResizableWithSafeBounds() {
         let controller = SetupWindowController()
         guard let window = controller.window else {

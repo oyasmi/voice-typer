@@ -146,7 +146,7 @@ final class TextInsertionService {
     ]
 
     /// 单次剪贴板快照的总数据上限（16MB）：防止从 Figma/Photoshop/Excel 复制超大对象时物化冻结主线程或 OOM。
-    private static let maxSnapshotTotalBytes = 16 * 1024 * 1024
+    nonisolated static let maxSnapshotTotalBytes = 16 * 1024 * 1024
     /// `hasWebAreaAncestor` 爬树总时间预算（150ms），避免目标应用无响应时反复等待导致卡顿。
     private static let webAreaClimbBudgetNanos: UInt64 = 150_000_000
 
@@ -228,8 +228,17 @@ final class TextInsertionService {
     @discardableResult
     func restorePasteboardSnapshotImmediately(_ snapshot: PasteboardSnapshot, expectedCount: Int) -> Bool {
         guard !snapshot.skipRestore, pasteboard.changeCount == expectedCount else { return false }
+        preparedBackup = nil
         restorePasteboardContentsUnconditionally(snapshot)
         return true
+    }
+
+    /// L2 模拟复制迟到到达时的安全恢复：仅在当前无活跃粘贴恢复窗口且剪贴板计数匹配时恢复原快照，
+    /// 并同步作废可能已采样到迟到选区的 `preparedBackup`。
+    @discardableResult
+    func restoreLateCopySnapshotIfSafe(_ snapshot: PasteboardSnapshot, expectedCount: Int) -> Bool {
+        guard pendingRestore == nil else { return false }
+        return restorePasteboardSnapshotImmediately(snapshot, expectedCount: expectedCount)
     }
 
     /// - Parameter expectedFrontmostPID: 录音开始时记录的前台应用 pid；插入前若与
@@ -692,7 +701,8 @@ final class TextInsertionService {
             return
         }
         pasteboard.clearContents()
-        let restoredItems = snapshot.items.map { item -> NSPasteboardItem in
+        let restoredItems = snapshot.items.compactMap { item -> NSPasteboardItem? in
+            guard !item.dataByType.isEmpty else { return nil }
             let pasteboardItem = NSPasteboardItem()
             for (rawType, data) in item.dataByType {
                 pasteboardItem.setData(data, forType: NSPasteboard.PasteboardType(rawValue: rawType))
@@ -706,6 +716,15 @@ final class TextInsertionService {
         if !restoredItems.isEmpty {
             pasteboard.writeObjects(restoredItems)
         }
+    }
+
+    /// 单条富格式数据写入快照前的硬上限守卫（不设首项豁免，防止单个超大位图绕过 16MB 预算）。
+    nonisolated static func shouldAcceptSnapshotEntry(
+        accumulatedBytes: Int,
+        entryBytes: Int,
+        maxTotalBytes: Int = maxSnapshotTotalBytes
+    ) -> Bool {
+        entryBytes >= 0 && entryBytes <= maxTotalBytes && accumulatedBytes <= maxTotalBytes - entryBytes
     }
 
     private func snapshotPasteboard() -> PasteboardSnapshot {
@@ -722,7 +741,7 @@ final class TextInsertionService {
         var accumulatedBytes = 0
         let items: [PasteboardItemSnapshot] = rawItems.map { item in
             var dataByType: [String: Data] = [:]
-            // 优先保存纯文本/基础表示，再依次读取富格式，并在超过 16MB 预算时停止物化避免主线程冻结。
+            // 优先保存纯文本/基础表示，再依次读取富格式，并在超过 16MB 硬上限时直接跳过避免主线程冻结或 OOM。
             let sortedTypes = item.types.sorted { lhs, rhs in
                 Self.typeSnapshotPriority(lhs) < Self.typeSnapshotPriority(rhs)
             }
@@ -730,7 +749,10 @@ final class TextInsertionService {
                 if Self.isPromisedOrTransientType(type) { continue }
                 if accumulatedBytes >= Self.maxSnapshotTotalBytes { break }
                 if let data = item.data(forType: type) {
-                    if accumulatedBytes + data.count > Self.maxSnapshotTotalBytes, !dataByType.isEmpty {
+                    guard Self.shouldAcceptSnapshotEntry(
+                        accumulatedBytes: accumulatedBytes,
+                        entryBytes: data.count
+                    ) else {
                         continue
                     }
                     dataByType[type.rawValue] = data
@@ -834,11 +856,28 @@ enum PasteKeyResolver {
         let copyKeyCode: CGKeyCode
     }
     @MainActor private static var cachedKeyCode: CachedLayoutKeyCode?
+    private static let sharedPasteKeyLock = NSLock()
+    private nonisolated(unsafe) static var sharedPasteKeyCode: CGKeyCode = qwertyV
+
+    /// 供事件 tap 后台线程无阻塞读取最近一次在主线程解析的粘贴键码（避免跨线程调用 TIS）。
+    nonisolated static func cachedPasteKeyCode() -> CGKeyCode {
+        sharedPasteKeyLock.lock()
+        defer { sharedPasteKeyLock.unlock() }
+        return sharedPasteKeyCode
+    }
+
+    private nonisolated static func updateSharedPasteKeyCode(_ code: CGKeyCode) {
+        sharedPasteKeyLock.lock()
+        sharedPasteKeyCode = code
+        sharedPasteKeyLock.unlock()
+    }
 
     /// 读取当前键盘布局（中文输入法下返回其底层键盘布局，通常是 ABC）。TIS 调用须在主线程。
     @MainActor
     static func currentPasteKeyCode() -> CGKeyCode {
-        resolveCurrentKeyCodes().pasteKeyCode
+        let code = resolveCurrentKeyCodes().pasteKeyCode
+        updateSharedPasteKeyCode(code)
+        return code
     }
 
     @MainActor

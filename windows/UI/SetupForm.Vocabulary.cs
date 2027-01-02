@@ -172,7 +172,7 @@ internal sealed partial class SetupForm
             }
             if (ReferenceEquals(_vocabularyEditingControl, e.Control)) return;
             _vocabularyEditingControl = e.Control;
-            e.Control.TextChanged += (_, _) => { if (grid.IsCurrentCellInEditMode) OnVocabularyEdited(); };
+            e.Control.TextChanged += (_, _) => { if (grid.IsCurrentCellInEditMode) OnVocabularyEdited(immediateDirtyCheck: false); };
         };
         grid.CellValueChanged += (_, e) =>
         {
@@ -270,11 +270,12 @@ internal sealed partial class SetupForm
     private VocabularyConfig BuildVocabularyDraft() => VocabularyRows.BuildConfig(
         (VocabularyBias)(_vocabularyBiasCombo.SelectedItem ?? VocabularyBias.Standard), ReadVocabularyRows());
 
-    private void OnVocabularyEdited()
+    private void OnVocabularyEdited(bool immediateDirtyCheck = true)
     {
         if (_loading) return;
         RefreshVocabularyDecorations();
-        RefreshDirtyState();
+        if (immediateDirtyCheck) RefreshDirtyState();
+        else ScheduleRefreshDirtyState();
     }
 
     private void RefreshVocabularyDecorations()
@@ -350,11 +351,18 @@ internal sealed partial class SetupForm
         }
     }
 
-    private void AddVocabularyFromHistory()
+    /// <summary>切换至「词汇」页并打开「从最近结果添加」弹窗（可选预选某条历史记录）。</summary>
+    public void OpenAddVocabularyFromHistory(RecognitionHistory.Entry? initialEntry = null)
+    {
+        SelectTab(SetupTab.Vocabulary);
+        AddVocabularyFromHistory(initialEntry);
+    }
+
+    private void AddVocabularyFromHistory(RecognitionHistory.Entry? initialEntry = null)
     {
         _vocabularyGrid.EndEdit();
         var entries = OnLoadRecentResults?.Invoke() ?? Array.Empty<RecognitionHistory.Entry>();
-        using var dialog = new VocabularyFromHistoryForm(entries);
+        using var dialog = new VocabularyFromHistoryForm(entries, initialEntry);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
 
         var rows = ReadVocabularyRows();

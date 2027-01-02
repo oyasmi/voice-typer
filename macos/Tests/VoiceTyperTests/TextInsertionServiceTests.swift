@@ -161,4 +161,13 @@ final class TextInsertionServiceTests: XCTestCase {
         let code = PasteKeyResolver.pasteKeyCode(layoutID: "com.apple.keylayout.Arabic", layoutName: "Arabic") { _ in "ب" }
         XCTAssertEqual(code, qwertyV)
     }
+
+    /// 16MB 硬上限不允许首项豁免：单个 50MB 位图即使为首条也必须直接跳过。
+    func testClipboardSnapshotBudgetEnforcesHardCapWithoutFirstItemExemption() {
+        let cap = 16 * 1024 * 1024
+        XCTAssertFalse(TextInsertionService.shouldAcceptSnapshotEntry(accumulatedBytes: 0, entryBytes: 50 * 1024 * 1024, maxTotalBytes: cap))
+        XCTAssertTrue(TextInsertionService.shouldAcceptSnapshotEntry(accumulatedBytes: 0, entryBytes: cap, maxTotalBytes: cap))
+        XCTAssertFalse(TextInsertionService.shouldAcceptSnapshotEntry(accumulatedBytes: 1024, entryBytes: cap, maxTotalBytes: cap))
+        XCTAssertTrue(TextInsertionService.shouldAcceptSnapshotEntry(accumulatedBytes: 1024, entryBytes: 4096, maxTotalBytes: cap))
+    }
 }

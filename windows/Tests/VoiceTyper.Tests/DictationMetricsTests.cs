@@ -175,4 +175,73 @@ public class DictationMetricsTests
         m.Timings.LlmFallback = AsrSessionTimings.LlmFallbackKind.Empty;
         Assert.Contains("llm_fail=empty", m.SummaryLine());
     }
+
+    [Fact]
+    public void ObservabilityV2_AudioBucketsBriefLineAndDiagnosticsReport()
+    {
+        Assert.Equal(AudioLevelBucket.Silent, AudioLevelBucketExtensions.Classify(0.001f));
+        Assert.Equal(AudioLevelBucket.Low, AudioLevelBucketExtensions.Classify(0.01f));
+        Assert.Equal(AudioLevelBucket.Normal, AudioLevelBucketExtensions.Classify(0.08f));
+        Assert.Equal(AudioLevelBucket.High, AudioLevelBucketExtensions.Classify(0.25f));
+
+        var m = new DictationMetrics
+        {
+            SessionId = 0x0042,
+            Outcome = DictationOutcome.ResultCard,
+            PressedAt = Ms(1000),
+            ReleasedAt = Ms(2000),
+            DoneAt = Ms(2620),
+            SelectionProbeTicks = Ms(45),
+            Intent = DictationIntentKind.Selection,
+            AssistDisposition = ResultDestination.ResultCard,
+            AssistDispositionBy = AssistDispositionReason.Editability,
+            PeakLevel = AudioLevelBucket.Silent,
+            NoiseFloor = AudioLevelBucket.Low,
+            Scene = AppSceneCategory.Code,
+            UipiElevated = true,
+        };
+        m.Timings.LlmStartedAt = Ms(2000);
+        m.Timings.LlmCompletedAt = Ms(2620);
+
+        var summary = m.SummaryLine();
+        Assert.Contains("peak_lvl=silent", summary);
+        Assert.Contains("noise_lvl=low", summary);
+        Assert.Contains("scene=code", summary);
+        Assert.Contains("uipi=1", summary);
+
+        var brief = m.BriefLine();
+        Assert.Contains("llm=620ms", brief);
+        Assert.Contains("sel=45ms", brief);
+        Assert.Contains("intent=selection", brief);
+        Assert.Contains("disp=card(editability)", brief);
+        Assert.Contains("peak=silent", brief);
+        Assert.Contains("uipi=1", brief);
+
+        var history = new DictationHistory();
+        history.Add(new DateTime(2026, 1, 1, 12, 0, 0), m);
+        var m2 = new DictationMetrics
+        {
+            SessionId = 0x0043,
+            Outcome = DictationOutcome.Inserted,
+            PressedAt = Ms(3000),
+            ReleasedAt = Ms(4000),
+            DoneAt = Ms(4200),
+        };
+        history.Add(new DateTime(2026, 1, 1, 12, 0, 5), m2);
+
+        Assert.Equal(2, history.TotalSessions);
+        Assert.Equal(1, history.InsertedCount);
+        Assert.Equal(1, history.ResultCardCount);
+        Assert.Equal(200, history.ReleaseToDoneP50Ms);
+        Assert.Equal(620, history.ReleaseToDoneP95Ms);
+        Assert.Equal(2, history.RawTelemetryNewestFirst().Count);
+
+        // 保持既有 DiagnosticsReport.Build(facts, _history.NewestFirst()) 调用签名完全兼容
+        var report = DiagnosticsReport.Build(new[] { ("version", "3.8.0") }, history.NewestFirst());
+        Assert.Contains("Summary Stats:", report);
+        Assert.Contains("total=2 inserted=1 card=1", report);
+        Assert.Contains("Raw Telemetry (eval_desktop compatible):", report);
+        Assert.Contains("dictation session=0042", report);
+        Assert.Contains("dictation session=0043", report);
+    }
 }

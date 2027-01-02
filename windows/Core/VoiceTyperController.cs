@@ -87,6 +87,8 @@ internal sealed class VoiceTyperController : IDisposable
         public int DeliveredSamples { get; set; }
         /// <summary>松键前最近 200ms 的重采样电平样本（零原音留存），供 <c>tail_speech</c> 精确冻结松键前 100ms 是否有语音。</summary>
         public List<(long At, float Level)> RecentLevels { get; } = new();
+        public List<float> ObservedLevels { get; } = new();
+        public float PeakLevel { get; set; }
         public bool HasObservedLevels { get; set; }
         public bool TailSpeechFrozen { get; set; }
         public bool? TailSpeechAtRelease { get; set; }
@@ -491,6 +493,8 @@ internal sealed class VoiceTyperController : IDisposable
                 // 持续全零 PCM 同样会推进最后音频活动时间，避免把安静环境误判成收音断流。
                 utterance.LastAudioProgressAt = receivedAt;
                 utterance.HasObservedLevels = true;
+                utterance.PeakLevel = Math.Max(utterance.PeakLevel, level);
+                if (utterance.ObservedLevels.Count < 2400) utterance.ObservedLevels.Add(level);
                 utterance.RecentLevels.Add((receivedAt, level));
                 int prune = 0;
                 while (prune < utterance.RecentLevels.Count
@@ -842,7 +846,7 @@ internal sealed class VoiceTyperController : IDisposable
 
     /// <summary>
     /// 用户按 Esc 主动取消，通过 <see cref="Cancelled"/> 让 UI 给出"已取消"提示。
-    /// 录音中、异步选区捕获中、识别中与改写等待中都受理。
+    /// 录音中、异步选区捕获中、识别中、改写等待中与待插入等待期（<see cref="_pendingInsert"/>）一律受理，整段作废一字不上屏。
     /// </summary>
     private void CancelByUser()
     {
@@ -853,6 +857,32 @@ internal sealed class VoiceTyperController : IDisposable
             _hotkey.AcceptsCancelWhenInactive = false;
             _audio.ReleaseWarmSession();
             Cancelled?.Invoke();
+            return;
+        }
+        if (_active is null && _pendingInsert is { } pending)
+        {
+            _pendingInsertTimer?.Dispose();
+            _pendingInsertTimer = null;
+            _pendingInsert = null;
+            _hotkey.AcceptsCancelWhenInactive = false;
+            _text.DiscardPreparedBackup();
+            _audio.ReleaseWarmSession();
+            var cancelText = pending.HistoryText ?? pending.Text;
+            if (!string.IsNullOrWhiteSpace(cancelText))
+            {
+                if (pending.HistorySource == RecognitionHistory.ResultSource.Dictate)
+                {
+                    PartialTextReady?.Invoke(cancelText, RecognitionHistory.ResultKind.Cancelled);
+                }
+                HistoryEntryReady?.Invoke(cancelText, pending.HistorySource, RecognitionHistory.ResultKind.Cancelled);
+            }
+            if (_isRunning)
+            {
+                AppLog.Info("controller", "用户在待插入等待期按 Esc 取消了本次输入");
+                Cancelled?.Invoke();
+            }
+            CompleteMetrics(pending.Metrics, DictationOutcome.Cancelled);
+            NotifyBusyIfChanged();
             return;
         }
         if (_active is not { } utterance) return;
@@ -891,9 +921,9 @@ internal sealed class VoiceTyperController : IDisposable
             PreviewWarning?.Invoke(L10n.T("已跳过纠错，使用识别原文"));
             return;
         }
-        if (_active is not null)
+        if (_active is not null || _pendingInsert is not null)
         {
-            // 上一段听写仍在识别 / 插入：拒绝新会话并给出可见反馈。
+            // 上一段听写仍在识别或待插入等待期：拒绝新会话并给出可见反馈，防止新老会话剪贴板踩踏。
             PreviewWarning?.Invoke(L10n.T("上一段听写尚未完成，请稍候再试"));
             return;
         }
@@ -960,10 +990,13 @@ internal sealed class VoiceTyperController : IDisposable
         try
         {
             var capture = _selectionCapture!;
-            result = await capture.CaptureL1Async(maxChars, token).ConfigureAwait(true);
+            // 共享热键在未配置 AI 服务时仅执行快速只读 L1（防止有选区时误覆写原文），
+            // 绝不进入慢激活重试或 L2 剪贴板复制兜底，保证无选区日常听写零额外延迟与零剪贴板触碰。
+            bool allowSlowProbe = slot == HotkeySlot.Assist || _assistant is not null;
+            result = await capture.CaptureL1Async(maxChars, allowActivationRetry: allowSlowProbe, token).ConfigureAwait(true);
             token.ThrowIfCancellationRequested();
             bool needsClipboard = slot == HotkeySlot.Dictation
-                ? capture.ShouldFallbackToClipboardInSharedMode(result)
+                ? (allowSlowProbe && capture.ShouldFallbackToClipboardInSharedMode(result))
                 : result.ProbeOutcome.Kind is SelectionProbeKind.None or SelectionProbeKind.Unavailable or SelectionProbeKind.WhitespaceOnly;
             if (needsClipboard && target == _text.CaptureForegroundTarget())
             {
@@ -1104,10 +1137,16 @@ internal sealed class VoiceTyperController : IDisposable
             return;
         }
 
+        // 先读取会话停口静音补刷状态再停预览：非蓝牙输入在松键前 100ms 已无声且会话已完成停口补刷时，
+        // 直接跳过 150ms 补录等待立即停麦进终稿。
+        bool canSkipTail = utterance.Metrics.InputTransport != AudioTransport.Bluetooth
+            && utterance.TailSpeechAtRelease == false
+            && utterance.Session.CanSkipReleaseTailCapture;
+
         utterance.Session.StopPreviews();
         utterance.DisposeCaptureTimers();
         CancelSilenceProbes();
-        if (captureTail && _releaseTailCapture > TimeSpan.Zero)
+        if (captureTail && _releaseTailCapture > TimeSpan.Zero && !canSkipTail)
         {
             utterance.Phase = Phase.TailCapturing;
             StateChanged?.Invoke(AppStateInfo.Recognizing);
@@ -1172,6 +1211,7 @@ internal sealed class VoiceTyperController : IDisposable
             PressedAt = pressedAt,
             EcoQosOptedOut = PowerThrottling.OptedOut,
             Intent = intent.MetricsIntent,
+            Scene = scene,
             SelectionSource = selectionSource,
             SelectionCharCount = intent is SessionIntent.Selection assistIntent ? assistIntent.Context.CharCount : null,
             SelectionConfidence = intent is SessionIntent.Selection rwConf ? rwConf.Context.Editability : null,
@@ -1700,6 +1740,11 @@ internal sealed class VoiceTyperController : IDisposable
             // 以松键时刻在采集重采样流上冻结的 100ms 窗口为准，排除分帧器缓冲滞后与松键补录。
             sessionTimings.TailSpeech = utterance.TailSpeechAtRelease;
         }
+        if (utterance.HasObservedLevels)
+        {
+            metrics.PeakLevel = AudioLevelBucketExtensions.Classify(utterance.PeakLevel);
+            metrics.NoiseFloor = AudioLevelBucketExtensions.Classify(EstimateNoiseFloor(utterance.ObservedLevels));
+        }
         metrics.Timings = sessionTimings;
         var traceDraft = utterance.Session.TraceDraft;
         utterance.Session.Close();
@@ -1797,6 +1842,16 @@ internal sealed class VoiceTyperController : IDisposable
             PartialTextReady?.Invoke(formatted, kind);
             HistoryEntryReady?.Invoke(formatted, RecognitionHistory.ResultSource.Dictate, kind);
         }
+    }
+
+    internal static float EstimateNoiseFloor(IReadOnlyList<float> levels)
+    {
+        if (levels.Count == 0) return 0f;
+        var sorted = new float[levels.Count];
+        for (int i = 0; i < levels.Count; i++) sorted[i] = levels[i];
+        Array.Sort(sorted);
+        int index = Math.Clamp((int)((sorted.Length - 1) * 0.15), 0, sorted.Length - 1);
+        return sorted[index];
     }
 
     private void CompleteMetrics(DictationMetrics metrics, DictationOutcome result)
@@ -2016,6 +2071,7 @@ internal sealed class VoiceTyperController : IDisposable
                 BackupWaitStartedAt = attempt.BackupWaitStartedAt ?? insertStartedAt,
                 WaitingForBackup = true,
             };
+            _hotkey.AcceptsCancelWhenInactive = true;
             _pendingInsertTimer = _schedule(BackupPollInterval, RetryPendingInsert);
             return null;
         }
@@ -2025,8 +2081,13 @@ internal sealed class VoiceTyperController : IDisposable
         {
             _pendingInsert = attempt with { Attempt = attempt.Attempt + 1, WaitingForBackup = false,
                 ModifierWaitStartedAt = attempt.ModifierWaitStartedAt ?? insertStartedAt };
+            _hotkey.AcceptsCancelWhenInactive = true;
             _pendingInsertTimer = _schedule(ModifierReleasePollInterval, RetryPendingInsert);
             return null;
+        }
+        if (_active is null && !IsCapturingSelection)
+        {
+            _hotkey.AcceptsCancelWhenInactive = false;
         }
         var finishedAt = _now();
         // 两种等待分开记：备份等待从第一次返回 BackupPending 算起，其余（修饰键）才是 mod_wait。
@@ -2085,6 +2146,11 @@ internal sealed class VoiceTyperController : IDisposable
                 // 插入失败兜底：把结果写入剪贴板，避免长听写内容彻底丢失。
                 HistoryEntryReady?.Invoke(historyText, attempt.HistorySource, RecognitionHistory.ResultKind.CopiedFallback);
                 var copied = _text.CopyToClipboard(historyText);
+                var elevation = _text.CheckForegroundElevation();
+                if (elevation == ForegroundElevation.Elevated)
+                {
+                    metrics.UipiElevated = true;
+                }
                 string reason;
                 if (!copied)
                 {
@@ -2093,7 +2159,7 @@ internal sealed class VoiceTyperController : IDisposable
                 else
                 {
                     // UIPI 会阻止向提权窗口 SendInput；无法判定权限时用不确定语气。
-                    reason = _text.CheckForegroundElevation() switch
+                    reason = elevation switch
                     {
                         ForegroundElevation.Elevated => L10n.T("目标窗口以管理员身份运行，Windows 安全机制阻止了输入注入，已复制到剪贴板，可手动粘贴"),
                         ForegroundElevation.Unknown => L10n.T("无法判断目标窗口权限，输入注入未生效，已复制到剪贴板，可手动粘贴"),
@@ -2132,6 +2198,7 @@ internal sealed class VoiceTyperController : IDisposable
         _pendingInsertTimer?.Dispose();
         _pendingInsertTimer = null;
         _pendingInsert = null;
+        if (_active is null && !IsCapturingSelection) _hotkey.AcceptsCancelWhenInactive = false;
         FinishPendingByClipboard(pending);
         NotifyBusyIfChanged();
     }

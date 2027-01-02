@@ -165,7 +165,7 @@ internal static class ResultDisposition
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex KeepPlaceholder = new(@"保留|不要|别|不改|勿|不动|原样|不变|\b(?:keep|preserve|not|never|unchanged|don['’]t)\b",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-    private static readonly Regex ReplyRequest = new(@"^(?:(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方).*|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请))|(?:please )?(?:reply to (?:him|her|this)|draft a reply(?: .*)?))$",
+    private static readonly Regex ReplyRequest = new(@"^(?:(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方|客户|老板|领导|同事|老师|同学|朋友|(?:老|小)[\u4e00-\u9fff]{1,2}|[\u4e00-\u9fff]{1,3}(?:总|哥|姐|老师|经理|工|兄)).*|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请|客户|老板|领导|同事|老师|同学|朋友|(?:老|小)[\u4e00-\u9fff]{1,2}|[\u4e00-\u9fff]{1,3}(?:总|哥|姐|老师|经理|工|兄)))|(?:please )?(?:reply to (?:him|her|this)|draft a reply(?: .*)?))$",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex DirectQuestion = new(@"^(?:(?:解释|说明)(?:一下|下|这| ).*|总结一下(?:这(?:段|句)(?:话|代码)?|我该做什么)?|(?:这|那|他|她|这里|这个|这段|这句|这句话|这段话|这个函数|这段代码|这段报错|这句话到底)?(?:是)?(?:什么意思|干嘛的)|(?:有没有|有什么)语病吗?|(?:这里|这个|这段|这句|它|他|她).*(?:为什么.+|有什么.+|是什么|吗|多少人|哪天)|(?:please )?(?:explain |what does |what is |why ).+)$",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -186,18 +186,23 @@ internal static class ResultDisposition
     {
         var request = instruction.Trim().ToLowerInvariant();
         if (request.Length > 512) return false;
-        request = Quotes.Replace(request, "…").TrimEnd('。', '.', '!', '！', '?', '？', '呢', '吧');
+        request = Quotes.Replace(request, "…");
         var corrections = Correction.Matches(request);
         if (corrections.Count > 0)
         {
             var last = corrections[^1];
             request = request[(last.Index + last.Length)..];
         }
+        var trimmedBeforePunct = request.Trim();
+        bool hasExplicitQuestionMark = trimmedBeforePunct.EndsWith('?') || trimmedBeforePunct.EndsWith('？');
+        request = request.TrimEnd('。', '.', '!', '！', '?', '？', '呢', '吧');
         request = Preface.Replace(request, "");
         if (NoEditPreface.IsMatch(request))
             request = Preface.Replace(NoEditPreface.Replace(request, ""), "");
-        return ReplyRequest.IsMatch(request)
-            || (!EditRequest.IsMatch(request) && (DirectQuestion.IsMatch(request) || AdviceOrFacts.IsMatch(request)));
+        if (ReplyRequest.IsMatch(request)) return true;
+        if (EditRequest.IsMatch(request)) return false;
+        if (hasExplicitQuestionMark && request.Length > 0 && request != "…") return true;
+        return DirectQuestion.IsMatch(request) || AdviceOrFacts.IsMatch(request);
     }
 
     private static bool LostPlaceholders(string instruction, string? original, string? output)

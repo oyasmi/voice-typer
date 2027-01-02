@@ -234,7 +234,7 @@ jobs:
           dotnet-version: "10.0.x"
           dotnet-quality: "ga"
 
-      - name: Setup Inno Setup 6 & ChineseSimplified language file
+      - name: Setup Inno Setup 6 & verify ChineseSimplified language file
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -254,23 +254,23 @@ jobs:
           Write-Host "Using Inno Setup at: $innoDir"
           Add-Content -Path $env:GITHUB_PATH -Value $innoDir
 
-          # installer/VoiceTyper.iss 引用了 compiler:Languages\ChineseSimplified.isl，
-          # 若 runner 预装版本未自带，则从 Inno Setup 官方仓库补齐。
-          $islPath = Join-Path $innoDir "Languages\ChineseSimplified.isl"
-          if (-not (Test-Path $islPath)) {
-            Write-Host "Downloading ChineseSimplified.isl to $islPath..."
-            New-Item -ItemType Directory -Force -Path (Split-Path $islPath) | Out-Null
-            Invoke-WebRequest -UseBasicParsing `
-              -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl" `
-              -OutFile $islPath
-            if (-not (Test-Path -LiteralPath $islPath) -or (Get-Item -LiteralPath $islPath).Length -le 0) {
-              throw "ChineseSimplified.isl 下载后为空。"
-            }
-            $islContent = Get-Content -LiteralPath $islPath -Raw
-            if ($islContent -notmatch '\[LangOptions\]') {
-              throw "ChineseSimplified.isl 内容异常：缺少 [LangOptions] 段。"
+          # installer/VoiceTyper.iss 直接引用仓库内受版本控制的 installer\ChineseSimplified.isl，
+          # 避免构建期从浮动外链下载；此处校验文件完整且含 UTF-8 BOM 与标准段。
+          $islPath = Join-Path (Get-Location) "installer\ChineseSimplified.isl"
+          if (-not (Test-Path -LiteralPath $islPath -PathType Leaf) -or (Get-Item -LiteralPath $islPath).Length -le 0) {
+            throw "缺少仓库内 Inno Setup 语言文件：$islPath"
+          }
+          $islBytes = [System.IO.File]::ReadAllBytes($islPath)
+          if ($islBytes.Length -lt 3 -or $islBytes[0] -ne 0xEF -or $islBytes[1] -ne 0xBB -or $islBytes[2] -ne 0xBF) {
+            throw "ChineseSimplified.isl 缺少 UTF-8 BOM，可能导致 Inno Setup 6 误按 ANSI 解析。"
+          }
+          $islContent = [System.Text.Encoding]::UTF8.GetString($islBytes, 3, $islBytes.Length - 3)
+          foreach ($section in @('\[LangOptions\]', '\[Messages\]', '\[CustomMessages\]')) {
+            if ($islContent -notmatch $section) {
+              throw "ChineseSimplified.isl 内容异常：缺少 $section 段。"
             }
           }
+          Write-Host "Verified vendored ChineseSimplified.isl ($($islBytes.Length) bytes, UTF-8 BOM)."
 
       - name: Restore & run fast tests
         run: |

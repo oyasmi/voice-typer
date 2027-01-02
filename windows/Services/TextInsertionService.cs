@@ -54,6 +54,7 @@ internal sealed class TextInsertionService : ITextInserting
     /// </summary>
     private sealed record PendingRestore(ClipboardSnapshot Snapshot, string WrittenText, uint WrittenSequence);
     private PendingRestore? _pendingRestore;
+    internal bool HasPendingRestore => _pendingRestore is not null;
     /// <summary>
     /// 最近一次由本进程写入带排除标记的剪贴板序列号（含临时粘贴、30s 结果卡片暂存、兜底复制与 L2 恢复）。
     /// 供 <see cref="SelectionCaptureService"/> 区分「本进程自己打上的排除标记」与「第三方密码管理器敏感剪贴板」，
@@ -545,31 +546,38 @@ internal sealed class TextInsertionService : ITextInserting
         return 3;
     }
 
-    private static long EstimateEntryBytes(object data) => data switch
+    internal static long EstimateEntryBytes(object data) => data switch
     {
         string s => (long)s.Length * 2,
         byte[] b => b.Length,
         MemoryStream ms => ms.Length,
+        Stream stream when stream.CanSeek => stream.Length,
         string[] arr => arr.Sum(x => (long)(x?.Length ?? 0) * 2),
         System.Drawing.Bitmap bmp => (long)bmp.Width * bmp.Height * 4,
         _ => 4096,
     };
 
     /// <summary>遍历原剪贴板每个原生格式立即取走数据，构成一份不依赖原剪贴板所有者存活的快照。
-    /// 单个格式读取失败会被跳过并只计数，不记内容（AGENTS.md 日志约束）。</summary>
+    /// 单个格式读取失败会被跳过并只计数，不记内容。</summary>
     internal static ClipboardSnapshot SnapshotClipboard(bool treatExclusionAsSensitive = true)
     {
-        var snapshot = new ClipboardSnapshot();
         IDataObject? original;
         try { original = Clipboard.GetDataObject(); }
         catch (Exception ex)
         {
             AppLog.Debug("input", $"读取原剪贴板失败: {ex.Message}");
-            snapshot.ReadFailed = true;
-            return snapshot;
+            return new ClipboardSnapshot { ReadFailed = true };
         }
-        if (original is null) return snapshot; // 原剪贴板确实为空（非读取失败）。
+        if (original is null) return new ClipboardSnapshot(); // 原剪贴板确实为空（非读取失败）。
+        return SnapshotFromDataObject(original, treatExclusionAsSensitive, MaxSnapshotTotalBytes);
+    }
 
+    internal static ClipboardSnapshot SnapshotFromDataObject(
+        IDataObject original,
+        bool treatExclusionAsSensitive = true,
+        long maxTotalBytes = MaxSnapshotTotalBytes)
+    {
+        var snapshot = new ClipboardSnapshot();
         if (treatExclusionAsSensitive && HasSensitiveExclusionMarker(original))
         {
             snapshot.SkipRestore = true;
@@ -591,8 +599,13 @@ internal sealed class TextInsertionService : ITextInserting
                 if (data is not null)
                 {
                     var est = EstimateEntryBytes(data);
-                    if (totalBytes + est > MaxSnapshotTotalBytes && snapshot.Entries.Count > 0)
+                    // 严格执行 16MB 硬上限（不设首项豁免），超出立即跳过并释放非托管/流句柄。
+                    if (est > maxTotalBytes || totalBytes > maxTotalBytes - est)
                     {
+                        if (data is IDisposable disposable)
+                        {
+                            try { disposable.Dispose(); } catch { /* 忽略释放异常 */ }
+                        }
                         skippedOversized++;
                         continue;
                     }

@@ -22,17 +22,23 @@ struct VocabularyReplacer: Sendable {
     private let patterns: [Pattern]
     /// 模式首字符（ASCII 已转小写）→ 以它开头的模式下标，按优先级排列。
     private let patternsByFirstScalar: [UInt32: [Int]]
+    /// `(aliasLower, term)` 列表，用于 `reconcileHints` 识别因邻字 alias 替换断裂的单字上下文锚点。
+    private let aliasTermPairs: [(aliasLower: String, term: String)]
 
     var isEmpty: Bool { patterns.isEmpty }
 
     init(_ vocabulary: VocabularyConfig) {
         var patterns: [Pattern] = []
+        var aliasPairs: [(aliasLower: String, term: String)] = []
         for entry in vocabulary.entries {
             let target = Array(entry.term.unicodeScalars)
             guard !target.isEmpty else { continue }
             for (index, surface) in ([entry.term] + entry.aliases).enumerated() {
                 if let pattern = Pattern(surface: surface, target: target, isTerm: index == 0) {
                     patterns.append(pattern)
+                }
+                if index > 0, !surface.isEmpty {
+                    aliasPairs.append((surface.lowercased(), entry.term))
                 }
             }
         }
@@ -44,6 +50,7 @@ struct VocabularyReplacer: Sendable {
         self.terms = vocabulary.entries.map(\.term).filter { !$0.isEmpty }
         self.patterns = patterns
         self.patternsByFirstScalar = byFirst
+        self.aliasTermPairs = aliasPairs
     }
 
     func apply(_ text: String) -> String {
@@ -58,9 +65,13 @@ struct VocabularyReplacer: Sendable {
     }
 
     /// 词汇替换后的一致性过滤：
-    /// 1. `surface` 不再出现在替换后的文本中（已被确定性替换）→ 丢弃并计入 `droppedByVocab`；
-    /// 2. `surface` 精确等于词汇表中任一 `term`（不区分大小写）→ 丢弃并计入 `droppedByVocab`；
-    /// 3. 备选逐项过一遍 `apply` 规整 alias，去重并剔除与 `surface` 相同项；
+    /// 1. `surface` 精确等于词汇表中任一 `term`（不区分大小写）→ 丢弃并计入 `droppedByVocab`；
+    /// 2. `surface` 不再出现在替换后的文本中时：
+    ///    - 若 `apply(surface)` 命中完整替换且结果非 `term` 并存在于替换后正文，沿用替换后的锚点；
+    ///    - 若 `surface` 不含完整 alias，检查是否因单字备选吸收了右侧/左侧 alias 首尾字作上下文锚点
+    ///      （如 `"在克"` 备选 `"再克"`，正文 `"在克劳德"` → `"在Claude"`），可安全重锚定至替换后新锚点则保留；
+    ///    - 否则说明该片段本身已被确定性替换，丢弃并计入 `droppedByVocab`；
+    /// 3. 备选逐项过一遍 `apply` 规整 alias，去重并剔除与最终 `surface` 相同项；
     /// 4. 防御性过滤含 `<`、`>`、`\n`、`\r` 的异常字符串。
     func reconcileHints(
         _ hints: [AcousticHint],
@@ -74,30 +85,140 @@ struct VocabularyReplacer: Sendable {
 
         for hint in hints {
             if Self.containsUnsafeTagChars(hint.surface) { continue }
-            if !text.contains(hint.surface) || loweredTerms.contains(hint.surface.lowercased()) {
+            if loweredTerms.contains(hint.surface.lowercased()) {
                 droppedByVocab += 1
                 continue
             }
+
+            let effectiveSurface: String
+            let candidateAlts: [String]
+            if text.contains(hint.surface) {
+                effectiveSurface = hint.surface
+                candidateAlts = hint.alternatives
+            } else {
+                let replacedSurface = apply(hint.surface)
+                if replacedSurface != hint.surface {
+                    if loweredTerms.contains(replacedSurface.lowercased())
+                        || Self.containsUnsafeTagChars(replacedSurface)
+                        || !text.contains(replacedSurface) {
+                        droppedByVocab += 1
+                        continue
+                    }
+                    effectiveSurface = replacedSurface
+                    candidateAlts = hint.alternatives
+                } else if let reanchored = reanchorSplitAliasHint(
+                    hint,
+                    inReplacedText: text,
+                    loweredTerms: loweredTerms
+                ) {
+                    effectiveSurface = reanchored.surface
+                    candidateAlts = reanchored.alternatives
+                } else {
+                    droppedByVocab += 1
+                    continue
+                }
+            }
+
             var seen = Set<String>()
             var cleanedAlts: [String] = []
-            cleanedAlts.reserveCapacity(hint.alternatives.count)
-            for alt in hint.alternatives {
+            cleanedAlts.reserveCapacity(candidateAlts.count)
+            for alt in candidateAlts {
                 let normalized = apply(alt)
                 guard !normalized.isEmpty,
                       !Self.containsUnsafeTagChars(normalized),
-                      normalized != hint.surface,
+                      normalized != effectiveSurface,
                       seen.insert(normalized).inserted
                 else { continue }
                 cleanedAlts.append(normalized)
             }
             guard !cleanedAlts.isEmpty else { continue }
             active.append(AcousticHint(
-                surface: hint.surface,
+                surface: effectiveSurface,
                 alternatives: cleanedAlts,
                 bestMargin: hint.bestMargin
             ))
         }
         return (active, droppedByVocab)
+    }
+
+    /// 尝试挽救吸收了相邻 alias 首/尾字作为上下文锚点的低置信度备选：
+    /// 当 `surface` 与全部备选共享同一非空后缀（或前缀）且该共享段是某条 alias 的真前缀（或真后缀）、
+    /// 且替换为对应 `term` 后的新锚点确实存在于 `text` 中时，返回重锚定后的 `(surface, alternatives)`。
+    private func reanchorSplitAliasHint(
+        _ hint: AcousticHint,
+        inReplacedText text: String,
+        loweredTerms: Set<String>
+    ) -> (surface: String, alternatives: [String])? {
+        guard !aliasTermPairs.isEmpty, !hint.alternatives.isEmpty else { return nil }
+        let surfScalars = Array(hint.surface.unicodeScalars)
+        let altScalarsList = hint.alternatives.map { Array($0.unicodeScalars) }
+        guard let minAltLen = altScalarsList.map(\.count).min() else { return nil }
+        let maxAnchorLen = min(surfScalars.count, minAltLen) - 1
+        guard maxAnchorLen >= 1 else { return nil }
+
+        // 1. 右侧上下文锚点：公共非空后缀是某条 alias 的真前缀（如 "在克"/"再克" + "克劳德"→"Claude"）。
+        var commonSuffixLen = 0
+        while commonSuffixLen < maxAnchorLen {
+            let expected = surfScalars[surfScalars.count - 1 - commonSuffixLen]
+            if altScalarsList.allSatisfy({ $0[$0.count - 1 - commonSuffixLen] == expected }) {
+                commonSuffixLen += 1
+            } else {
+                break
+            }
+        }
+        if commonSuffixLen > 0 {
+            for len in stride(from: commonSuffixLen, through: 1, by: -1) {
+                let anchorLower = String(String.UnicodeScalarView(surfScalars[(surfScalars.count - len)...])).lowercased()
+                let coreSurface = String(String.UnicodeScalarView(surfScalars[..<(surfScalars.count - len)]))
+                for pair in aliasTermPairs
+                where pair.aliasLower.count > anchorLower.count && pair.aliasLower.hasPrefix(anchorLower) {
+                    for sep in ["", " "] {
+                        let newSurface = coreSurface + sep + pair.term
+                        guard !Self.containsUnsafeTagChars(newSurface),
+                              !loweredTerms.contains(newSurface.lowercased()),
+                              text.contains(newSurface)
+                        else { continue }
+                        let newAlts = altScalarsList.map { scalars in
+                            String(String.UnicodeScalarView(scalars[..<(scalars.count - len)])) + sep + pair.term
+                        }
+                        return (newSurface, newAlts)
+                    }
+                }
+            }
+        }
+
+        // 2. 左侧上下文锚点：公共非空前缀是某条 alias 的真后缀（如 "德在"/"德再" + "克劳德"→"Claude"）。
+        var commonPrefixLen = 0
+        while commonPrefixLen < maxAnchorLen {
+            let expected = surfScalars[commonPrefixLen]
+            if altScalarsList.allSatisfy({ $0[commonPrefixLen] == expected }) {
+                commonPrefixLen += 1
+            } else {
+                break
+            }
+        }
+        if commonPrefixLen > 0 {
+            for len in stride(from: commonPrefixLen, through: 1, by: -1) {
+                let anchorLower = String(String.UnicodeScalarView(surfScalars[..<len])).lowercased()
+                let coreSurface = String(String.UnicodeScalarView(surfScalars[len...]))
+                for pair in aliasTermPairs
+                where pair.aliasLower.count > anchorLower.count && pair.aliasLower.hasSuffix(anchorLower) {
+                    for sep in ["", " "] {
+                        let newSurface = pair.term + sep + coreSurface
+                        guard !Self.containsUnsafeTagChars(newSurface),
+                              !loweredTerms.contains(newSurface.lowercased()),
+                              text.contains(newSurface)
+                        else { continue }
+                        let newAlts = altScalarsList.map { scalars in
+                            pair.term + sep + String(String.UnicodeScalarView(scalars[len...]))
+                        }
+                        return (newSurface, newAlts)
+                    }
+                }
+            }
+        }
+
+        return nil
     }
 
     private static func containsUnsafeTagChars(_ value: String) -> Bool {

@@ -135,12 +135,9 @@ extension L10n {
         "模型": "Model",
         "温度": "Temperature",
         "超时（秒）": "Timeout (seconds)",
-        "测试校对": "Test Proofreading",
         "智能校对": "AI Proofreading",
         "%d 分钟": "%d min",
         "请等待当前听写完成后再复制": "Wait for the current dictation to finish before copying",
-        "用 OpenAI 兼容接口对识别结果做二次校对（修正同音错字、口语填充词等）。留空 Base URL 则不启用。":
-            "Runs the recognized text through an OpenAI-compatible endpoint to fix homophone errors, filler words and the like. Leave the base URL empty to keep it off.",
         "SenseVoice-Small · int8 · 已就绪": "SenseVoice-Small · int8 · ready",
         "离线识别引擎已加载，可直接使用。": "The offline speech engine is loaded and ready to use.",
         "重新加载": "Reload",
@@ -161,7 +158,6 @@ extension L10n {
             "SenseVoice-Small · about 230 MB. Once downloaded and verified, it works fully offline.",
         "无法从 Keychain 读取已保存的 API Key，请重新填写并保存。":
             "Could not read the saved API key from the Keychain. Please enter it again and save.",
-        "请先启用智能校对并填写 Base URL。": "Enable AI proofreading and fill in the base URL first.",
         "正在测试校对…": "Testing proofreading…",
         "校对测试成功：模型正常响应（耗时 %.2f 秒）。返回结果：%@":
             "Proofreading test succeeded: the model responded normally (%.2f s). Result: %@",
@@ -271,8 +267,6 @@ extension L10n {
         "选中文字提问或回消息，再按一下出回复": "Select text, ask or respond, press again for a reply",
         "用同一热键说出想法：回答你的提问，或替你回复对方（如问代码含义、总结要点、起草邮件与消息）。":
             "Use the same hotkey to explain what you need: answers your question, or replies for you (explain code, summarize, or draft emails and messages).",
-        "可编辑的文字原地替换（可 ⌘Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。改写与回复默认关闭，可在「设置 → 改写与回复」开启。":
-            "Editable text is replaced in place (single-step ⌘Z undo); read-only or unconfirmed text and all replies appear in a result card and are staged to the clipboard. Rewrite & Reply is off by default — enable it in Settings → Rewrite & Reply.",
         "先改一个系统设置，否则按 Fn 会同时触发系统功能":
             "Change one system setting first, or pressing Fn will also trigger a system action",
         "这份 VoiceTyper 使用本机（ad-hoc）签名。系统的权限记录以代码签名为键，所以更新到新版本后，下一步的三项权限可能需要重新授权一次。这是未签名分发的固有限制。":
@@ -502,8 +496,6 @@ extension L10n {
         "词汇保存失败：%@": "Could not save the vocabulary: %@",
         "还没有最近结果。听写一次后再来；最近结果只保存在内存里，退出应用即清空。":
             "No recent results yet. Dictate something first; recent results are kept in memory only and are cleared when you quit.",
-        "在下面的文字里选中被认错的部分：": "Select the misrecognized part in the text below:",
-        "（先在上面选中片段）": "(select a fragment above first)",
         "添加": "Add",
         "，": ", ",
 
@@ -653,7 +645,6 @@ extension L10n {
         "完全独立配置（独立地址、密钥与模型）": "Independent configuration (custom URL, key & model)",
         "当前复用": "Currently Reusing",
         "复用接口地址": "Reused Base URL",
-        "尚未配置智能校对服务商": "AI Proofreading provider not configured yet",
         "前往「识别」页配置服务商": "Configure Provider in Recognition",
         "模型名称": "Model Name",
         "独立 API Key": "Independent API Key",
@@ -785,6 +776,41 @@ extension L10n {
         "ctc_logits 张量类型非 float32": "ctc_logits tensor is not float32",
         "模型输出 vocab 维度(%d) 与词表大小(%d) 不一致":
             "Model output vocab dimension (%d) does not match vocabulary size (%d)",
+        // MARK: - 5 步引导、方案 A 与卡片/历史增强
+        "AI 增强": "AI Enhancement",
+        "AI 增强（改写 · 回复 · 智能校对）": "AI Enhancement (Rewrite · Reply · AI Proofreading)",
+        "API Key 仅保存在本机系统钥匙串中": "Your API key is stored only in the local Keychain",
+        "保存并下一步": "Save & Next",
+        "可编辑的文字原地替换（可 ⌘Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。引导中即可一键配置 AI 服务，开箱畅享「听写 · 改写 · 回复」完整体验。": "Editable text is replaced in place (single-step ⌘Z undo); read-only or unconfirmed text and all replies appear in a result card staged to the clipboard. Set up an AI provider right in this guide to enjoy the full Dictate · Rewrite · Reply experience out of the box.",
+        "可选：在下面的文字里选中被认错的部分（留空也可直接填写正确写法）：": "Optional: highlight the misrecognized part below (or leave unselected and type the correct spelling directly):",
+        "同时开启日常听写「智能校对」（自动修正同音别字与专有名词）": "Also enable daily “AI Proofreading” (auto-fix homophones and proper nouns)",
+        "启用「改写与回复」（选中文字说怎么改 / 提问出回复）": "Enable “Rewrite & Reply” (select text to rewrite or ask for a reply)",
+        "复制": "Copy",
+        "复制结果全文": "Copy full result",
+        "尚未配置主 AI 服务商": "Primary AI provider not configured yet",
+        "已开启仍未生效？重启并继续引导": "Enabled but not active? Relaunch & Continue",
+        "智能校对与 AI 服务商": "AI Proofreading & Provider",
+        "暂时跳过（先用本地离线听写）": "Skip for Now (Offline Dictation Only)",
+        "本地语音模型已就绪，离线识别随时可用。": "Local speech model is ready for offline dictation.",
+        "本机服务可留空": "Optional for local services",
+        "本机服务（localhost / 127.0.0.1）可留空 API Key。": "API key can be left blank for local services (localhost / 127.0.0.1).",
+        "检测到本机服务地址（localhost / 127.0.0.1），无需填写 API Key。": "Local service detected (localhost / 127.0.0.1) — no API key required.",
+        "正在保存 AI 配置…": "Saving AI configuration…",
+        "正在后台下载语音模型 %d%%": "Downloading speech model in background %d%%",
+        "正在测试连接…": "Testing connection…",
+        "此处配置的主 AI 服务商同时可供「改写与回复」复用；即使不开启日常自动校对，也可直接保存服务商配置。": "The primary AI provider configured here can also be reused by Rewrite & Reply. You can save provider credentials even while daily AI Proofreading is off.",
+        "测试连接": "Test Connection",
+        "添加为词汇…": "Add to Vocabulary…",
+        "请先填写 Base URL。": "Enter a Base URL first.",
+        "请先选择预设或填写 Base URL。": "Select a preset or enter a Base URL first.",
+        "请填写 API Key（本机 localhost 服务可留空）。": "Enter an API key (may be blank for localhost).",
+        "趁语音模型在后台准备期间，可选配好一个 OpenAI 兼容服务商，走完引导即可畅享改写、回复与日常智能校对。暂时不配也可以直接跳过，先用离线听写。": "While the speech model prepares in the background, you can set up an OpenAI-compatible provider to unlock Rewrite, Reply, and daily AI Proofreading right away — or skip for now and use offline dictation.",
+        "连接失败：%@（耗时 %.2f 秒）。": "Connection failed: %@ (%.2f s).",
+        "连接成功（耗时 %.2f 秒）。返回结果：%@": "Connected (%.2f s). Response: %@",
+        "选择常用服务商预设": "Choose a provider preset",
+        "高级设置": "Advanced Settings",
+        "（可选，在上面选中错词片段）": "(optional — select misrecognized text above)",
+
     ]
 
     /// 英文单复数文案表（供 `LP(...)` 使用）。

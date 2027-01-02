@@ -374,6 +374,36 @@
       "rewrite_key": "",
       "expected_ok": false,
       "expected_issue": "missing_base_url"
+    },
+    {
+      "id": "reuse_correction_localhost_allows_empty_key",
+      "correction_enabled": false,
+      "correction_base_url": "http://localhost:11434/v1",
+      "correction_model": "qwen3:8b",
+      "correction_key": "   ",
+      "llm_source": "reuse_correction",
+      "rewrite_base_url": "",
+      "rewrite_model": "",
+      "rewrite_key": "",
+      "expected_ok": true,
+      "expected_url": "http://localhost:11434/v1/chat/completions",
+      "expected_model": "qwen3:8b",
+      "expected_key": ""
+    },
+    {
+      "id": "custom_localhost_allows_empty_key",
+      "correction_enabled": false,
+      "correction_base_url": "",
+      "correction_model": "",
+      "correction_key": "",
+      "llm_source": "custom",
+      "rewrite_base_url": "http://127.0.0.1:11434/v1",
+      "rewrite_model": "qwen3:32b",
+      "rewrite_key": "",
+      "expected_ok": true,
+      "expected_url": "http://127.0.0.1:11434/v1/chat/completions",
+      "expected_model": "qwen3:32b",
+      "expected_key": ""
     }
   ],
   "prompt_assembly_cases": [
@@ -1667,6 +1697,30 @@
     },
     {
       "instruction": "refactor this function",
+      "expected": "replace"
+    },
+    {
+      "instruction": "这段代码怎么优化？",
+      "expected": "card"
+    },
+    {
+      "instruction": "谁负责这个模块？",
+      "expected": "card"
+    },
+    {
+      "instruction": "帮我回老王说晚点到",
+      "expected": "card"
+    },
+    {
+      "instruction": "礼貌回复客户明天发",
+      "expected": "card"
+    },
+    {
+      "instruction": "回张总收到，马上处理",
+      "expected": "card"
+    },
+    {
+      "instruction": "改成「谁负责这个模块？」",
       "expected": "replace"
     }
   ],

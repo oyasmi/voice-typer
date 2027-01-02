@@ -334,6 +334,18 @@ public class HotwordDecodingTests
         Assert.Equal(2, Walk(nested, 1, 2, 3).Hits);
         Assert.Equal(3.0, Walk(nested, 1, 2, 9).Committed);
 
+        // 嵌套长热词达到 Dmax 锁定后，继续延伸的后半段仍按相对深度 anchorDepth 获得增量偏置。
+        var nestedLong = new ContextGraph(new[] { new[] { 1, 2, 3, 4 }, new[] { 1, 2, 3, 4, 5, 6 } }, 1.5, 4);
+        var prefixDone = Walk(nestedLong, 1, 2, 3, 4);
+        Assert.Equal(6.0, prefixDone.Committed);
+        Assert.Equal(4, prefixDone.AnchorDepth);
+        Assert.Equal(7.5, nestedLong.Bias(Walk(nestedLong, 1, 2, 3, 4, 5)));
+        var fullDone = Walk(nestedLong, 1, 2, 3, 4, 5, 6);
+        Assert.Equal(9.0, fullDone.Committed);
+        Assert.Equal(2, fullDone.Hits);
+        Assert.Equal(6.0, Walk(nestedLong, 1, 2, 3, 4, 5, 9).Committed);
+        Assert.Equal(6.0, nestedLong.Bias(Walk(nestedLong, 1, 2, 3, 4, 5, 9)));
+
         var deep = new ContextGraph(new[] { new[] { 1, 2, 3, 4, 5, 6 } }, 1.5, 4);
         Assert.Equal(6.0, deep.Bias(Walk(deep, 1, 2, 3, 4, 5)));
 
@@ -400,5 +412,88 @@ public class HotwordDecodingTests
         Assert.Equal(unique.Count, output.Sequences.Count);
         Assert.Equal(output.Sequences.Count, output.Report.SequenceCount);
         Assert.All(output.Report.Entries, e => Assert.Equal(HotwordCompileReport.Status.Biased, e.Status));
+    }
+
+    [Fact]
+    public void CtcDecoderRowArgmax_SimdBlockPreFilterMatchesScalarExactly()
+    {
+        static int ScalarArgmax(ReadOnlySpan<float> row)
+        {
+            int idx = 0;
+            float best = row[0];
+            for (int i = 1; i < row.Length; i++)
+            {
+                if (row[i] > best)
+                {
+                    best = row[i];
+                    idx = i;
+                }
+            }
+            return idx;
+        }
+
+        // 25,055 维随机分布、跨 256 块边界峰值、同分取最小下标、含 NaN 场景逐一核对。
+        var rng = new Lcg(2026);
+        var row = new float[25_055];
+        for (int trial = 0; trial < 20; trial++)
+        {
+            for (int i = 0; i < row.Length; i++) row[i] = -15f + 10f * rng.Unit();
+            int peakPos = (int)(rng.Next() % (ulong)row.Length);
+            row[peakPos] = 3.5f;
+            if (trial % 2 == 0 && peakPos + 512 < row.Length)
+            {
+                row[peakPos + 512] = 3.5f; // 同分：必须取较小的 peakPos
+            }
+            if (trial % 3 == 0)
+            {
+                row[300] = float.NaN;
+                row[20_000] = float.NaN;
+            }
+            Assert.Equal(ScalarArgmax(row), CtcDecoder.RowArgmax(row));
+        }
+
+        // row[0] 为 NaN 时与标量保持一致返回 0。
+        row[0] = float.NaN;
+        Assert.Equal(0, CtcDecoder.RowArgmax(row));
+    }
+
+    [Fact]
+    public void FbankFlatAndLfrCmvnFlat_MatchJaggedPipelineBitForBit()
+    {
+        var rng = new Lcg(77);
+        var samples = new float[16_000];
+        for (int i = 0; i < samples.Length; i++) samples[i] = (rng.Unit() - 0.5f) * 0.4f;
+
+        var frontend = new FbankFrontend();
+        var jaggedFbank = frontend.Compute(samples);
+        int expectedFrames = frontend.EstimateFrameCount(samples.Length);
+        Assert.Equal(jaggedFbank.Length, expectedFrames);
+
+        var flatFbank = new float[expectedFrames * frontend.NumMelBins];
+        int actualFrames = frontend.ComputeFlat(samples, flatFbank);
+        Assert.Equal(expectedFrames, actualFrames);
+
+        for (int t = 0; t < expectedFrames; t++)
+        {
+            for (int d = 0; d < frontend.NumMelBins; d++)
+            {
+                Assert.Equal(jaggedFbank[t][d], flatFbank[t * frontend.NumMelBins + d]);
+            }
+        }
+
+        const int lfrM = 7;
+        const int lfrN = 6;
+        int dim = lfrM * frontend.NumMelBins;
+        var means = Enumerable.Range(0, dim).Select(i => (i % 13) * 0.01f - 0.06f).ToArray();
+        var vars = Enumerable.Range(0, dim).Select(i => 0.8f + (i % 7) * 0.05f).ToArray();
+        var stats = new CmvnStats { Means = means, Vars = vars };
+
+        var refFlat = LfrCmvn.ApplyLfrCmvnFlat(jaggedFbank, lfrM, lfrN, stats, out int refFrames, out int refDim);
+        var dstFlat = new float[LfrCmvn.EstimateLfrFrameCount(actualFrames, lfrN) * dim];
+        LfrCmvn.ApplyLfrCmvnFlat(flatFbank, actualFrames, frontend.NumMelBins, lfrM, lfrN, stats, dstFlat, out int outFrames, out int outDim);
+
+        Assert.Equal(refFrames, outFrames);
+        Assert.Equal(refDim, outDim);
+        Assert.Equal(refFlat, dstFlat);
     }
 }

@@ -118,6 +118,8 @@ internal sealed class LocalAsrSession : IDictationSession
 
     /// <summary>会话级自适应抗噪语音检测器（追踪环境底噪与过滤瞬态脉冲）。</summary>
     private AdaptiveVoiceDetector _voiceDetector = new(AppConstants.SilenceRmsThreshold);
+    /// 本次会话是否已检测到过语音能量。
+    private bool _hasReceivedSpeech;
     /// <summary>
     /// 自上一次预览以来，是否收到过能量高于静音阈值的音频。停口收尾刷新完成后若继续沉默，
     /// 跳过重跑可把思考停顿期 CPU 降至零；松手后的 finalize 永远对完整音频整段重跑（对齐 macOS）。
@@ -125,6 +127,13 @@ internal sealed class LocalAsrSession : IDictationSession
     private bool _hasSpeechSinceLastPreview;
     /// <summary>最近一次收到语音后，是否还欠一次带尾随静音的停口收尾预览。</summary>
     private bool _needsSilenceFlush;
+    private volatile bool _canSkipReleaseTailCapture;
+
+    /// <summary>
+    /// 当本次会话已收到过语音、当前处于已确认连续静音且无欠刷停口预览时返回 true，
+    /// 供控制器在非蓝牙输入停口松键时跳过 150ms 补录等待。
+    /// </summary>
+    public bool CanSkipReleaseTailCapture => _canSkipReleaseTailCapture;
     /// <summary>当前连续静音段的起始样本下标（相对整段录音 0）；正在说话时为 null。</summary>
     private int? _contiguousSilenceStartSample = 0;
     /// <summary>最近一次带尾随静音预览覆盖到的样本终点；静音持续满 <see cref="PauseCommitSilenceSamples"/> 时据此零推理固化。</summary>
@@ -331,6 +340,7 @@ internal sealed class LocalAsrSession : IDictationSession
         if (_closed || _isFinalizing) return;
         bool wasPreviewsStopped = _previewsStopped;
         _isFinalizing = true;
+        UpdateCanSkipReleaseTailCapture();
         _finalizeRequested = true;
         _previewsStopped = true;
         CancelPreviewRetry();
@@ -363,6 +373,7 @@ internal sealed class LocalAsrSession : IDictationSession
     {
         if (_closed) return;
         _closed = true;
+        UpdateCanSkipReleaseTailCapture();
         _cancelled = true;
         _previewsStopped = true;
         CancelPreviewRetry();
@@ -432,6 +443,7 @@ internal sealed class LocalAsrSession : IDictationSession
     {
         if (_voiceDetector.ContainsSpeech(accepted))
         {
+            _hasReceivedSpeech = true;
             if (_contiguousSilenceStartSample is { } silenceStart)
             {
                 int trimEnd = chunkStart - LeadingSilenceKeepSamples;
@@ -454,6 +466,19 @@ internal sealed class LocalAsrSession : IDictationSession
         {
             _contiguousSilenceStartSample = chunkStart;
         }
+        UpdateCanSkipReleaseTailCapture();
+    }
+
+    private void UpdateCanSkipReleaseTailCapture()
+    {
+        bool canSkip = false;
+        if (!_closed && !_isFinalizing && _hasReceivedSpeech && !_needsSilenceFlush && !_hasSpeechSinceLastPreview
+            && _contiguousSilenceStartSample is { } silenceStart)
+        {
+            int totalSamples = _buffer?.SampleCount ?? _pendingAudio.Count;
+            canSkip = totalSamples - silenceStart >= SilenceFlushSamples;
+        }
+        _canSkipReleaseTailCapture = canSkip;
     }
 
     /// <summary>静音持续达到 <see cref="PauseCommitSilenceSamples"/>（400ms）后，零推理固化最近一次停口收尾预览。</summary>
@@ -552,6 +577,7 @@ internal sealed class LocalAsrSession : IDictationSession
         CancelPreviewRetry();
         _hasSpeechSinceLastPreview = false;
         if (includesTrailingSilence) _needsSilenceFlush = false;
+        UpdateCanSkipReleaseTailCapture();
         _samplesAtLastPreview = sampleCount;
         _previewInFlight = true;
         var trim = _pendingLeadingSilenceTrim;

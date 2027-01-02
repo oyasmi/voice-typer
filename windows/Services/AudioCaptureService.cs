@@ -126,6 +126,8 @@ internal sealed class AudioCaptureService : IAudioCapturing
     private WaveFormat? _captureFormat;
     private AudioChunker _chunker;
     private bool _running;
+    /// <summary><see cref="Stop"/> 正在锁外排空在途重采样尾音期间置 true，防止重入。<see cref="_lock"/> 保护。</summary>
+    private bool _stopping;
     /// <summary>每次 <see cref="BeginStart"/> 递增；<see cref="_lock"/> 保护。</summary>
     private long _startGeneration;
     /// <summary>尚未完成、也未被撤销的那次启动的代号，0 表示没有。<see cref="_lock"/> 保护。</summary>
@@ -211,6 +213,8 @@ internal sealed class AudioCaptureService : IAudioCapturing
         /// <summary>保护重采样管线的重置与读取；采集线程仅在 <see cref="Capturing"/> 为 true 时获取。</summary>
         public readonly object PipelineLock = new();
         public BufferedWaveProvider Input { get; }
+        private readonly ISampleProvider _monoSource;
+        private readonly MultichannelToMonoSampleProvider? _downmixer;
         public ISampleProvider Resampled { get; private set; }
 
         /// <summary>true = 正在录入当前听写；false = 处于热保持待命或已停止（采集线程直接丢弃包，零拷贝）。</summary>
@@ -230,6 +234,8 @@ internal sealed class AudioCaptureService : IAudioCapturing
             AutoResetEvent dataEvent,
             ManualResetEventSlim stopEvent,
             BufferedWaveProvider input,
+            ISampleProvider monoSource,
+            MultichannelToMonoSampleProvider? downmixer,
             ISampleProvider resampled)
         {
             Policy = policy;
@@ -242,6 +248,8 @@ internal sealed class AudioCaptureService : IAudioCapturing
             DataEvent = dataEvent;
             StopEvent = stopEvent;
             Input = input;
+            _monoSource = monoSource;
+            _downmixer = downmixer;
             Resampled = resampled;
         }
 
@@ -260,13 +268,14 @@ internal sealed class AudioCaptureService : IAudioCapturing
             }
         }
 
-        /// <summary>热保持复用到新一轮听写前清空残留缓冲并重建重采样链，确保不带入上一段尾音或滤波器状态。</summary>
+        /// <summary>热保持复用到新一轮听写前清空残留输入并复用下混器，同时重建重采样器以清除滤波器状态。</summary>
         public void ResetPipeline()
         {
             lock (PipelineLock)
             {
                 Input.ClearBuffer();
-                Resampled = BuildResamplingChain(Input, Format.Channels);
+                _downmixer?.ResetBufferOnly();
+                Resampled = BuildResampler(_monoSource);
             }
         }
 
@@ -448,6 +457,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
             _pendingPeakLevel = 0;
             _current = ctx;
             _running = true;
+            _stopping = false;
             ctx.Capturing = true;
             return true;
         }
@@ -578,7 +588,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
         {
             var input = CreateInputBuffer(mixFormat);
             var sampleFormat = input.WaveFormat;
-            var resampled = BuildResamplingChain(input, sampleFormat.Channels);
+            var (monoSource, downmixer, resampled) = BuildResamplingPipeline(input, sampleFormat.Channels);
 
             var initStartedAt = Stopwatch.GetTimestamp();
             dataEvent = new AutoResetEvent(false);
@@ -599,6 +609,8 @@ internal sealed class AudioCaptureService : IAudioCapturing
                 dataEvent,
                 stopEvent,
                 input,
+                monoSource,
+                downmixer,
                 resampled);
             created = ctx;
             // 所有权已移交 ctx，清空局部引用防止 catch 重复释放。
@@ -698,6 +710,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
             if (created is not null && ReferenceEquals(_current, created))
             {
                 _running = false;
+                _stopping = false;
                 _current = null;
             }
         }
@@ -802,7 +815,12 @@ internal sealed class AudioCaptureService : IAudioCapturing
             {
                 if (!ctx.Capturing || ctx.IsReleased) return;
                 ctx.Input.AddSamples(buffer, 0, bytesRecorded);
-                DrainResampled(ctx.Resampled, (samples, count) => AppendSamples(ctx, samples, count));
+                // 常规采集按不触发上游短读的安全帧上限拉取，避免每 10ms 包误入 WDL EOS flush 分支截断滤波历史。
+                int safeOutputFrames = ComputeSafeOutputFrames(ctx.Input.BufferedBytes, ctx.Format, AppConstants.TargetSampleRate);
+                if (safeOutputFrames > 0)
+                {
+                    DrainResampled(ctx.Resampled, (samples, count) => AppendSamples(ctx, samples, count), safeOutputFrames);
+                }
             }
         }
         catch (Exception ex)
@@ -1066,20 +1084,50 @@ internal sealed class AudioCaptureService : IAudioCapturing
     public void Stop()
     {
         CaptureContext? ctx;
-        int tailLength;
         lock (_lock)
         {
             _pendingStart = 0;
-            if (!_running) return;
+            if (!_running || _stopping) return;
+            _stopping = true;
             ctx = _current;
-            _current = null;
-            _running = false;
-            tailLength = DrainAndEnqueueTailLocked();
         }
 
         if (ctx is not null)
         {
+            // 先禁止采集线程开启新包重采样，再获取 PipelineLock 等待正在重采样的在途块写入 chunker，
+            // 随后对残余输入与滤波器尾样本做最后一次完整拉取 flush。锁序严格为 PipelineLock → _lock，无死锁。
             ctx.Capturing = false;
+            lock (ctx.PipelineLock)
+            {
+                if (!ctx.IsReleased)
+                {
+                    DrainResampled(ctx.Resampled, (samples, count) => AppendSamples(ctx, samples, count));
+                }
+            }
+        }
+
+        int tailLength;
+        bool finalized = false;
+        lock (_lock)
+        {
+            _stopping = false;
+            if (_running && ReferenceEquals(_current, ctx))
+            {
+                _current = null;
+                _running = false;
+                tailLength = DrainAndEnqueueTailLocked();
+                finalized = true;
+            }
+            else
+            {
+                tailLength = 0;
+            }
+        }
+
+        if (!finalized) return;
+
+        if (ctx is not null)
+        {
             if (_keepWarmEnabled && !_disposed)
             {
                 if (!EnqueueControl(() => EnterWarmStandbyOnControlThread(ctx))) ctx.Release();
@@ -1105,6 +1153,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
             ctx = _current;
             _current = null;
             _running = false;
+            _stopping = false;
             _chunker.Drain();
         }
         if (ctx is not null)
@@ -1123,6 +1172,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
             {
                 _current = null;
                 _running = false;
+                _stopping = false;
             }
         }
         if (!EnqueueControl(() =>
@@ -1171,34 +1221,72 @@ internal sealed class AudioCaptureService : IAudioCapturing
             ReadFully = false,
         };
 
-    internal static ISampleProvider BuildResamplingChain(BufferedWaveProvider input, int channels)
+    internal static (ISampleProvider MonoSource, MultichannelToMonoSampleProvider? Downmixer, ISampleProvider Resampled)
+        BuildResamplingPipeline(BufferedWaveProvider input, int channels)
     {
         var sampleProvider = input.ToSampleProvider();
+        MultichannelToMonoSampleProvider? downmixer = null;
         if (channels >= 2)
         {
-            sampleProvider = new MultichannelToMonoSampleProvider(sampleProvider);
+            downmixer = new MultichannelToMonoSampleProvider(sampleProvider);
+            sampleProvider = downmixer;
         }
-        // 原生 16kHz 单声道直接旁路重采样器，省去每帧过滤与缓冲拷贝开销。
-        if (sampleProvider.WaveFormat.SampleRate == AppConstants.TargetSampleRate)
-        {
-            return sampleProvider;
-        }
-        return new WdlResamplingSampleProvider(sampleProvider, AppConstants.TargetSampleRate);
+        return (sampleProvider, downmixer, BuildResampler(sampleProvider));
     }
 
-    internal static void DrainResampled(ISampleProvider resampled, Action<float[], int> sink)
+    private static ISampleProvider BuildResampler(ISampleProvider monoSource)
     {
+        // 原生 16kHz 单声道直接旁路重采样器，省去每帧过滤与缓冲拷贝开销。
+        if (monoSource.WaveFormat.SampleRate == AppConstants.TargetSampleRate)
+        {
+            return monoSource;
+        }
+        return new WdlResamplingSampleProvider(monoSource, AppConstants.TargetSampleRate);
+    }
+
+    internal static ISampleProvider BuildResamplingChain(BufferedWaveProvider input, int channels) =>
+        BuildResamplingPipeline(input, channels).Resampled;
+
+    /// <summary>
+    /// 按当前已缓冲字节数折算常规采集期安全可读的输出帧数：为 WDL 重采样器预留少量输入帧余量，
+    /// 避免每次 10ms 包都触发上游短读进入 EOS flush 分支截断滤波历史；停止录音时再做完整排空。
+    /// </summary>
+    internal static int ComputeSafeOutputFrames(int bufferedBytes, WaveFormat inputFormat, int targetSampleRate)
+    {
+        int blockAlign = Math.Max(1, inputFormat.BlockAlign);
+        int availableInputFrames = bufferedBytes / blockAlign;
+        if (availableInputFrames <= 0) return 0;
+        if (inputFormat.SampleRate == targetSampleRate) return availableInputFrames;
+
+        const int marginInputFrames = 24;
+        int consumableInputFrames = availableInputFrames - marginInputFrames;
+        if (consumableInputFrames <= 0) return 0;
+
+        return (int)((long)consumableInputFrames * targetSampleRate / inputFormat.SampleRate);
+    }
+
+    internal static void DrainResampled(ISampleProvider resampled, Action<float[], int> sink, int? maxOutputFrames = null)
+    {
+        if (maxOutputFrames is <= 0) return;
+
         var pool = ArrayPool<float>.Shared;
         var tmp = pool.Rent(4096);
         try
         {
             int maxIterations = (AppConstants.TargetSampleRate * 3) / tmp.Length + 1;
-            int read;
+            int remaining = maxOutputFrames ?? int.MaxValue;
             int iterations = 0;
-            while ((read = resampled.Read(tmp, 0, tmp.Length)) > 0)
+            while (remaining > 0)
             {
+                int toRequest = Math.Min(tmp.Length, remaining);
+                int read = resampled.Read(tmp, 0, toRequest);
+                if (read <= 0) break;
                 sink(tmp, read);
-                if (read < tmp.Length) break;
+                if (maxOutputFrames.HasValue)
+                {
+                    remaining -= read;
+                }
+                if (read < toRequest) break;
                 if (++iterations >= maxIterations)
                 {
                     AppLog.Warn("audio", "重采样单次回调迭代触顶，提前退出（疑似补零回退）");
@@ -1222,6 +1310,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
             if (_running)
             {
                 _running = false;
+                _stopping = false;
                 _current = null;
                 DrainAndEnqueueTailLocked();
             }
@@ -1338,6 +1427,7 @@ internal sealed class AudioCaptureService : IAudioCapturing
             ctx = _current;
             _current = null;
             _running = false;
+            _stopping = false;
         }
         ctx?.Release();
         ReleaseWarmOnControlThread();

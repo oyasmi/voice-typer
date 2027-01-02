@@ -239,7 +239,7 @@ struct AssistSettingsView: View {
 
             Section {
                 HStack {
-                    if vm.isAssistDraftDirty {
+                    if vm.hasPendingAssistSave {
                         Label(L("有未保存的更改"), systemImage: "circle.fill")
                             .font(.caption)
                             .foregroundStyle(.orange)
@@ -251,7 +251,7 @@ struct AssistSettingsView: View {
                     Button(L("保存并应用")) { vm.saveAssistSettings() }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(!vm.isAssistDraftDirty)
+                        .disabled(!vm.hasPendingAssistSave)
                 }
                 .disabled(vm.assistBusy)
 

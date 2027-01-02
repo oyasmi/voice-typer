@@ -157,4 +157,57 @@ internal static class LfrCmvn
         }
         return flat;
     }
+
+    /// <summary>估算 LFR 输出帧数。</summary>
+    public static int EstimateLfrFrameCount(int fbankFrames, int n) =>
+        fbankFrames <= 0 ? 0 : (fbankFrames + n - 1) / n;
+
+    /// <summary>
+    /// 直接消费行主序扁平 fbank 特征并将 LFR + CMVN 结果写入调用方提供的目标缓冲区，
+    /// 配合池化缓冲消除每次预览与终稿推理的大对象堆分配，逐位结果与 <see cref="ApplyLfrCmvnFlat(float[][], int, int, CmvnStats, out int, out int)"/> 一致。
+    /// </summary>
+    public static void ApplyLfrCmvnFlat(
+        ReadOnlySpan<float> flatFeats,
+        int originalT,
+        int dim,
+        int m,
+        int n,
+        CmvnStats stats,
+        Span<float> destination,
+        out int frames,
+        out int rowDim)
+    {
+        frames = 0;
+        rowDim = 0;
+        if (originalT <= 0 || dim <= 0) return;
+
+        int leftPad = (m - 1) / 2;
+        int paddedT = originalT + leftPad;
+        frames = EstimateLfrFrameCount(originalT, n);
+        rowDim = m * dim;
+        if (destination.Length < frames * rowDim)
+        {
+            throw new ArgumentException("LFR+CMVN 输出缓冲容量不足", nameof(destination));
+        }
+
+        var means = stats.Means;
+        var vars = stats.Vars;
+        for (int i = 0; i < frames; i++)
+        {
+            int start = i * n;
+            int rowOffset = i * rowDim;
+            for (int k = 0; k < m; k++)
+            {
+                int padded = Math.Min(start + k, paddedT - 1);
+                int srcFrame = padded < leftPad ? 0 : padded - leftPad;
+                int srcOffset = srcFrame * dim;
+                int column = k * dim;
+                int dstOffset = rowOffset + column;
+                for (int j = 0; j < dim; j++)
+                {
+                    destination[dstOffset + j] = (flatFeats[srcOffset + j] + means[column + j]) * vars[column + j];
+                }
+            }
+        }
+    }
 }

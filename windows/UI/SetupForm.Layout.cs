@@ -30,7 +30,9 @@ internal sealed partial class SetupForm
     private bool _loading;
     private bool _saving;
     private bool _dirty;
+    private bool _dirtyCheckPending;
     private bool _loadedStartup;
+    private readonly System.Windows.Forms.Timer _dirtyDebounceTimer = new() { Interval = 150 };
     private readonly MicTestPanel _micTest = new();
     private readonly TextBox _recentDictationsBox = new();
     private Font? _monoFont;
@@ -207,7 +209,7 @@ internal sealed partial class SetupForm
         AddNavigation(sidebar, SetupTab.Hotkey, L10n.T("听写"));
         AddNavigation(sidebar, SetupTab.Recognition, L10n.T("语音模型"));
         AddNavigation(sidebar, SetupTab.Vocabulary, L10n.T("词汇"));
-        AddNavigation(sidebar, SetupTab.Correction, L10n.T("智能纠错"));
+        AddNavigation(sidebar, SetupTab.Correction, L10n.T("智能校对"));
         AddNavigation(sidebar, SetupTab.Assist, L10n.T("改写与回复"));
 
         Add(sidebar, new FluentDivider());
@@ -464,7 +466,24 @@ internal sealed partial class SetupForm
         var performance = Card(page, L10n.T("运行方式"));
         AddToggleField(performance, L10n.T("启动时预加载模型"), L10n.T("提前准备识别引擎，减少首次听写的等待。"), _preloadCheck);
         ConfigureNumber(_idleUnloadField, ConfigLimits.IdleUnloadMinutesMin, ConfigLimits.IdleUnloadMinutesMax, 0, 1);
-        AddField(performance, L10n.T("空闲卸载（分钟）"), L10n.T("设为 0 时保持模型常驻。"), _idleUnloadField);
+        AddField(performance, L10n.T("空闲卸载（分钟）"), L10n.T("设为 0 时保持模型常驻（约 510 MB，按热键零等待）；内存紧张可设为 5、10 或 30 分钟自动卸载。"), _idleUnloadField);
+        var idlePresets = new[]
+        {
+            (Label: L10n.T("常驻（0）"), Minutes: 0),
+            (Label: L10n.T("5 分钟"), Minutes: 5),
+            (Label: L10n.T("10 分钟"), Minutes: 10),
+            (Label: L10n.T("30 分钟"), Minutes: 30),
+        };
+        var idlePresetButtons = new FluentButton[idlePresets.Length];
+        for (int i = 0; i < idlePresets.Length; i++)
+        {
+            var minutes = idlePresets[i].Minutes;
+            var btn = new FluentButton();
+            StyleButton(btn, idlePresets[i].Label);
+            btn.Click += (_, _) => _idleUnloadField.Value = minutes;
+            idlePresetButtons[i] = btn;
+        }
+        Add(performance, ButtonRow(idlePresetButtons));
         var advanced = Stack();
         ConfigureNumber(_previewWindowField, ConfigLimits.PreviewWindowSecondsMin, ConfigLimits.PreviewWindowSecondsMax, 0, 1);
         AddField(advanced, L10n.T("预览窗口（秒）"), L10n.T("设为 0 时自动按本机性能校准。"), _previewWindowField);
@@ -473,26 +492,28 @@ internal sealed partial class SetupForm
 
     private void BuildCorrectionSettings()
     {
-        var page = Page(SetupTab.Correction, L10n.T("智能纠错"), L10n.T("可选功能：仅发送识别后的文字，不发送音频。"));
-        var card = Card(page, L10n.T("文字纠错"));
-        AddToggleField(card, L10n.T("启用智能纠错（LLM）"), L10n.T("用兼容 OpenAI 的接口修正同音错字与口语填充词。"), _llmEnabledCheck);
+        var page = Page(SetupTab.Correction, L10n.T("智能校对"), L10n.T("配置主 AI 服务商与日常自动校对：仅发送识别后的文字，不发送音频。即使关闭日常自动校对，此处服务商仍可供「改写与回复」复用。"));
+        var card = Card(page, L10n.T("智能校对与 AI 服务商"));
+        AddToggleField(card, L10n.T("启用日常自动智能校对（LLM）"), L10n.T("用兼容 OpenAI 的接口在听写上屏前修正同音错字与口语填充词。"), _llmEnabledCheck);
 
         var fields = Stack();
         fields.DrawRowDividers = true;
 
         var presetBtn = CreateProviderPresetButton(preset =>
         {
-            _llmEnabledCheck.Checked = true;
             _llmBaseUrlField.Text = preset.BaseUrl;
             _llmModelField.Text = preset.RecommendedModel;
-            SetMessage(_recognitionMessage, L10n.F("已填入 {0} 预设，请补充 API Key 后保存。", preset.DisplayName), MessageTone.Accent);
+            var note = LlmEndpoint.AllowsEmptyApiKey(preset.BaseUrl)
+                ? L10n.F("已填入 {0} 预设（本机服务免填 API Key），点击「保存并应用」生效。", preset.DisplayName)
+                : L10n.F("已填入 {0} 预设，请补充 API Key 后保存。", preset.DisplayName);
+            SetMessage(_recognitionMessage, note, MessageTone.Accent);
         });
-        AddField(fields, L10n.T("常用服务商预设"), L10n.T("一键填入服务地址与推荐模型；API Key 需自行填写。"), presetBtn);
+        AddField(fields, L10n.T("常用服务商预设"), L10n.T("一键填入服务地址与推荐模型；本机回环地址（localhost / 127.0.0.1）可留空 API Key。"), presetBtn);
 
         _llmBaseUrlField.PlaceholderText = "https://api.openai.com/v1";
-        AddField(fields, L10n.T("服务地址"), L10n.T("兼容 OpenAI 的 API 地址。"), _llmBaseUrlField, fullWidth: true);
+        AddField(fields, L10n.T("服务地址"), L10n.T("兼容 OpenAI 的 API 地址（同样可供「改写与回复」复用）。"), _llmBaseUrlField, fullWidth: true);
         var llmSecretRow = new SecretInputRow(_llmApiKeyField, L10n.T("显示"), L10n.T("隐藏"));
-        AddField(fields, "API Key", L10n.T("密钥由 Windows 加密保存。"), llmSecretRow, fullWidth: true);
+        AddField(fields, "API Key", L10n.T("密钥由 Windows 加密保存；本机 localhost 服务可留空。"), llmSecretRow, fullWidth: true);
         AddField(fields, L10n.T("模型名称"), L10n.T("填写服务提供方支持的模型名称。"), _llmModelField, fullWidth: true);
 
         var advanced = Stack();
@@ -501,8 +522,8 @@ internal sealed partial class SetupForm
             v => v.ToString("0.00", CultureInfo.InvariantCulture));
         ConfigureNumber(_llmMaxTokensField, ConfigLimits.MaxTokensMin, ConfigLimits.MaxTokensMax, 0, 64);
         ConfigureNumber(_llmTimeoutField, ConfigLimits.TimeoutSecondsMinDecimal, ConfigLimits.TimeoutSecondsMaxDecimal, 0, 1);
-        AddField(advanced, L10n.T("温度"), L10n.T("数值越低，纠错结果越稳定。"), _llmTemperatureField);
-        AddField(advanced, L10n.T("最大 Token"), L10n.T("限制纠错回复的长度。"), _llmMaxTokensField);
+        AddField(advanced, L10n.T("温度"), L10n.T("数值越低，校对结果越稳定。"), _llmTemperatureField);
+        AddField(advanced, L10n.T("最大 Token"), L10n.T("限制单次校对响应的长度。"), _llmMaxTokensField);
         AddField(advanced, L10n.T("超时（秒）"), L10n.T("超时后仍使用原识别文本。"), _llmTimeoutField);
         AddDisclosure(fields, L10n.T("高级设置"), advanced);
 
@@ -540,7 +561,8 @@ internal sealed partial class SetupForm
         {
             void Apply()
             {
-                fields.Visible = _llmEnabledCheck.Checked;
+                // 主服务商连接卡片与日常校对开关解耦，始终可见可编辑，供「改写与回复」直接复用。
+                fields.Visible = true;
                 tracePanel.Visible = _llmTraceLogCheck.Checked;
             }
             if (!_loading && Visible && _pageHost.IsHandleCreated)
@@ -562,12 +584,10 @@ internal sealed partial class SetupForm
         _llmTraceLogCheck.CheckedChanged += (_, _) => { if (!_loading) SyncCorrectionVisibility(); };
         tracePanel.Visible = false;
 
-        StyleButton(_llmTestButton, L10n.T("测试纠错"));
+        StyleButton(_llmTestButton, L10n.T("测试连接"));
         _llmTestButton.Click += async (_, _) => await HandleTestLlmCorrection();
         Add(fields, ButtonRow(_llmTestButton));
         Add(card, fields);
-        _llmEnabledCheck.CheckedChanged += (_, _) => { if (!_loading) SyncCorrectionVisibility(); };
-        fields.Visible = false;
         StyleLabel(_recognitionMessage, MessageTone.Muted, 8.75f);
         _recognitionMessage.Visible = false;
         Add(card, _recognitionMessage);
@@ -639,10 +659,7 @@ internal sealed partial class SetupForm
         var logs = new FluentButton();
         StyleButton(logs, L10n.T("打开日志目录"));
         logs.Click += (_, _) => OpenLocalFolder(AppConstants.LogDirectory);
-        var config = new FluentButton();
-        StyleButton(config, L10n.T("打开配置目录"));
-        config.Click += (_, _) => OpenLocalFolder(AppConstants.ConfigDirectory);
-        Add(help, ButtonRow(logs, config));
+        Add(help, ButtonRow(logs));
         Add(help, TextLabel("Powered by SenseVoice-Small · FunAudioLLM", 8.75f, false, MessageTone.Muted));
     }
 
@@ -1009,7 +1026,7 @@ internal sealed partial class SetupForm
             switch (control)
             {
                 case TextBox text when !text.ReadOnly:
-                    text.TextChanged += (_, _) => RefreshDirtyState();
+                    text.TextChanged += (_, _) => ScheduleRefreshDirtyState();
                     break;
                 case ComboBox combo:
                     combo.SelectedIndexChanged += (_, _) =>
@@ -1022,13 +1039,13 @@ internal sealed partial class SetupForm
                     break;
                 case FluentNumericUpDown fluentNum:
                     fluentNum.ValueChanged += (_, _) => RefreshDirtyState();
-                    fluentNum.EditedTextChanged += (_, _) => RefreshDirtyState();
+                    fluentNum.EditedTextChanged += (_, _) => ScheduleRefreshDirtyState();
                     continue; // 不递归进入内部 UpDownEdit，避免键入期间误触发 Value 校验重置文本
                 case NumericUpDown number:
                     number.ValueChanged += (_, _) => RefreshDirtyState();
                     continue;
                 case FluentSlider slider:
-                    slider.ValueChanged += (_, _) => RefreshDirtyState();
+                    slider.ValueChanged += (_, _) => ScheduleRefreshDirtyState();
                     break;
             }
             WireDraftEvents(control);
@@ -1081,11 +1098,42 @@ internal sealed partial class SetupForm
         return draft;
     }
 
-    internal bool HasUnsavedChanges => _dirty;
+    internal bool HasUnsavedChanges
+    {
+        get
+        {
+            FlushPendingDirtyRefresh();
+            return _dirty;
+        }
+    }
+
+    /// <summary>文本输入与滑块拖动采用 150ms 防抖：首次从干净态进入编辑时即时点亮保存按钮，连续键入期间合并克隆与序列化开销。</summary>
+    private void ScheduleRefreshDirtyState()
+    {
+        if (_loading || _saving) return;
+        _dirtyCheckPending = true;
+        if (!IsHandleCreated || !_dirty)
+        {
+            FlushPendingDirtyRefresh();
+            return;
+        }
+        _dirtyDebounceTimer.Stop();
+        _dirtyDebounceTimer.Start();
+    }
+
+    internal void FlushPendingDirtyRefresh()
+    {
+        if (!_dirtyCheckPending) return;
+        _dirtyDebounceTimer.Stop();
+        _dirtyCheckPending = false;
+        RefreshDirtyState();
+    }
 
     private void RefreshDirtyState()
     {
         if (_loading || _saving) return;
+        _dirtyDebounceTimer.Stop();
+        _dirtyCheckPending = false;
         _loadedConfigJson ??= JsonSerializer.Serialize(_loadedConfig);
         _dirty = JsonSerializer.Serialize(BuildDraft(commitEdits: false)) != _loadedConfigJson
             || _llmApiKeyField.Text != _loadedApiKey
@@ -1100,6 +1148,8 @@ internal sealed partial class SetupForm
     internal void DiscardChanges()
     {
         StopHotkeyRecording();
+        _dirtyDebounceTimer.Stop();
+        _dirtyCheckPending = false;
         _dirty = false;
         LoadEditableContent(_loadedConfig);
         OnPreviewHudOpacity?.Invoke(_loadedConfig.UI.Opacity);
@@ -1107,6 +1157,7 @@ internal sealed partial class SetupForm
 
     internal async Task HandleSaveAll()
     {
+        FlushPendingDirtyRefresh();
         if (_saving || (OnSaveAll is null && OnSaveRecognition is null)) return;
         StopHotkeyRecording();
         _vocabularyGrid.EndEdit(); // 正在编辑的单元格先提交，保存的就是用户看到的内容

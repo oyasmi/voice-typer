@@ -102,9 +102,9 @@ Connect any OpenAI-compatible endpoint (built-in presets for OpenAI, DeepSeek, Q
 - If the request times out or fails, VoiceTyper falls back to the raw transcript automatically and briefly notes why in the overlay.
 - To evaluate proofreading quality, you can optionally enable **Record proofreading logs (for evaluation)** (off by default); entries stay strictly on your Mac in the temporary folder or a custom path, are never uploaded, and can be cleared anytime from Settings.
 
-### Rewrite & Reply (optional, off by default)
+### Rewrite & Reply (on by default once model configured)
 
-Enable **Enable Rewrite & Reply** in **Settings → Rewrite & Reply** (or via the menu bar quick toggle) to act on selected text in any app by voice. **What you say determines the mode, and mode + selection editability together determine where the result goes:**
+**Enable Rewrite & Reply** is turned on by default for new installs (configure your AI provider right inside the five-step onboarding guide, or anytime in **Settings → Rewrite & Reply**). Without an AI model configured, offline dictation runs with zero overhead while protecting active selections from accidental overwrites. **What you say determines the mode, and mode + selection editability together determine where the result goes:**
 
 - **Rewrite (produce a new version)**:
   - Select text and say what you want: translate, polish, change tone, shorten, expand, **continue or add a sentence** (keeps your original text intact and appends to it), reformat, edit code, fix typos, or **just say the new content** directly (e.g., highlight an old date or sentence and say the new one).

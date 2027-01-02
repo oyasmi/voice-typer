@@ -83,11 +83,11 @@ final class SecondBatchSupportTests: XCTestCase {
         XCTAssertFalse(HotkeyPhysicalState.isHeld(rightCommand, flags: 0))
     }
 
-    func testComboPhysicalStateChecksModifiersNotMainKey() {
+    func testComboPhysicalStateTracksMainKeyViaHIDState() {
         let combo = HotkeyConfig(modifiers: ["option", "control"], key: "d", mode: .hold)
-        XCTAssertTrue(HotkeyPhysicalState.isHeld(combo, flags: 0x80000 | 0x40000))
-        XCTAssertFalse(HotkeyPhysicalState.isHeld(combo, flags: 0x80000), "缺 ⌃")
-        XCTAssertFalse(HotkeyPhysicalState.isHeld(combo, flags: 0))
+        XCTAssertTrue(HotkeyPhysicalState.isHeld(combo, flags: 0x80000 | 0x40000, keyStateProvider: { _ in true }))
+        XCTAssertTrue(HotkeyPhysicalState.isHeld(combo, flags: 0, keyStateProvider: { _ in true }), "激活后先松修饰键、仍按住主键")
+        XCTAssertFalse(HotkeyPhysicalState.isHeld(combo, flags: 0x80000 | 0x40000, keyStateProvider: { _ in false }), "主键已松开即视为释放")
     }
 
     // MARK: - AX 回读判定

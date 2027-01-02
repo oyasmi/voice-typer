@@ -1221,4 +1221,30 @@ final class AssistControllerTests: XCTestCase {
         XCTAssertEqual(h.audio.startCallCount, 0)
         XCTAssertFalse(h.hotkey.acceptsCancelWhenInactive)
     }
+
+    func testUnconfiguredSharedHotkeySkipsSlowActivationAndL2ClipboardFallback() async throws {
+        // 未配置 AI 时，共享热键在无选区下绝不触发慢激活重试或 L2 剪贴板复制兜底，直接零等待进听写
+        let h = try await makeHarness(configure: {
+            $0.assist.enabled = true
+            $0.assist.trigger = .sharedHotkey
+            $0.hotkey.mode = .hold
+        }, injectAssistant: false)
+        h.selection.syncL1Result = .unavailable
+        h.selection.activationPending = true
+        h.selection.shouldFallbackInSharedMode = true
+
+        h.hotkey.press(.dictation)
+        XCTAssertEqual(h.selection.syncL1Calls, 1)
+        XCTAssertEqual(h.selection.retryCount, 0, "未配置 AI 时严禁触发慢激活重试")
+        XCTAssertEqual(h.selection.asyncCaptureCalls, 0, "未配置 AI 时严禁触发 L2 剪贴板兜底")
+        XCTAssertEqual(h.audio.startCallCount, 1, "无选区时应同步直接开麦听写")
+        XCTAssertEqual(h.controller.activeSessionIntent, .dictate)
+        h.controller.interruptRecording()
+
+        // 但若 L1 快速只读到有效选区，仍须安全拒止提示未配置 AI，绝不误当听写覆盖原文
+        h.selection.syncL1Result = .captured(SelectionContext(text: "不要覆盖我", source: .accessibility))
+        h.hotkey.press(.dictation)
+        XCTAssertEqual(h.recorder.rejections.last?.0, .assistNotConfigured)
+        XCTAssertEqual(h.audio.startCallCount, 1)
+    }
 }

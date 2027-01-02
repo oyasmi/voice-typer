@@ -173,4 +173,17 @@ public class ResultCardLayoutTests
         Assert.Equal((true, false), Fit(270));
         Assert.Equal((false, false), Fit(160));
     }
+
+    [Fact]
+    public void ShouldFollowMouseFallback_RejectsSecondaryScreenMouseDrift()
+    {
+        // 同屏允许跟随鼠标
+        Assert.True(ResultCardLayout.ShouldFollowMouseFallback(@"\\.\DISPLAY1", @"\\.\DISPLAY1"));
+        Assert.True(ResultCardLayout.ShouldFollowMouseFallback(@"\\.\display1", @"\\.\DISPLAY1"));
+        // 无法取得前台窗口屏幕时兜底允许
+        Assert.True(ResultCardLayout.ShouldFollowMouseFallback(null, @"\\.\DISPLAY2"));
+        Assert.True(ResultCardLayout.ShouldFollowMouseFallback("", @"\\.\DISPLAY2"));
+        // 鼠标位于非焦点副屏时禁止跨屏漂移
+        Assert.False(ResultCardLayout.ShouldFollowMouseFallback(@"\\.\DISPLAY1", @"\\.\DISPLAY2"));
+    }
 }

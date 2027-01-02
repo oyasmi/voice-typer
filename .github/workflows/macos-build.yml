@@ -7,10 +7,12 @@ on:
     branches: [master]
     paths:
       - "macos/**"
+      - "macos/Tests/VoiceTyperTests/Fixtures/**"
       - ".github/workflows/macos-build.yml"
   pull_request:
     paths:
       - "macos/**"
+      - "macos/Tests/VoiceTyperTests/Fixtures/**"
       - ".github/workflows/macos-build.yml"
   workflow_dispatch:
 

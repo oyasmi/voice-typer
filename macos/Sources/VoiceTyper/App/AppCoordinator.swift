@@ -360,9 +360,18 @@ final class AppCoordinator {
 
     private func presentHistoryWindow() {
         if historyWindowController == nil {
-            historyWindowController = HistoryWindowController(history: dictationHistory) { [weak self] text in
-                _ = self?.textInsertionService.copyToClipboard(text: text)
-            }
+            historyWindowController = HistoryWindowController(
+                history: dictationHistory,
+                onCopy: { [weak self] text in
+                    _ = self?.textInsertionService.copyToClipboard(text: text)
+                },
+                onAddVocabulary: { [weak self] entry in
+                    guard let self else { return }
+                    self.userOpenedSetup = true
+                    self.setupControllerIfNeeded(forceShow: false, preferredTab: .vocabulary)
+                    self.setupWindowController?.openAddVocabularyFromHistory(entryID: entry.id)
+                }
+            )
         }
         historyWindowController?.present()
     }
@@ -636,6 +645,20 @@ final class AppCoordinator {
             controller.onSelectInterfaceLanguage = { [weak self] language in
                 self?.switchInterfaceLanguageFromOnboarding(language)
             }
+            controller.onRelaunchToContinueOnboarding = { [weak self] in
+                self?.relaunchToContinueOnboarding()
+            }
+            controller.onTestAIConnection = { [weak self] llmConfig, apiKey in
+                await self?.testLLMCorrection(llmConfig: llmConfig, apiKey: apiKey)
+                    ?? .failure(SimpleMessageError(message: L("应用未就绪")))
+            }
+            controller.onSaveAISetup = { [weak self] draft in
+                guard let self else { return }
+                try self.saveAISetupFromOnboarding(draft)
+            }
+            controller.onSkipAISetup = { [weak self] in
+                self?.skipAISetupFromOnboarding()
+            }
             controller.onClose = { [weak self] in
                 // 引导结束后可能仍有未完成的准备工作，这时才轮到设置窗口出场；等窗口关完再重评。
                 self?.reevaluateReadinessSoon()
@@ -644,9 +667,70 @@ final class AppCoordinator {
         }
         // 引导要盖住设置窗口，避免两个窗口同时对着用户。
         setupWindowController?.window?.orderOut(nil)
+        if !isOnboardingVisible {
+            onboardingWindowController?.loadAISetup(
+                config: config,
+                apiKey: KeychainStore.loadAPIKey(slot: .llmCorrection)
+            )
+        }
         refreshFnConflictWarning()
         syncAuxiliaryWindows()
         onboardingWindowController?.presentWindow()
+    }
+
+    private func relaunchToContinueOnboarding() {
+        OnboardingRecord.markReopenAfterRelaunch()
+        let bundleURL = Bundle.main.bundleURL
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, error in
+            if let error {
+                AppLog.app.error("引导页重启继续授权失败: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+            DispatchQueue.main.async {
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    private func saveAISetupFromOnboarding(_ draft: OnboardingAISetupDraft) throws {
+        let previousKeyResult = KeychainStore.loadAPIKeyResult(slot: .llmCorrection)
+        switch KeychainStore.saveAPIKeyResult(draft.apiKey, slot: .llmCorrection) {
+        case .success:
+            break
+        case .failure(let error):
+            throw error
+        }
+        var updated = config
+        updated.llm.baseURL = draft.baseURL
+        updated.llm.model = draft.model
+        updated.llm.enabled = draft.enableCorrection
+        updated.assist.enabled = draft.enableAssist
+        updated.assist.llmSource = .reuseCorrection
+        do {
+            try applyConfig(updated)
+        } catch {
+            if case .success(let previousKey) = previousKeyResult {
+                _ = KeychainStore.saveAPIKeyResult(previousKey, slot: .llmCorrection)
+            }
+            throw error
+        }
+    }
+
+    private func skipAISetupFromOnboarding() {
+        // 仅在尚未配置主服务商时显式对齐离线听写状态（llm.enabled = false、assist.enabled = true），
+        // 避免老用户重新打开引导点击跳过时误关已配置好的日常校对。
+        guard config.llm.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard config.llm.enabled || !config.assist.enabled else { return }
+        var updated = config
+        updated.llm.enabled = false
+        updated.assist.enabled = true
+        do {
+            try applyConfig(updated)
+        } catch {
+            AppLog.app.warning("引导页跳过 AI 配置写盘失败: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private func switchInterfaceLanguageFromOnboarding(_ language: AppLanguage) {
@@ -998,6 +1082,17 @@ final class AppCoordinator {
         card.onDismiss = { [weak self] _ in
             self?.voiceTyperController?.notifyResultCardDismissed()
         }
+        card.onCopy = { [weak self] text in
+            self?.textInsertionService.copyToClipboard(text: text) ?? false
+        }
+        card.onCopiedStateChanged = { [weak self] copied in
+            guard let self, let card = self.resultCardController, card.isCardVisible else { return }
+            self.voiceTyperController?.setResultCardKeyState(
+                visible: true,
+                enterArmed: card.isEnterArmed,
+                dismissOnPaste: copied
+            )
+        }
         resultCardController = card
         return card
     }
@@ -1268,6 +1363,7 @@ final class AppCoordinator {
         }
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.dictationPhase == .recording else { return }
+            self.pendingRecordingHUDItem = nil
             self.recordingHUDController?.showHUD(
                 inputDeviceName: deviceName,
                 switchedByAuto: switchedByAuto,
@@ -1321,7 +1417,7 @@ final class AppCoordinator {
         case .warning(let message):
             recordingHUDController?.flashWarning(message)
         case .audioLevel(let level):
-            if !hasPlayedReadyCueForCurrentSession {
+            if !hasPlayedReadyCueForCurrentSession, pendingRecordingHUDItem == nil {
                 hasPlayedReadyCueForCurrentSession = true
                 if config.ui.readySound {
                     ReadyCuePlayer.play()

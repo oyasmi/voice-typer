@@ -46,7 +46,7 @@
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.24.2" />
     <!-- 仅用 WASAPI 采集及其传递依赖 NAudio.Core，不引入 ASIO、MIDI、WinMM 与音频 UI。 -->
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
-    <PackageReference Include="YamlDotNet" Version="16.3.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup>

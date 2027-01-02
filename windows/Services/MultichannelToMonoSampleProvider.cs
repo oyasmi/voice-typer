@@ -72,6 +72,19 @@ internal sealed class MultichannelToMonoSampleProvider : ISampleProvider
         return frames;
     }
 
+    /// <summary>
+    /// 热保持复用到新一轮听写前清零内部临时帧缓冲，同时保留已分配的缓冲容量与已收敛的活跃声道权重，
+    /// 避免每句重复分配大数组与句首声道权重重新爬坡衰减。
+    /// </summary>
+    internal void ResetBufferOnly()
+    {
+        if (_frameBuffer.Length > 0)
+        {
+            Array.Clear(_frameBuffer, 0, _frameBuffer.Length);
+        }
+        Array.Copy(_weights, _prevWeights, _channels);
+    }
+
     /// <summary>纯数值自适应下混入口，供单测直接调用验证权重收敛与防衰减特性。</summary>
     internal void MixInterleaved(ReadOnlySpan<float> interleaved, int frames, Span<float> output, int outputOffset = 0, double? sampleRate = null)
     {

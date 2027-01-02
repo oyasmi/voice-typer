@@ -278,11 +278,23 @@ internal sealed class LlmCorrector : IDisposable
 
     public async Task<string> TestAsync(string text) => (await TestWithReportAsync(text).ConfigureAwait(false)).Text;
 
+    /// 计算校对请求的动态输出 token 上限；对不可关闭思考的推理模型额外放宽至少 1024 tokens 余量，
+    /// 避免思考阶段耗尽额度触发 <c>finish_reason == "length"</c> 截断回落。
+    internal static int EffectiveMaxTokens(string text, int configuredMaxTokens, string model)
+    {
+        var baseTokens = Math.Max(configuredMaxTokens, text.Length * 2 + 128);
+        if (OpenAiChatClient.IsLikelyAlwaysThinkingModel(model))
+        {
+            return Math.Max(baseTokens, Math.Min(8192, baseTokens + 1024));
+        }
+        return baseTokens;
+    }
+
     internal static Dictionary<string, object> BuildPayload(Config config, string systemPrompt, string text, bool includeThinking,
         IReadOnlyList<string>? glossary = null, IReadOnlyList<AcousticHint>? hints = null,
         AppSceneCategory scene = AppSceneCategory.General, bool stream = false)
     {
-        var dynamicMaxTokens = Math.Max(config.MaxTokens, text.Length * 2 + 128);
+        var dynamicMaxTokens = EffectiveMaxTokens(text, config.MaxTokens, config.Model);
         var messages = BuildMessages(systemPrompt, text, glossary, hints, scene);
         return OpenAiChatClient.BuildPayload(
             config.Model, messages, config.Temperature, dynamicMaxTokens, includeThinking, stream);
@@ -306,7 +318,7 @@ internal sealed class LlmCorrector : IDisposable
         AppSceneCategory scene, bool probeFresh, Action<string>? onDelta,
         Action<ThinkingParameterUsage> reportUsage, CancellationToken cancellationToken)
     {
-        var dynamicMaxTokens = Math.Max(_config.MaxTokens, text.Length * 2 + 128);
+        var dynamicMaxTokens = EffectiveMaxTokens(text, _config.MaxTokens, _config.Model);
         var timeout = EffectiveTimeout(text, _config.Timeout);
         var messages = BuildMessages(_systemPrompt, text, glossary, hints, scene);
         var request = new OpenAiChatRequest
@@ -331,7 +343,7 @@ internal sealed class LlmCorrector : IDisposable
     }
 
     private static readonly Regex ThinkBlockPattern = new(
-        @"<think>[\s\S]*?</think>",
+        @"<think(?:\s[^>]*)?>[\s\S]*?</think>",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex EchoBlockPattern = new(
         @"<(?:asr_hints|glossary|scene)>[\s\S]*?</(?:asr_hints|glossary|scene)>",

@@ -76,6 +76,9 @@ internal sealed class RecordingHud : Form
     private readonly Font _keycapActionFont;
 
     private readonly HudWaveformModel _waveform = new();
+    private readonly float[] _lastPaintedBarHeights = new float[HudWaveformModel.BarCount];
+    private int _lastPaintedElapsedSeconds = -1;
+    private int _lastPaintedWaitingSeconds = -1;
     private long _lastFrameTimestamp = Stopwatch.GetTimestamp();
     private double _shimmerPhase;
     private double _caretBlinkPhase;
@@ -124,6 +127,7 @@ internal sealed class RecordingHud : Form
     private Point _anchor;
     private readonly record struct FollowPoint(int X, int CaretTop, int CaretBottom, HudCaretPlacement Placement);
     private FollowPoint _follow;
+    private bool _followUsesFocusScreenFallback;
     private int _currentWidth;
     private int _widthFloor;
     private int _lineSlots;
@@ -331,14 +335,14 @@ internal sealed class RecordingHud : Form
         RelayoutIfVisible();
     }
 
-    /// <summary>本地识别已出结果，正在等 LLM 纠错。</summary>
+    /// <summary>本地识别已出结果，正在等 LLM 校对。</summary>
     public void SetCorrecting(string? skipHotkey = null)
     {
         if (SuppressesProgress || _phase != Phase.Recognizing) return;
         CancelWarningRestore();
         _theme = HudTheme.Dictation;
         _isCorrecting = true;
-        _recognizingStatusText = L10n.T("纠错中…");
+        _recognizingStatusText = L10n.T("校对中…");
         SetStatus(_recognizingStatusText);
         _shortcutBadge = string.IsNullOrWhiteSpace(skipHotkey)
             ? null
@@ -771,23 +775,66 @@ internal sealed class RecordingHud : Form
         _lastFrameTimestamp = nowTs;
         var nowSec = nowTs / (double)Stopwatch.Frequency;
 
-        if (_isFading) StepFade(nowTs);
-        if (_isMorphing) StepMorph(nowTs);
+        bool needsRepaint = false;
+        if (_isFading)
+        {
+            StepFade(nowTs);
+            needsRepaint = true;
+        }
+        if (_isMorphing)
+        {
+            StepMorph(nowTs);
+            needsRepaint = true;
+        }
 
         if (_phase is Phase.Preparing or Phase.Recording or Phase.Recognizing or Phase.Inserting)
         {
             _waveform.Step(dt, nowSec, MotionEnabled);
+            var heights = _waveform.DisplayedHeights;
+            for (int i = 0; i < HudWaveformModel.BarCount; i++)
+            {
+                if (Math.Abs(heights[i] - _lastPaintedBarHeights[i]) > 0.02f)
+                {
+                    _lastPaintedBarHeights[i] = heights[i];
+                    needsRepaint = true;
+                }
+            }
             if (_isCorrecting && MotionEnabled)
             {
                 _shimmerPhase = (_shimmerPhase + dt / 1.35) % 1.0;
+                needsRepaint = true;
             }
             if (_phase == Phase.Recording && MotionEnabled)
             {
                 _caretBlinkPhase = (_caretBlinkPhase + dt * 5.4) % (Math.PI * 2);
+                needsRepaint = true;
+            }
+            if (_changedChars > 0 && MotionEnabled
+                && Stopwatch.GetElapsedTime(_previewChangedAt).TotalMilliseconds < TailFadeDurationMs + 32)
+            {
+                needsRepaint = true;
+            }
+            if (_phase == Phase.Recording)
+            {
+                var elapsed = (int)ElapsedRecordingSeconds();
+                if (elapsed != _lastPaintedElapsedSeconds)
+                {
+                    _lastPaintedElapsedSeconds = elapsed;
+                    needsRepaint = true;
+                }
+            }
+            else if (_phase is Phase.Recognizing or Phase.Inserting)
+            {
+                var waited = (int)Stopwatch.GetElapsedTime(_recognizingStartedAt).TotalSeconds;
+                if (waited != _lastPaintedWaitingSeconds)
+                {
+                    _lastPaintedWaitingSeconds = waited;
+                    if (waited > 2) needsRepaint = true;
+                }
             }
         }
 
-        if (Visible) Invalidate();
+        if (Visible && needsRepaint) Invalidate();
 
         if (!HasActiveAnimation)
         {
@@ -868,17 +915,20 @@ internal sealed class RecordingHud : Form
         var wasVisible = Visible;
         if (anchorToScreen)
         {
+            _followUsesFocusScreenFallback = false;
             if (EffectivePlacement == HudPlacement.NearCursor)
             {
-                _follow = ResolveFollowPoint();
-                _targetScreen = ResolveTargetScreen();
-                // 锁定展开方向（按最大三行高度预判空间，防止长高时突然上下翻转）。
-                var wa = _targetScreen.WorkingArea;
-                var reservedHeight = S(CompactHeight) + S(PreviewPadTop) + PreviewMaxLines * PreviewLineHeight() + S(PreviewPadBottom);
-                var locked = HudTextLayout.ChooseCaretPlacement(
-                    _follow.CaretTop, _follow.CaretBottom, reservedHeight,
-                    wa.Top, wa.Bottom, S(CaretGap), S(ScreenMargin));
-                _follow = _follow with { Placement = locked };
+                (_follow, _targetScreen, _followUsesFocusScreenFallback) = ResolveFollowPointAndScreen();
+                if (!_followUsesFocusScreenFallback)
+                {
+                    // 锁定展开方向（按最大三行高度预判空间，防止长高时突然上下翻转）。
+                    var wa = _targetScreen.WorkingArea;
+                    var reservedHeight = S(CompactHeight) + S(PreviewPadTop) + PreviewMaxLines * PreviewLineHeight() + S(PreviewPadBottom);
+                    var locked = HudTextLayout.ChooseCaretPlacement(
+                        _follow.CaretTop, _follow.CaretBottom, reservedHeight,
+                        wa.Top, wa.Bottom, S(CaretGap), S(ScreenMargin));
+                    _follow = _follow with { Placement = locked };
+                }
             }
             else
             {
@@ -927,7 +977,7 @@ internal sealed class RecordingHud : Form
     {
         try
         {
-            if (EffectivePlacement == HudPlacement.NearCursor)
+            if (EffectivePlacement == HudPlacement.NearCursor && !_followUsesFocusScreenFallback)
             {
                 return Screen.FromPoint(new Point(_follow.X, _follow.CaretBottom));
             }
@@ -949,7 +999,7 @@ internal sealed class RecordingHud : Form
             case HudPlacement.BottomRight:
                 _anchor = new Point(wa.Right - S(ScreenMargin), wa.Bottom - S(BottomInset));
                 break;
-            case HudPlacement.NearCursor:
+            case HudPlacement.NearCursor when !_followUsesFocusScreenFallback:
                 _anchor = new Point(_follow.X, _follow.CaretBottom);
                 break;
             default:
@@ -958,15 +1008,41 @@ internal sealed class RecordingHud : Form
         }
     }
 
-    private FollowPoint ResolveFollowPoint()
+    private (FollowPoint Point, Screen TargetScreen, bool UseFocusScreenFallback) ResolveFollowPointAndScreen()
     {
+        var fallbackScreen = Screen.PrimaryScreen ?? Screen.AllScreens[0];
         if (CaretLocator.TryGetScreenRect(out var caret))
         {
-            return new FollowPoint(caret.Left, caret.Top, caret.Bottom, HudCaretPlacement.Below);
+            var pt = new FollowPoint(caret.Left, caret.Top, caret.Bottom, HudCaretPlacement.Below);
+            var screen = Screen.FromPoint(new Point(caret.Left, caret.Bottom));
+            return (pt, screen, false);
         }
         var cursor = Cursor.Position;
+        var cursorScreen = Screen.FromPoint(cursor);
+        try
+        {
+            var fg = GetForegroundWindow();
+            if (fg != IntPtr.Zero)
+            {
+                var fgScreen = Screen.FromHandle(fg);
+                if (!ResultCardLayout.ShouldFollowMouseFallback(fgScreen.DeviceName, cursorScreen.DeviceName))
+                {
+                    // 鼠标停在非焦点副屏时禁止跨屏漂移，锁定到前台焦点窗口所在屏幕底部居中。
+                    return (default, fgScreen, true);
+                }
+                fallbackScreen = fgScreen;
+            }
+            else
+            {
+                fallbackScreen = cursorScreen;
+            }
+        }
+        catch
+        {
+            fallbackScreen = cursorScreen;
+        }
         var gap = S(CursorGap) - S(CaretGap);
-        return new FollowPoint(cursor.X, cursor.Y - gap, cursor.Y + gap, HudCaretPlacement.Below);
+        return (new FollowPoint(cursor.X, cursor.Y - gap, cursor.Y + gap, HudCaretPlacement.Below), fallbackScreen, false);
     }
 
     private void Relayout(bool allowMorph = false)
@@ -1019,7 +1095,7 @@ internal sealed class RecordingHud : Form
         Point location = placement switch
         {
             HudPlacement.BottomRight => new Point(_anchor.X - _currentWidth, _anchor.Y - height),
-            HudPlacement.NearCursor => new Point(
+            HudPlacement.NearCursor when !_followUsesFocusScreenFallback => new Point(
                 _follow.X - _currentWidth / 2,
                 HudTextLayout.ResolveNearCaretTop(_follow.CaretTop, _follow.CaretBottom, height, _follow.Placement, S(CaretGap))),
             _ => new Point(_anchor.X - _currentWidth / 2, _anchor.Y - height),

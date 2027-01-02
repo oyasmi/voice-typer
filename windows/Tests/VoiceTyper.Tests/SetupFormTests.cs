@@ -463,6 +463,34 @@ public class SetupFormTests
         Assert.True(Field<CheckBox>(form, "_micKeepWarmCheck").Checked);
         Assert.False(Field<CheckBox>(form, "_readySoundCheck").Checked);
     });
+
+    [Fact]
+    public void ProviderInputsRemainVisibleWhenCorrectionDisabled_AndDiscardClearsDirtyState() => OnUiThread(() =>
+    {
+        using var form = new SetupForm();
+        var config = new AppConfig();
+        config.Llm.Enabled = false;
+        form.LoadEditableContent(config, refreshDevices: false);
+        form.Show();
+        form.SelectTab(SetupTab.Correction);
+
+        // 即使日常自动校对关闭，主服务商连接三要素依然可见可编辑，供改写与回复复用。
+        var urlField = Field<TextBox>(form, "_llmBaseUrlField");
+        var modelField = Field<TextBox>(form, "_llmModelField");
+        Assert.True(urlField.Visible);
+        Assert.True(modelField.Visible);
+
+        urlField.Text = "https://api.deepseek.com/v1";
+        modelField.Text = "deepseek-chat";
+        Assert.True(form.HasUnsavedChanges);
+        Assert.False(form.BuildDraft().Llm.Enabled);
+        Assert.Equal("https://api.deepseek.com/v1", form.BuildDraft().Llm.BaseUrl);
+
+        // 放弃更改后彻底清零脏状态，避免托盘菜单被幽灵草稿锁死。
+        form.DiscardChanges();
+        Assert.False(form.HasUnsavedChanges);
+        Assert.Equal("", urlField.Text);
+    });
 }
 
 // 界面语言和共享字体缓存属于进程状态，布局检查不能与其他测试并行切换它们。

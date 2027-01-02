@@ -231,7 +231,16 @@ internal sealed partial class SelectionCaptureService
                 bool? valueIsReadOnly = focused is not null ? TryReadExplicitBoolProperty(focused, UIA_ValueIsReadOnlyPropertyId) : null;
                 int? focusedCtrlType = focused is not null ? TryReadIntProperty(focused, UIA_ControlTypePropertyId) : null;
                 string? focusedAriaRole = focused is not null ? TryReadStringProperty(focused, UIA_AriaRolePropertyId) : null;
+                string? focusedClassName = focused is not null ? TryReadStringProperty(focused, UIA_ClassNamePropertyId) : null;
+                string? focusedName = focused is not null ? TryReadStringProperty(focused, UIA_NamePropertyId) : null;
+                string? focusedAutomationId = focused is not null ? TryReadStringProperty(focused, UIA_AutomationIdPropertyId) : null;
                 var focusedSignal = ClassifyElementReadOnlySignal(valueIsReadOnly, focusedCtrlType, focusedAriaRole, win32EditReadOnly);
+                UiaProbeResult WithFocusMeta(UiaProbeResult r) => r with
+                {
+                    FocusedClassName = focusedClassName,
+                    FocusedName = focusedName,
+                    FocusedAutomationId = focusedAutomationId,
+                };
 
                 // 1) 直接查焦点元素自身的 TextPattern
                 UiaProbeResult? directEmptyHit = null;
@@ -252,13 +261,13 @@ internal sealed partial class SelectionCaptureService
 
                     if (directHit is not null)
                     {
-                        if (directHit.HasSelectionEvidence) return directHit;
+                        if (directHit.HasSelectionEvidence) return WithFocusMeta(directHit);
                         if (directHit.ConfirmedEmpty && focusedSignal == ReadOnlySignal.Editable)
                         {
-                            return directHit;
+                            return WithFocusMeta(directHit);
                         }
                         // 焦点自身实现 TextPattern 且明确空选区：先记录，待祖先与 Document 均无选区后再确证空选区。
-                        directEmptyHit = directHit;
+                        directEmptyHit = WithFocusMeta(directHit);
                     }
 
                     // 2) TextChildPattern.TextContainer（网页/富文本内嵌子节点指向其 TextPattern 容器）
@@ -275,7 +284,7 @@ internal sealed partial class SelectionCaptureService
                             deadlineTicks);
                         if (childHit is not null && childHit.HasSelectionEvidence)
                         {
-                            return childHit;
+                            return WithFocusMeta(childHit);
                         }
                     }
 
@@ -293,7 +302,7 @@ internal sealed partial class SelectionCaptureService
                             deadlineTicks);
                         if (ancestorHit is not null && ancestorHit.HasSelectionEvidence)
                         {
-                            return ancestorHit;
+                            return WithFocusMeta(ancestorHit);
                         }
 
                         // 若祖先未命中，继续看第 4 步前先保留已采到的祖先可编辑信号
@@ -315,24 +324,24 @@ internal sealed partial class SelectionCaptureService
                                 deadlineTicks);
                             if (docHit is not null && docHit.HasSelectionEvidence)
                             {
-                                return docHit;
+                                return WithFocusMeta(docHit);
                             }
                         }
 
                         if (directEmptyHit is not null)
                         {
-                            return directEmptyHit;
+                            return WithFocusMeta(directEmptyHit);
                         }
 
                         if (ancestorHit is not null)
                         {
-                            return ancestorHit;
+                            return WithFocusMeta(ancestorHit);
                         }
 
                         var (fallbackConf, fallbackBasis) = ResolveEditabilityConfidence(
                             null, ReadOnlySignal.Indeterminate, false, focusedSignal, focusedAncestorEditable,
                             focusedCtrlType == UIA_DocumentControlTypeId, focusedCtrlType, isBrowser);
-                        return new UiaProbeResult(
+                        return WithFocusMeta(new UiaProbeResult(
                             Ok: false,
                             Text: null,
                             Editability: fallbackConf,
@@ -344,7 +353,7 @@ internal sealed partial class SelectionCaptureService
                             FocusedAriaRole: focusedAriaRole,
                             FromDocumentContainer: focusedCtrlType == UIA_DocumentControlTypeId,
                             PathTag: "focused",
-                            FailureTag: "no_text_pattern");
+                            FailureTag: "no_text_pattern"));
                     }
                 }
 
@@ -367,19 +376,19 @@ internal sealed partial class SelectionCaptureService
                         deadlineTicks);
                     if (docHit is not null && docHit.HasSelectionEvidence)
                     {
-                        return docHit;
+                        return WithFocusMeta(docHit);
                     }
                 }
 
                 if (directEmptyHit is not null)
                 {
-                    return directEmptyHit;
+                    return WithFocusMeta(directEmptyHit);
                 }
 
                 var (endConf, endBasis) = ResolveEditabilityConfidence(
                     null, ReadOnlySignal.Indeterminate, false, focusedSignal, false,
                     focusedCtrlType == UIA_DocumentControlTypeId, focusedCtrlType, isBrowser);
-                return new UiaProbeResult(
+                return WithFocusMeta(new UiaProbeResult(
                     Ok: false,
                     Text: null,
                     Editability: endConf,
@@ -391,7 +400,7 @@ internal sealed partial class SelectionCaptureService
                     FocusedAriaRole: focusedAriaRole,
                     FromDocumentContainer: focusedCtrlType == UIA_DocumentControlTypeId,
                     PathTag: focused is null ? "no_focus" : "focused",
-                    FailureTag: focused is null ? "focused_null" : "no_text_pattern");
+                    FailureTag: focused is null ? "focused_null" : "no_text_pattern"));
             }
             catch (COMException ex)
             {

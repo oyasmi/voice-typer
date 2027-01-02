@@ -93,7 +93,7 @@ internal sealed class TrayController : IDisposable
         AddInputPolicy(L10n.T("跟随系统默认"), AudioConfig.System);
         _inputItem.DropDownItems.Add(new ToolStripSeparator());
         _inputItem.DropDownItems.Add(L10n.T("选择指定设备..."), null, (_, _) => OnOpenSetup?.Invoke());
-        _correctionItem = new ToolStripMenuItem(L10n.T("智能纠错"));
+        _correctionItem = new ToolStripMenuItem(L10n.T("智能校对"));
         _correctionItem.Click += (_, _) =>
         {
             if (CurrentSettings?.Invoke() is { } config) OnChangeCorrection?.Invoke(!config.Llm.Enabled);
@@ -125,10 +125,10 @@ internal sealed class TrayController : IDisposable
             var llmConfigured = IsLlmConfigured?.Invoke() ?? false;
             _correctionItem.Checked = config.Llm.Enabled;
             _correctionItem.Text = !config.Llm.Enabled && !llmConfigured
-                ? L10n.T("智能纠错（在设置中配置）")
+                ? L10n.T("智能校对（在设置中配置）")
                 : (config.Llm.Enabled && config.Llm.TraceLog
-                    ? L10n.T("智能纠错（记录中）")
-                    : L10n.T("智能纠错"));
+                    ? L10n.T("智能校对（记录中）")
+                    : L10n.T("智能校对"));
             var assistConfigured = IsAssistConfigured?.Invoke() ?? false;
             _assistItem.Checked = config.Assist.Enabled;
             _assistItem.Text = !config.Assist.Enabled && !assistConfigured
@@ -313,12 +313,34 @@ internal sealed class TrayController : IDisposable
 
     private void ShowAbout()
     {
-        MessageBox.Show(
-            $"VoiceTyper {AppConstants.Version}\n\n" + L10n.T("离线、安全、快捷的语音输入工具。"),
-            L10n.F("关于 {0}", "VoiceTyper"),
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information
-        );
+        var openGithub = new TaskDialogButton(L10n.T("打开 GitHub 项目主页"));
+        var okButton = TaskDialogButton.OK;
+        var page = new TaskDialogPage
+        {
+            Caption = L10n.F("关于 {0}", "VoiceTyper"),
+            Heading = $"VoiceTyper {AppConstants.Version}",
+            Text = L10n.T("本地优先的离线语音输入工具：支持离线听写、改写与回复，录音与识别完全在本机完成，绝不上传音频。"),
+            Icon = TaskDialogIcon.Information,
+            Buttons = { openGithub, okButton },
+            DefaultButton = okButton,
+            AllowCancel = true,
+        };
+        var result = TaskDialog.ShowDialog(page);
+        if (ReferenceEquals(result, openGithub))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = AppConstants.RepositoryUrl,
+                    UseShellExecute = true,
+                });
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("ui", $"打开 GitHub 项目主页失败: {ex.Message}");
+            }
+        }
     }
 
     private void ApplyStateIcon(AppState state)

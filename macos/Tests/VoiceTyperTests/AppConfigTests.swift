@@ -187,7 +187,7 @@ final class AppConfigTests: XCTestCase {
           model: gpt-4o-mini
         """
         let decoded = try YAMLDecoder().decode(AppConfig.self, from: yaml)
-        XCTAssertFalse(decoded.assist.enabled)
+        XCTAssertTrue(decoded.assist.enabled)
         XCTAssertEqual(decoded.assist.trigger, .sharedHotkey)
         XCTAssertFalse(decoded.assist.generateWithoutSelection)
         XCTAssertEqual(decoded.assist.maxSelectionChars, 8000)
@@ -198,6 +198,9 @@ final class AppConfigTests: XCTestCase {
         XCTAssertEqual(decoded.assist.llm.timeout, 20.0, accuracy: 0.0001)
         XCTAssertTrue(decoded.assist.llm.stream)
         XCTAssertFalse(decoded.assist.llm.allowThinking)
+
+        let explicitDisabled = try YAMLDecoder().decode(AppConfig.self, from: "assist:\n  enabled: false\n")
+        XCTAssertFalse(explicitDisabled.assist.enabled)
     }
 
     func testRewriteConfigClampsOutOfRangeValuesAndResolvesHotkeyConflict() {

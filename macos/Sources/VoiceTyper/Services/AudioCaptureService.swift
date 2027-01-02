@@ -12,13 +12,23 @@ enum ReadyCuePlayer {
     private static let durationMs = 48
     private static let amplitude = 0.16
     private static let cachedWavData: Data = buildCueWav()
-    @MainActor private static var activeSound: NSSound?
+    /// 复用已解析的 `NSSound` 实例，避免每次开麦在主线程重复解析 WAV 数据。
+    @MainActor private static var cachedSound: NSSound?
 
     @MainActor
     static func play() {
-        guard let sound = NSSound(data: cachedWavData) else { return }
-        activeSound?.stop()
-        activeSound = sound
+        let sound: NSSound
+        if let existing = cachedSound {
+            sound = existing
+        } else {
+            guard let created = NSSound(data: cachedWavData) else { return }
+            cachedSound = created
+            sound = created
+        }
+        if sound.isPlaying {
+            sound.stop()
+        }
+        sound.currentTime = 0
         sound.play()
     }
 

@@ -24,6 +24,8 @@ internal struct AdaptiveVoiceDetector
     private float _noiseFloor;
     private float? _lastSubwindowRms;
     private int _steadyLowSubwindows;
+    /// <summary>跨块保留的末尾连续高波峰因数脉冲子窗计数，使跨越音频块边界的连续双子窗爆破语音不被切碎误杀。</summary>
+    private int _consecutiveImpulsiveSubwindows;
 
     public AdaptiveVoiceDetector(float baseThreshold = DefaultBaseThreshold)
     {
@@ -31,6 +33,7 @@ internal struct AdaptiveVoiceDetector
         _noiseFloor = 0f;
         _lastSubwindowRms = null;
         _steadyLowSubwindows = 0;
+        _consecutiveImpulsiveSubwindows = 0;
     }
 
     public float BaseThreshold => _baseThreshold > 0f ? _baseThreshold : DefaultBaseThreshold;
@@ -43,8 +46,7 @@ internal struct AdaptiveVoiceDetector
     public bool ContainsSpeech(ReadOnlySpan<float> samples)
     {
         if (samples.IsEmpty) return false;
-        int activeNonImpulsiveCount = 0;
-        int activeImpulsiveCount = 0;
+        bool detectedSpeech = false;
 
         for (int offset = 0; offset < samples.Length; offset += SubwindowSamples)
         {
@@ -67,18 +69,27 @@ internal struct AdaptiveVoiceDetector
                 bool isImpulsive = crestFactor >= ImpulsiveCrestFactor && count >= SubwindowSamples / 2;
                 if (isImpulsive)
                 {
-                    activeImpulsiveCount++;
+                    _consecutiveImpulsiveSubwindows++;
+                    if (_consecutiveImpulsiveSubwindows >= 2)
+                    {
+                        detectedSpeech = true;
+                    }
                 }
                 else
                 {
-                    activeNonImpulsiveCount++;
+                    _consecutiveImpulsiveSubwindows = 0;
+                    detectedSpeech = true;
                 }
+            }
+            else
+            {
+                _consecutiveImpulsiveSubwindows = 0;
             }
 
             UpdateNoiseFloor(rms);
         }
 
-        return activeNonImpulsiveCount > 0 || activeImpulsiveCount >= 2;
+        return detectedSpeech;
     }
 
     private void UpdateNoiseFloor(float rms)

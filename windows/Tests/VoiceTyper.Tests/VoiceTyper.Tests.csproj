@@ -20,27 +20,20 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 复用 macos/ 已入库的金标准夹具：两个平台的 fbank 实现共用同一份 Python 参考输出，
-         不需要各自造一遍。缺失（未 checkout 到该子目录，或未来被移走）时用 Condition 跳过，
-         对应测试内部再用 Skip 兜底。 -->
+    <!-- 复用 macos/ 已入库的金标准夹具：两个平台的 fbank / LFR / CMVN 与端到端语音实现共用同一份参考输出，
+         不需要各自造一遍。与下方规则夹具保持一致的强约束——缺失时构建直接报错，绝不静默跳过金标准测试。 -->
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\fbank_input.f32"
-          Link="Fixtures\fbank_input.f32" CopyToOutputDirectory="PreserveNewest"
-          Condition="Exists('..\..\..\macos\Tests\VoiceTyperTests\Fixtures\fbank_input.f32')" />
+          Link="Fixtures\fbank_input.f32" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\fbank_reference.f32"
-          Link="Fixtures\fbank_reference.f32" CopyToOutputDirectory="PreserveNewest"
-          Condition="Exists('..\..\..\macos\Tests\VoiceTyperTests\Fixtures\fbank_reference.f32')" />
+          Link="Fixtures\fbank_reference.f32" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\lfrcmvn_reference.f32"
-          Link="Fixtures\lfrcmvn_reference.f32" CopyToOutputDirectory="PreserveNewest"
-          Condition="Exists('..\..\..\macos\Tests\VoiceTyperTests\Fixtures\lfrcmvn_reference.f32')" />
+          Link="Fixtures\lfrcmvn_reference.f32" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\speech_zh_en_mixed.wav"
-          Link="Fixtures\speech_zh_en_mixed.wav" CopyToOutputDirectory="PreserveNewest"
-          Condition="Exists('..\..\..\macos\Tests\VoiceTyperTests\Fixtures\speech_zh_en_mixed.wav')" />
+          Link="Fixtures\speech_zh_en_mixed.wav" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\speech_zh_en_mixed.reference.txt"
-          Link="Fixtures\speech_zh_en_mixed.reference.txt" CopyToOutputDirectory="PreserveNewest"
-          Condition="Exists('..\..\..\macos\Tests\VoiceTyperTests\Fixtures\speech_zh_en_mixed.reference.txt')" />
+          Link="Fixtures\speech_zh_en_mixed.reference.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\fbank_parity_shapes.json"
-          Link="Fixtures\fbank_parity_shapes.json" CopyToOutputDirectory="PreserveNewest"
-          Condition="Exists('..\..\..\macos\Tests\VoiceTyperTests\Fixtures\fbank_parity_shapes.json')" />
+          Link="Fixtures\fbank_parity_shapes.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- R8-F2「中英文之间统一加空格」的共享用例：macOS 与 Windows 的 OutputFormatter 读同一份，
          两平台规则只能一起改。不同于上面的金标准，这份是必需的——缺失时测试直接失败，而不是跳过。 -->
     <None Include="..\..\..\macos\Tests\VoiceTyperTests\Fixtures\text_format_cases.json"

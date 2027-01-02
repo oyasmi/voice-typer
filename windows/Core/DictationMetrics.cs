@@ -5,6 +5,7 @@ using System.Globalization;
 using VoiceTyper.Asr.Hotword;
 using VoiceTyper.Llm;
 using VoiceTyper.Services;
+using VoiceTyper.Support;
 
 namespace VoiceTyper.Core;
 
@@ -212,6 +213,35 @@ internal static class AssistMetricsTags
 
 internal enum HotkeyKind { Combo, Modifier }
 
+/// <summary>量化音频电平 / 环境底噪四档分桶（严格零文本枚举，对齐 macOS <c>AudioLevelBucket</c>）。</summary>
+internal enum AudioLevelBucket
+{
+    Silent,
+    Low,
+    Normal,
+    High,
+}
+
+internal static class AudioLevelBucketExtensions
+{
+    public static AudioLevelBucket Classify(float rms)
+    {
+        if (rms < AppConstants.SilenceRmsThreshold) return AudioLevelBucket.Silent;
+        if (rms < 0.02f) return AudioLevelBucket.Low;
+        if (rms < 0.15f) return AudioLevelBucket.Normal;
+        return AudioLevelBucket.High;
+    }
+
+    public static string ToLogValue(this AudioLevelBucket bucket) => bucket switch
+    {
+        AudioLevelBucket.Silent => "silent",
+        AudioLevelBucket.Low => "low",
+        AudioLevelBucket.Normal => "normal",
+        AudioLevelBucket.High => "high",
+        _ => "silent",
+    };
+}
+
 /// <summary>
 /// 一次听写的耗时与结果摘要，收尾时以一行日志输出（<see cref="SummaryLine"/>）。对应 macOS 的
 /// <c>DictationMetrics</c>。
@@ -280,8 +310,37 @@ internal sealed class DictationMetrics
     public ResultDestination? AssistDisposition;
     /// <summary>结果去向裁决依据。</summary>
     public AssistDispositionReason? AssistDispositionBy;
+    /// <summary>录音峰值电平分桶与环境底噪分桶（严格零文本枚举）。</summary>
+    public AudioLevelBucket? PeakLevel;
+    public AudioLevelBucket? NoiseFloor;
+    /// <summary>零隐私粗粒度前台应用语境分类。</summary>
+    public AppSceneCategory? Scene;
+    /// <summary>是否因目标窗口以管理员提权运行触发 UIPI 输入注入拦截。</summary>
+    public bool UipiElevated;
 
     private static long? Interval(long? from, long? to) => from is { } f && to is { } t && t >= f ? t - f : null;
+
+    internal long? GetReleaseToDoneMs() =>
+        Interval(ReleasedAt, DoneAt) is { } ticks ? (long)(ticks * 1000.0 / Stopwatch.Frequency) : null;
+
+    private static string SceneLogName(AppSceneCategory scene) => scene switch
+    {
+        AppSceneCategory.Code => "code",
+        AppSceneCategory.Chat => "chat",
+        AppSceneCategory.Document => "document",
+        _ => "general",
+    };
+
+    private static string LlmFallbackName(AsrSessionTimings.LlmFallbackKind kind) => kind switch
+    {
+        AsrSessionTimings.LlmFallbackKind.Auth => "auth",
+        AsrSessionTimings.LlmFallbackKind.Timeout => "timeout",
+        AsrSessionTimings.LlmFallbackKind.RateLimited => "rate_limited",
+        AsrSessionTimings.LlmFallbackKind.Network => "network",
+        AsrSessionTimings.LlmFallbackKind.Empty => "empty",
+        AsrSessionTimings.LlmFallbackKind.Server => "server",
+        _ => "other",
+    };
 
     private static string Ms(long? ticks) =>
         ticks is { } t ? ((long)(t * 1000.0 / Stopwatch.Frequency)).ToString(CultureInfo.InvariantCulture) : "-";
@@ -316,14 +375,55 @@ internal sealed class DictationMetrics
         var inv = CultureInfo.InvariantCulture;
         var asr = Interval(Timings.FinalizeStartedAt, Timings.AsrCompletedAt);
         var preview = Timings.PreviewRuns == 0 ? "-" : Ms(Timings.PreviewTotalTicks / Timings.PreviewRuns);
-        return string.Join(" ",
+        var parts = new List<string>(14)
+        {
             OutcomeName(Outcome).PadRight(14),
             "audio=" + (Timings.ReceivedSamples / 16000.0).ToString("F1", inv) + "s",
             "ready=" + Ms(Interval(PressedAt, HudReadyAt)),
             "done=" + Ms(Interval(ReleasedAt, DoneAt)),
             "asr=" + Ms(asr),
             "wait=" + Ms(Interval(Timings.FinalizeStartedAt, Timings.FinalizeRunStartedAt)),
-            "preview=" + preview);
+            "preview=" + preview,
+        };
+        if (Interval(Timings.LlmStartedAt, Timings.LlmCompletedAt) is { } llmTicks)
+        {
+            parts.Add("llm=" + Ms(llmTicks) + "ms");
+        }
+        if (Timings.LlmFallback != AsrSessionTimings.LlmFallbackKind.None)
+        {
+            parts.Add("llm_fail=" + LlmFallbackName(Timings.LlmFallback));
+        }
+        if (SelectionProbeTicks is { } selTicks)
+        {
+            parts.Add("sel=" + Ms(selTicks) + "ms");
+        }
+        if (Intent != DictationIntentKind.Dictate)
+        {
+            parts.Add("intent=" + Intent.ToLogValue());
+        }
+        if (AssistDisposition is { } disp)
+        {
+            parts.Add(AssistDispositionBy is { } by
+                ? $"disp={disp.ToLogValue()}({by.ToLogValue()})"
+                : $"disp={disp.ToLogValue()}");
+        }
+        if (AssistFailure is { } asFail && asFail != AssistFailureReason.None)
+        {
+            parts.Add("as_fail=" + asFail.ToCode());
+        }
+        if (PeakLevel is { } peak && (peak == AudioLevelBucket.Silent || (Outcome == DictationOutcome.Empty && peak == AudioLevelBucket.Low)))
+        {
+            parts.Add("peak=" + peak.ToLogValue());
+        }
+        if (NoiseFloor == AudioLevelBucket.High)
+        {
+            parts.Add("noise=high");
+        }
+        if (UipiElevated)
+        {
+            parts.Add("uipi=1");
+        }
+        return string.Join(" ", parts);
     }
 
     /// <summary>单行摘要：字段顺序固定，缺失值输出 <c>-</c>。</summary>
@@ -429,17 +529,12 @@ internal sealed class DictationMetrics
         if (Timings.FinalizeTimedOut) fields.Add(("finalize_timeout", "1"));
         if (Timings.LlmFallback != AsrSessionTimings.LlmFallbackKind.None)
         {
-            fields.Add(("llm_fail", Timings.LlmFallback switch
-            {
-                AsrSessionTimings.LlmFallbackKind.Auth => "auth",
-                AsrSessionTimings.LlmFallbackKind.Timeout => "timeout",
-                AsrSessionTimings.LlmFallbackKind.RateLimited => "rate_limited",
-                AsrSessionTimings.LlmFallbackKind.Network => "network",
-                AsrSessionTimings.LlmFallbackKind.Empty => "empty",
-                AsrSessionTimings.LlmFallbackKind.Server => "server",
-                _ => "other",
-            }));
+            fields.Add(("llm_fail", LlmFallbackName(Timings.LlmFallback)));
         }
+        if (PeakLevel is { } peakLvl) fields.Add(("peak_lvl", peakLvl.ToLogValue()));
+        if (NoiseFloor is { } noiseLvl) fields.Add(("noise_lvl", noiseLvl.ToLogValue()));
+        if (Scene is { } scene) fields.Add(("scene", SceneLogName(scene)));
+        if (UipiElevated) fields.Add(("uipi", "1"));
         return "dictation " + string.Join(" ", fields.ConvertAll(f => f.Key + "=" + f.Value));
     }
 }

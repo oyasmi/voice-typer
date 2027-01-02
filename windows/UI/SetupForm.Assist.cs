@@ -145,11 +145,11 @@ internal sealed partial class SetupForm
             AssistLlmSource.Custom => L10n.T("完全独立配置（独立地址、密钥与模型）"),
             _ => L10n.T("沿用智能校对模型"),
         });
-        AddField(modelCard, L10n.T("模型来源"), L10n.T("支持关闭日常「智能纠错」仅单独启用改写与回复；独立密钥单独加密保存。"), _assistSourceCombo, fullWidth: true);
+        AddField(modelCard, L10n.T("模型来源"), L10n.T("支持关闭日常「智能校对」仅单独启用改写与回复；独立密钥单独加密保存。"), _assistSourceCombo, fullWidth: true);
 
         StyleLabel(_assistSharedSummaryLabel, MessageTone.Muted, 8.75f);
         Add(_assistSharedSummaryPanel, _assistSharedSummaryLabel);
-        StyleButton(_assistJumpCorrectionButton, L10n.T("前往「智能纠错」页配置服务商"));
+        StyleButton(_assistJumpCorrectionButton, L10n.T("前往「智能校对」页配置服务商"));
         _assistJumpCorrectionButton.Click += (_, _) => ShowSettingsPage(SetupTab.Correction);
         Add(_assistSharedSummaryPanel, ButtonRow(_assistJumpCorrectionButton));
         Add(modelCard, _assistSharedSummaryPanel);
@@ -166,7 +166,7 @@ internal sealed partial class SetupForm
         _assistBaseUrlField.PlaceholderText = "https://api.openai.com/v1";
         AddField(_assistCustomUrlPanel, L10n.T("服务地址"), L10n.T("独立服务的 OpenAI 兼容 API 地址。"), _assistBaseUrlField, fullWidth: true);
         var rwSecretRow = new SecretInputRow(_assistApiKeyField, L10n.T("显示"), L10n.T("隐藏"));
-        AddField(_assistCustomUrlPanel, L10n.T("独立 API Key"), L10n.T("使用独立 DPAPI 密钥槽加密保存，与智能纠错互不干扰。"), rwSecretRow, fullWidth: true);
+        AddField(_assistCustomUrlPanel, L10n.T("独立 API Key"), L10n.T("使用独立 DPAPI 密钥槽加密保存，与智能校对互不干扰。"), rwSecretRow, fullWidth: true);
         StyleButton(_assistClearApiKeyButton, L10n.T("清除独立 API Key"));
         _assistClearApiKeyButton.Click += (_, _) => { _assistApiKeyField.Text = ""; };
         Add(_assistCustomUrlPanel, ButtonRow(_assistClearApiKeyButton));
@@ -290,7 +290,7 @@ internal sealed partial class SetupForm
         var source = _assistSourceCombo.SelectedItem is AssistLlmSource s ? s : AssistLlmSource.ReuseCorrection;
         if (string.IsNullOrEmpty(url))
         {
-            _assistSharedSummaryLabel.Text = L10n.T("尚未配置智能纠错服务商");
+            _assistSharedSummaryLabel.Text = L10n.T("尚未配置智能校对服务商");
             SetLabelTone(_assistSharedSummaryLabel, MessageTone.Warning);
             _assistJumpCorrectionButton.Visible = true;
             return;

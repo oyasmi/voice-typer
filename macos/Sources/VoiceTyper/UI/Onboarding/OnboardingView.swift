@@ -10,7 +10,7 @@ struct OnboardingCalloutAction: Identifiable {
     let run: () -> Void
 }
 
-/// 首启引导。四步：欢迎 → 系统权限 → 语音模型 → 试一试。
+/// 首启引导。五步：欢迎 → 系统权限 → 语音模型 → AI 增强 → 试一试。
 ///
 /// 最后一步是重点：让用户在**引导窗口自己的输入框里**真正完成一次听写。
 /// 只有这一步能同时验证「热键 → 麦克风 → 识别 → 文本插入」四个环节，
@@ -18,6 +18,7 @@ struct OnboardingCalloutAction: Identifiable {
 struct OnboardingView: View {
     @Bindable var vm: OnboardingViewModel
     @FocusState private var trialFieldFocused: Bool
+    @State private var showAIAPIKey = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,6 +88,7 @@ struct OnboardingView: View {
         HStack {
             if vm.canGoBack {
                 Button(L("上一步")) { vm.goBack() }
+                    .disabled(vm.aiSaving)
             }
             Spacer()
             if vm.step == .trial, case .succeeded = vm.trial {
@@ -98,6 +100,17 @@ struct OnboardingView: View {
                 // 措辞上明确这次没验证通过。
                 Button(vm.primaryActionTitle) { vm.goForward() }
                     .buttonStyle(.bordered)
+            } else if vm.step == .aiSetup {
+                if vm.hasValidAIConfigInput {
+                    Button(vm.primaryActionTitle) { vm.goForward() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(vm.aiSaving)
+                } else {
+                    Button(vm.primaryActionTitle) { vm.goForward() }
+                        .buttonStyle(.bordered)
+                        .disabled(vm.aiSaving)
+                }
             } else {
                 Button(vm.primaryActionTitle) { vm.goForward() }
                     .buttonStyle(.borderedProminent)
@@ -114,6 +127,7 @@ struct OnboardingView: View {
         case .welcome: welcomeStep
         case .permissions: permissionsStep
         case .model: modelStep
+        case .aiSetup: aiSetupStep
         case .trial: trialStep
         }
     }
@@ -177,10 +191,12 @@ struct OnboardingView: View {
                 )
             }
 
-            Text(L("可编辑的文字原地替换（可 ⌘Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。改写与回复默认关闭，可在「设置 → 改写与回复」开启。"))
+            Text(L("可编辑的文字原地替换（可 ⌘Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。引导中即可一键配置 AI 服务，开箱畅享「听写 · 改写 · 回复」完整体验。"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            welcomeBackgroundModelBanner
 
             if let warning = vm.fnConflictWarning {
                 calloutBox(
@@ -255,6 +271,12 @@ struct OnboardingView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                if vm.permissions.inputMonitoring != .authorized {
+                    Button(L("已开启仍未生效？重启并继续引导")) {
+                        vm.onRelaunchToContinueOnboarding?()
+                    }
+                    .controlSize(.small)
+                }
                 Button(L("重新检测")) { vm.onRefreshStatus?() }
             }
         }
@@ -325,7 +347,156 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - ④ 试一试
+    // MARK: - ④ AI 增强
+
+    private var aiSetupStep: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("AI 增强（改写 · 回复 · 智能校对）"))
+                    .font(.system(size: 17, weight: .semibold))
+                Text(L("趁语音模型在后台准备期间，可选配好一个 OpenAI 兼容服务商，走完引导即可畅享改写、回复与日常智能校对。暂时不配也可以直接跳过，先用离线听写。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L("选择常用服务商预设"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 112), spacing: 6)],
+                    alignment: .leading,
+                    spacing: 6
+                ) {
+                    ForEach(LLMProviderPreset.allCases) { preset in
+                        let selected = vm.aiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines) == preset.baseURL
+                        Button(preset.displayName) {
+                            vm.applyAIPreset(preset)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(selected ? .accentColor : nil)
+                    }
+                }
+
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                    GridRow {
+                        Text("Base URL")
+                            .font(.callout)
+                            .frame(width: 72, alignment: .leading)
+                        TextField("", text: $vm.aiBaseURL, prompt: Text("https://api.openai.com/v1"))
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Base URL")
+                    }
+                    GridRow {
+                        Text("API Key")
+                            .font(.callout)
+                        HStack(spacing: 6) {
+                            if showAIAPIKey {
+                                TextField("", text: $vm.aiAPIKey, prompt: Text(vm.aiBaseURLAllowsEmptyKey ? L("本机服务可留空") : "sk-…"))
+                                    .textFieldStyle(.roundedBorder)
+                                    .accessibilityLabel("API Key")
+                            } else {
+                                SecureField("", text: $vm.aiAPIKey, prompt: Text(vm.aiBaseURLAllowsEmptyKey ? L("本机服务可留空") : "sk-…"))
+                                    .textFieldStyle(.roundedBorder)
+                                    .accessibilityLabel("API Key")
+                            }
+                            Button {
+                                showAIAPIKey.toggle()
+                            } label: {
+                                Image(systemName: showAIAPIKey ? "eye.slash" : "eye")
+                            }
+                            .buttonStyle(.borderless)
+                            .help(showAIAPIKey ? L("隐藏 API Key") : L("显示 API Key"))
+                            .accessibilityLabel(showAIAPIKey ? L("隐藏 API Key") : L("显示 API Key"))
+                        }
+                    }
+                    GridRow {
+                        Text(L("模型"))
+                            .font(.callout)
+                        TextField("", text: $vm.aiModel, prompt: Text("gpt-4o-mini"))
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel(L("模型"))
+                    }
+                }
+
+                if vm.aiBaseURLAllowsEmptyKey {
+                    Text(L("检测到本机服务地址（localhost / 127.0.0.1），无需填写 API Key。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Divider()
+
+                Toggle(L("启用「改写与回复」（选中文字说怎么改 / 提问出回复）"), isOn: $vm.aiEnableAssist)
+                    .font(.callout)
+                Toggle(L("同时开启日常听写「智能校对」（自动修正同音别字与专有名词）"), isOn: $vm.aiEnableCorrection)
+                    .font(.callout)
+
+                HStack(spacing: 10) {
+                    Button(L("测试连接")) {
+                        vm.testAIConnection()
+                    }
+                    .disabled(vm.aiTesting || vm.aiSaving)
+                    if vm.aiTesting {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Spacer()
+                    Text(L("API Key 仅保存在本机系统钥匙串中"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                if !vm.aiMessage.isEmpty {
+                    Text(vm.aiMessage)
+                        .font(.caption)
+                        .foregroundStyle(vm.aiMessageKind.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(12)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
+    @ViewBuilder
+    private var welcomeBackgroundModelBanner: some View {
+        if let progress = vm.downloadProgress {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                    Text(vm.downloadDetail ?? LF("正在后台下载语音模型 %d%%", Int(progress * 100)))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                ProgressView(value: progress)
+                    .progressViewStyle(.linear)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        } else if vm.isModelReady {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text(L("本地语音模型已就绪，离线识别随时可用。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    // MARK: - ⑤ 试一试
 
     private var trialStep: some View {
         VStack(alignment: .leading, spacing: 16) {

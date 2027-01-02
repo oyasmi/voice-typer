@@ -108,7 +108,7 @@ struct AssistConfig: Codable, Equatable, Sendable {
     var llm: AssistLLMConfig
 
     init(
-        enabled: Bool = false,
+        enabled: Bool = true,
         trigger: AssistTrigger = .sharedHotkey,
         generateWithoutSelection: Bool = false,
         maxSelectionChars: Int = AssistConfig.defaultMaxSelectionChars,
@@ -127,7 +127,7 @@ struct AssistConfig: Codable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.enabled = decodeLossy(container, Bool.self, forKey: .enabled, default: false, field: "assist.enabled")
+        self.enabled = decodeLossy(container, Bool.self, forKey: .enabled, default: true, field: "assist.enabled")
 
         let rawTrigger = decodeLossy(
             container, String.self, forKey: .trigger,
@@ -379,7 +379,7 @@ enum AssistLLMResolver {
         }
 
         let trimmedKey = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
+        if trimmedKey.isEmpty, !LLMEndpoint.allowsEmptyAPIKey(for: trimmedBaseURL) {
             return .failure(.missingAPIKey)
         }
 
@@ -628,7 +628,7 @@ enum ResultDisposition {
     private static let noEditPreface = try! NSRegularExpression(pattern: #"^(?:先)?(?:别|不要|不用|无需)(?:改写|改动|修改|改|替换|翻译|润色)(?:原文|这段话|这句话)?[，,。 ]*(?:只要|只需|只)?"#)
     private static let replacePlaceholder = try! NSRegularExpression(pattern: #"(?:占位符(?:改成|改为|换成|替换成|替换为)|(?:替换|删除|去掉)(?:所有)?占位符|\b(?:replace|remove|change) (?:the |all )?placeholders?\b)"#)
     private static let keepPlaceholder = try! NSRegularExpression(pattern: #"保留|不要|别|不改|勿|不动|原样|不变|\b(?:keep|preserve|not|never|unchanged|don['’]t)\b"#)
-    private static let replyRequest = try! NSRegularExpression(pattern: #"^(?:(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方).*|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请))|(?:please )?(?:reply to (?:him|her|this)|draft a reply(?: .*)?))$"#)
+    private static let replyRequest = try! NSRegularExpression(pattern: #"^(?:(?:用(?:中|英)文)?(?:委婉(?:地)?|礼貌(?:地)?)?(?:(?:回(?:复)?|答复)(?:他|她|对方|客户|老板|领导|同事|老师|同学|朋友|(?:老|小)[\u4e00-\u9fff]{1,2}|[\u4e00-\u9fff]{1,3}(?:总|哥|姐|老师|经理|工|兄)).*|回(?:复)?(?:一下|一句.+)|(?:拒绝|婉拒)(?:他|她|对方|这次邀请|客户|老板|领导|同事|老师|同学|朋友|(?:老|小)[\u4e00-\u9fff]{1,2}|[\u4e00-\u9fff]{1,3}(?:总|哥|姐|老师|经理|工|兄)))|(?:please )?(?:reply to (?:him|her|this)|draft a reply(?: .*)?))$"#)
     private static let directQuestion = try! NSRegularExpression(pattern: #"^(?:(?:解释|说明)(?:一下|下|这| ).*|总结一下(?:这(?:段|句)(?:话|代码)?|我该做什么)?|(?:这|那|他|她|这里|这个|这段|这句|这句话|这段话|这个函数|这段代码|这段报错|这句话到底)?(?:是)?(?:什么意思|干嘛的)|(?:有没有|有什么)语病吗?|(?:这里|这个|这段|这句|它|他|她).*(?:为什么.+|有什么.+|是什么|吗|多少人|哪天)|(?:please )?(?:explain |what does |what is |why ).+)$"#)
     private static let adviceOrFacts = try! NSRegularExpression(pattern: #"^(?:(?:我|我们)?(?:应该|该|要)?(?:怎么|如何)(?:称呼|回复|理解|回答|处理|判断|使用).*|(?:你觉得|你认为|你建议).+(?:合适|更好|可行|怎么样|吗)|(?:一共|总共|总计)(?:有|是|需要)?(?:多少|几).{1,8}|(?:有|包含|包括)哪些.{1,16})$"#)
     private static let editRequest = try! NSRegularExpression(pattern: #"改成|改为|改写|替换|翻译|翻成|润色|缩写|精简|扩写|续写|重构|整理成|转成|加注释|改错别字|修正标点|改得|改一下|总结成|\b(?:translate|rewrite|polish|rephrase|refactor|proofread|shorten|expand)\b"#)
@@ -642,20 +642,23 @@ enum ResultDisposition {
         guard request.utf16.count <= 512 else { return false }
         func range() -> NSRange { NSRange(request.startIndex..., in: request) }
         request = quotes.stringByReplacingMatches(in: request, range: range(), withTemplate: "…")
-        while let last = request.last, "。.!！?？呢吧".contains(last) { request.removeLast() }
         if let match = correction.matches(in: request, range: range()).last,
            let span = Range(match.range, in: request) {
             request = String(request[span.upperBound...])
         }
+        let trimmedBeforePunct = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasExplicitQuestionMark = trimmedBeforePunct.hasSuffix("?") || trimmedBeforePunct.hasSuffix("？")
+        while let last = request.last, "。.!！?？呢吧".contains(last) { request.removeLast() }
         request = preface.stringByReplacingMatches(in: request, range: range(), withTemplate: "")
         if noEditPreface.firstMatch(in: request, range: range()) != nil {
             request = noEditPreface.stringByReplacingMatches(in: request, range: range(), withTemplate: "")
             request = preface.stringByReplacingMatches(in: request, range: range(), withTemplate: "")
         }
         if replyRequest.firstMatch(in: request, range: range()) != nil { return true }
-        return editRequest.firstMatch(in: request, range: range()) == nil
-            && (directQuestion.firstMatch(in: request, range: range()) != nil
-                || adviceOrFacts.firstMatch(in: request, range: range()) != nil)
+        if editRequest.firstMatch(in: request, range: range()) != nil { return false }
+        if hasExplicitQuestionMark, !request.isEmpty, request != "…" { return true }
+        return directQuestion.firstMatch(in: request, range: range()) != nil
+            || adviceOrFacts.firstMatch(in: request, range: range()) != nil
     }
 
     private static func lostPlaceholders(_ instruction: String, _ original: String?, _ output: String?) -> Bool {

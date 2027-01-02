@@ -47,6 +47,22 @@ public class AudioInputDeviceTests
     }
 
     [Fact]
+    public void Automatic_SkipsMutedBuiltInMicrophone()
+    {
+        var mutedBuiltIn = new AudioDeviceInfo("builtin-muted", "Microphone Array", AudioTransport.BuiltIn, IsUsableInput: false);
+        var (idNoFallback, switchedNoFallback) = AudioInputSelector.Resolve(
+            new AudioInputPolicy.Automatic(), new[] { mutedBuiltIn, Bluetooth, Usb }, "bt", AudioTransport.Bluetooth);
+        Assert.Equal("bt", idNoFallback);
+        Assert.False(switchedNoFallback);
+
+        var secondBuiltIn = new AudioDeviceInfo("builtin-ok", "Internal Mic", AudioTransport.BuiltIn, IsUsableInput: true);
+        var (idFallback, switchedFallback) = AudioInputSelector.Resolve(
+            new AudioInputPolicy.Automatic(), new[] { mutedBuiltIn, secondBuiltIn, Bluetooth }, "bt", AudioTransport.Bluetooth);
+        Assert.Equal("builtin-ok", idFallback);
+        Assert.True(switchedFallback);
+    }
+
+    [Fact]
     public void SystemDefault_NeverSwitches()
     {
         var (id, switched) = AudioInputSelector.Resolve(new AudioInputPolicy.SystemDefault(), All, "bt", AudioTransport.Bluetooth);
@@ -84,6 +100,12 @@ public class AudioInputDeviceTests
     [InlineData("USB", "Webcam", 4u, "Usb")]
     [InlineData("HDAUDIO", "Microphone Array", 4u, "BuiltIn")]
     [InlineData("HDAUDIO", "Stereo Mix", 2u, "Other")]   // 立体声混音是线路输入，不是内置麦克风
+    [InlineData("SWD", "Headset (WH-1000XM4 Hands-Free)", 4u, "Bluetooth")]
+    [InlineData("SWD", "AirPods Pro 免提", 4u, "Bluetooth")]
+    [InlineData("SWD", "Bluetooth Audio Input", 4u, "Bluetooth")]
+    [InlineData("SWD", "Sony WF-1000XM5 (BTH)", 4u, "Bluetooth")]
+    [InlineData("SWD", "USB Condenser Microphone", 4u, "Usb")]
+    [InlineData("SWD", "Microphone Array", 4u, "BuiltIn")]
     [InlineData(null, "Headset (AirPods Hands-Free AG Audio)", null, "Bluetooth")]
     [InlineData(null, "Mystery", null, "Unknown")]
     public void ClassifyTransport(string? bus, string? name, uint? formFactor, string expected)

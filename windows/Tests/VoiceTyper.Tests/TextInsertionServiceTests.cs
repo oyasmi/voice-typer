@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using VoiceTyper.Services;
 using Xunit;
 
@@ -123,5 +125,62 @@ public class TextInsertionServiceTests
         service.PrepareForInsert();
         Assert.Equal(2, started);
         second.SetResult(null);
+    }
+
+    private sealed class DisposableLargeStream : System.IO.MemoryStream
+    {
+        private readonly long _reportedLength;
+        public bool WasDisposed { get; private set; }
+
+        public DisposableLargeStream(long reportedLength) => _reportedLength = reportedLength;
+        public override long Length => _reportedLength;
+
+        protected override void Dispose(bool disposing)
+        {
+            WasDisposed = true;
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class FakeClipboardDataObject : System.Windows.Forms.IDataObject
+    {
+        private readonly Dictionary<string, object> _entries;
+        public FakeClipboardDataObject(Dictionary<string, object> entries) => _entries = entries;
+
+        public object? GetData(string format, bool autoConvert) => _entries.TryGetValue(format, out var v) ? v : null;
+        public object? GetData(string format) => GetData(format, false);
+        public object? GetData(Type format) => null;
+        public bool GetDataPresent(string format, bool autoConvert) => _entries.ContainsKey(format);
+        public bool GetDataPresent(string format) => _entries.ContainsKey(format);
+        public bool GetDataPresent(Type format) => false;
+        public string[] GetFormats(bool autoConvert) => new List<string>(_entries.Keys).ToArray();
+        public string[] GetFormats() => GetFormats(false);
+        public void SetData(string format, bool autoConvert, object? data) { }
+        public void SetData(string format, object? data) { }
+        public void SetData(Type format, object? data) { }
+        public void SetData(object? data) { }
+    }
+
+    /// <summary>16MB 硬上限不允许首项豁免，且被跳过的 IDisposable 对象必须立即释放防止 GDI/流句柄滞留。</summary>
+    [Fact]
+    public void SnapshotFromDataObject_EnforcesHardCapWithoutFirstItemExemption_AndDisposesSkipped()
+    {
+        using var oversized = new DisposableLargeStream(50L * 1024 * 1024);
+        var onlyHuge = new FakeClipboardDataObject(new Dictionary<string, object> { ["BitmapBlob"] = oversized });
+
+        var snap = TextInsertionService.SnapshotFromDataObject(onlyHuge);
+        Assert.Empty(snap.Entries);
+        Assert.True(oversized.WasDisposed);
+
+        using var oversized2 = new DisposableLargeStream(20L * 1024 * 1024);
+        var mixed = new FakeClipboardDataObject(new Dictionary<string, object>
+        {
+            [System.Windows.Forms.DataFormats.UnicodeText] = "保留纯文本",
+            ["BitmapBlob"] = oversized2,
+        });
+        var snap2 = TextInsertionService.SnapshotFromDataObject(mixed);
+        Assert.Single(snap2.Entries);
+        Assert.Equal("保留纯文本", snap2.Entries[0].Data);
+        Assert.True(oversized2.WasDisposed);
     }
 }

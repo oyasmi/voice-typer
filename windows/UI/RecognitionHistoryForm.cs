@@ -24,13 +24,18 @@ internal sealed class RecognitionHistoryForm : Form
     };
     private readonly FlowLayoutPanel _buttons = new() { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
     private readonly FluentButton _copySelected = new() { Kind = FluentButtonKind.Primary };
+    private readonly FluentButton _addVocabulary = new() { Kind = FluentButtonKind.Secondary };
     private readonly FluentButton _copyAll = new() { Kind = FluentButtonKind.Secondary };
     private readonly FluentButton _clear = new() { Kind = FluentButtonKind.Secondary };
     private readonly FluentButton _close = new() { Kind = FluentButtonKind.Secondary, DialogResult = DialogResult.Cancel };
     private readonly Label _status = new() { AutoSize = true, Dock = DockStyle.Fill };
     private bool _themeRefreshQueued;
 
-    public RecognitionHistoryForm(RecognitionHistory history, Func<string, string?> copy, Action? onClear = null)
+    public RecognitionHistoryForm(
+        RecognitionHistory history,
+        Func<string, string?> copy,
+        Action? onClear = null,
+        Action<RecognitionHistory.Entry>? onAddVocabulary = null)
     {
         _history = history;
         _copy = copy;
@@ -99,6 +104,11 @@ internal sealed class RecognitionHistoryForm : Form
         {
             if (_entries.SelectedItem is RecognitionHistory.Entry entry) Copy(entry.Text);
         };
+        _addVocabulary.Text = L10n.T("添加为词汇…");
+        _addVocabulary.Click += (_, _) =>
+        {
+            if (_entries.SelectedItem is RecognitionHistory.Entry entry) onAddVocabulary?.Invoke(entry);
+        };
         _copyAll.Text = L10n.T("全部复制（旧到新）");
         _copyAll.Click += (_, _) => Copy(_history.AllText());
         _clear.Text = L10n.T("清空历史");
@@ -111,7 +121,7 @@ internal sealed class RecognitionHistoryForm : Form
         _close.Text = L10n.T("关闭");
         _close.Click += (_, _) => Close();
         CancelButton = _close;
-        _buttons.Controls.AddRange(new Control[] { _copySelected, _copyAll, _clear, _close });
+        _buttons.Controls.AddRange(new Control[] { _copySelected, _addVocabulary, _copyAll, _clear, _close });
         _layout.Controls.Add(_buttons, 0, 3);
         _layout.Controls.Add(_status, 0, 4);
         Controls.Add(_layout);
@@ -151,6 +161,7 @@ internal sealed class RecognitionHistoryForm : Form
         _status.BackColor = _theme.WindowBack;
         _status.ForeColor = _theme.TextSecondary;
         _copySelected.ApplyTheme(_theme);
+        _addVocabulary.ApplyTheme(_theme);
         _copyAll.ApplyTheme(_theme);
         _clear.ApplyTheme(_theme);
         _close.ApplyTheme(_theme);
@@ -178,8 +189,10 @@ internal sealed class RecognitionHistoryForm : Form
 
     private void ShowSelection()
     {
+        var hasSelection = _entries.SelectedItem is RecognitionHistory.Entry;
         _content.Text = (_entries.SelectedItem as RecognitionHistory.Entry)?.Text ?? "";
-        _copySelected.Enabled = _entries.SelectedItem is RecognitionHistory.Entry;
+        _copySelected.Enabled = hasSelection;
+        _addVocabulary.Enabled = hasSelection;
         _status.Text = _entries.Items.Count == 0 ? L10n.T("暂无识别记录") : "";
         _status.ForeColor = _theme.TextSecondary;
     }

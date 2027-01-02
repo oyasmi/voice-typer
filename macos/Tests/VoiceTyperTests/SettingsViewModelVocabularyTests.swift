@@ -90,6 +90,11 @@ final class SettingsViewModelVocabularyTests: XCTestCase {
         await settle()
         XCTAssertEqual(recorder.saved.last?.vocabulary.entries.last, VocabularyEntry(term: "VoiceTyper"),
                        "只差大小写的片段不作为 alias（替换层本来就不区分大小写）")
+
+        vm.addVocabularyFromHistory(term: "SenseVoice", heard: "")
+        await settle()
+        XCTAssertEqual(recorder.saved.last?.vocabulary.entries.last, VocabularyEntry(term: "SenseVoice"),
+                       "不划选错词片段时也应允许直接添加目标词条")
     }
 
     func testStatusColumn() {

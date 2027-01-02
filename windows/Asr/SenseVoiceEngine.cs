@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -70,6 +71,8 @@ internal sealed class SenseVoiceEngine : IAsrEngine
 {
     /// <summary>withitn：SenseVoice 自带 ITN（"六十四兆"→"64兆"），本项目不暴露 woitn 选项。</summary>
     private const int TextNormWithItn = 14;
+    /// <summary>触发 CPU 内存池收缩的音频长度阈值（10 秒 @ 16kHz），防止长音频推理扩张的 BFCArena 永久滞留。</summary>
+    private const int ArenaShrinkThresholdSamples = 10 * AppConstants.TargetSampleRate;
 
     /// <summary>模型契约的输入/输出名称（见类文档顶部的 I/O 表）。加载期一次性校验，
     /// 避免侧载模型 I/O 不齐时直到每次推理才失败。</summary>
@@ -84,9 +87,10 @@ internal sealed class SenseVoiceEngine : IAsrEngine
     private readonly int _lfrN;
     private int _languageId;
     private volatile bool _disposed;
-    /// <summary>每次推理共用的运行选项；唯一用途是让 <see cref="Abort"/> 能从别的线程设置终止标志。
-    /// 构造函数末尾才创建：前面的契约校验失败时没有原生资源需要释放。</summary>
+    /// <summary>常规推理复用的运行选项，用于在松键/取消时通过跨线程中止打断在飞预览。</summary>
     private readonly RunOptions _runOptions;
+    /// <summary>长音频（≥ 10 秒）推理后触发 CPU Arena 收缩的运行选项，避免峰值内存永久滞留。</summary>
+    private readonly RunOptions _shrinkRunOptions;
 
     /// <summary>词表前缀树与 token 类别：第一次 <see cref="SetVocabulary"/> 时懒构建，之后复用（与具体词汇无关）。</summary>
     private TokenTrie? _tokenTrie;
@@ -155,14 +159,19 @@ internal sealed class SenseVoiceEngine : IAsrEngine
         using var options = new SessionOptions
         {
             IntraOpNumThreads = threads > 0 ? threads : Math.Min(4, Environment.ProcessorCount),
+            InterOpNumThreads = 1,
+            EnableMemoryPattern = false,
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
             LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_WARNING,
         };
-        // 禁用权重预打包以降低 ORT 会话常驻内存（macOS 实测从 ~800MB 降至 ~510MB，30s 音频推理耗时几乎不变）。
+        // 禁用权重预打包以降低 ORT 会话常驻内存；单次推理结束后停止线程池自旋以降低后台间歇功耗。
         options.AddSessionConfigEntry("session.disable_prepacking", "1");
+        options.AddSessionConfigEntry("session.force_spinning_stop", "1");
 
-        // session 所有权：构造成功并通过契约校验后才转交给字段；任何异常路径由 finally 释放。
+        // 原生资源所有权：全部构造成功并通过契约校验后才转交给字段；任何异常路径由 finally 释放。
         InferenceSession? session = null;
+        RunOptions? runOptions = null;
+        RunOptions? shrinkRunOptions = null;
         try
         {
             session = new InferenceSession(bundle.OnnxFilePath, options);
@@ -180,15 +189,24 @@ internal sealed class SenseVoiceEngine : IAsrEngine
                         string.Join(", ", actualOutputNames)));
             }
 
+            runOptions = new RunOptions();
+            shrinkRunOptions = new RunOptions();
+            shrinkRunOptions.AddRunConfigEntry("memory.enable_memory_arena_shrinkage", "cpu:0");
+
             _session = session;
+            _runOptions = runOptions;
+            _shrinkRunOptions = shrinkRunOptions;
             session = null;
+            runOptions = null;
+            shrinkRunOptions = null;
         }
         finally
         {
+            shrinkRunOptions?.Dispose();
+            runOptions?.Dispose();
             session?.Dispose();
         }
 
-        _runOptions = new RunOptions();
         _frontend = frontend;
         _cmvn = parsedCmvn;
         _tokens = parsedTokens;
@@ -240,13 +258,27 @@ internal sealed class SenseVoiceEngine : IAsrEngine
     public void Abort()
     {
         // 释放与中止可能交错（重载模型时旧引擎被释放）：此时推理早已结束，忽略即可。
-        try { if (!_disposed) _runOptions.Terminate = true; }
+        try
+        {
+            if (!_disposed)
+            {
+                _runOptions.Terminate = true;
+                _shrinkRunOptions.Terminate = true;
+            }
+        }
         catch (ObjectDisposedException) { }
     }
 
     public void ResetAbort()
     {
-        try { if (!_disposed) _runOptions.Terminate = false; }
+        try
+        {
+            if (!_disposed)
+            {
+                _runOptions.Terminate = false;
+                _shrinkRunOptions.Terminate = false;
+            }
+        }
         catch (ObjectDisposedException) { }
     }
 
@@ -268,63 +300,102 @@ internal sealed class SenseVoiceEngine : IAsrEngine
             _contextGraph is null ? DecodeStats.DecodeMode.Greedy : DecodeStats.DecodeMode.Beam, 0, 0);
         if (samples.Length < FbankFrontend.MinimumSamples) return emptyValue;
 
-        var feats = _frontend.Compute(samples);
-        if (feats.Length == 0) return emptyValue;
-        var flatFeats = LfrCmvn.ApplyLfrCmvnFlat(feats, _lfrM, _lfrN, _cmvn, out int featsLen, out int dim);
-        if (featsLen == 0) return emptyValue;
+        int fbankFrames = _frontend.EstimateFrameCount(samples.Length);
+        if (fbankFrames <= 0) return emptyValue;
+        int melDim = _frontend.NumMelBins;
+        int fbankLen = fbankFrames * melDim;
+        int expectedLfrFrames = LfrCmvn.EstimateLfrFrameCount(fbankFrames, _lfrN);
+        int lfrDim = _lfrM * melDim;
+        int lfrLen = expectedLfrFrames * lfrDim;
 
-        var speechTensor = new DenseTensor<float>(flatFeats, new[] { 1, featsLen, dim });
-        var lengthTensor = new DenseTensor<int>(new[] { featsLen }, new[] { 1 });
-        var languageTensor = new DenseTensor<int>(new[] { _languageId }, new[] { 1 });
-        var textnormTensor = new DenseTensor<int>(new[] { TextNormWithItn }, new[] { 1 });
-
-        var inputs = new List<NamedOnnxValue>
+        var pool = ArrayPool<float>.Shared;
+        float[]? fbankBuf = pool.Rent(fbankLen);
+        float[]? lfrBuf = null;
+        try
         {
-            NamedOnnxValue.CreateFromTensor("speech", speechTensor),
-            NamedOnnxValue.CreateFromTensor("speech_lengths", lengthTensor),
-            NamedOnnxValue.CreateFromTensor("language", languageTensor),
-            NamedOnnxValue.CreateFromTensor("textnorm", textnormTensor),
-        };
+            int actualFbankFrames = _frontend.ComputeFlat(samples, fbankBuf.AsSpan(0, fbankLen));
+            if (actualFbankFrames <= 0) return emptyValue;
 
-        using var results = _session.Run(inputs, new[] { "ctc_logits", "encoder_out_lens" }, _runOptions);
-        var logitsResult = results.FirstOrDefault(r => r.Name == "ctc_logits");
-        var lensResult = results.FirstOrDefault(r => r.Name == "encoder_out_lens");
-        // 输出缺失是模型契约错误，不是合法静音——用 throw 让两者可区分。
-        if (logitsResult is null || lensResult is null)
-        {
-            throw new ModelContractException(L10n.T("推理输出缺失 ctc_logits/encoder_out_lens"));
+            lfrBuf = pool.Rent(lfrLen);
+            LfrCmvn.ApplyLfrCmvnFlat(
+                fbankBuf.AsSpan(0, actualFbankFrames * melDim),
+                actualFbankFrames,
+                melDim,
+                _lfrM,
+                _lfrN,
+                _cmvn,
+                lfrBuf.AsSpan(0, lfrLen),
+                out int featsLen,
+                out int dim);
+            if (featsLen <= 0) return emptyValue;
+
+            // 尽早归还 fbank 中间缓冲，降低推理期峰值内存占用。
+            pool.Return(fbankBuf);
+            fbankBuf = null;
+
+            var speechTensor = new DenseTensor<float>(lfrBuf.AsMemory(0, featsLen * dim), new[] { 1, featsLen, dim });
+            var lengthTensor = new DenseTensor<int>(new[] { featsLen }, new[] { 1 });
+            var languageTensor = new DenseTensor<int>(new[] { _languageId }, new[] { 1 });
+            var textnormTensor = new DenseTensor<int>(new[] { TextNormWithItn }, new[] { 1 });
+
+            var inputs = new List<NamedOnnxValue>
+            {
+                NamedOnnxValue.CreateFromTensor("speech", speechTensor),
+                NamedOnnxValue.CreateFromTensor("speech_lengths", lengthTensor),
+                NamedOnnxValue.CreateFromTensor("language", languageTensor),
+                NamedOnnxValue.CreateFromTensor("textnorm", textnormTensor),
+            };
+
+            var activeRunOptions = samples.Length >= ArenaShrinkThresholdSamples ? _shrinkRunOptions : _runOptions;
+            using var results = _session.Run(inputs, new[] { "ctc_logits", "encoder_out_lens" }, activeRunOptions);
+            // ORT 推理已消费完毕输入张量，可提前归还特征缓冲。
+            pool.Return(lfrBuf);
+            lfrBuf = null;
+
+            var logitsResult = results.FirstOrDefault(r => r.Name == "ctc_logits");
+            var lensResult = results.FirstOrDefault(r => r.Name == "encoder_out_lens");
+            // 输出缺失是模型契约错误，不是合法静音——用 throw 让两者可区分。
+            if (logitsResult is null || lensResult is null)
+            {
+                throw new ModelContractException(L10n.T("推理输出缺失 ctc_logits/encoder_out_lens"));
+            }
+
+            var lensTensor = lensResult.AsTensor<int>();
+            int validFrames = lensTensor[0];
+            if (validFrames <= 0) return emptyValue;
+
+            var logitsTensor = logitsResult.AsTensor<float>();
+            var shape = logitsTensor.Dimensions;
+            if (shape.Length == 0) return emptyValue;
+            int vocabSize = shape[shape.Length - 1];
+            if (vocabSize <= 0) return emptyValue;
+            // 拿到推理输出的实际 shape 后校验 vocabSize，防止 CtcDecoder 静默跳过越界 id 导致"识别成功但缺字"。
+            if (vocabSize != _tokens.Count)
+            {
+                throw new ModelContractException(L10n.F("模型输出 vocab 维度({0}) 与词表大小({1}) 不一致", vocabSize, _tokens.Count));
+            }
+
+            int needed = validFrames * vocabSize;
+            ReadOnlySpan<float> logitsSpan;
+            if (logitsTensor is DenseTensor<float> dense)
+            {
+                logitsSpan = dense.Buffer.Span;
+            }
+            else
+            {
+                logitsSpan = logitsTensor.ToArray();
+            }
+            logitsSpan = logitsSpan[..Math.Min(needed, logitsSpan.Length)];
+            int safeFrames = Math.Min(validFrames, logitsSpan.Length / vocabSize);
+            if (safeFrames <= 0) return emptyValue;
+
+            return decode(logitsSpan, safeFrames, vocabSize);
         }
-
-        var lensTensor = lensResult.AsTensor<int>();
-        int validFrames = lensTensor[0];
-        if (validFrames <= 0) return emptyValue;
-
-        var logitsTensor = logitsResult.AsTensor<float>();
-        var shape = logitsTensor.Dimensions;
-        if (shape.Length == 0) return emptyValue;
-        int vocabSize = shape[shape.Length - 1];
-        if (vocabSize <= 0) return emptyValue;
-        // 拿到推理输出的实际 shape 后校验 vocabSize，防止 CtcDecoder 静默跳过越界 id 导致"识别成功但缺字"。
-        if (vocabSize != _tokens.Count)
+        finally
         {
-            throw new ModelContractException(L10n.F("模型输出 vocab 维度({0}) 与词表大小({1}) 不一致", vocabSize, _tokens.Count));
+            if (fbankBuf is not null) pool.Return(fbankBuf);
+            if (lfrBuf is not null) pool.Return(lfrBuf);
         }
-
-        int needed = validFrames * vocabSize;
-        ReadOnlySpan<float> logitsSpan;
-        if (logitsTensor is DenseTensor<float> dense)
-        {
-            logitsSpan = dense.Buffer.Span;
-        }
-        else
-        {
-            logitsSpan = logitsTensor.ToArray();
-        }
-        logitsSpan = logitsSpan[..Math.Min(needed, logitsSpan.Length)];
-        int safeFrames = Math.Min(validFrames, logitsSpan.Length / vocabSize);
-        if (safeFrames <= 0) return emptyValue;
-
-        return decode(logitsSpan, safeFrames, vocabSize);
     }
 
     private AcousticHintExtractor.TokenMetadata ResolvedHintMetadata() =>
@@ -439,5 +510,6 @@ internal sealed class SenseVoiceEngine : IAsrEngine
         _disposed = true;
         _session.Dispose();
         _runOptions.Dispose();
+        _shrinkRunOptions.Dispose();
     }
 }

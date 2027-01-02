@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using VoiceTyper.Asr;
+using VoiceTyper.Llm;
 using VoiceTyper.Support;
 
 namespace VoiceTyper.Core;
@@ -100,7 +101,15 @@ internal static class OnboardingRecord
     }
 }
 
-internal enum OnboardingStep { Welcome = 0, Microphone = 1, Model = 2, Trial = 3 }
+internal enum OnboardingStep { Welcome = 0, Microphone = 1, Model = 2, AiSetup = 3, Trial = 4 }
+
+/// <summary>引导页第 4 步「AI 增强」提交的主服务商连接与功能开关草稿。</summary>
+internal sealed record OnboardingAiSetupDraft(
+    string BaseUrl,
+    string ApiKey,
+    string Model,
+    bool EnableAssist,
+    bool EnableCorrection);
 
 /// <summary>「试一试」这一步的实时结果。</summary>
 internal enum OnboardingTrialKind { Idle, Recording, Recognizing, Succeeded, NoSpeech, Cancelled, Failed, Blocked }
@@ -148,6 +157,14 @@ internal sealed class OnboardingModel
     public string InputDevice { get; set; } = AudioConfig.Auto;
     public string HotkeyDisplay { get; set; } = new HotkeyConfig().DisplayString;
     public HotkeyMode HotkeyMode { get; set; } = HotkeyMode.Hold;
+
+    // ─── 第 4 步：AI 增强 ─────────────────────────────────────
+    public string AiBaseUrl { get; set; } = "";
+    public string AiApiKey { get; set; } = "";
+    public string AiModel { get; set; } = "";
+    public bool AiEnableAssist { get; set; } = true;
+    public bool AiEnableCorrection { get; set; } = true;
+
     public OnboardingTrialState Trial { get; private set; } = OnboardingTrialState.Idle;
     /// <summary>试用录音期间最新一帧线性 RMS 电平，供步骤 4 实时音量条展示。</summary>
     public float TrialLevel { get; private set; }
@@ -174,13 +191,55 @@ internal sealed class OnboardingModel
         }
     }
 
+    public bool AiBaseUrlAllowsEmptyKey => LlmEndpoint.AllowsEmptyApiKey(AiBaseUrl);
+
+    /// <summary>用户是否已填写可直接保存的有效 AI 服务商连接信息（本机回环免填 Key）。</summary>
+    public bool HasValidAiConfigInput
+    {
+        get
+        {
+            var url = AiBaseUrl.Trim();
+            var model = AiModel.Trim();
+            var key = AiApiKey.Trim();
+            if (url.Length == 0 || model.Length == 0) return false;
+            if (LlmEndpoint.Resolve(url).Url is null) return false;
+            return key.Length > 0 || LlmEndpoint.AllowsEmptyApiKey(url);
+        }
+    }
+
     public bool CanGoBack => Step != OnboardingStep.Welcome;
 
     public string PrimaryActionTitle => Step switch
     {
+        OnboardingStep.AiSetup => HasValidAiConfigInput
+            ? L10n.T("保存并下一步")
+            : L10n.T("暂时跳过（先用本地离线听写）"),
         OnboardingStep.Trial => Trial.Kind == OnboardingTrialKind.Succeeded ? L10n.T("完成") : L10n.T("先跳过"),
         _ => L10n.T("下一步"),
     };
+
+    public void LoadInitialAiSetup(AppConfig config, string apiKey)
+    {
+        var url = (config.Llm.BaseUrl ?? "").Trim();
+        AiBaseUrl = url;
+        AiApiKey = apiKey ?? "";
+        AiModel = url.Length == 0 ? "" : (config.Llm.Model ?? "").Trim();
+        AiEnableAssist = url.Length == 0 ? true : config.Assist.Enabled;
+        AiEnableCorrection = url.Length == 0 ? true : config.Llm.Enabled;
+    }
+
+    public void ApplyAiPreset(LlmProviderPreset preset)
+    {
+        AiBaseUrl = preset.BaseUrl;
+        AiModel = preset.RecommendedModel;
+    }
+
+    public OnboardingAiSetupDraft BuildAiSetupDraft() => new(
+        AiBaseUrl.Trim(),
+        AiApiKey.Trim(),
+        AiModel.Trim(),
+        AiEnableAssist,
+        AiEnableCorrection);
 
     public void GoBack()
     {

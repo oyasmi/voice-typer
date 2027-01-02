@@ -116,8 +116,77 @@ final class OnboardingViewModelTests: XCTestCase {
         XCTAssertEqual(vm.trial, .succeeded("成功过一次"))
 
         vm.goBack()
-        XCTAssertEqual(vm.step, .model)
+        XCTAssertEqual(vm.step, .aiSetup)
         XCTAssertEqual(vm.trial, .idle)
+
+        vm.goBack()
+        XCTAssertEqual(vm.step, .model)
+    }
+
+    // MARK: - 5 步导航与 AI 增强步骤
+
+    func testFiveStepFlowOrderAndAIStepPrimaryAction() {
+        let vm = OnboardingViewModel()
+        XCTAssertEqual(OnboardingStep.allCases, [.welcome, .permissions, .model, .aiSetup, .trial])
+        XCTAssertEqual(vm.step, .welcome)
+        XCTAssertEqual(vm.primaryActionTitle, L("下一步"))
+
+        vm.goForward()
+        XCTAssertEqual(vm.step, .permissions)
+        vm.goForward()
+        XCTAssertEqual(vm.step, .model)
+        vm.goForward()
+        XCTAssertEqual(vm.step, .aiSetup)
+
+        // 未填写连接信息时展示跳过文案，且点击直接进入试一试
+        XCTAssertFalse(vm.hasValidAIConfigInput)
+        XCTAssertTrue(vm.aiEnableAssist)
+        XCTAssertTrue(vm.aiEnableCorrection)
+        XCTAssertEqual(vm.primaryActionTitle, L("暂时跳过（先用本地离线听写）"))
+
+        var skipped = false
+        vm.onSkipAISetup = { skipped = true }
+        vm.goForward()
+        XCTAssertTrue(skipped)
+        XCTAssertEqual(vm.step, .trial)
+    }
+
+    func testAIStepPresetsLoopbackEmptyKeyAndSave() async {
+        let vm = OnboardingViewModel()
+        vm.step = .aiSetup
+
+        // 公网预设缺 API Key 时仍不可保存
+        vm.applyAIPreset(.deepSeek)
+        XCTAssertEqual(vm.aiBaseURL, LLMProviderPreset.deepSeek.baseURL)
+        XCTAssertEqual(vm.aiModel, LLMProviderPreset.deepSeek.recommendedModel)
+        XCTAssertFalse(vm.aiBaseURLAllowsEmptyKey)
+        XCTAssertFalse(vm.hasValidAIConfigInput)
+
+        // 补齐 API Key 后切换为「保存并下一步」
+        vm.aiAPIKey = "sk-test"
+        XCTAssertTrue(vm.hasValidAIConfigInput)
+        XCTAssertEqual(vm.primaryActionTitle, L("保存并下一步"))
+
+        // 本机 Ollama 回环允许留空 API Key
+        vm.aiAPIKey = ""
+        vm.applyAIPreset(.ollama)
+        XCTAssertTrue(vm.aiBaseURLAllowsEmptyKey)
+        XCTAssertTrue(vm.hasValidAIConfigInput)
+        XCTAssertEqual(vm.primaryActionTitle, L("保存并下一步"))
+
+        var savedDraft: OnboardingAISetupDraft?
+        vm.onSaveAISetup = { draft in
+            savedDraft = draft
+        }
+        vm.goForward()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(savedDraft?.baseURL, LLMProviderPreset.ollama.baseURL)
+        XCTAssertEqual(savedDraft?.model, LLMProviderPreset.ollama.recommendedModel)
+        XCTAssertEqual(savedDraft?.apiKey, "")
+        XCTAssertEqual(savedDraft?.enableAssist, true)
+        XCTAssertEqual(savedDraft?.enableCorrection, true)
+        XCTAssertEqual(vm.step, .trial)
     }
 
     func testFailureAndCancellationArePassedThrough() {

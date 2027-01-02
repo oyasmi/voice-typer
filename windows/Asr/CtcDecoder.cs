@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace VoiceTyper.Asr;
@@ -108,13 +110,70 @@ internal static class CtcDecoder
 
     internal static int RowArgmax(ReadOnlySpan<float> row)
     {
+        if (row.IsEmpty) return 0;
         int maxIndex = 0;
         float maxValue = row[0];
-        for (int i = 1; i < row.Length; i++)
+        if (float.IsNaN(maxValue)) return 0;
+
+        int i = 1;
+        int vecLen = Vector<float>.Count;
+        const int blockSize = 256;
+        if (Vector.IsHardwareAccelerated && row.Length >= blockSize && blockSize % vecLen == 0)
         {
-            if (row[i] > maxValue)
+            // 先扫描首块建立初始峰值（CTC 中 blank=0 通常为高分），提升后续分块的 SIMD 跳过率。
+            for (; i < blockSize; i++)
             {
-                maxValue = row[i];
+                float v = row[i];
+                if (v > maxValue)
+                {
+                    maxValue = v;
+                    maxIndex = i;
+                }
+            }
+
+            int limit = row.Length - blockSize;
+            for (; i <= limit; i += blockSize)
+            {
+                var block = row.Slice(i, blockSize);
+                var vectors = MemoryMarshal.Cast<float, Vector<float>>(block);
+                var acc = vectors[0];
+                for (int v = 1; v < vectors.Length; v++)
+                {
+                    acc = Vector.Max(acc, vectors[v]);
+                }
+                float blockMax = acc[0];
+                for (int lane = 1; lane < vecLen; lane++)
+                {
+                    float laneVal = acc[lane];
+                    if (float.IsNaN(laneVal))
+                    {
+                        blockMax = float.NaN;
+                        break;
+                    }
+                    if (laneVal > blockMax) blockMax = laneVal;
+                }
+                // 仅在块峰值严格高于当前最大值或出现 NaN 时进入精确标量扫描，确保同分取最小下标。
+                if (!(blockMax <= maxValue))
+                {
+                    for (int j = 0; j < blockSize; j++)
+                    {
+                        float val = block[j];
+                        if (val > maxValue)
+                        {
+                            maxValue = val;
+                            maxIndex = i + j;
+                        }
+                    }
+                }
+            }
+        }
+
+        for (; i < row.Length; i++)
+        {
+            float v = row[i];
+            if (v > maxValue)
+            {
+                maxValue = v;
                 maxIndex = i;
             }
         }

@@ -11,10 +11,44 @@ from typing import Any
 
 FIXTURE = Path(__file__).resolve().parents[1] / "Tests/VoiceTyperTests/Fixtures/assist_cases.json"
 INTENTS = ("dictate", "rewrite", "reply")
-TIMINGS = ("dispatch", "sel_ms", "sel_check_ms", "capture_start", "first_buffer", "hud_shown", "hud_ready",
-           "first_preview", "release_to_finalize", "engine_wait", "final_wait", "final_queue",
-           "asr_infer", "asr_ui", "asr", "as_mode_ms", "as_text_ms",
-           "llm", "clip_backup", "backup_wait", "mod_wait", "insert", "release_to_done")
+TIMINGS = (
+    "key_lag", "dispatch", "start_queue", "dev_resolve", "activate", "init",
+    "sel_ms", "sel_check_ms", "capture_start", "first_buffer", "hud_shown", "hud_ready",
+    "first_preview", "preview_max", "preview_avg",
+    "release_to_finalize", "engine_wait", "final_wait", "final_queue",
+    "asr_infer", "asr_ui", "asr", "as_mode_ms", "as_text_ms",
+    "llm", "clip_backup", "backup_wait", "mod_wait", "insert", "release_to_done",
+)
+FLOAT_TIMINGS = ("decode_ms",)
+
+OUTCOMES = frozenset({
+    "inserted", "focus_changed", "modifiers_held", "insert_failed", "uipi_elevated",
+    "empty", "cancelled", "discarded", "gesture_cancelled", "failed", "start_failed",
+    "secure_field", "interrupted", "not_ready", "no_selection", "selection_too_long",
+    "assist_not_configured", "assist_failed", "result_card",
+})
+SEL_SRC_L1 = frozenset({"ax", "uia"})
+SEL_SRC_L2 = frozenset({"clip"})
+SEL_SRCS = SEL_SRC_L1 | SEL_SRC_L2
+LLM_FAILS = frozenset({"auth", "timeout", "rate_limited", "network", "empty", "server", "other"})
+AS_FAILS = frozenset({
+    "timeout", "cancelled", "auth", "rate_limited", "http_error",
+    "network", "malformed", "empty_response", "truncated", "tag_leak", "degenerate_loop",
+})
+SCENES = frozenset({"general", "code", "chat", "document"})
+LEVEL_BUCKETS = frozenset({
+    "silent", "quiet", "low", "normal", "ok", "good", "moderate", "high", "loud", "noisy", "clip", "clipping",
+})
+CARD_REASONS = frozenset({"paste", "esc", "enter", "close", "superseded", "shutdown"})
+ASSIST_MODES = frozenset({"rewrite", "reply", "missing"})
+SEL_CONFS = frozenset({"edit", "ro", "unk"})
+
+_INT_RE = re.compile(r"[0-9]{1,9}")
+_FLOAT_RE = re.compile(r"[0-9]{1,7}(?:\.[0-9]{1,3})?")
+_SIGNED_FLOAT_RE = re.compile(r"-?[0-9]{1,5}(?:\.[0-9]{1,4})?")
+_BRIEF_LINE_RE = re.compile(
+    r"^\s*\d{2}:\d{2}:\d{2}\s+(?:\[([a-z_]+)\]|([a-z_]+))\s+(audio=.*)$"
+)
 
 
 def tasks(split: str) -> dict[str, dict[str, str]]:
@@ -71,19 +105,229 @@ def score(cases: dict[str, dict[str, str]], lines: Iterable[str], editable: bool
     return {"matrix": matrix, "rates": rates, "unsafe_write_ids": sorted(violations)}
 
 
+def _quantile_stats_int(values: list[int], total: int) -> dict[str, int]:
+    ordered = sorted(values)
+    n = len(ordered)
+    return {
+        "n": n,
+        "total": total,
+        "p50": ordered[(n - 1) // 2],
+        "p95": ordered[math.ceil(n * 0.95) - 1],
+        "max": ordered[-1],
+    }
+
+
+def _quantile_stats_float(values: list[float], total: int, include_min: bool = False) -> dict[str, Any]:
+    ordered = sorted(values)
+    n = len(ordered)
+    result: dict[str, Any] = {
+        "n": n,
+        "total": total,
+        "p50": round(ordered[(n - 1) // 2], 3),
+        "p95": round(ordered[math.ceil(n * 0.95) - 1], 3),
+        "max": round(ordered[-1], 3),
+    }
+    if include_min:
+        result["min"] = round(ordered[0], 3)
+    return result
+
+
+def _parse_brief_line(line: str) -> dict[str, str] | None:
+    """解析 DiagnosticsReport 中的精简耗时行（兼容 macOS 与 Windows 格式），只取白名单键值。"""
+    match = _BRIEF_LINE_RE.match(line)
+    if not match:
+        return None
+    outcome = match.group(1) or match.group(2)
+    if not outcome:
+        return None
+    raw_fields = dict(re.findall(r"(\w+)=([^\s]+)", match.group(3)))
+    if "audio" not in raw_fields:
+        return None
+
+    def strip_ms(value: str | None) -> str:
+        if not value or value in ("-", "-ms"):
+            return "-"
+        return value[:-2] if value.endswith("ms") else value
+
+    fields: dict[str, str] = {
+        "outcome": outcome,
+        "intent": raw_fields.get("intent", "dictate")
+        if raw_fields.get("intent") in ("dictate", "selection", "generate")
+        else "dictate",
+        "audio": raw_fields["audio"],
+    }
+    mapping = {
+        "ready": "hud_ready",
+        "done": "release_to_done",
+        "asr": "asr",
+        "wait": "final_wait",
+        "preview": "preview_avg",
+        "llm": "llm",
+        "sel_ms": "sel_ms",
+        "decode_ms": "decode_ms",
+    }
+    for src, dst in mapping.items():
+        if src in raw_fields:
+            fields[dst] = strip_ms(raw_fields[src])
+    for passthrough in ("sel_src", "llm_fail", "as_fail", "scene", "peak_lvl", "noise_lvl", "sel_check"):
+        if passthrough in raw_fields:
+            fields[passthrough] = raw_fields[passthrough]
+    return fields
+
+
+def _summarize_level_field(records: list[dict[str, str]], key: str) -> dict[str, Any] | None:
+    buckets: Counter[str] = Counter()
+    numeric: list[float] = []
+    for record in records:
+        raw = record.get(key)
+        if not raw or raw == "-":
+            continue
+        lowered = raw.lower()
+        if lowered in LEVEL_BUCKETS:
+            buckets[lowered] += 1
+        elif _SIGNED_FLOAT_RE.fullmatch(raw):
+            numeric.append(float(raw))
+        else:
+            buckets["unknown"] += 1
+    if not buckets and not numeric:
+        return None
+    summary: dict[str, Any] = {}
+    if buckets:
+        summary["buckets"] = dict(buckets)
+    if numeric:
+        summary["stats"] = _quantile_stats_float(numeric, len(records), include_min=True)
+    return summary
+
+
+def _build_overview(
+    records: list[dict[str, str]],
+    card_records: list[dict[str, str]],
+) -> dict[str, Any]:
+    total = len(records)
+    outcome_counts: Counter[str] = Counter()
+    sel_src_counts: Counter[str] = Counter()
+    llm_fail_counts: Counter[str] = Counter()
+    as_fail_counts: Counter[str] = Counter()
+    scene_counts: Counter[str] = Counter()
+
+    for record in records:
+        raw_outcome = record.get("outcome", "")
+        outcome_key = raw_outcome if raw_outcome in OUTCOMES else "unknown"
+        outcome_counts[outcome_key] += 1
+
+        raw_sel_src = record.get("sel_src")
+        if raw_sel_src and raw_sel_src != "-":
+            sel_src_counts[raw_sel_src if raw_sel_src in SEL_SRCS else "unknown"] += 1
+
+        raw_llm_fail = record.get("llm_fail")
+        if raw_llm_fail and raw_llm_fail != "-":
+            llm_fail_counts[raw_llm_fail if raw_llm_fail in LLM_FAILS else "unknown"] += 1
+
+        raw_as_fail = record.get("as_fail")
+        if raw_as_fail and raw_as_fail != "-":
+            as_fail_counts[raw_as_fail if raw_as_fail in AS_FAILS else "unknown"] += 1
+
+        raw_scene = record.get("scene")
+        if raw_scene and raw_scene != "-":
+            scene_counts[raw_scene if raw_scene in SCENES else "unknown"] += 1
+
+    overview: dict[str, Any] = {
+        "sessions": total,
+        "outcomes": {
+            name: {"count": count, "ratio": round(count / total, 4)}
+            for name, count in sorted(outcome_counts.items())
+        } if total else {},
+    }
+
+    if sel_src_counts:
+        l1 = sum(sel_src_counts[k] for k in SEL_SRC_L1)
+        l2 = sum(sel_src_counts[k] for k in SEL_SRC_L2)
+        tiers: dict[str, int] = {"l1": l1, "l2": l2}
+        if sel_src_counts.get("unknown"):
+            tiers["unknown"] = sel_src_counts["unknown"]
+        overview["sel_src"] = {"counts": dict(sel_src_counts), "tiers": tiers}
+
+    if llm_fail_counts:
+        overview["llm_fail"] = dict(llm_fail_counts)
+    if as_fail_counts:
+        overview["as_fail"] = dict(as_fail_counts)
+    if scene_counts:
+        overview["scene"] = dict(scene_counts)
+
+    for level_key in ("peak_lvl", "noise_lvl"):
+        level_summary = _summarize_level_field(records, level_key)
+        if level_summary:
+            overview[level_key] = level_summary
+
+    if card_records:
+        reasons: Counter[str] = Counter()
+        modes: Counter[str] = Counter()
+        confs: Counter[str] = Counter()
+        dwells: list[int] = []
+        truncated = 0
+        for row in card_records:
+            raw_reason = row.get("reason")
+            if raw_reason and raw_reason != "-":
+                reasons[raw_reason if raw_reason in CARD_REASONS else "unknown"] += 1
+            raw_mode = row.get("as_mode")
+            if raw_mode and raw_mode != "-":
+                modes[raw_mode if raw_mode in ASSIST_MODES else "unknown"] += 1
+            raw_conf = row.get("sel_conf")
+            if raw_conf and raw_conf != "-":
+                confs[raw_conf if raw_conf in SEL_CONFS else "unknown"] += 1
+            if row.get("trunc") == "1":
+                truncated += 1
+            raw_dwell = row.get("dwell_ms", "")
+            if _INT_RE.fullmatch(raw_dwell):
+                dwells.append(int(raw_dwell))
+        card_summary: dict[str, Any] = {
+            "sessions": len(card_records),
+            "reason": dict(reasons),
+            "as_mode": dict(modes),
+            "sel_conf": dict(confs),
+            "truncated": truncated,
+        }
+        if dwells:
+            card_summary["dwell_ms"] = _quantile_stats_int(dwells, len(card_records))
+        overview["result_card_dismissed"] = card_summary
+
+    return overview
+
+
 def summarize(lines: Iterable[str]) -> dict[str, Any]:
-    """仅接收允许的枚举分组和数值字段，不回显日志正文。"""
+    """仅接收允许的枚举分组和数值字段，不回显日志正文。支持混合粘贴的 DiagnosticsReport 文本。"""
     groups: dict[str, list[dict[str, str]]] = defaultdict(list)
+    all_records: list[dict[str, str]] = []
+    brief_records: list[dict[str, str]] = []
+    card_records: list[dict[str, str]] = []
+
     for line in lines:
-        if "dictation session=" not in line:
+        if "result_card_dismissed session=" in line:
+            card_fields = dict(re.findall(r"(\w+)=([^\s]+)", line.split("result_card_dismissed session=", 1)[1]))
+            if card_fields:
+                card_records.append(card_fields)
             continue
-        fields = dict(re.findall(r"(\w+)=([^\s]+)", line.split("dictation session=", 1)[1]))
-        intent = fields.get("intent", "-")
+        if "dictation session=" in line:
+            fields = dict(re.findall(r"(\w+)=([^\s]+)", line.split("dictation session=", 1)[1]))
+            intent = fields.get("intent", "-")
+            path = fields.get("mic_path", "-")
+            if intent not in ("dictate", "selection", "generate") or path not in ("warm", "prepared", "open", "-"):
+                continue
+            if not fields.get("outcome"):
+                continue
+            all_records.append(fields)
+            continue
+        brief = _parse_brief_line(line)
+        if brief is not None:
+            brief_records.append(brief)
+
+    # 优先使用完整 dictation session= 记录（避免同时含 briefLine + summaryLine 的 DiagnosticsReport 重复计数）；
+    # 若仅提供了旧版/精简 DiagnosticsReport，则回退使用 briefLine 记录。
+    active_records = all_records if all_records else brief_records
+
+    for fields in active_records:
+        intent = fields.get("intent", "dictate")
         path = fields.get("mic_path", "-")
-        if intent not in ("dictate", "selection", "generate") or path not in ("warm", "prepared", "open", "-"):
-            continue
-        if not fields.get("outcome"):
-            continue
         # 收尾耗时只能在同一类结果内对照，避免取消等路径拉低分位数。
         outcome = fields["outcome"]
         if outcome not in ("inserted", "result_card"):
@@ -105,21 +349,27 @@ def summarize(lines: Iterable[str]) -> dict[str, Any]:
         else:
             llm_group = "-"
         groups[f"{intent}/{path}/{outcome}/{cold}/{llm_group}/{bucket}"].append(fields)
-    if not groups:
+
+    if not groups and not card_records:
         raise ValueError("未找到有效听写摘要")
-    report = {}
+
+    report: dict[str, Any] = {}
     for key, records in groups.items():
         summary: dict[str, Any] = {"sessions": len(records)}
         for field in TIMINGS:
-            values = sorted(int(r[field]) for r in records if re.fullmatch(r"[0-9]{1,9}", r.get(field, "")))
-            n = len(values)
-            if n:
-                summary[field] = {"n": n, "total": len(records), "p50": values[(n - 1) // 2],
-                                  "p95": values[math.ceil(n * 0.95) - 1], "max": values[-1]}
+            values = [int(r[field]) for r in records if _INT_RE.fullmatch(r.get(field, ""))]
+            if values:
+                summary[field] = _quantile_stats_int(values, len(records))
+        for field in FLOAT_TIMINGS:
+            fvalues = [float(r[field]) for r in records if _FLOAT_RE.fullmatch(r.get(field, ""))]
+            if fvalues:
+                summary[field] = _quantile_stats_float(fvalues, len(records))
         summary["sel_unavailable"] = sum(r.get("sel_unavailable") == "1" for r in records)
         summary["sel_check"] = Counter(r["sel_check"] for r in records
                                        if r.get("sel_check") in ("match", "changed", "unknown"))
         report[key] = summary
+
+    report["overview"] = _build_overview(active_records, card_records)
     return report
 
 

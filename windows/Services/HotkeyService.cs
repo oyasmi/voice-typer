@@ -160,6 +160,44 @@ internal sealed class HotkeyService : IHotkeyListening
         AppLog.Info("hotkey", $"热键监听启动: {desc}");
     }
 
+    /// 判断指定热键激活时是否需要注入 0xFF 哑键掩码以阻止孤立 Alt/Win 抬起激活菜单栏或开始菜单：
+    /// - 单独修饰键（如右 Alt）沿用 <see cref="ModifierHotkeys.NeedsMenuBarMask"/>；
+    /// - 组合热键（如 Ctrl+Alt+Space、Win+Shift+D）在钩子吞掉主键后，系统看不见主键按下，
+    ///   若含 Alt 或 Win 修饰键则同步注入哑键掩码。
+    internal static bool NeedsMenuBarMask(HotkeyConfig config)
+    {
+        if (config.IsModifierOnly) return ModifierHotkeys.NeedsMenuBarMask(config.Key);
+        var mods = BuildExpected(config.Modifiers);
+        return (mods & (HotkeyModifiers.Alt | HotkeyModifiers.Win)) != 0;
+    }
+
+    internal static bool ShouldTriggerHealthReinstall(
+        bool hookMissing,
+        bool isAnyEngaged,
+        uint sinceUserInputMs,
+        uint sinceHookActivityMs,
+        uint healthCheckIntervalMs,
+        uint silenceSuspectMs,
+        bool suspectLastTick,
+        out bool nextSuspect)
+    {
+        if (hookMissing)
+        {
+            nextSuspect = false;
+            return true;
+        }
+        // 热键处于按住/接管态时跳过盲目重装，避免打断正在进行的录音会话。
+        if (isAnyEngaged)
+        {
+            nextSuspect = false;
+            return false;
+        }
+        bool suspectNow = sinceUserInputMs < healthCheckIntervalMs && sinceHookActivityMs >= silenceSuspectMs;
+        bool shouldReinstall = suspectNow && suspectLastTick;
+        nextSuspect = suspectNow;
+        return shouldReinstall;
+    }
+
     /// <summary>安装（或重装）低级键盘钩子。失败抛 <see cref="HotkeyServiceException"/>。只在钩子线程上调用。</summary>
     private void InstallHook(int primaryVk, HotkeyConfig primary, int secondaryVk, HotkeyConfig? secondary)
     {
@@ -189,8 +227,8 @@ internal sealed class HotkeyService : IHotkeyListening
         {
             AcceptsCancelWhenInactive = _acceptsCancelWhenInactive,
         };
-        _primaryNeedsMenuBarMask = primary.IsModifierOnly && ModifierHotkeys.NeedsMenuBarMask(primary.Key);
-        _secondaryNeedsMenuBarMask = secondary is not null && secondary.IsModifierOnly && ModifierHotkeys.NeedsMenuBarMask(secondary.Key);
+        _primaryNeedsMenuBarMask = NeedsMenuBarMask(primary);
+        _secondaryNeedsMenuBarMask = secondary is not null && NeedsMenuBarMask(secondary);
         SeedPhysicalModifierState();
 
         _proc = HookCallback;
@@ -282,9 +320,20 @@ internal sealed class HotkeyService : IHotkeyListening
         if (vk == 0) return;
 
         bool hookMissing = _hookHandle == IntPtr.Zero;
-        bool suspect = false;
-
-        if (!hookMissing)
+        bool shouldReinstall;
+        if (hookMissing)
+        {
+            shouldReinstall = ShouldTriggerHealthReinstall(
+                hookMissing: true,
+                isAnyEngaged: false,
+                sinceUserInputMs: 0,
+                sinceHookActivityMs: 0,
+                healthCheckIntervalMs: HealthCheckIntervalMs,
+                silenceSuspectMs: SilenceSuspectMs,
+                suspectLastTick: _healthSuspectLastTick,
+                out _healthSuspectLastTick);
+        }
+        else
         {
             var lastInput = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
             if (!GetLastInputInfo(ref lastInput)) { _healthSuspectLastTick = false; return; }
@@ -293,11 +342,17 @@ internal sealed class HotkeyService : IHotkeyListening
             var sinceUserInputMs = unchecked((uint)now - lastInput.dwTime);
             var sinceHookActivityMs = unchecked((uint)(now - _lastHookActivityTick));
 
-            bool suspectNow = sinceUserInputMs < HealthCheckIntervalMs && sinceHookActivityMs >= SilenceSuspectMs;
-            suspect = suspectNow && _healthSuspectLastTick;
-            _healthSuspectLastTick = suspectNow;
-            if (!suspect) return;
+            shouldReinstall = ShouldTriggerHealthReinstall(
+                hookMissing: false,
+                isAnyEngaged: _coordinator?.IsAnyEngaged ?? false,
+                sinceUserInputMs: sinceUserInputMs,
+                sinceHookActivityMs: sinceHookActivityMs,
+                healthCheckIntervalMs: HealthCheckIntervalMs,
+                silenceSuspectMs: SilenceSuspectMs,
+                suspectLastTick: _healthSuspectLastTick,
+                out _healthSuspectLastTick);
         }
+        if (!shouldReinstall) return;
 
         // 退避：连续失败越多，下一次尝试间隔越长（上限 5 分钟）。
         var backoffMs = Math.Min((int)HealthCheckIntervalMs << Math.Min(_recoveryFailures, 4), 5 * 60_000);
@@ -691,6 +746,8 @@ internal sealed class HotkeyService : IHotkeyListening
     {
         if (nCode >= 0)
         {
+            // 鼠标低级钩子运行在同一钩子线程的消息循环上，收到回调即证明线程消息泵活跃。
+            _lastHookActivityTick = Environment.TickCount;
             var msg = wParam.ToInt32();
             if (msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN or WM_MOUSEWHEEL or WM_MOUSEHWHEEL
                 && _coordinator is { } coordinator)

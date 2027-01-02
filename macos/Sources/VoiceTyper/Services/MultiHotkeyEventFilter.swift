@@ -143,6 +143,11 @@ struct ResultCardKeyFilter {
     private(set) var isEnterArmed = false
     private var dismissOnPaste = false
     private var consumedKeyCodes: Set<Int64> = []
+    private let pasteKeyCodeResolver: @Sendable () -> Int64
+
+    init(pasteKeyCodeResolver: @escaping @Sendable () -> Int64 = { Int64(PasteKeyResolver.cachedPasteKeyCode()) }) {
+        self.pasteKeyCodeResolver = pasteKeyCodeResolver
+    }
 
     private static let modifierMask: UInt64 =
         CGEventFlags.maskCommand.rawValue
@@ -195,9 +200,9 @@ struct ResultCardKeyFilter {
                 return Decision(action: .dismiss(.enter), consume: true)
             }
 
-            // 用户按纯 ⌘V 粘贴时放行按键（不消费），同时自动关闭结果卡片。
+            // 用户按纯 ⌘V 粘贴时放行按键（不消费），同时自动关闭结果卡片（兼容 Dvorak/Colemak 布局）。
             if dismissOnPaste, maskedModifiers == CGEventFlags.maskCommand.rawValue,
-               keyCode == Int64(kVK_ANSI_V) {
+               keyCode == pasteKeyCodeResolver() {
                 isVisible = false
                 isEnterArmed = false
                 return Decision(action: .dismiss(.paste), consume: false)

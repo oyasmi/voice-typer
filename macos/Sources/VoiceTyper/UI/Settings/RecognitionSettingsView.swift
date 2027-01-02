@@ -4,6 +4,7 @@ struct RecognitionSettingsView: View {
     @Bindable var vm: SettingsViewModel
     @State private var showingClearTraceConfirm = false
     @State private var showLLMAPIKey = false
+    @State private var showAdvancedLLM = false
 
     var body: some View {
         Form {
@@ -50,36 +51,42 @@ struct RecognitionSettingsView: View {
 
             Section {
                 Toggle(L("启用智能校对"), isOn: $vm.llmEnabled)
-                if vm.llmEnabled {
-                    HStack {
-                        Text(L("常用服务商预设"))
-                        Spacer()
-                        Menu(L("快速填充…")) {
-                            ForEach(LLMProviderPreset.allCases) { preset in
-                                Button(preset.displayName) {
-                                    vm.applyLLMPreset(preset)
-                                }
+                HStack {
+                    Text(L("常用服务商预设"))
+                    Spacer()
+                    Menu(L("快速填充…")) {
+                        ForEach(LLMProviderPreset.allCases) { preset in
+                            Button(preset.displayName) {
+                                vm.applyLLMPreset(preset, enableCorrection: vm.llmEnabled)
                             }
                         }
-                        .fixedSize()
                     }
-                    TextField("Base URL", text: $vm.llmBaseURL, prompt: Text("https://api.openai.com/v1"))
-                    HStack {
-                        if showLLMAPIKey {
-                            TextField("API Key", text: $vm.llmAPIKey)
-                        } else {
-                            SecureField("API Key", text: $vm.llmAPIKey)
-                        }
-                        Button {
-                            showLLMAPIKey.toggle()
-                        } label: {
-                            Image(systemName: showLLMAPIKey ? "eye.slash" : "eye")
-                        }
-                        .buttonStyle(.borderless)
-                        .help(showLLMAPIKey ? L("隐藏 API Key") : L("显示 API Key"))
-                        .accessibilityLabel(showLLMAPIKey ? L("隐藏 API Key") : L("显示 API Key"))
+                    .fixedSize()
+                }
+                TextField("Base URL", text: $vm.llmBaseURL, prompt: Text("https://api.openai.com/v1"))
+                HStack {
+                    if showLLMAPIKey {
+                        TextField("API Key", text: $vm.llmAPIKey)
+                    } else {
+                        SecureField("API Key", text: $vm.llmAPIKey)
                     }
-                    TextField(L("模型"), text: $vm.llmModel, prompt: Text("gpt-4o-mini"))
+                    Button {
+                        showLLMAPIKey.toggle()
+                    } label: {
+                        Image(systemName: showLLMAPIKey ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(showLLMAPIKey ? L("隐藏 API Key") : L("显示 API Key"))
+                    .accessibilityLabel(showLLMAPIKey ? L("隐藏 API Key") : L("显示 API Key"))
+                }
+                if LLMEndpoint.allowsEmptyAPIKey(for: vm.llmBaseURL) {
+                    Text(L("本机服务（localhost / 127.0.0.1）可留空 API Key。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                TextField(L("模型"), text: $vm.llmModel, prompt: Text("gpt-4o-mini"))
+
+                DisclosureGroup(L("高级设置"), isExpanded: $showAdvancedLLM) {
                     HStack {
                         Text(L("温度"))
                         Slider(value: $vm.llmTemperature, in: 0...1, step: 0.1)
@@ -144,9 +151,8 @@ struct RecognitionSettingsView: View {
                             .foregroundStyle(.orange)
                     }
                     Spacer()
-                    if vm.llmEnabled {
-                        Button(L("测试校对")) { vm.testLLMCorrection() }
-                    }
+                    Button(L("测试连接")) { vm.testLLMCorrection() }
+                        .disabled(vm.llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button(L("保存并应用")) { vm.saveRecognitionSettings() }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
@@ -161,9 +167,9 @@ struct RecognitionSettingsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } header: {
-                Text(L("智能校对"))
+                Text(L("智能校对与 AI 服务商"))
             } footer: {
-                Text(L("用 OpenAI 兼容接口对识别结果做二次校对（修正同音错字、口语填充词等）。留空 Base URL 则不启用。"))
+                Text(L("此处配置的主 AI 服务商同时可供「改写与回复」复用；即使不开启日常自动校对，也可直接保存服务商配置。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

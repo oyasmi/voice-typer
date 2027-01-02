@@ -125,13 +125,19 @@ final class AppCoordinatorReadinessTests: XCTestCase {
         XCTAssertTrue(AppCoordinator.requiresControllerRebuild(from: AppConfig(), to: updated, llmAPIKeyChanged: false))
     }
 
-    /// 只改 API Key（存在 Keychain，配置本身没变）也必须重建，否则校对一直用旧 Key。
-    func testAPIKeyChangeRebuildsControllerOnlyWhenCorrectionIsEnabled() {
+    /// 只改 API Key（存在 Keychain，配置本身没变）也必须在日常校对或复用主槽的改写与回复启用时重建。
+    func testAPIKeyChangeRebuildsControllerOnlyWhenCorrectionOrSharedAssistIsEnabled() {
         var enabled = AppConfig()
         enabled.llm.enabled = true
         XCTAssertTrue(AppCoordinator.requiresControllerRebuild(from: enabled, to: enabled, llmAPIKeyChanged: true))
         XCTAssertFalse(AppCoordinator.requiresControllerRebuild(from: enabled, to: enabled, llmAPIKeyChanged: false))
-        XCTAssertFalse(AppCoordinator.requiresControllerRebuild(from: AppConfig(), to: AppConfig(), llmAPIKeyChanged: true))
+        // 新装默认 assist.enabled == true 且复用主密钥槽，改主密钥需刷新
+        XCTAssertTrue(AppCoordinator.requiresControllerRebuild(from: AppConfig(), to: AppConfig(), llmAPIKeyChanged: true))
+
+        var allOff = AppConfig()
+        allOff.llm.enabled = false
+        allOff.assist.enabled = false
+        XCTAssertFalse(AppCoordinator.requiresControllerRebuild(from: allOff, to: allOff, llmAPIKeyChanged: true))
     }
 
     func testRecognitionHotkeyAndCorrectionChangesRebuildController() {
@@ -172,7 +178,7 @@ final class AppCoordinatorReadinessTests: XCTestCase {
         vocabAndLLM.vocabulary.entries = [VocabularyEntry(term: "VoiceTyper", aliases: [])]
         vocabAndLLM.llm.stream = true
         let mixedScope = ConfigChangeScope.diff(from: AppConfig(), to: vocabAndLLM, llmAPIKeyChanged: true)
-        XCTAssertEqual(mixedScope, [.vocabulary, .llm])
+        XCTAssertEqual(mixedScope, [.vocabulary, .llm, .assist], "默认开启改写与回复且复用主密钥槽时同步刷新 .assist")
         XCTAssertTrue(mixedScope.requiresControllerHotUpdate)
         XCTAssertFalse(mixedScope.requiresHotkeyRestart, "修改词汇与 LLM 设置不得重启 CGEventTap")
 

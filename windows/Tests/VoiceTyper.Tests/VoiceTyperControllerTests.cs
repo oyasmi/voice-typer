@@ -131,6 +131,7 @@ public class VoiceTyperControllerTests
         public Action? OnCorrectionStarted { get; set; }
         public Action<bool>? OnEngineWait { get; set; }
         public AsrSessionTimings Timings { get; } = new();
+        public bool CanSkipReleaseTailCapture { get; set; }
         public readonly List<int> Sent = new();
         public int FinalizeCount, SkipCount, StopPreviewsCount;
         public void StopPreviews() => StopPreviewsCount++;
@@ -1785,6 +1786,106 @@ public class VoiceTyperControllerTests
         h.HoldFor(600);
         h.Session.OnFinal!("我喜欢语音打字");
         Assert.Equal(new[] { "我喜欢 VoiceTyper" }, h.Text.Inserted);
+    }
+
+    [Fact]
+    public void PendingInsert_EscCancelsWithoutPasting_AndBlocksReentry()
+    {
+        var h = Started();
+        h.Text.Script.Enqueue(TextInsertionResult.ModifiersHeld);
+        h.Text.Script.Enqueue(TextInsertionResult.Inserted);
+
+        var history = new List<(string Text, RecognitionHistory.ResultSource Source, RecognitionHistory.ResultKind Kind)>();
+        var warnings = new List<string>();
+        int cancelled = 0;
+        h.Controller.HistoryEntryReady = (t, s, k) => history.Add((t, s, k));
+        h.Controller.PreviewWarning = warnings.Add;
+        h.Controller.Cancelled = () => cancelled++;
+
+        h.HoldFor(600);
+        h.Session.OnFinal!("待插入文本");
+
+        // 挂起 _pendingInsert 时必须保持 Esc 取消窗口开启，并拦截新会话重入
+        Assert.True(h.Controller.HasActiveDictation);
+        Assert.True(h.Hotkey.AcceptsCancelWhenInactive);
+        h.Hotkey.OnPress!();
+        Assert.Contains(warnings, w => w.Contains("尚未完成"));
+        Assert.Single(h.Factory.Sessions);
+
+        // 按 Esc 立即整段作废：取消定时器、丢弃备份、复位 AcceptsCancelWhenInactive、记 Cancelled 历史与指标
+        var retryTimer = h.Probes.Last();
+        h.Hotkey.OnCancel!();
+        Assert.True(retryTimer.Disposed);
+        Assert.False(h.Controller.HasActiveDictation);
+        Assert.False(h.Hotkey.AcceptsCancelWhenInactive);
+        Assert.Equal(1, h.Text.DiscardCount);
+        Assert.Equal(1, cancelled);
+        Assert.Equal(("待插入文本", RecognitionHistory.ResultSource.Dictate, RecognitionHistory.ResultKind.Cancelled), Assert.Single(history));
+        Assert.Equal(DictationOutcome.Cancelled, Assert.Single(h.Metrics).Outcome);
+        Assert.Single(h.Text.Inserted); // 仅有第一次被 ModifiersHeld 挡回的尝试，绝不再注入 Ctrl+V
+    }
+
+    [Fact]
+    public void SmartSkipReleaseTailCapture_SkipsOnlyWhenSilentFlushedAndNotBluetooth()
+    {
+        // 1. 非蓝牙 + 松键前 100ms 无声 + 会话已完成停口补刷 → 立即跳过 150ms 补录
+        var hSkip = new Harness(tail: TimeSpan.FromMilliseconds(150));
+        hSkip.Controller.Start();
+        hSkip.Hotkey.OnPress!();
+        hSkip.Session.CanSkipReleaseTailCapture = true;
+        hSkip.Advance(450);
+        hSkip.Audio.OnLevel!(0.09f);
+        hSkip.Advance(120);
+        hSkip.Audio.OnLevel!(0.001f);
+        hSkip.Advance(50);
+        hSkip.Hotkey.OnRelease!();
+        Assert.Equal(1, hSkip.Audio.StopCount);
+        Assert.Equal(1, hSkip.Session.FinalizeCount);
+        hSkip.Session.OnFinal!("立即终稿");
+        var skipMetrics = Assert.Single(hSkip.Metrics);
+        Assert.Equal(AudioLevelBucket.Normal, skipMetrics.PeakLevel);
+        Assert.Equal(AudioLevelBucket.Silent, skipMetrics.NoiseFloor);
+        Assert.NotNull(skipMetrics.Scene);
+
+        // 2. 边说边松手（tailSpeech == true）→ 保留 150ms 补录
+        var hSpeak = new Harness(tail: TimeSpan.FromMilliseconds(150));
+        hSpeak.Controller.Start();
+        hSpeak.Hotkey.OnPress!();
+        hSpeak.Session.CanSkipReleaseTailCapture = true;
+        hSpeak.Advance(550);
+        hSpeak.Audio.OnLevel!(0.09f);
+        hSpeak.Advance(50);
+        hSpeak.Hotkey.OnRelease!();
+        Assert.Equal(0, hSpeak.Audio.StopCount);
+
+        // 3. 蓝牙输入设备即使静音也保留 150ms 补录
+        var hBt = new Harness(tail: TimeSpan.FromMilliseconds(150));
+        hBt.Audio.ActiveDevice = new ActiveInputDevice("BT Headset", AudioTransport.Bluetooth, false);
+        hBt.Controller.Start();
+        hBt.Hotkey.OnPress!();
+        hBt.Session.CanSkipReleaseTailCapture = true;
+        hBt.Advance(550);
+        hBt.Audio.OnLevel!(0.001f);
+        hBt.Advance(50);
+        hBt.Hotkey.OnRelease!();
+        Assert.Equal(0, hBt.Audio.StopCount);
+    }
+
+    [Fact]
+    public void InsertFailedOnElevatedWindow_RecordsUipiFlagInMetrics()
+    {
+        var h = Started();
+        h.Text.Result = TextInsertionResult.Failed;
+        h.Text.Elevation = ForegroundElevation.Elevated;
+
+        h.HoldFor(600);
+        h.Session.OnFinal!("管理员窗口测试");
+
+        var m = Assert.Single(h.Metrics);
+        Assert.Equal(DictationOutcome.InsertFailed, m.Outcome);
+        Assert.True(m.UipiElevated);
+        Assert.Contains("uipi=1", m.SummaryLine());
+        Assert.Contains("uipi=1", m.BriefLine());
     }
 
 }

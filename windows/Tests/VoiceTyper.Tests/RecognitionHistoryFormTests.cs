@@ -78,4 +78,22 @@ public class RecognitionHistoryFormTests
         button.PerformClick();
         Assert.Equal("已复制", Field<Label>(form, "_status").Text);
     });
+
+    [Fact]
+    public void AddVocabularyButton_ForwardsSelectedEntry() => OnUiThread(() =>
+    {
+        var history = new RecognitionHistory();
+        RecognitionHistory.Entry? added = null;
+        using var form = new RecognitionHistoryForm(history, _ => null, onAddVocabulary: e => added = e);
+        form.Show();
+        var addButton = Field<Button>(form, "_addVocabulary");
+        Assert.False(addButton.Enabled);
+
+        history.Add(DateTime.Now, "用克劳德写代码");
+        form.RefreshEntries();
+        Assert.True(addButton.Enabled);
+        addButton.PerformClick();
+        Assert.NotNull(added);
+        Assert.Equal("用克劳德写代码", added!.Text);
+    });
 }

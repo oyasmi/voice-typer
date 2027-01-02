@@ -119,4 +119,39 @@ final class VocabularyReplacerTests: XCTestCase {
         let matchInput = "a" + String(repeating: "-", count: 47) + "b--"
         XCTAssertEqual(replacer.apply(matchInput), "TargetTerm--")
     }
+
+    /// 单汉字低置信度备选吸收了右侧/左侧 alias 首尾字作上下文锚点时，alias 被替换为 term 后仍应重锚定保留，
+    /// 同时完整 alias 本身仍被丢弃且结果满足幂等。
+    func testReconcileHintsPreservesSingleCharHintsAnchoredToReplacedAliasNeighbor() {
+        let replacer = replacer([
+            VocabularyEntry(term: "Claude", aliases: ["克劳德"]),
+            VocabularyEntry(term: "VoiceTyper", aliases: ["语音打字"]),
+        ])
+
+        // 1. 右侧上下文锚点为 alias 首字（"在克" 备选 "再克"，正文 "在克劳德里" → "在Claude里"）
+        let rightHints = [
+            AcousticHint(surface: "在克", alternatives: ["再克"], bestMargin: 0.4),
+            AcousticHint(surface: "克劳德", alternatives: ["可劳德"], bestMargin: 0.3),
+        ]
+        let (rightActive, rightDropped) = replacer.reconcileHints(rightHints, inReplacedText: "在Claude里")
+        XCTAssertEqual(rightDropped, 1)
+        XCTAssertEqual(rightActive.count, 1)
+        XCTAssertEqual(rightActive[0].surface, "在Claude")
+        XCTAssertEqual(rightActive[0].alternatives, ["再Claude"])
+
+        // 幂等性校验
+        let (againActive, againDropped) = replacer.reconcileHints(rightActive, inReplacedText: "在Claude里")
+        XCTAssertEqual(againDropped, 0)
+        XCTAssertEqual(againActive, rightActive)
+
+        // 2. 左侧上下文锚点为 alias 尾字（"德在" 备选 "德再"，正文 "克劳德在写" → "Claude在写"）
+        let leftHints = [
+            AcousticHint(surface: "德在", alternatives: ["德再"], bestMargin: 0.4),
+        ]
+        let (leftActive, leftDropped) = replacer.reconcileHints(leftHints, inReplacedText: "Claude在写")
+        XCTAssertEqual(leftDropped, 0)
+        XCTAssertEqual(leftActive.count, 1)
+        XCTAssertEqual(leftActive[0].surface, "Claude在")
+        XCTAssertEqual(leftActive[0].alternatives, ["Claude再"])
+    }
 }

@@ -31,6 +31,7 @@ final class SettingsViewModelAssistTests: XCTestCase {
     func testDirtyTrackingAndDiscardDraft() {
         let vm = makeViewModel()
         var config = AppConfig()
+        config.assist.enabled = false
         config.llm.baseURL = "https://api.openai.com/v1"
         config.llm.model = "gpt-4o-mini"
         vm.load(config: config, launchAtLogin: false)
@@ -152,5 +153,49 @@ final class SettingsViewModelAssistTests: XCTestCase {
 
         XCTAssertFalse(networkCalled)
         XCTAssertEqual(vm.assistMessageKind, .error)
+    }
+
+    func testCrossTabSharedProviderDraftIsResolvedAndSavedWithAssist() async {
+        let slots = InMemoryKeySlots()
+        slots.values[.llmCorrection] = ""
+        let vm = makeViewModel(slots: slots)
+        var initial = AppConfig()
+        initial.llm.enabled = false
+        initial.llm.baseURL = ""
+        initial.llm.model = ""
+        vm.load(config: initial, launchAtLogin: false)
+
+        XCTAssertFalse(vm.hasSharedCorrectionProvider)
+
+        // 在「识别」页填写主服务商草稿但未点识别页保存，切到「改写与回复」页应实时感知草稿。
+        vm.llmBaseURL = "https://api.deepseek.com/v1"
+        vm.llmModel = "deepseek-chat"
+        vm.llmAPIKey = "sk-shared-draft"
+
+        XCTAssertTrue(vm.hasSharedCorrectionProvider)
+        XCTAssertEqual(vm.sharedCorrectionSummary, "https://api.deepseek.com/v1 · deepseek-chat")
+        XCTAssertTrue(vm.hasPendingAssistSave)
+
+        vm.assistEnabled = true
+        vm.assistLLMSource = .reuseCorrection
+        if case .success(let resolved) = vm.resolveDraftAssistLLM() {
+            XCTAssertEqual(resolved.baseURL, "https://api.deepseek.com/v1")
+            XCTAssertEqual(resolved.model, "deepseek-chat")
+            XCTAssertEqual(resolved.apiKey, "sk-shared-draft")
+        } else {
+            return XCTFail("复用主服务商草稿应立即解析成功")
+        }
+
+        var savedConfig: AppConfig?
+        vm.onSaveConfig = { updated in savedConfig = updated }
+        vm.saveAssistSettings()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(savedConfig?.llm.baseURL, "https://api.deepseek.com/v1")
+        XCTAssertEqual(savedConfig?.llm.model, "deepseek-chat")
+        XCTAssertEqual(savedConfig?.llm.enabled, false, "保存改写页不应擅自打开未勾选的日常自动校对开关")
+        XCTAssertEqual(slots.values[.llmCorrection], "sk-shared-draft")
+        XCTAssertFalse(vm.isSharedProviderDraftDirty)
+        XCTAssertFalse(vm.hasPendingAssistSave)
     }
 }

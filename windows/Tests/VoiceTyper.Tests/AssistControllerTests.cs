@@ -1555,4 +1555,31 @@ public class AssistControllerTests
         Assert.True(postsBeforeDrain < 20, $"200 片连续流式增量应被合并投递，实际投递 {postsBeforeDrain} 次");
         Assert.Equal(new string('字', 200), Assert.Single(text.Replaced));
     }
+
+    [Fact]
+    public void UnconfiguredSharedHotkey_SkipsL2ClipboardFallbackAndAllowsImmediateDictation()
+    {
+        using var h = CreateHarness(cfg =>
+        {
+            cfg.Assist.Enabled = true;
+            cfg.Assist.TriggerValue = AssistTrigger.SharedHotkey;
+        }, includeAssistant: false);
+        h.Selection.SyncL1Result = SelectionCaptureResult.Unavailable;
+        h.Selection.ShouldFallbackInSharedMode = true;
+
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        Assert.Equal(1, h.Selection.SyncL1Calls);
+        Assert.Equal(0, h.Selection.AsyncCaptureCalls);
+        Assert.Equal(1, h.Audio.StartCount);
+        Assert.IsType<VoiceTyperController.SessionIntent.Dictate>(h.Controller.ActiveSessionIntent);
+
+        h.Hotkey.Cancel();
+
+        // 若 L1 只读到有效选区，仍须安全拒止提示未配置 AI，防止误当听写覆盖原文
+        h.Selection.SyncL1Result = SelectionCaptureResult.Captured(
+            new SelectionContext("不要覆盖我", 5, SelectionSource.UiAutomation, h.Text.CurrentTarget));
+        h.Hotkey.Press(HotkeySlot.Dictation);
+        Assert.Equal(AssistRejectReason.AssistNotConfigured, Assert.Single(h.Rejections).Reason);
+        Assert.Equal(1, h.Audio.StartCount);
+    }
 }

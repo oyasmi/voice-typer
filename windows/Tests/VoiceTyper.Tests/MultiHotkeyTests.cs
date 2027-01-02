@@ -217,4 +217,43 @@ public class MultiHotkeyTests
         coord.OnKey(VK_D, false);
         coord.OnKey(HotkeyStateMachine.VK_LSHIFT, false);
     }
+
+    [Fact]
+    public void HotkeyService_NeedsMenuBarMask_CoversAltAndWinCombos()
+    {
+        Assert.True(HotkeyService.NeedsMenuBarMask(new HotkeyConfig { Modifiers = new() { "ctrl", "alt" }, Key = "space" }));
+        Assert.True(HotkeyService.NeedsMenuBarMask(new HotkeyConfig { Modifiers = new() { "win", "shift" }, Key = "d" }));
+        Assert.True(HotkeyService.NeedsMenuBarMask(new HotkeyConfig { Modifiers = new(), Key = ModifierHotkeys.RightAlt }));
+        Assert.False(HotkeyService.NeedsMenuBarMask(new HotkeyConfig { Modifiers = new() { "ctrl", "shift" }, Key = "d" }));
+        Assert.False(HotkeyService.NeedsMenuBarMask(new HotkeyConfig { Modifiers = new(), Key = ModifierHotkeys.RightCtrl }));
+    }
+
+    [Fact]
+    public void HotkeyService_HealthCheck_SkipsReinstallWhileAnyHotkeyEngaged()
+    {
+        // 热键处于活跃按住态时，即使静默窗口已达阈值也绝不盲目重装，并清零可疑标记
+        bool reinstallWhileEngaged = HotkeyService.ShouldTriggerHealthReinstall(
+            hookMissing: false, isAnyEngaged: true,
+            sinceUserInputMs: 1_000, sinceHookActivityMs: 200_000,
+            healthCheckIntervalMs: 30_000, silenceSuspectMs: 120_000,
+            suspectLastTick: true, out bool nextSuspect);
+        Assert.False(reinstallWhileEngaged);
+        Assert.False(nextSuspect);
+
+        // 空闲态需连续两次可疑才触发重装
+        bool firstTick = HotkeyService.ShouldTriggerHealthReinstall(
+            hookMissing: false, isAnyEngaged: false,
+            sinceUserInputMs: 1_000, sinceHookActivityMs: 200_000,
+            healthCheckIntervalMs: 30_000, silenceSuspectMs: 120_000,
+            suspectLastTick: false, out nextSuspect);
+        Assert.False(firstTick);
+        Assert.True(nextSuspect);
+
+        bool secondTick = HotkeyService.ShouldTriggerHealthReinstall(
+            hookMissing: false, isAnyEngaged: false,
+            sinceUserInputMs: 1_000, sinceHookActivityMs: 230_000,
+            healthCheckIntervalMs: 30_000, silenceSuspectMs: 120_000,
+            suspectLastTick: nextSuspect, out _);
+        Assert.True(secondTick);
+    }
 }

@@ -137,7 +137,7 @@ public class ConfigParityTests
     public void RewriteSection_DefaultsAndRoundTripsThroughYaml()
     {
         var defaults = new AppConfig();
-        Assert.False(defaults.Assist.Enabled);
+        Assert.True(defaults.Assist.Enabled);
         Assert.Equal(AssistTrigger.SharedHotkey, defaults.Assist.TriggerValue);
         Assert.False(defaults.Assist.GenerateWithoutSelection);
         Assert.Equal(8000, defaults.Assist.MaxSelectionChars);
@@ -148,7 +148,7 @@ public class ConfigParityTests
         Assert.True(defaults.Assist.Llm.Stream);
         Assert.False(defaults.Assist.Llm.AllowThinking);
 
-        defaults.Assist.Enabled = true;
+        defaults.Assist.Enabled = false;
         defaults.Assist.TriggerValue = AssistTrigger.DedicatedHotkey;
         defaults.Assist.GenerateWithoutSelection = true;
         defaults.Assist.MaxSelectionChars = 12000;
@@ -159,7 +159,7 @@ public class ConfigParityTests
         defaults.Assist.Llm.AllowThinking = true;
 
         var back = Parse(Serialize(defaults));
-        Assert.True(back.Assist.Enabled);
+        Assert.False(back.Assist.Enabled);
         Assert.Equal(AssistTrigger.DedicatedHotkey, back.Assist.TriggerValue);
         Assert.True(back.Assist.GenerateWithoutSelection);
         Assert.Equal(12000, back.Assist.MaxSelectionChars);

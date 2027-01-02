@@ -644,4 +644,64 @@ public class LocalAsrSessionBehaviorTests
             ui.Invoke(session.Close);
         }
     }
+
+    [Fact]
+    public void AdaptiveVoiceDetector_DetectsConsecutiveImpulsiveBurstAcrossChunkBoundary()
+    {
+        var detector = new AdaptiveVoiceDetector();
+
+        // 块 1 末尾 50ms 子窗（下标 2400..3200）出现单个高波峰脉冲：尚未确认连续，返回 false。
+        var chunk1 = new float[3200];
+        chunk1[2500] = 0.60f;
+        Assert.False(detector.ContainsSpeech(chunk1));
+
+        // 紧接着块 2 首个 50ms 子窗（下标 0..800）再次出现脉冲：跨块连续双子窗，保守判为语音。
+        var chunk2 = new float[3200];
+        chunk2[100] = 0.60f;
+        Assert.True(detector.ContainsSpeech(chunk2));
+
+        // 中间隔静音子窗的两发孤立脉冲（块 3 尾脉冲 → 块 4 首子窗静音、次子窗脉冲）仍视为按键噪声忽略。
+        var chunk3 = new float[3200];
+        chunk3[2500] = 0.60f;
+        Assert.False(detector.ContainsSpeech(chunk3));
+
+        var chunk4 = new float[3200];
+        chunk4[900] = 0.60f;
+        Assert.False(detector.ContainsSpeech(chunk4));
+    }
+
+    [Fact]
+    public void CanSkipReleaseTailCapture_TracksSpeechSilenceFlushAndResumedSpeech()
+    {
+        using var pump = new AsrPump("VoiceTyper.Test.SkipTailPump");
+        using var ui = new TestUiQueue();
+        var engine = new FakeAsrEngine { Result = "你好" };
+        var session = new LocalAsrSession(pump, () => engine, null,
+            RecognitionBuffer.DefaultPreviewWindowSamples, post: ui.Post);
+        try
+        {
+            // 初始未说话时（即使收到纯静音）不可跳过补录。
+            Assert.False(session.CanSkipReleaseTailCapture);
+            ui.Invoke(() => session.SendAudio(ToBytes(Constant(3200, 0f))));
+            Assert.False(session.CanSkipReleaseTailCapture);
+
+            // 说话中不可跳过。
+            ui.Invoke(() => session.SendAudio(ToBytes(Constant(6400, 0.1f))));
+            Assert.False(session.CanSkipReleaseTailCapture);
+
+            // 等待首轮预览完成，再送入 200ms 尾随静音触发停口收尾刷新。
+            Assert.True(SpinWait.SpinUntil(() => engine.RecognizeCalls >= 1, TimeSpan.FromSeconds(5)));
+            ui.Invoke(() => session.SendAudio(ToBytes(Constant(3200, 0f))));
+            Assert.True(SpinWait.SpinUntil(() => session.CanSkipReleaseTailCapture, TimeSpan.FromSeconds(5)));
+
+            // 再次开口说话：立即恢复不可跳过。
+            ui.Invoke(() => session.SendAudio(ToBytes(Constant(3200, 0.1f))));
+            Assert.False(session.CanSkipReleaseTailCapture);
+        }
+        finally
+        {
+            ui.Invoke(session.Close);
+            Assert.False(session.CanSkipReleaseTailCapture);
+        }
+    }
 }

@@ -242,6 +242,9 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
     private const int UIA_TextPatternId = 10014;
     private const int UIA_TextChildPatternId = 10029;
     private const int UIA_ControlTypePropertyId = 30003;
+    private const int UIA_NamePropertyId = 30005;
+    private const int UIA_AutomationIdPropertyId = 30011;
+    private const int UIA_ClassNamePropertyId = 30012;
     private const int UIA_ValueIsReadOnlyPropertyId = 30046;
     private const int UIA_AriaRolePropertyId = 30101;
     private const int UIA_IsReadOnlyAttributeId = 40015;
@@ -307,12 +310,13 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
 
     /// <summary>
     /// 已知不完整暴露 UIA <c>TextPattern</c> 且无选区 <c>Ctrl+C</c> 不复制整行的自绘桌面应用（小写无 .exe）：
-    /// 在 <c>shared_hotkey</c> 下若 L1 落空，允许触发短预算安全 L2 探测（含微信 3.x <c>wechat</c> 与 4.x <c>weixin</c>）。
+    /// 在 <c>shared_hotkey</c> 下若 L1 落空，允许触发短预算安全 L2 探测（含微信 3.x <c>wechat</c> 与 4.x <c>weixin</c>、Microsoft Office）。
     /// </summary>
     internal static readonly HashSet<string> SharedModeClipboardFallbackProcessNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "weixin", "wechat", "wxwork", "qq", "tim", "dingtalk", "feishu", "lark", "telegram",
         "wps", "et", "wpp", "wpspdf",
+        "winword", "excel", "powerpnt", "outlook", "olk", "onenote",
         "acrobat", "acrord32", "foxitpdfreader", "foxitreader", "sumatrapdf",
         "notion", "slack", "discord", "teams", "ms-teams", "claude", "linear", "figma",
     };
@@ -364,7 +368,10 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         string? FocusedAriaRole,
         bool FromDocumentContainer,
         long CapturedAtTicks,
-        bool IsSharedModeFallback = false);
+        bool IsSharedModeFallback = false,
+        string? FocusedClassName = null,
+        string? FocusedName = null,
+        string? FocusedAutomationId = null);
 
     private sealed record UiaProbeResult(
         bool Ok,
@@ -380,7 +387,10 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         string PathTag,
         string? FailureTag = null,
         bool Conflict = false,
-        bool Multiple = false)
+        bool Multiple = false,
+        string? FocusedClassName = null,
+        string? FocusedName = null,
+        string? FocusedAutomationId = null)
     {
         public bool HasSelectionEvidence => Conflict || !string.IsNullOrEmpty(Text);
     }
@@ -389,6 +399,7 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
     private readonly UiaMtaWorker _uiaWorker = new();
     private readonly HashSet<uint> _attemptedActivationPids = new();
     private PendingL1Snapshot? _pendingL1Snapshot;
+    private CancellationTokenSource? _lateCopyWatchCts;
 
     public SelectionCaptureService(TextInsertionService textInsertion)
     {
@@ -610,6 +621,81 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         return IsSharedModeClipboardFallbackProcess(processName) || IsBrowserProcess(processName);
     }
 
+    /// <summary>
+    /// 独立热键在 L1 已确证空选区且目标属于整行复制型编辑器时跳过 L2 <c>Ctrl+C</c>，
+    /// 避免在 IDE 空光标处误复制当前行，确保可直接触发无选区生成。
+    /// </summary>
+    internal static bool ShouldSkipDedicatedClipboardFallback(string? processName, bool confirmedEmptyByUia) =>
+        confirmedEmptyByUia && IsCopyWholeLineEditorProcess(processName);
+
+    /// <summary>
+    /// 识别 IDE 内置集成终端焦点特征（如 VS Code / Cursor / Windsurf 的 xterm 面板、JetBrains JediTerm 等），
+    /// 在发送 L2 <c>Ctrl+C</c> 前拦截防止误发 <c>SIGINT</c> 中断运行中命令。焦点名称仅在内存中分类，绝不落日志。
+    /// </summary>
+    internal static bool IsIntegratedTerminalFocus(
+        string? processName,
+        string? focusedAriaRole,
+        string? focusedClassName,
+        string? focusedName,
+        string? focusedAutomationId = null)
+    {
+        static bool ContainsAny(string? value, params string[] needles)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            foreach (var needle in needles)
+            {
+                if (value.Contains(needle, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        if (ContainsAny(focusedClassName, "xterm", "jediterm")
+            || ContainsAny(focusedAriaRole, "xterm")
+            || ContainsAny(focusedAutomationId, "xterm", "jediterm"))
+        {
+            return true;
+        }
+
+        if (!IsCopyWholeLineEditorProcess(processName)) return false;
+
+        if (ContainsAny(focusedClassName, "terminal", "console", "conpty")
+            || ContainsAny(focusedAutomationId, "terminal", "console", "conpty")
+            || ContainsAny(focusedAriaRole, "terminal"))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(focusedName))
+        {
+            var trimmed = focusedName.Trim();
+            // 排除以常见源码扩展名结尾的文件标签页（如 TerminalService.cs）。
+            bool looksLikeCodeFile = trimmed.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+                || trimmed.EndsWith(".swift", StringComparison.OrdinalIgnoreCase)
+                || trimmed.EndsWith(".ts", StringComparison.OrdinalIgnoreCase)
+                || trimmed.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+                || trimmed.EndsWith(".py", StringComparison.OrdinalIgnoreCase)
+                || trimmed.EndsWith(".md", StringComparison.OrdinalIgnoreCase);
+            if (!looksLikeCodeFile)
+            {
+                if (trimmed.StartsWith("terminal", StringComparison.OrdinalIgnoreCase)
+                    || trimmed.StartsWith("终端", StringComparison.Ordinal)
+                    || ContainsAny(trimmed, "integrated terminal", "集成终端", "powershell", "pwsh", "command prompt", "cmd.exe", "git bash"))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    internal static bool ShouldRestoreLateCopy(
+        uint baselineSequence,
+        uint currentSequence,
+        bool sameTarget,
+        bool isSensitive,
+        bool hasPendingRestore) =>
+        sameTarget && !isSensitive && !hasPendingRestore && currentSequence != baselineSequence;
+
     internal static SelectionCaptureResult ClassifyCapturedText(
         string? rawText,
         int maxChars,
@@ -820,10 +906,13 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
 
     // ─── L1 异步只读探测（须从 UI/STA 线程发起） ──────────────────
 
-    public async Task<SelectionCaptureResult> CaptureL1Async(int maxChars, CancellationToken cancellationToken)
+    public Task<SelectionCaptureResult> CaptureL1Async(int maxChars, CancellationToken cancellationToken) =>
+        CaptureL1Async(maxChars, allowActivationRetry: true, cancellationToken);
+
+    public async Task<SelectionCaptureResult> CaptureL1Async(int maxChars, bool allowActivationRetry, CancellationToken cancellationToken)
     {
         _pendingL1Snapshot = null;
-        var snapshot = await RunL1ProbeAsync(maxChars, cancellationToken).ConfigureAwait(true);
+        var snapshot = await RunL1ProbeAsync(maxChars, allowActivationRetry, cancellationToken).ConfigureAwait(true);
         cancellationToken.ThrowIfCancellationRequested();
         if (snapshot.Result.ProbeOutcome.Kind is SelectionProbeKind.Valid
             or SelectionProbeKind.Conflict
@@ -890,7 +979,7 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         return snapshot;
     }
 
-    private async Task<PendingL1Snapshot> RunL1ProbeAsync(int maxChars, CancellationToken cancellationToken)
+    private async Task<PendingL1Snapshot> RunL1ProbeAsync(int maxChars, bool allowActivationRetryPolicy, CancellationToken cancellationToken)
     {
         var startTicks = Stopwatch.GetTimestamp();
         var target = _textInsertion.CaptureForegroundTarget();
@@ -905,7 +994,8 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         bool? win32EditReadOnly = TryInspectWin32FocusedEditReadOnly(target.Window);
         bool isChromiumWindow = IsChromiumLazyActivationProcess(procName)
             || IsChromiumWindowClassName(TryGetWindowClassName(target.Window));
-        bool allowActivationRetry = target.ProcessId != 0
+        bool allowActivationRetry = allowActivationRetryPolicy
+            && target.ProcessId != 0
             && isChromiumWindow
             && !_attemptedActivationPids.Contains(target.ProcessId);
 
@@ -954,7 +1044,11 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
             probe.FocusedControlTypeId,
             probe.FocusedAriaRole,
             probe.FromDocumentContainer,
-            Stopwatch.GetTimestamp());
+            Stopwatch.GetTimestamp(),
+            IsSharedModeFallback: false,
+            FocusedClassName: probe.FocusedClassName,
+            FocusedName: probe.FocusedName,
+            FocusedAutomationId: probe.FocusedAutomationId);
     }
 
     /// <summary>
@@ -999,7 +1093,7 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
             : null;
         // L2 只处理同一次按键的快照，失焦或过期不能改读其他窗口。
         if (allowClipboardFallback && snapshot is null) return SelectionCaptureResult.Unavailable;
-        snapshot ??= await RunL1ProbeAsync(maxChars, cancellationToken).ConfigureAwait(true);
+        snapshot ??= await RunL1ProbeAsync(maxChars, allowActivationRetryPolicy: true, cancellationToken).ConfigureAwait(true);
         cancellationToken.ThrowIfCancellationRequested();
 
         if (!allowClipboardFallback) return snapshot.Result;
@@ -1010,6 +1104,21 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
             or SelectionProbeKind.BlockedSensitiveClipboard)
         {
             return snapshot.Result;
+        }
+
+        if (!snapshot.IsSharedModeFallback
+            && ShouldSkipDedicatedClipboardFallback(snapshot.ProcessName, snapshot.ConfirmedEmptyByUia))
+        {
+            LogDiagnostic(
+                phase: "l2_dedicated_skip",
+                procName: snapshot.ProcessName,
+                ctrlType: snapshot.FocusedControlTypeId,
+                ariaRole: snapshot.FocusedAriaRole,
+                signal: snapshot.FocusedSignal,
+                pathTag: "confirmed_empty_ide",
+                result: SelectionCaptureResult.None,
+                elapsedMs: 0);
+            return SelectionCaptureResult.None;
         }
 
         return await CaptureUsingClipboardFallbackAsync(maxChars, snapshot, cancellationToken).ConfigureAwait(true);
@@ -1028,6 +1137,19 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         if (IsTerminalProcess(procName))
         {
             LogDiagnostic(phasePrefix + "_blocked", procName, l1Snapshot.FocusedControlTypeId, l1Snapshot.FocusedAriaRole, l1Snapshot.FocusedSignal, "terminal", SelectionCaptureResult.BlockedTerminal, 0);
+            return SelectionCaptureResult.BlockedTerminal;
+        }
+        bool sameL1Target = l1Snapshot.Target.ProcessId != 0
+            && l1Snapshot.Target.ProcessId == target.ProcessId
+            && l1Snapshot.Target.Window == target.Window;
+        if (sameL1Target && IsIntegratedTerminalFocus(
+                procName,
+                l1Snapshot.FocusedAriaRole,
+                l1Snapshot.FocusedClassName,
+                l1Snapshot.FocusedName,
+                l1Snapshot.FocusedAutomationId))
+        {
+            LogDiagnostic(phasePrefix + "_blocked", procName, l1Snapshot.FocusedControlTypeId, l1Snapshot.FocusedAriaRole, l1Snapshot.FocusedSignal, "integrated_terminal", SelectionCaptureResult.BlockedTerminal, 0);
             return SelectionCaptureResult.BlockedTerminal;
         }
         if (IsPasswordManagerProcess(procName))
@@ -1139,6 +1261,12 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
                 return SelectionCaptureResult.Conflict;
             }
         }
+        else if (!abortedByConflict)
+        {
+            // 已发出模拟 Ctrl+C 但轮询超时或被取消时，在 150ms 短窗内守望迟到复制并自动恢复原剪贴板，
+            // 防止随后启动的 PrepareForInsert 将迟到选区误当作用户原剪贴板。
+            ScheduleLateCopyRestoreWatch(snapshot, baselineSeq, target);
+        }
         if (abortedByConflict) return SelectionCaptureResult.Conflict;
         if (cancellationToken.IsCancellationRequested) return SelectionCaptureResult.None;
 
@@ -1199,6 +1327,68 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
         if (owner == IntPtr.Zero) return true;
         GetWindowThreadProcessId(owner, out var ownerPid);
         return ownerPid == 0 || ownerPid == target.ProcessId;
+    }
+
+    private void ScheduleLateCopyRestoreWatch(
+        TextInsertionService.ClipboardSnapshot snapshot,
+        uint baselineSequence,
+        ForegroundTarget target)
+    {
+        CancelLateCopyWatch();
+        if (snapshot.ReadFailed || snapshot.SkipRestore) return;
+        var cts = new CancellationTokenSource();
+        _lateCopyWatchCts = cts;
+        _ = WatchLateCopyAsync(snapshot, baselineSequence, target, cts);
+    }
+
+    private void CancelLateCopyWatch()
+    {
+        if (_lateCopyWatchCts is not { } old) return;
+        _lateCopyWatchCts = null;
+        try { old.Cancel(); } catch { }
+        old.Dispose();
+    }
+
+    private async Task WatchLateCopyAsync(
+        TextInsertionService.ClipboardSnapshot snapshot,
+        uint baselineSequence,
+        ForegroundTarget target,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            // 最多守望 150ms（6 × 25ms），仅在 UI/STA 线程检查并恢复同目标的迟到复制。
+            for (int i = 0; i < 6; i++)
+            {
+                await Task.Delay(25, cts.Token).ConfigureAwait(true);
+                bool sameTarget = _textInsertion.CaptureForegroundTarget() == target;
+                if (!sameTarget) return;
+                var currentSeq = GetClipboardSequenceNumber();
+                if (currentSeq == baselineSequence) continue;
+                bool sensitive = CheckCurrentClipboardIsSensitive();
+                if (ShouldRestoreLateCopy(baselineSequence, currentSeq, sameTarget, sensitive, _textInsertion.HasPendingRestore)
+                    && CanAcceptIntermediateCopyOwner(target)
+                    && GetClipboardSequenceNumber() == currentSeq)
+                {
+                    RestoreAndMarkSelfExcluded(snapshot);
+                    _textInsertion.DiscardPreparedBackup();
+                }
+                return;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            AppLog.Debug("selection", $"迟到剪贴板恢复守望异常（忽略）: {ex.GetType().Name}");
+        }
+        finally
+        {
+            if (ReferenceEquals(_lateCopyWatchCts, cts))
+            {
+                _lateCopyWatchCts = null;
+                cts.Dispose();
+            }
+        }
     }
 
     private void RestoreAndMarkSelfExcluded(TextInsertionService.ClipboardSnapshot snapshot)
@@ -1423,6 +1613,7 @@ internal sealed partial class SelectionCaptureService : ISelectionCapturing, IDi
 
     public void Dispose()
     {
+        CancelLateCopyWatch();
         _uiaWorker.Dispose();
     }
 }

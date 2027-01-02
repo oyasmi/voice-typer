@@ -136,4 +136,73 @@ final class DictationMetricsTests: XCTestCase {
         m.assistTextAt = 1_320_000_000
         XCTAssertTrue(m.summaryLine().hasSuffix("first_preview=405 as_mode_ms=100 as_text_ms=320"))
     }
+
+    @MainActor
+    func testObservabilityV2AudioBucketsBriefLineAndDiagnosticsReport() {
+        XCTAssertEqual(AudioLevelBucket.classify(rms: 0.001), .silent)
+        XCTAssertEqual(AudioLevelBucket.classify(rms: 0.01), .low)
+        XCTAssertEqual(AudioLevelBucket.classify(rms: 0.08), .normal)
+        XCTAssertEqual(AudioLevelBucket.classify(rms: 0.25), .high)
+
+        var m = DictationMetrics(sessionID: 0x0042, mode: .hold, hotkey: .fn, pressedAt: 1_000 * ms)
+        m.outcome = .resultCard
+        m.releasedAt = 2_000 * ms
+        m.doneAt = 2_620 * ms
+        m.timings.llmStartedAt = 2_000 * ms
+        m.timings.llmCompletedAt = 2_620 * ms
+        m.selectionProbeNanos = 45 * ms
+        m.intent = .selection
+        m.assistDisposition = .resultCard
+        m.assistDispositionBy = .editability
+        m.insertVerify = .unchanged
+        m.peakLevel = .silent
+        m.noiseFloor = .low
+        m.scene = .code
+
+        let summary = m.summaryLine()
+        XCTAssertTrue(summary.contains("peak_lvl=silent"))
+        XCTAssertTrue(summary.contains("noise_lvl=low"))
+        XCTAssertTrue(summary.contains("scene=code"))
+
+        let brief = m.briefLine()
+        XCTAssertTrue(brief.contains("llm=620ms"))
+        XCTAssertTrue(brief.contains("sel=45ms"))
+        XCTAssertTrue(brief.contains("intent=selection"))
+        XCTAssertTrue(brief.contains("disp=card(editability)"))
+        XCTAssertTrue(brief.contains("verify=unchanged"))
+        XCTAssertTrue(brief.contains("peak=silent"))
+
+        let history = RecentMetricsHistory()
+        history.record(m)
+        var m2 = DictationMetrics(sessionID: 0x0043, mode: .hold, hotkey: .fn, pressedAt: 3_000 * ms)
+        m2.outcome = .inserted
+        m2.releasedAt = 4_000 * ms
+        m2.doneAt = 4_200 * ms
+        history.record(m2)
+
+        XCTAssertEqual(history.totalSessions, 2)
+        XCTAssertEqual(history.insertedCount, 1)
+        XCTAssertEqual(history.resultCardCount, 1)
+        XCTAssertEqual(history.releaseToDoneP50Ms, 200)
+        XCTAssertEqual(history.releaseToDoneP95Ms, 620)
+        XCTAssertEqual(history.rawSummaryLines.count, 2)
+
+        // 保持既有 DiagnosticsReport.build 调用签名不变，同时自动附带 Summary Stats 与 Raw Telemetry
+        let report = DiagnosticsReport.build(
+            appVersion: "3.8.0",
+            osVersion: "macOS 15",
+            hotkeyDisplay: "Fn",
+            hotkeyMode: .hold,
+            engineStatus: "ready",
+            language: .auto,
+            llmEnabled: false,
+            assistEnabled: true,
+            recentLines: history.lines
+        )
+        XCTAssertTrue(report.contains("Summary Stats:"))
+        XCTAssertTrue(report.contains("total=2 inserted=1 card=1"))
+        XCTAssertTrue(report.contains("Raw Telemetry (eval_desktop compatible):"))
+        XCTAssertTrue(report.contains("dictation session=0042"))
+        XCTAssertTrue(report.contains("dictation session=0043"))
+    }
 }

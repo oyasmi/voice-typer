@@ -70,10 +70,10 @@ Everything is configured in the Settings window — no config files to edit. Bui
 | **Dictation** | Hotkey presets & recorder, trigger mode (hold vs. toggle), microphone device & **Test microphone**, **Fast consecutive dictation** (15s standby, no audio buffered), **Microphone ready sound**, recognition language (Auto / Chinese / English / Cantonese / Japanese / Korean) |
 | **Speech Model** | Model status, download manager & source diagnostics, memory policy |
 | **Vocabulary** | Custom vocabulary list (names, brands, jargon), recognition bias strength, live replacement preview |
-| **Text correction** | Provider presets, OpenAI-compatible base URL, API key, model name, streaming progress toggle, proofreading log, connection test |
-| **Rewrite & Reply** | Enable Rewrite & Reply toggle, trigger mode (shared vs. dedicated hotkey), no-selection Generate advanced option, 3-tier model config (with provider presets; streaming preview on by default), independent DPAPI API key, dual-sample Test button, max selection chars |
+| **AI proofreading** | Provider presets, OpenAI-compatible base URL, API key, model name, streaming progress toggle, proofreading log, connection test |
+| **Rewrite & Reply** | Enable Rewrite & Reply toggle (on by default), trigger mode (shared vs. dedicated hotkey), no-selection Generate advanced option, 3-tier model config (with provider presets; streaming preview on by default), independent DPAPI API key, dual-sample Test button, max selection chars |
 | **Appearance and general** | Overlay position & opacity (with live sample preview), launch at login, interface language |
-| **Diagnostics and help** | Microphone check, stage timings for the last 20 dictations, one-click diagnostic copy, log & config folders |
+| **Diagnostics and help** | Microphone check, stage timings & attribution for the last 20 dictations, one-click diagnostic copy, log folder |
 
 Key options worth knowing:
 
@@ -104,9 +104,9 @@ Connect any OpenAI-compatible endpoint (built-in presets for OpenAI, DeepSeek, Q
 - If correction times out or errors out, the raw transcript is inserted automatically.
 - To evaluate correction quality, you can optionally enable **Record proofreading logs (for evaluation)** (off by default); entries stay strictly on your PC in the temporary folder or a custom path, are never uploaded, and can be cleared anytime from Settings.
 
-### Rewrite & Reply (optional, off by default)
+### Rewrite & Reply (on by default once model configured)
 
-Enable **Enable Rewrite & Reply** in **Settings → Rewrite & Reply** (or via the tray quick toggle) to act on selected text in any app by voice. **What you say determines the mode, and mode + selection editability together determine where the result goes:**
+**Enable Rewrite & Reply** is turned on by default for new installs (configure your AI provider right inside the five-step onboarding guide, or anytime in **Settings → Rewrite & Reply**). Without an AI model configured, offline dictation runs with zero overhead while protecting active selections from accidental overwrites. **What you say determines the mode, and mode + selection editability together determine where the result goes:**
 
 - **Rewrite (produce a new version)**:
   - Select text and say what you want: translate, polish, change tone, shorten, expand, **continue or add a sentence** (keeps your original text intact and appends to it), reformat, edit code, fix typos, or **just say the new content** directly (e.g., highlight an old date or sentence and say the new one).

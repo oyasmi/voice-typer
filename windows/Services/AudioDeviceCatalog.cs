@@ -28,27 +28,61 @@ internal static class AudioDeviceCatalog
     {
         var bus = (enumeratorName ?? "").Trim().ToUpperInvariant();
         if (bus.Contains("BTH")) return AudioTransport.Bluetooth;
-        if (bus.Contains("USB")) return AudioTransport.Usb;
 
         var name = (friendlyName ?? "").ToLowerInvariant();
-        // 总线读不到时才看名称。"Hands-Free" 是蓝牙耳机通话端点的固定叫法，中文系统里是"免提"。
+        // Win11 下部分蓝牙耳机/免提端点挂载在 SWD 软件设备总线，需优先识别名称中的蓝牙特征，
+        // 避免其因具备麦克风形态而误落入 BuiltIn。
+        if (ContainsBluetoothKeyword(name)) return AudioTransport.Bluetooth;
+
+        if (bus.Contains("USB")) return AudioTransport.Usb;
+
         if (bus.Length == 0)
         {
-            if (name.Contains("bluetooth") || name.Contains("hands-free") || name.Contains("handsfree")
-                || name.Contains("蓝牙") || name.Contains("免提")) return AudioTransport.Bluetooth;
             if (name.Contains("usb")) return AudioTransport.Usb;
             return AudioTransport.Unknown;
         }
+
+        if (bus == "SWD" && name.Contains("usb")) return AudioTransport.Usb;
 
         // 已知是板载总线：只有「麦克风」形态才当作内置麦克风（排除立体声混音等线路输入）。
         return formFactor == FormFactorMicrophone ? AudioTransport.BuiltIn : AudioTransport.Other;
     }
 
+    private static bool ContainsBluetoothKeyword(string lowerName) =>
+        lowerName.Contains("bluetooth")
+        || lowerName.Contains("hands-free")
+        || lowerName.Contains("handsfree")
+        || lowerName.Contains("hands free")
+        || lowerName.Contains("蓝牙")
+        || lowerName.Contains("免提")
+        || lowerName.Contains("bth");
+
     public static AudioDeviceInfo Describe(MMDevice device)
     {
         string name;
         try { name = device.FriendlyName ?? ""; } catch { name = ""; }
-        return new AudioDeviceInfo(device.ID, name, TransportOf(device, name));
+        var transport = TransportOf(device, name);
+        // 仅在自动策略可能切往内置麦克风时检查端点静音/零音量，避免对其他端点发起多余 COM 激活。
+        bool usable = transport != AudioTransport.BuiltIn || IsUsableCaptureEndpoint(device);
+        return new AudioDeviceInfo(device.ID, name, transport, usable);
+    }
+
+    /// <summary>检查采集端点是否未被系统静音且音量大于 0；驱动不支持或读取异常时保守放行。</summary>
+    private static bool IsUsableCaptureEndpoint(MMDevice device)
+    {
+        try
+        {
+            if (device.DataFlow != DataFlow.Capture) return true;
+            var volume = device.AudioEndpointVolume;
+            if (volume.Mute) return false;
+            if (volume.MasterVolumeLevelScalar <= 0f) return false;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Debug("audio", $"读取端点音量状态失败，保守放行: {ex.Message}");
+            return true;
+        }
     }
 
     private static AudioTransport TransportOf(MMDevice device, string name)

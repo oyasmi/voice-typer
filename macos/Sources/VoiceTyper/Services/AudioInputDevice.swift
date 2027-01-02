@@ -56,7 +56,7 @@ struct ActiveInputDevice: Equatable {
 }
 
 enum AudioInputDevice {
-    /// 后台监听系统音频设备拓扑变化并维护短 TTL 内存缓存，避免每次按热键在主线程发起 15–30 次同步 CoreAudio IPC。
+    /// 后台监听系统音频设备拓扑变化并维护内存缓存，避免每次按热键在主线程发起 15–30 次同步 CoreAudio IPC。
     private final class TopologyCache: @unchecked Sendable {
         static let shared = TopologyCache()
 
@@ -66,16 +66,22 @@ enum AudioInputDevice {
         private var cachedDevices: [AudioDeviceInfo]?
         private var cachedDefaultInput: AudioDeviceID?
         private var cachedDefaultOutput: AudioDeviceID?
+        private var cachedDefaultOutputTransport: AudioTransport = .unknown
         private var cachedAt: CFAbsoluteTime = 0
-        /// 短 TTL 兜底静音/输入音量这类不触发全局设备列表通知的属性变化。
-        private let ttl: CFAbsoluteTime = 2.0
+        /// 已注册设备列表及默认输入/输出监听器，以事件失效为主，60 秒作为兜底刷新周期。
+        private let ttl: CFAbsoluteTime = 60.0
 
-        func snapshot() -> (devices: [AudioDeviceInfo], defaultInputID: AudioDeviceID?, defaultOutputID: AudioDeviceID?) {
+        func snapshot() -> (
+            devices: [AudioDeviceInfo],
+            defaultInputID: AudioDeviceID?,
+            defaultOutputID: AudioDeviceID?,
+            defaultOutputTransport: AudioTransport
+        ) {
             installListenersIfNeeded()
             let now = CFAbsoluteTimeGetCurrent()
             lock.lock()
             if let devices = cachedDevices, now - cachedAt <= ttl {
-                let result = (devices, cachedDefaultInput, cachedDefaultOutput)
+                let result = (devices, cachedDefaultInput, cachedDefaultOutput, cachedDefaultOutputTransport)
                 lock.unlock()
                 return result
             }
@@ -84,14 +90,16 @@ enum AudioInputDevice {
             let devices = AudioInputDevice.fetchAllInputDevices()
             let defaultInput = AudioInputDevice.defaultInputDeviceID()
             let defaultOutput = AudioInputDevice.defaultOutputDeviceID()
+            let defaultOutputTransport = defaultOutput.map(AudioInputDevice.transport(of:)) ?? .unknown
 
             lock.lock()
             cachedDevices = devices
             cachedDefaultInput = defaultInput
             cachedDefaultOutput = defaultOutput
+            cachedDefaultOutputTransport = defaultOutputTransport
             cachedAt = CFAbsoluteTimeGetCurrent()
             lock.unlock()
-            return (devices, defaultInput, defaultOutput)
+            return (devices, defaultInput, defaultOutput, defaultOutputTransport)
         }
 
         func invalidate() {
@@ -178,25 +186,48 @@ enum AudioInputDevice {
     }
 
     /// 读取当前系统状态并按策略解析；同时返回解析时读到的系统默认输入，供 `deviceToPin` 使用。
-    /// 复用后台事件驱动拓扑缓存，避免热键按下时在主线程发起大量同步 CoreAudio IPC。
+    /// 复用后台事件驱动拓扑缓存，仅在 `.automatic` 命中蓝牙切换分支时按需核验合盖状态与候选内置麦的实时静音/音量。
     static func resolveCurrent(
         policy: AudioInputPolicy
     ) -> (deviceID: AudioDeviceID?, switchedByAuto: Bool, defaultInputID: AudioDeviceID?) {
         let snapshot = TopologyCache.shared.snapshot()
-        // 只有 `.automatic` 需要输出与合盖信息；其余策略不做多余的 CoreAudio/IOKit 查询。
+        let defaultInputID = snapshot.defaultInputID
+        var devices = snapshot.devices
         let outputTransport: AudioTransport
         let lidClosed: Bool
         if case .automatic = policy {
-            outputTransport = snapshot.defaultOutputID.map(transport(of:)) ?? .unknown
-            lidClosed = isLidClosed()
+            outputTransport = snapshot.defaultOutputTransport
+            let defaultInputIsBluetooth = defaultInputID.flatMap { id in
+                devices.first(where: { $0.id == id })?.transport
+            } == .bluetooth
+            if outputTransport == .bluetooth, defaultInputIsBluetooth {
+                lidClosed = isLidClosed()
+                if !lidClosed {
+                    // 仅对候选内置麦克风按需单查一次静音/音量，兼顾 60s 拓扑缓存减负与静音状态实时性。
+                    for index in devices.indices where devices[index].transport == .builtIn {
+                        let d = devices[index]
+                        let usable = isUsableInput(d.id)
+                        if usable != d.isUsableInput {
+                            devices[index] = AudioDeviceInfo(
+                                id: d.id,
+                                uid: d.uid,
+                                name: d.name,
+                                transport: d.transport,
+                                isUsableInput: usable
+                            )
+                        }
+                    }
+                }
+            } else {
+                lidClosed = false
+            }
         } else {
             outputTransport = .unknown
             lidClosed = false
         }
-        let defaultInputID = snapshot.defaultInputID
         let resolved = resolveInput(
             policy: policy,
-            devices: snapshot.devices,
+            devices: devices,
             defaultInputID: defaultInputID,
             defaultOutputTransport: outputTransport,
             lidClosed: lidClosed

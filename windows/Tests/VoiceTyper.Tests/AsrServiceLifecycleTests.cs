@@ -356,4 +356,76 @@ public class AsrServiceLifecycleTests
         await rig.DrainAsync();
         Assert.Equal(2, rig.Engines[0].RecognizeCalls);
     }
+
+    [Fact]
+    public async Task Calibration_PreemptedByActiveSessionAbort_DefersAndRecoversAfterSessionEnds()
+    {
+        var enteredCalibration = new ManualResetEventSlim(false);
+        var releaseCalibration = new ManualResetEventSlim(false);
+        var sampleLengths = new List<int>();
+
+        // 自定义替身：记录每次校准样本数，并在首次校准进入 Recognize 时阻塞等待会话抢占触发 Abort。
+        int callIndex = 0;
+        var engine = new PreemptableCalibrationEngine(samples =>
+        {
+            lock (sampleLengths) sampleLengths.Add(samples.Length);
+            int current = Interlocked.Increment(ref callIndex);
+            if (current == 1)
+            {
+                enteredCalibration.Set();
+                releaseCalibration.Wait(TimeSpan.FromSeconds(5));
+            }
+        });
+
+        using var pump = new AsrPump("VoiceTyper.Test.PreemptCalibrationPump");
+        using var service = new AsrService(
+            locate: _ => MakeBundle(),
+            build: (_, _, _) => engine,
+            schedule: (_, action) => new ManualTimer { Fire = action },
+            pump: pump);
+
+        await service.PreloadAsync();
+        Assert.True(enteredCalibration.Wait(TimeSpan.FromSeconds(5)), "应已进入后台自校准推理");
+
+        // 活跃会话在自校准运行途中抢占，触发 Abort() 使引擎抛出中止异常。
+        var session = service.MakeSession(null);
+        releaseCalibration.Set();
+
+        // 必须识别为被抢占让位，绝不把结果永久写死成默认值。
+        await WaitUntil(() => service.HasPendingCalibration);
+        Assert.Null(service.CalibratedRtf);
+
+        // 会话结束后自动补跑 0.5s 预热 + 2.5s 测速并产出有效 RTF。
+        session.Close();
+        service.SessionEnded();
+        await WaitUntil(() => service.CalibratedRtf is not null);
+        Assert.False(service.HasPendingCalibration);
+
+        lock (sampleLengths)
+        {
+            Assert.True(sampleLengths.Count >= 3);
+            Assert.Equal(AsrService.CalibrationWarmupSamples, sampleLengths[^2]);
+            Assert.Equal(AsrService.CalibrationMeasureSamples, sampleLengths[^1]);
+        }
+    }
+
+    private sealed class PreemptableCalibrationEngine : IAsrEngine
+    {
+        private readonly Action<ReadOnlySpan<float>> _onRecognize;
+        private volatile bool _aborted;
+
+        public PreemptableCalibrationEngine(Action<ReadOnlySpan<float>> onRecognize) => _onRecognize = onRecognize;
+
+        public string Recognize(ReadOnlySpan<float> samples)
+        {
+            _onRecognize(samples);
+            if (_aborted) throw new OperationCanceledException("自校准已被活跃会话抢占中止");
+            return "";
+        }
+
+        public void Abort() => _aborted = true;
+        public void ResetAbort() => _aborted = false;
+        public void SetLanguage(AsrLanguage language) { }
+        public void Dispose() { }
+    }
 }

@@ -231,6 +231,7 @@ internal sealed partial class SetupForm : Form
             };
             Deactivate += (_, _) => StopHotkeyRecording();
             _permissionPollTimer.Tick += (_, _) => OnPollMicProbe?.Invoke();
+            _dirtyDebounceTimer.Tick += (_, _) => FlushPendingDirtyRefresh();
         }
         finally
         {
@@ -720,11 +721,36 @@ internal sealed partial class SetupForm : Form
     {
         if (OnTestLlmCorrection is null) return;
 
+        var baseUrl = _llmBaseUrlField.Text.Trim();
+        var model = _llmModelField.Text.Trim();
+        var apiKey = _llmApiKeyField.Text.Trim();
+        if (baseUrl.Length == 0)
+        {
+            SetMessage(_recognitionMessage, L10n.T("请先填写服务地址（Base URL）。"), MessageTone.Danger);
+            return;
+        }
+        var resolved = LlmEndpoint.Resolve(baseUrl);
+        if (resolved.Url is null)
+        {
+            SetMessage(_recognitionMessage, resolved.ErrorMessage, MessageTone.Danger);
+            return;
+        }
+        if (model.Length == 0)
+        {
+            SetMessage(_recognitionMessage, L10n.T("请填写模型名称。"), MessageTone.Danger);
+            return;
+        }
+        if (apiKey.Length == 0 && !LlmEndpoint.AllowsEmptyApiKey(baseUrl))
+        {
+            SetMessage(_recognitionMessage, L10n.T("请填写 API Key（本机 localhost 服务可留空）。"), MessageTone.Danger);
+            return;
+        }
+
         var llmConfig = new LlmConfig
         {
             Enabled = true,
-            BaseUrl = _llmBaseUrlField.Text.Trim(),
-            Model = string.IsNullOrWhiteSpace(_llmModelField.Text) ? "gpt-4o-mini" : _llmModelField.Text.Trim(),
+            BaseUrl = baseUrl,
+            Model = model,
             Temperature = (double)_llmTemperatureField.Value,
             MaxTokens = (int)_llmMaxTokensField.Value,
             Timeout = (double)_llmTimeoutField.Value,
@@ -732,7 +758,7 @@ internal sealed partial class SetupForm : Form
         };
 
         _llmTestButton.Enabled = false;
-        SetMessage(_recognitionMessage, L10n.T("正在测试纠错..."), MessageTone.Muted);
+        SetMessage(_recognitionMessage, L10n.T("正在测试连接…"), MessageTone.Muted);
         try
         {
             var result = await OnTestLlmCorrection(llmConfig, _llmApiKeyField.Text).ConfigureAwait(true);
@@ -740,7 +766,7 @@ internal sealed partial class SetupForm : Form
         }
         catch (Exception ex)
         {
-            SetMessage(_recognitionMessage, L10n.F("纠错测试失败：{0}", ex.Message), MessageTone.Danger);
+            SetMessage(_recognitionMessage, L10n.F("连接测试失败：{0}", ex.Message), MessageTone.Danger);
         }
         finally
         {
@@ -933,14 +959,55 @@ internal sealed partial class SetupForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // 关闭按钮保留草稿并隐藏到托盘；取消浮窗的临时预览。
         if (e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
+            FlushPendingDirtyRefresh();
+            if (_dirty)
+            {
+                var saveAndClose = new TaskDialogButton(L10n.T("保存并关闭"));
+                var discardAndClose = new TaskDialogButton(L10n.T("放弃更改"));
+                var cancelClose = new TaskDialogButton(L10n.T("取消"));
+                var page = new TaskDialogPage
+                {
+                    Caption = L10n.T("有未保存的更改"),
+                    Heading = L10n.T("关闭窗口前是否保存更改？"),
+                    Text = L10n.T("选择「放弃更改」将恢复为当前已生效的配置，不保留未保存草稿。"),
+                    Icon = TaskDialogIcon.Warning,
+                    Buttons = { saveAndClose, discardAndClose, cancelClose },
+                    DefaultButton = saveAndClose,
+                    AllowCancel = true,
+                };
+                var chosen = TaskDialog.ShowDialog(this, page);
+                if (ReferenceEquals(chosen, saveAndClose))
+                {
+                    _ = SaveAndHideAfterCloseAsync();
+                    return;
+                }
+                if (ReferenceEquals(chosen, discardAndClose))
+                {
+                    DiscardChanges();
+                    Hide();
+                    OnUserClosedWindow?.Invoke();
+                    return;
+                }
+                // 取消关窗：停留在当前页面继续编辑。
+                return;
+            }
             Hide();
             OnUserClosedWindow?.Invoke();
         }
         base.OnFormClosing(e);
+    }
+
+    private async Task SaveAndHideAfterCloseAsync()
+    {
+        await HandleSaveAll().ConfigureAwait(true);
+        if (!_dirty && !IsDisposed)
+        {
+            Hide();
+            OnUserClosedWindow?.Invoke();
+        }
     }
 
     protected override void Dispose(bool disposing)
@@ -949,6 +1016,8 @@ internal sealed partial class SetupForm : Form
         {
             _permissionPollTimer.Stop();
             _permissionPollTimer.Dispose();
+            _dirtyDebounceTimer.Stop();
+            _dirtyDebounceTimer.Dispose();
             _monoFont?.Dispose();
             foreach (var menu in _disposableMenus) menu.Dispose();
             _disposableMenus.Clear();

@@ -13,8 +13,8 @@ enum HotkeyPhysicalState {
 
     /// - Fn：`maskSecondaryFn`。
     /// - 单独修饰键：设备相关的左右位（复用 `ModifierHotkey` 的位定义）。
-    /// - 组合键：先查主键底层 HID 物理状态（`.hidSystemState` 不受主动 tap 吞事件影响），
-    ///   支持用户激活后先松开修饰键、仅按住主键说话；若主键未按下再检查修饰键 flags。
+    /// - 组合键：以主键底层 HID 物理状态为准（`.hidSystemState` 不受主动 tap 吞事件影响），
+    ///   主键已松开时立即返回 `false`，避免修饰键尚未松开导致看门狗误判仍按住。
     static func isHeld(
         _ hotkey: HotkeyConfig,
         flags: UInt64,
@@ -30,7 +30,7 @@ enum HotkeyPhysicalState {
         if let code = HotkeyService.keyCodeValue(for: key) {
             let mainKeyDown = keyStateProvider?(CGKeyCode(code))
                 ?? CGEventSource.keyState(.hidSystemState, key: CGKeyCode(code))
-            if mainKeyDown { return true }
+            return mainKeyDown
         }
         let required = Set(hotkey.modifiers.map { $0.lowercased() })
         let cgFlags = CGEventFlags(rawValue: flags)

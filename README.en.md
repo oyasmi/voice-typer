@@ -51,8 +51,8 @@ VoiceTyper lives quietly in your macOS menu bar or Windows system tray. **Rememb
   Add names, brands, and technical jargon (with optional phonetic hints) in **Settings → Vocabulary** so local recognition favors your exact spellings.
 - **🎧 Built for real desktop workflows**  
   Never steals focus; press <kbd>Esc</kbd> anytime to discard; avoids degrading Bluetooth headphone audio by using your built-in mic; supports **hold-to-talk** and **press-to-toggle**; keeps the last 20 transcripts in a dedicated history window.
-- **🧠 Optional AI with strict safety ceilings**  
-  **AI proofreading** and **Rewrite & Reply** are off by default and work with any OpenAI-compatible endpoint (presets for OpenAI, DeepSeek, Qwen/DashScope, SiliconFlow, and local Ollama). Read-only, unconfirmed, or truncated outputs never overwrite your text — they open in a result card and stage to your clipboard (auto-restoring your previous clipboard 30s after close).
+- **🧠 Ready-to-use AI with strict safety ceilings**  
+  **Rewrite & Reply** is enabled by default (with one-step AI provider setup right inside onboarding, plus optional **AI proofreading**) and works with any OpenAI-compatible endpoint (presets for OpenAI, DeepSeek, Qwen/DashScope, SiliconFlow, and keyless local Ollama). Without an AI model configured, offline dictation works with zero overhead while protecting active selections from accidental overwrites. Read-only, unconfirmed, or truncated outputs open in a result card (with one-click copy) and stage to your clipboard (auto-restoring your previous clipboard 30s after close).
 
 ---
 
@@ -68,9 +68,9 @@ VoiceTyper lives quietly in your macOS menu bar or Windows system tray. **Rememb
 
 ### Quick Start
 
-1. **Guided one-time setup**: Launch VoiceTyper and follow the four-step guide — grant permissions (Microphone, Input Monitoring, Accessibility on macOS; Microphone check on Windows), let the ~240 MB model download automatically in the background, and run a live test dictation inside the guide.
+1. **Guided one-time setup**: Launch VoiceTyper and follow the five-step guide — grant permissions (Microphone, Input Monitoring, Accessibility on macOS; Microphone check on Windows), let the ~240 MB model download in the background while optionally connecting an AI provider (or skip to stay offline-only), and run a live test dictation inside the guide.
 2. **Hold, speak, release**: Place your cursor anywhere, hold the hotkey, speak once the overlay appears, and release to insert (taps under 0.3s are ignored).
-3. **Turn on Rewrite & Reply (optional)**: Configure a model in **Settings → Rewrite & Reply**, then highlight any text and press the same hotkey to rewrite or reply (see [macOS Rewrite & Reply](macos/README.en.md#rewrite--reply-optional-off-by-default) / [Windows Rewrite & Reply](windows/README.en.md#rewrite--reply-optional-off-by-default)).
+3. **Highlight to Rewrite or Reply**: Once an AI model is configured, highlight any text and press the same hotkey to rewrite in place or get a reply card (see [macOS Guide](macos/README.en.md) / [Windows Guide](windows/README.en.md)).
 
 ---
 
@@ -81,8 +81,8 @@ Spoken audio carries far more personal context than written text. **Local, on-de
 | Mode | Audio handling | What leaves your device | Local & security safeguards |
 | --- | --- | --- | --- |
 | **Dictate (default)** | Processed strictly in RAM — never saved or uploaded | **Nothing** (fully offline once the model is ready) | Zero transcript logging; recent history lives in RAM only; macOS skips password fields automatically |
-| **AI proofreading (off by default)** | Same — **audio is never sent** | Only recognized text, custom vocabulary & low-confidence hints | API keys encrypted in macOS Keychain / Windows DPAPI; point at local Ollama to stay 100% offline |
-| **Rewrite & Reply (off by default)** | Same — **audio is never sent** | Only active selection & spoken instruction (no personal vocabulary) | Reads selection only on hotkey press (never polls in background); blocks password fields, protected clipboards & Windows terminals; never logged |
+| **AI proofreading (optional)** | Same — **audio is never sent** | Only recognized text, custom vocabulary & low-confidence hints | API keys encrypted in macOS Keychain / Windows DPAPI; point at local Ollama to stay 100% offline |
+| **Rewrite & Reply (on by default once model configured)** | Same — **audio is never sent** | Only active selection & spoken instruction (no personal vocabulary) | Reads selection only on hotkey press (never polls in background); blocks password fields, protected clipboards & terminals; never logged |
 
 > Update checks run only when you trigger them manually; optional local proofreading trace logs are off by default and never uploaded.
 

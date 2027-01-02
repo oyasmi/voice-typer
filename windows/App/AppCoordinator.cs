@@ -333,6 +333,14 @@ internal sealed class AppCoordinator : IDisposable
             _hud.ProgressPainted = (ready, timestamp) => _controller?.NoteHudPainted(ready, timestamp);
             _resultCard = new ResultCardForm(_config.UI);
             _resultCard.OnDismissRequested = _ => _controller?.NotifyResultCardDismissed();
+            _resultCard.OnCopyRequested = text => _textInsertion.CopyToClipboard(text);
+            _resultCard.OnCopiedStateChanged = copied =>
+            {
+                if (_resultCard is { IsCardVisible: true } card)
+                {
+                    _controller?.SetResultCardKeyState(true, card.IsEnterArmed, copied);
+                }
+            };
         }
         else
         {
@@ -379,7 +387,12 @@ internal sealed class AppCoordinator : IDisposable
             var endpoint = LlmEndpoint.Resolve(draft.Llm.BaseUrl);
             if (endpoint.Url is null) throw new InvalidOperationException(endpoint.ErrorMessage);
             if (string.IsNullOrWhiteSpace(draft.Llm.Model))
-                throw new InvalidOperationException(L10n.T("启用智能纠错时必须填写模型名称。"));
+                throw new InvalidOperationException(L10n.T("启用智能校对时必须填写模型名称。"));
+        }
+        else if (!string.IsNullOrWhiteSpace(draft.Llm.BaseUrl))
+        {
+            var endpoint = LlmEndpoint.Resolve(draft.Llm.BaseUrl);
+            if (endpoint.Url is null) throw new InvalidOperationException(endpoint.ErrorMessage);
         }
         if (draft.Assist.Enabled)
         {
@@ -531,14 +544,14 @@ internal sealed class AppCoordinator : IDisposable
     {
         AssistConfigIssueKind.MissingBaseUrl => source == AssistLlmSource.Custom
             ? L10n.T("请填写独立服务的 Base URL。")
-            : L10n.T("请先在「智能纠错」页配置服务地址，或切换为「完全独立配置」。"),
+            : L10n.T("请先在「智能校对」页配置服务地址，或切换为「完全独立配置」。"),
         AssistConfigIssueKind.InvalidBaseUrl => result.DetailMessage ?? L10n.T("Base URL 无法解析为合法请求地址。"),
         AssistConfigIssueKind.MissingModel => source == AssistLlmSource.ReuseCorrection
-            ? L10n.T("请先在「智能纠错」页填写模型名称，或选择「同服务商，仅换用更强模型」。")
+            ? L10n.T("请先在「智能校对」页填写模型名称，或选择「同服务商，仅换用更强模型」。")
             : L10n.T("请填写模型名称。"),
         AssistConfigIssueKind.MissingApiKey => source == AssistLlmSource.Custom
             ? L10n.T("请填写独立 API Key（本机 localhost 服务可留空）。")
-            : L10n.T("请先在「智能纠错」页填写 API Key，或切换为「完全独立配置」。"),
+            : L10n.T("请先在「智能校对」页填写 API Key，或切换为「完全独立配置」。"),
         _ => L10n.T("模型配置不完整。"),
     };
 
@@ -816,8 +829,15 @@ internal sealed class AppCoordinator : IDisposable
     {
         if (_recognitionHistoryForm is null)
         {
-            _recognitionHistoryForm = new RecognitionHistoryForm(_recognitionHistory, CopyRecognitionText,
-                () => _tray.SetLastResultAvailable(_recognitionHistory.LatestText is not null));
+            _recognitionHistoryForm = new RecognitionHistoryForm(
+                _recognitionHistory,
+                CopyRecognitionText,
+                () => _tray.SetLastResultAvailable(_recognitionHistory.LatestText is not null),
+                entry =>
+                {
+                    OpenSetup(SetupTab.Vocabulary);
+                    _setupForm?.OpenAddVocabularyFromHistory(entry);
+                });
             _recognitionHistoryForm.FormClosed += (_, _) => _recognitionHistoryForm = null;
             _recognitionHistoryForm.Show();
         }
@@ -1302,7 +1322,7 @@ internal sealed class AppCoordinator : IDisposable
             };
             var elapsed = L10n.F("耗时 {0:F2} 秒", sw.Elapsed.TotalSeconds);
             var preview = L10n.F("返回结果：{0}", result.Text);
-            var header = L10n.F("{0}（{1}）", L10n.T("纠错测试成功，配置可用。"), elapsed);
+            var header = L10n.F("{0}（{1}）", L10n.T("连接测试成功，配置可用。"), elapsed);
             return new LlmTestResult(true, $"{header}\n{preview}\n{detail}");
         }
         catch (Exception ex)
@@ -1676,11 +1696,13 @@ internal sealed class AppCoordinator : IDisposable
             return;
         }
 
+        var (corrStatus, corrKey) = LoadCachedApiKey(SecretSlot.LlmCorrection);
         var model = new OnboardingModel
         {
             HotkeyDisplay = _config.Hotkey.DisplayString,
             HotkeyMode = _config.Hotkey.ModeValue,
         };
+        model.LoadInitialAiSetup(_config, corrStatus == SecretReadStatus.Ok ? corrKey : "");
         var form = new OnboardingForm(model)
         {
             OnRetryMicProbe = () => ProbeMicrophone(isFirstProbe: false),
@@ -1691,6 +1713,13 @@ internal sealed class AppCoordinator : IDisposable
             OnStopMicTest = () => StopMicTest(),
             OnOpenHotkeySettings = () => OpenSetup(SetupTab.Hotkey),
             OnSelectInterfaceLanguage = SwitchInterfaceLanguageFromOnboarding,
+            OnTestAiConnection = TestLlmCorrectionAsync,
+            OnSaveAiSetup = draft =>
+            {
+                SaveAiSetupFromOnboarding(draft);
+                return Task.CompletedTask;
+            },
+            OnSkipAiSetup = SkipAiSetupFromOnboarding,
         };
         model.OnRefreshStatus = () => ProbeMicrophone(isFirstProbe: false);
         model.OnFinish = () => form.Close();
@@ -1715,6 +1744,35 @@ internal sealed class AppCoordinator : IDisposable
         if (_setupForm is { Visible: true } && !_userOpenedSetup) _setupForm.Hide();
         SyncOnboarding();
         form.Present();
+    }
+
+    private void SaveAiSetupFromOnboarding(OnboardingAiSetupDraft draft)
+    {
+        var updated = _config.Clone();
+        updated.Llm.BaseUrl = draft.BaseUrl;
+        updated.Llm.Model = draft.Model;
+        updated.Llm.Enabled = draft.EnableCorrection;
+        updated.Assist.Enabled = draft.EnableAssist;
+        updated.Assist.LlmSourceValue = AssistLlmSource.ReuseCorrection;
+        SaveRecognition(updated, draft.ApiKey);
+    }
+
+    private void SkipAiSetupFromOnboarding()
+    {
+        // 仅在尚未配置主服务商时显式对齐离线听写默认状态，不误伤已有配置用户。
+        if (!string.IsNullOrWhiteSpace(_config.Llm.BaseUrl)) return;
+        if (!_config.Llm.Enabled && _config.Assist.Enabled) return;
+        var updated = _config.Clone();
+        updated.Llm.Enabled = false;
+        updated.Assist.Enabled = true;
+        try
+        {
+            SaveRecognition(updated, null);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("coordinator", $"引导页跳过 AI 配置保存失败：{ex.GetType().Name}");
+        }
     }
 
     private void SyncOnboarding()

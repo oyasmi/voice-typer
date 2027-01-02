@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using VoiceTyper.Asr;
 using VoiceTyper.Core;
 using VoiceTyper.Llm;
 using Xunit;
@@ -226,5 +227,45 @@ public class VocabularyTests
 
         Assert.Equal(input, output);
         Assert.True(sw.ElapsedMilliseconds < 200, $"线性 NFA 匹配超时: {sw.ElapsedMilliseconds}ms");
+    }
+
+    [Fact]
+    public void ReconcileHints_PreservesSingleCharHintsAnchoredToReplacedAliasNeighbor()
+    {
+        var replacer = Replacer(new()
+        {
+            new("Claude", "克劳德"),
+            new("VoiceTyper", "语音打字"),
+        });
+
+        // 1. 右侧上下文锚点为 alias 首字（"在克" 备选 "再克"，正文 "在克劳德里" → "在Claude里"）
+        var rightAnchorHints = new[]
+        {
+            new AcousticHint("在克", new[] { "再克" }, 0.4),
+            new AcousticHint("克劳德", new[] { "可劳德" }, 0.3), // 完整 alias 仍应丢弃
+        };
+        var (rightActive, rightDropped) = replacer.ReconcileHints(rightAnchorHints, "在Claude里");
+        Assert.Equal(1, rightDropped);
+        Assert.Single(rightActive);
+        Assert.Equal("在Claude", rightActive[0].Surface);
+        Assert.Equal(new[] { "再Claude" }, rightActive[0].Alternatives);
+
+        // 再次调用保持幂等
+        var (idempotentActive, idempotentDropped) = replacer.ReconcileHints(rightActive, "在Claude里");
+        Assert.Equal(0, idempotentDropped);
+        Assert.Single(idempotentActive);
+        Assert.Equal("在Claude", idempotentActive[0].Surface);
+        Assert.Equal(new[] { "再Claude" }, idempotentActive[0].Alternatives);
+
+        // 2. 左侧上下文锚点为 alias 尾字（"德在" 备选 "德再"，正文 "克劳德在写" → "Claude在写"）
+        var leftAnchorHints = new[]
+        {
+            new AcousticHint("德在", new[] { "德再" }, 0.4),
+        };
+        var (leftActive, leftDropped) = replacer.ReconcileHints(leftAnchorHints, "Claude在写");
+        Assert.Equal(0, leftDropped);
+        Assert.Single(leftActive);
+        Assert.Equal("Claude在", leftActive[0].Surface);
+        Assert.Equal(new[] { "Claude再" }, leftActive[0].Alternatives);
     }
 }

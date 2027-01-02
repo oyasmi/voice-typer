@@ -138,7 +138,7 @@ internal sealed class AssistConfig
     };
 
     [YamlMember(Alias = "enabled")]
-    public bool Enabled { get; set; } = false;
+    public bool Enabled { get; set; } = true;
 
     [YamlMember(Alias = "trigger")]
     public string Trigger { get; set; } = "shared_hotkey";
@@ -378,7 +378,7 @@ internal static class AssistLlmResolver
         }
 
         var trimmedKey = rawKey.Trim();
-        if (trimmedKey.Length == 0)
+        if (trimmedKey.Length == 0 && !LlmEndpoint.AllowsEmptyApiKey(trimmedBaseUrl))
         {
             return new AssistResolveResult(null, AssistConfigIssueKind.MissingApiKey);
         }

@@ -107,7 +107,7 @@ internal static class CtcPrefixBeamSearch
         for (; frame < numFrames; frame++)
         {
             var row = logits.Slice(frame * vocabSize, vocabSize);
-            float maxNonBlank = RowMax(row[1..]);
+            float maxNonBlank = search.ScanNonBlankBlocks(row);
             nonBlankMaxima[frame] = maxNonBlank;
             search.Advance(row, maxNonBlank);
         }
@@ -147,6 +147,8 @@ internal static class CtcPrefixBeamSearch
         private readonly List<int> _frameCandidates = new(32);
         private readonly List<int> _hypothesisCandidates = new(40);
         private readonly List<(int Token, float Score)> _topCandidates = new(16);
+        /// <summary>本帧按 <see cref="ScanBlock"/> 分块预计算的各块非 blank 最大值，供帧入口与候选收集单遍复用。</summary>
+        private readonly float[] _blockMaxima;
 
         /// <summary>至少一帧的普通 token 达到帧最高分并超过 blank。</summary>
         public bool HasRegularPeak { get; private set; }
@@ -157,6 +159,8 @@ internal static class CtcPrefixBeamSearch
             _graph = graph;
             _classes = classes;
             _parameters = parameters;
+            int blockCount = vocabSize > 1 ? (vocabSize - 1 + ScanBlock - 1) / ScanBlock : 0;
+            _blockMaxima = new float[blockCount];
             CurrentBeam = new List<Hypothesis>(parameters.BeamWidth);
             _nextBeam = new List<Hypothesis>(parameters.BeamWidth);
         }
@@ -177,6 +181,24 @@ internal static class CtcPrefixBeamSearch
 
         private bool Admits(ReadOnlySpan<float> row, int k, double peak) =>
             _classes.IsRegular[k] && (double)row[k] - peak >= -_parameters.AcousticGate;
+
+        /// <summary>
+        /// 单遍按 <see cref="ScanBlock"/> 向量化计算各分块非 blank 最大值并返回全局最大值；
+        /// 若本帧未跳过，<see cref="CollectFrameCandidates"/> 直接复用 <see cref="_blockMaxima"/> 免去二次全词表扫描。
+        /// </summary>
+        public float ScanNonBlankBlocks(ReadOnlySpan<float> row)
+        {
+            float maxNonBlank = float.NegativeInfinity;
+            int blockIndex = 0;
+            for (int blockStart = 1; blockStart < _vocabSize; blockStart += ScanBlock)
+            {
+                int blockEnd = Math.Min(blockStart + ScanBlock, _vocabSize);
+                float blockMax = RowMax(row[blockStart..blockEnd]);
+                _blockMaxima[blockIndex++] = blockMax;
+                if (blockMax > maxNonBlank) maxNonBlank = blockMax;
+            }
+            return maxNonBlank;
+        }
 
         public void Advance(ReadOnlySpan<float> row, float maxNonBlank)
         {
@@ -277,11 +299,12 @@ internal static class CtcPrefixBeamSearch
             // 先用单精度粗筛（向下取整保证不漏），再交给 Admits 按双精度精确判定。
             float floor = MathF.BitDecrement((float)(peak - _parameters.AcousticGate));
             _topCandidates.Clear();
-            // 分块扫描：整块最大值都在门限外就跳过。门限内的 token 每帧通常只有个位数。
+            // 复用帧入口已算好的各块最大值：整块都在门限外时直接跳过，避免二次全词表 SIMD 扫描。
+            int blockIndex = 0;
             for (int blockStart = 1; blockStart < _vocabSize; blockStart += ScanBlock)
             {
                 int blockEnd = Math.Min(blockStart + ScanBlock, _vocabSize);
-                if (RowMax(row[blockStart..blockEnd]) < floor) continue;
+                if (_blockMaxima[blockIndex++] < floor) continue;
                 for (int k = blockStart; k < blockEnd; k++)
                 {
                     float score = row[k];

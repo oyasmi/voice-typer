@@ -52,6 +52,21 @@ struct ASRSessionTimings: Equatable {
     var asrHintCount = 0
 }
 
+/// 量化音频电平 / 环境底噪四档分桶（严格零文本枚举，与 Windows `AudioLevelBucket` 对齐）。
+enum AudioLevelBucket: String, Equatable, Sendable {
+    case silent
+    case low
+    case normal
+    case high
+
+    nonisolated static func classify(rms: Float) -> AudioLevelBucket {
+        if rms < AppConstants.silenceRMSThreshold { return .silent }
+        if rms < 0.02 { return .low }
+        if rms < 0.15 { return .normal }
+        return .high
+    }
+}
+
 /// 一次听写的耗时与结果摘要，收尾时以一行日志输出（`summaryLine()`）。
 ///
 /// **本结构体禁止新增任何承载用户文本的字段**（识别文本、LLM 输出、窗口标题等）：
@@ -176,6 +191,11 @@ struct DictationMetrics {
     var assistDisposition: ResultDestination?
     /// 结果去向裁决依据。
     var assistDispositionBy: AssistDispositionReason?
+    /// 录音峰值电平分桶与环境底噪分桶（严格零文本枚举）。
+    var peakLevel: AudioLevelBucket?
+    var noiseFloor: AudioLevelBucket?
+    /// 零隐私粗粒度前台应用语境分类。
+    var scene: AppSceneCategory?
 
     init(sessionID: UInt16, mode: HotkeyMode, hotkey: HotkeyKind, pressedAt: UInt64) {
         self.sessionID = sessionID
@@ -259,7 +279,22 @@ struct DictationMetrics {
         if timings.previewAborted {
             fields.append(("preview_abort", "1"))
         }
+        if let peakLevel {
+            fields.append(("peak_lvl", peakLevel.rawValue))
+        }
+        if let noiseFloor {
+            fields.append(("noise_lvl", noiseFloor.rawValue))
+        }
+        if let scene {
+            fields.append(("scene", scene.rawValue))
+        }
         return "dictation " + fields.map { "\($0.0)=\($0.1)" }.joined(separator: " ")
+    }
+
+    /// 有效 `release_to_done` 耗时（毫秒）；用于进程内滚动 P50/P95 统计。
+    var releaseToDoneMs: UInt64? {
+        guard let nanos = Self.interval(releasedAt, doneAt) else { return nil }
+        return nanos / 1_000_000
     }
 
     private static func interval(_ from: UInt64?, _ to: UInt64?) -> UInt64? {
@@ -284,21 +319,147 @@ struct DictationMetrics {
         let preview = timings.previewDeliveredCount == 0
             ? "-" : Self.ms(timings.previewDeliveredNanos / UInt64(timings.previewDeliveredCount))
         let audio = String(format: "%.1fs", locale: Locale(identifier: "en_US_POSIX"), Double(timings.receivedSamples) / 16_000.0)
-        return "\(formatter.string(from: timestamp))  [\(outcome.rawValue)]  audio=\(audio) ready=\(ready)ms done=\(done)ms asr=\(asr)ms wait=\(queue)ms preview=\(preview)ms"
+        var parts = [
+            "\(formatter.string(from: timestamp))  [\(outcome.rawValue)]  audio=\(audio) ready=\(ready)ms done=\(done)ms asr=\(asr)ms wait=\(queue)ms preview=\(preview)ms"
+        ]
+        if let llmNanos = Self.interval(timings.llmStartedAt, timings.llmCompletedAt) {
+            parts.append("llm=\(Self.ms(llmNanos))ms")
+        }
+        if let llmFail = timings.llmFallbackReason {
+            parts.append("llm_fail=\(llmFail.rawValue)")
+        }
+        if let selNanos = selectionProbeNanos {
+            parts.append("sel=\(Self.ms(selNanos))ms")
+        }
+        if intent != .dictate {
+            parts.append("intent=\(intent.rawValue)")
+        }
+        if let disp = assistDisposition {
+            if let by = assistDispositionBy {
+                parts.append("disp=\(disp.rawValue)(\(by.rawValue))")
+            } else {
+                parts.append("disp=\(disp.rawValue)")
+            }
+        }
+        if let fail = assistFailure {
+            parts.append("as_fail=\(fail.rawValue)")
+        }
+        if let verify = insertVerify, verify != .ok {
+            parts.append("verify=\(verify.rawValue)")
+        }
+        if let peakLevel, peakLevel == .silent || (outcome == .empty && peakLevel == .low) {
+            parts.append("peak=\(peakLevel.rawValue)")
+        }
+        if let noiseFloor, noiseFloor == .high {
+            parts.append("noise=\(noiseFloor.rawValue)")
+        }
+        return parts.joined(separator: " ")
     }
 }
 
-/// 内存最近 20 条零文本耗时记录，供设置页诊断面板查看与一键复制（绝不记录任何识别或选区文本）。
+/// 内存最近 20 条零文本耗时记录与进程内滚动健康统计，供设置页诊断面板查看与一键复制（绝不记录任何识别或选区文本）。
 @MainActor
 final class RecentMetricsHistory {
     static let capacity = 20
+    private static let maxLatencySamples = 500
+
+    private struct CachedSnapshot: Sendable {
+        let lines: [String]
+        let summaryStats: String
+        let rawTelemetryLines: [String]
+    }
+
+    private nonisolated static let cacheLock = NSLock()
+    private nonisolated(unsafe) static var latestSnapshot: CachedSnapshot?
+
     private(set) var lines: [String] = []
+    private(set) var rawSummaryLines: [String] = []
+    private(set) var totalSessions = 0
+    private(set) var insertedCount = 0
+    private(set) var resultCardCount = 0
+    private(set) var fallbackCount = 0
+    private(set) var failedCount = 0
+    private var releaseToDoneSamplesMs: [UInt64] = []
+
+    var releaseToDoneP50Ms: UInt64? {
+        Self.percentile(releaseToDoneSamplesMs, q: 0.50)
+    }
+
+    var releaseToDoneP95Ms: UInt64? {
+        Self.percentile(releaseToDoneSamplesMs, q: 0.95)
+    }
 
     func record(_ metrics: DictationMetrics, at timestamp: Date = Date()) {
         lines.insert(metrics.briefLine(at: timestamp), at: 0)
         if lines.count > Self.capacity {
             lines.removeLast(lines.count - Self.capacity)
         }
+        rawSummaryLines.insert(metrics.summaryLine(), at: 0)
+        if rawSummaryLines.count > Self.capacity {
+            rawSummaryLines.removeLast(rawSummaryLines.count - Self.capacity)
+        }
+
+        totalSessions += 1
+        switch metrics.outcome {
+        case .inserted:
+            insertedCount += 1
+        case .resultCard:
+            resultCardCount += 1
+        case .focusChanged:
+            fallbackCount += 1
+        case .failed, .startFailed, .insertFailed, .assistFailed:
+            failedCount += 1
+        default:
+            break
+        }
+        if metrics.timings.llmResult == .fellBack, metrics.outcome != .focusChanged {
+            fallbackCount += 1
+        }
+
+        let isEffectiveCompletion: Bool
+        switch metrics.outcome {
+        case .cancelled, .discarded, .gestureCancelled, .interrupted:
+            isEffectiveCompletion = false
+        default:
+            isEffectiveCompletion = true
+        }
+        if isEffectiveCompletion, let doneMs = metrics.releaseToDoneMs {
+            releaseToDoneSamplesMs.append(doneMs)
+            if releaseToDoneSamplesMs.count > Self.maxLatencySamples {
+                releaseToDoneSamplesMs.removeFirst(releaseToDoneSamplesMs.count - Self.maxLatencySamples)
+            }
+        }
+
+        let snapshot = CachedSnapshot(
+            lines: lines,
+            summaryStats: summaryStatsLine(),
+            rawTelemetryLines: rawSummaryLines
+        )
+        Self.cacheLock.lock()
+        Self.latestSnapshot = snapshot
+        Self.cacheLock.unlock()
+    }
+
+    func summaryStatsLine() -> String {
+        let p50 = releaseToDoneP50Ms.map { "\($0)ms" } ?? "-"
+        let p95 = releaseToDoneP95Ms.map { "\($0)ms" } ?? "-"
+        return "total=\(totalSessions) inserted=\(insertedCount) card=\(resultCardCount) fallback=\(fallbackCount) failed=\(failedCount) release_to_done_p50=\(p50) release_to_done_p95=\(p95)"
+    }
+
+    nonisolated fileprivate static func cachedTelemetry(matching recentLines: [String]) -> (summaryStats: String, rawTelemetryLines: [String])? {
+        guard !recentLines.isEmpty else { return nil }
+        cacheLock.lock()
+        let cached = latestSnapshot
+        cacheLock.unlock()
+        guard let cached, cached.lines == recentLines else { return nil }
+        return (cached.summaryStats, cached.rawTelemetryLines)
+    }
+
+    private static func percentile(_ values: [UInt64], q: Double) -> UInt64? {
+        guard !values.isEmpty else { return nil }
+        let sorted = values.sorted()
+        let rank = max(1, Int(ceil(Double(sorted.count) * q)))
+        return sorted[min(sorted.count - 1, rank - 1)]
     }
 }
 
@@ -313,8 +474,16 @@ enum DiagnosticsReport {
         language: ASRLanguage,
         llmEnabled: Bool,
         assistEnabled: Bool,
-        recentLines: [String]
+        recentLines: [String],
+        summaryStats: String? = nil,
+        rawTelemetryLines: [String] = []
     ) -> String {
+        let resolvedCache = (summaryStats == nil && rawTelemetryLines.isEmpty)
+            ? RecentMetricsHistory.cachedTelemetry(matching: recentLines)
+            : nil
+        let effectiveStats = summaryStats ?? resolvedCache?.summaryStats
+        let effectiveRawLines = rawTelemetryLines.isEmpty ? (resolvedCache?.rawTelemetryLines ?? []) : rawTelemetryLines
+
         var rows = [
             "VoiceTyper macOS \(appVersion)",
             "OS: \(osVersion)",
@@ -328,6 +497,16 @@ enum DiagnosticsReport {
             rows.append("  (none)")
         } else {
             for line in recentLines {
+                rows.append("  \(line)")
+            }
+        }
+        if let effectiveStats, !effectiveStats.isEmpty {
+            rows.append("Summary Stats:")
+            rows.append("  \(effectiveStats)")
+        }
+        if !effectiveRawLines.isEmpty {
+            rows.append("Raw Telemetry (eval_desktop compatible):")
+            for line in effectiveRawLines {
                 rows.append("  \(line)")
             }
         }

@@ -88,7 +88,7 @@ VoiceTyper macOS 为**单进程、前后端一体、默认完全离线**的菜�
 | D8 | 插入与密码框保护 | 优先 AX 写入，**`AXWebArea` 及浏览器/Electron/JetBrains/微信直走粘贴**，`kAXValue` 限用于 `AXTextField`/`AXComboBox` 保护富文本与 Undo 栈；密码框与安全输入自动拒止听写且绝不发云端 LLM。 |
 | D9 | HUD 渲染与「不显示」语义 | **严禁对 `NSVisualEffectView` 做 `layer.transform`**；HUD 保持完全鼠标穿透（`ignoresMouseEvents = true`）；「不显示」仅隐藏过程态，保留错误、无语音与主动复制提示。 |
 | D10 | 版本更新 | 仅菜单手动「检查更新…」，**不引入 Sparkle、不做后台联网轮询**。 |
-| D11 | 改写与回复边界 | 默认关闭（`assist.enabled = false`），遵循 `INV-1`–`INV-6`（零静默读屏、零指令污染、选区可编辑性硬上限、原地替换走 `replaceSelection` 一步撤销、回复与只读/无法确认走不抢焦点 `ResultCardController` + 关卡后 30s 剪贴板恢复）。 |
+| D11 | 改写与回复边界 | 新装默认开启（`assist.enabled = true`，未配置 AI 时共享热键仅做零延迟只读 L1 保护选区，跳过 L2 剪贴板），遵循 `INV-1`–`INV-6`（零静默读屏、零指令污染、选区可编辑性硬上限、原地替换走 `replaceSelection` 一步撤销、回复与只读/无法确认走不抢焦点 `ResultCardController` + 顶部重复制按钮 + 关卡后 30s 剪贴板恢复）。 |
 | D12 | 版本号口径 | 双端同步发布，当前源码版本号 **3.7.2**（CI `release.yml` 强制校验 `MARKETING_VERSION` 与 Windows `<Version>` 一致）。 |
 
 ---
@@ -150,3 +150,12 @@ VoiceTyper macOS 为**单进程、前后端一体、默认完全离线**的菜�
 - **CI 与双端对齐**：新增 [checks.yml](../.github/workflows/checks.yml) 静态门禁；`generate_xcodeproj.rb` 保留 `Package.resolved`；`fetch_model.sh` 补齐镜像回退与碎片清理；`build_xcode.sh` 校验 `Info.plist` 与提示词；更新 `THIRD_PARTY_LICENSES.txt`；对齐未配置快捷菜单跳设置、本机回环免 Key、`maxTokens`/`timeout` 上限与自定义空闲卸载分钟展示。
 - **性能与 Assist 判定**：共享 `OpenAIChatClient.warmUp`（30s 节流无密钥 `HEAD /`）并在录音开始时预热；`ASRService` 支持会话抢占加载后静音预热；`AUHALCaptureEngine` 原生 16 kHz 旁路 `AVAudioConverter`；`SelectionCaptureService` 菜单栏优先探测索引 3 并先查 `AXLengthForTextMarkerRange`；`AdaptiveMultichannelDownmixer` 底噪门限升至 `1e-3` 并按块时长归一化 EMA（`tau = 0.0144 / 0.12 / 0.0232`）；按 [008 规格](../dev-docs/specs/008-assist-reliability/design.md) 细化占位符、编辑动词、分隔线豁免、围栏代码、`<output>` 保护、`\u3000` 缩进与首部 `<think` 流式缓冲。
 - **验证口径**：S/E（Linux 静态核验）：`project.pbxproj` 双向同步 141/141、Swift 括号配平与 `Strings+en.swift` 键集/占位符/风格检查通过、`test_eval_desktop.py` 2/2 通过、双端提示词逐字节一致；C/V（macOS 原生 Xcode 编译、单元测试、`VOICETYPER_REQUIRE_MODEL=1` 与 Apple Silicon 真机）待执行。
+
+## 开箱 AI 引导、配置减负、低延迟与可观测性补充（2027-01-02）
+
+对照 [009 规格](../dev-docs/specs/009-ux-speed-observability/design.md) 完成双端体验、性能与健壮性迭代：
+
+- **开箱体验与配置解耦**：`assist.enabled` 新装默认开启并升级五步首启引导（新增「AI 增强」一站式预设配置、欢迎页实时下载进度与输入监控一键重启续接）；方案 A 解耦主服务商连接输入与 `llm.enabled`，修复跨页未保存草稿隔离并折叠高级参数；`AssistLLMResolver` 贯通本机回环免 API Key（空 Key 省略 `Authorization` 头）；拆分 `ResultCardController.swift`（新增可点击「复制」按钮）与 `HistoryWindowController.swift`（新增「添加为词汇…」直达并支持无 `heard` 直接加新词）；`HUDAnchorResolver` 在 `nearCursor` 回退鼠标时锁定焦点窗口所在屏幕防双屏漂移，HUD 等待 >2s 动态读秒，提示音补齐 150ms 防闪门禁。
+- **速度、热词与系统健壮性**：`TopologyCache` 放宽至事件失效驱动（60s 兜底 TTL）并预热 `ReadyCuePlayer`；`ContextGraph` 采用 `anchorDepth` 修复嵌套长热词偏置归零，`CTCPrefixBeamSearch` 合并单遍 256-block SIMD 扫描，`VocabularyReplacer.reconcileHints` 支持邻接 alias 重锚定；非蓝牙输入在停口静音补刷完成后智能跳过 150ms 松键补录；剪贴板快照移除首项为空豁免严守 16MB 硬上限并增设 L2 150ms 迟到写看护；独立热键在整行复制 IDE 空选区跳过 L2 复制，兼容 Dvorak 结果卡粘贴键码与组合键 HID 主键释放判定；`OpenAIChatClient` 适配 OpenAI `o1/o3/o4/gpt-5` 协议与思考模型预算，`ResultDisposition.isExplicitReply` 保留句末问号信号并泛化称谓代拟保护。
+- **零文本可观测性 2.0 与门禁**：`DictationMetrics` 新增量化 `AudioLevelBucket`（峰值/底噪）与 `scene`，升级 `briefLine()`、`RecentMetricsHistory` 滚动 P50/P95 统计与含完整 `summaryLine()` 的 `DiagnosticsReport`；`checks.yml` 补齐 `LP()`、Windows L10n 与完整工程资源同步门禁。
+- **验证口径**：S/C/E（macOS Apple Silicon 原生，macOS 15.8.3 / Xcode 26.3）：`checks.yml` 全套门禁通过（143 Swift 文件同步、637 L10n + 7 LP 键零缺失、`test_eval_desktop.py` 4/4），原生 `xcodebuild test` **540 项测试（含真实 SenseVoice 模型端到端与流式金标准）539 通过、1 项可选热词离线评估按预期跳过、0 失败、0 编译警告**；V（多显示器光标、权限重启续接与多宿主交互观感）待真机手工复核。

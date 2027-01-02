@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using System.Threading;
 using VoiceTyper.Support;
 using static VoiceTyper.Support.NativeMethods;
 
@@ -26,10 +27,17 @@ internal static class ReadyCuePlayer
         return handle.AddrOfPinnedObject();
     });
 
-    /// <summary>异步播放一声轻巧的就绪提示音；在无声卡或受限环境下静默忽略失败。</summary>
+    private static readonly WaitCallback PlayWorkItem = _ => PlayOnThreadPool();
+
+    /// <summary>经线程池异步触发就绪提示音，避免休眠蓝牙/HDMI 声卡唤醒阻塞 UI STA 线程。</summary>
     public static void Play()
     {
         if (!OperatingSystem.IsWindows()) return;
+        ThreadPool.UnsafeQueueUserWorkItem(PlayWorkItem, null);
+    }
+
+    private static void PlayOnThreadPool()
+    {
         try
         {
             var ptr = PinnedWavPtr.Value;

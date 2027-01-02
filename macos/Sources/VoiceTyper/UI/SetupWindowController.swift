@@ -172,6 +172,15 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         tabController.selectedTabViewItemIndex = tab.rawValue
     }
 
+    /// 切换至「词汇」页并打开「从最近结果添加」面板预选指定条目。
+    func openAddVocabularyFromHistory(entryID: UUID) {
+        ensureUIBuilt()
+        viewModel.pendingHistoryEntryIDForVocabulary = entryID
+        selectTab(.vocabulary)
+        NSApp.activate(ignoringOtherApps: true)
+        presentWindow()
+    }
+
     override func showWindow(_ sender: Any?) {
         presentWindow()
     }

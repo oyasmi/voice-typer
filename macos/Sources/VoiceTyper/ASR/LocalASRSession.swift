@@ -22,6 +22,8 @@ struct AdaptiveVoiceDetector: Sendable {
     private(set) var noiseFloor: Float = 0
     private var lastSubwindowRMS: Float?
     private var steadyLowSubwindows = 0
+    /// 跨块保留的末尾连续高波峰因数脉冲子窗计数，使跨越音频块边界的连续双子窗爆破语音不被切碎误杀。
+    private var consecutiveImpulsiveSubwindows = 0
 
     init(baseThreshold: Float = Self.defaultBaseThreshold) {
         self.baseThreshold = baseThreshold
@@ -35,8 +37,7 @@ struct AdaptiveVoiceDetector: Sendable {
         guard !samples.isEmpty else { return false }
         let window = Self.subwindowSamples
         var offset = 0
-        var activeNonImpulsiveCount = 0
-        var activeImpulsiveCount = 0
+        var detectedSpeech = false
 
         while offset < samples.count {
             let end = min(offset + window, samples.count)
@@ -56,19 +57,25 @@ struct AdaptiveVoiceDetector: Sendable {
                 let crestFactor = rms > 1e-6 ? (peak / rms) : 0
                 let isImpulsive = crestFactor >= Self.impulsiveCrestFactor && count >= window / 2
                 if isImpulsive {
-                    activeImpulsiveCount += 1
+                    consecutiveImpulsiveSubwindows += 1
+                    if consecutiveImpulsiveSubwindows >= 2 {
+                        detectedSpeech = true
+                    }
                 } else {
-                    activeNonImpulsiveCount += 1
+                    consecutiveImpulsiveSubwindows = 0
+                    detectedSpeech = true
                 }
+            } else {
+                consecutiveImpulsiveSubwindows = 0
             }
 
             updateNoiseFloor(rms: rms)
             offset = end
         }
 
-        // 非脉冲语音子窗直接判定有语音；若仅存在孤立的单个高波峰因数瞬态脉冲（如敲一下键盘），视为噪声忽略；
-        // 连续出现 ≥2 个脉冲子窗时保守按语音处理以防误杀极短促爆破音。
-        return activeNonImpulsiveCount > 0 || activeImpulsiveCount >= 2
+        // 非脉冲语音子窗直接判定有语音；孤立单个高波峰因数瞬态脉冲（如敲一下键盘）视为噪声忽略；
+        // 连续出现 ≥2 个脉冲子窗（含跨块边界连续）时保守按语音处理以防误杀极短促爆破音。
+        return detectedSpeech
     }
 
     private mutating func updateNoiseFloor(rms: Float) {
@@ -216,6 +223,8 @@ final class LocalASRSession {
     private nonisolated static let speechSubwindowSamples = AdaptiveVoiceDetector.subwindowSamples
     /// 会话级自适应抗噪语音检测器（追踪环境底噪与过滤瞬态脉冲）。
     private var voiceDetector = AdaptiveVoiceDetector()
+    /// 本次会话是否已检测到过语音能量。
+    private var hasReceivedSpeech = false
     /// 自上一次预览以来，是否收到过能量高于静音阈值的音频。
     ///
     /// SenseVoice 非流式，预览靠"对未固化窗口重跑"实现；停口收尾刷新完成后若继续沉默，
@@ -223,6 +232,16 @@ final class LocalASRSession {
     private var hasSpeechSinceLastPreview = false
     /// 最近一次收到语音后，是否还欠一次带尾随静音的停口收尾预览。
     private var needsSilenceFlush = false
+    /// 跨线程只读快照：供控制器在非蓝牙输入停口松键时决定是否跳过 150ms 补录等待。
+    private let skipTailLock = NSLock()
+    private nonisolated(unsafe) var _canSkipReleaseTailCapture = false
+
+    /// 当本次会话已收到过语音、当前处于已确认连续静音且无欠刷停口预览时返回 `true`，否则返回 `false`。
+    nonisolated var canSkipReleaseTailCapture: Bool {
+        skipTailLock.lock()
+        defer { skipTailLock.unlock() }
+        return _canSkipReleaseTailCapture
+    }
     /// 当前连续静音段的起始样本下标（相对整段录音 0）；正在说话时为 nil。
     private var contiguousSilenceStartSample: Int? = 0
     /// 最近一次带尾随静音预览覆盖到的样本终点；静音持续满 `pauseCommitSilenceSamples` 时据此零推理固化。
@@ -352,6 +371,7 @@ final class LocalASRSession {
     func finalize(timeout: TimeInterval) {
         guard !closed, !isFinalizing else { return }
         isFinalizing = true
+        updateCanSkipReleaseTailCapture()
         stopPreviews()
         timings.finalizeStartedAt = now()
         finalizeWatchdog?.cancel()
@@ -386,6 +406,7 @@ final class LocalASRSession {
     func close() {
         guard !closed else { return }
         closed = true
+        updateCanSkipReleaseTailCapture()
         cancelFlag.set()
         previewStopFlag.set()
         previewRetryTask?.cancel()
@@ -448,6 +469,7 @@ final class LocalASRSession {
     /// 维护语音 / 静音状态转换、停口收尾需求与可跳过的前导死静音区间。
     private func recordVoiceActivity(in accepted: [Float], chunkStart: Int) {
         if voiceDetector.containsSpeech(accepted) {
+            hasReceivedSpeech = true
             if let silenceStart = contiguousSilenceStartSample {
                 let trimEnd = chunkStart - Self.leadingSilenceKeepSamples
                 if trimEnd > silenceStart {
@@ -465,6 +487,22 @@ final class LocalASRSession {
         } else if contiguousSilenceStartSample == nil {
             contiguousSilenceStartSample = chunkStart
         }
+        updateCanSkipReleaseTailCapture()
+    }
+
+    private func updateCanSkipReleaseTailCapture() {
+        let canSkip: Bool
+        if closed || isFinalizing || !hasReceivedSpeech || needsSilenceFlush || hasSpeechSinceLastPreview {
+            canSkip = false
+        } else if let silenceStart = contiguousSilenceStartSample {
+            let totalSamples = buffer?.sampleCount ?? pendingAudio.count
+            canSkip = (totalSamples - silenceStart) >= Self.silenceFlushSamples
+        } else {
+            canSkip = false
+        }
+        skipTailLock.lock()
+        _canSkipReleaseTailCapture = canSkip
+        skipTailLock.unlock()
     }
 
     /// 静音持续达到 `pauseCommitSilenceSamples`（400ms）后，零推理固化最近一次停口收尾预览。
@@ -532,6 +570,7 @@ final class LocalASRSession {
         if includesTrailingSilence {
             needsSilenceFlush = false
         }
+        updateCanSkipReleaseTailCapture()
         samplesSinceLastPreviewStart = 0
         previewInFlight = true
         let trimRange = pendingLeadingSilenceTrim

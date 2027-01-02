@@ -18,6 +18,10 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     var onStartModelDownload: (() -> Void)?
     var onCancelModelDownload: (() -> Void)?
     var onSelectInterfaceLanguage: ((AppLanguage) -> Void)?
+    var onRelaunchToContinueOnboarding: (() -> Void)?
+    var onTestAIConnection: ((LLMConfig, String) async -> Result<LLMCorrector.TestResult, SimpleMessageError>)?
+    var onSaveAISetup: ((OnboardingAISetupDraft) async throws -> Void)?
+    var onSkipAISetup: (() -> Void)?
     /// 窗口关闭（无论是走完流程还是直接关掉）时通知协调器。
     var onClose: (() -> Void)?
 
@@ -66,6 +70,11 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         viewModel.hotkeyMode = hotkey.mode
         viewModel.fnConflictWarning = fnConflictWarning
         viewModel.secureInputWarning = secureInputWarning
+    }
+
+    func loadAISetup(config: AppConfig, apiKey: String) {
+        ensureUIBuilt()
+        viewModel.loadInitialAISetup(config: config, apiKey: apiKey)
     }
 
     func handleDictationEvent(_ event: OnboardingDictationEvent) {
@@ -120,6 +129,15 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         viewModel.onStartModelDownload = { [weak self] in self?.onStartModelDownload?() }
         viewModel.onCancelModelDownload = { [weak self] in self?.onCancelModelDownload?() }
         viewModel.onSelectInterfaceLanguage = { [weak self] lang in self?.onSelectInterfaceLanguage?(lang) }
+        viewModel.onRelaunchToContinueOnboarding = { [weak self] in self?.onRelaunchToContinueOnboarding?() }
+        viewModel.onTestAIConnection = { [weak self] llm, key in
+            await self?.onTestAIConnection?(llm, key)
+                ?? .failure(SimpleMessageError(message: L("内部错误：测试通道不可用")))
+        }
+        viewModel.onSaveAISetup = { [weak self] draft in
+            try await self?.onSaveAISetup?(draft)
+        }
+        viewModel.onSkipAISetup = { [weak self] in self?.onSkipAISetup?() }
         viewModel.onFinish = { [weak self] in
             // 走完流程：关窗即可，完成标记由 windowWillClose 统一落。
             self?.window?.performClose(nil)

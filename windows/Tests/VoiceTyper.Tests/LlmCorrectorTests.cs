@@ -437,4 +437,57 @@ public class LlmCorrectorTests
         Assert.True(leaked.DidFallBack);
         Assert.Equal("原始文本", leaked.Text);
     }
+
+    [Fact]
+    public async Task ReasoningModelProtocol_BudgetAndAttributedThinkStripping_AndEmptyAuthHeader()
+    {
+        Assert.True(OpenAiChatClient.UsesMaxCompletionTokensProtocol("o1-mini"));
+        Assert.True(OpenAiChatClient.UsesMaxCompletionTokensProtocol("openai/o3-mini"));
+        Assert.True(OpenAiChatClient.UsesMaxCompletionTokensProtocol("o4-mini"));
+        Assert.True(OpenAiChatClient.UsesMaxCompletionTokensProtocol("gpt-5"));
+        Assert.True(OpenAiChatClient.UsesMaxCompletionTokensProtocol("gpt-5.1"));
+        Assert.False(OpenAiChatClient.UsesMaxCompletionTokensProtocol("gpt-4o-mini"));
+        Assert.False(OpenAiChatClient.UsesMaxCompletionTokensProtocol("deepseek-reasoner"));
+
+        var reasoningPayload = OpenAiChatClient.BuildPayload(
+            "o3-mini", new[] { ("user", "hi") }, temperature: 0.2, maxTokens: 1200, includeThinking: true, stream: false);
+        Assert.Equal(1200, reasoningPayload["max_completion_tokens"]);
+        Assert.False(reasoningPayload.ContainsKey("max_tokens"));
+        Assert.False(reasoningPayload.ContainsKey("temperature"));
+        Assert.False(reasoningPayload.ContainsKey("thinking"));
+
+        var tempOnePayload = OpenAiChatClient.BuildPayload(
+            "gpt-5", new[] { ("user", "hi") }, temperature: 1.0, maxTokens: 1200, includeThinking: true, stream: false);
+        Assert.Equal(1.0, tempOnePayload["temperature"]);
+
+        Assert.True(LlmCorrector.EffectiveMaxTokens("短句测试", 800, "deepseek-reasoner") >= 1824);
+        Assert.True(LlmCorrector.EffectiveMaxTokens("短句测试", 800, "deepseek-r1") >= 1824);
+        Assert.Equal(800, LlmCorrector.EffectiveMaxTokens("短句测试", 800, "gpt-4o-mini"));
+
+        // 空 API Key（本机 Ollama）不发 Authorization 头，且带属性 <think ...> 正常剥离
+        System.Net.Http.Headers.AuthenticationHeaderValue? seenAuth = null;
+        var handler = new StubHandler(req =>
+        {
+            seenAuth = req.Headers.Authorization;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"choices\":[{\"message\":{\"content\":\"<think lang=\\\"zh\\\">推理</think>\\n修正后正文\"},\"finish_reason\":\"stop\"}]}"),
+            };
+        });
+        using var http = new HttpClient(handler);
+        using var corrector = new LlmCorrector(new LlmCorrector.Config
+        {
+            ChatCompletionsUrl = new Uri("http://127.0.0.1:11434/v1/chat/completions"),
+            ApiKey = "  ",
+            Model = "deepseek-r1",
+            Temperature = 0.0,
+            MaxTokens = 800,
+            Timeout = 5.0,
+        }, http);
+        var outcome = await corrector.CorrectAsync("原始正文");
+        Assert.Null(seenAuth);
+        Assert.False(outcome.DidFallBack);
+        Assert.Equal("修正后正文", outcome.Text);
+    }
 }

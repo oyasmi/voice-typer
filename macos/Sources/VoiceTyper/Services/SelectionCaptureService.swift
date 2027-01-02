@@ -222,7 +222,7 @@ final class SelectionCaptureService {
         "com.raphaelamorim.rio",
     ]
 
-    /// 已知 Chromium 系浏览器 Bundle ID 集合（小写）：需按需设置 `AXEnhancedUserInterface = true` 激活网页 AX 树。
+    /// 已知 Chromium / Gecko 系浏览器 Bundle ID 集合（小写）：需按需设置 `AXEnhancedUserInterface = true` 激活网页 AX 树。
     nonisolated static let chromiumBundleIDs: Set<String> = [
         "com.microsoft.edgemac",
         "com.microsoft.edgemac.beta",
@@ -243,6 +243,8 @@ final class SelectionCaptureService {
         "ai.perplexity.comet",
         "com.sigmaos.sigmaos.macos",
         "net.imput.helium",
+        "org.mozilla.firefox",
+        "app.zen-browser.zen",
     ]
 
     /// 已知 Electron / CEF 应用 Bundle ID 集合（小写）：需按需设置 `AXManualAccessibility = true` 激活 AX 树。
@@ -255,6 +257,7 @@ final class SelectionCaptureService {
         "notion.id",
         "md.obsidian",
         "com.electron.lark",
+        "com.bytedance.lark",
         "com.bytedance.feishu",
         "com.hnc.discord",
         "com.linear",
@@ -331,6 +334,8 @@ final class SelectionCaptureService {
     private var attemptedAXActivationPIDs: Set<pid_t> = []
     /// 通用框架探测（Electron / CEF）按 PID 缓存结果，避免每次按键做文件系统访问。
     private var frameworkActivationCache: [pid_t: String?] = [:]
+    /// L2 模拟复制超时/取消后短窗（150ms）守望任务，防止迟到剪贴板污染用户原剪贴板或被后续 `prepareForInsert` 误当作原剪贴板。
+    private var lateCopyRestoreTask: Task<Void, Never>?
 
     init(
         focusInspector: FocusInspecting = AXFocusInspector(),
@@ -560,6 +565,25 @@ final class SelectionCaptureService {
             return copyEnabled
         }
         return isSharedModeClipboardFallbackBundleID(bundleID)
+    }
+
+    /// 独立热键在 L1 已确证空选区且目标属于整行复制型编辑器时跳过 L2 `⌘C`，
+    /// 避免在 IDE 空光标处误复制当前行，确保可直接触发无选区生成。
+    nonisolated static func shouldSkipDedicatedClipboardFallback(
+        bundleID: String?,
+        confirmedEmptyByAX: Bool
+    ) -> Bool {
+        confirmedEmptyByAX && isCopyWholeLineEditorBundleID(bundleID)
+    }
+
+    /// L2 模拟复制退出后，短窗内观察到剪贴板序列号迟到变化时是否应恢复原快照。
+    nonisolated static func shouldRestoreLateCopy(
+        baselineChangeCount: Int,
+        currentChangeCount: Int,
+        sameTarget: Bool,
+        hasSensitiveTypes: Bool
+    ) -> Bool {
+        sameTarget && !hasSensitiveTypes && currentChangeCount != baselineChangeCount
     }
 
     nonisolated static func classifyCapturedText(
@@ -821,6 +845,25 @@ final class SelectionCaptureService {
             break
         }
 
+        if !snapshot.isSharedModeFallback,
+           Self.shouldSkipDedicatedClipboardFallback(
+               bundleID: snapshot.bundleID,
+               confirmedEmptyByAX: snapshot.confirmedEmptyByAX
+           ) {
+            Self.logDiagnostic(
+                phase: "l2_dedicated_skip",
+                bundleID: snapshot.bundleID,
+                role: snapshot.role,
+                signal: snapshot.elementSignal,
+                usedMarker: false,
+                activatedAX: false,
+                menuState: snapshot.menuState,
+                basis: nil,
+                result: .none
+            )
+            return .none
+        }
+
         return await captureUsingClipboardFallback(
             maxChars: maxChars,
             l1Snapshot: snapshot
@@ -1004,6 +1047,14 @@ final class SelectionCaptureService {
                   textInsertionService.restorePasteboardSnapshotImmediately(snapshot, expectedCount: observed) else {
                 return .conflict
             }
+        } else {
+            // 已发出模拟 ⌘C 但轮询超时或被取消时，在 150ms 短窗内守望迟到复制并自动恢复原剪贴板，
+            // 防止随后启动的 `prepareForInsert` 将迟到选区误当作用户原剪贴板。
+            scheduleLateCopyRestoreWatch(
+                snapshot: snapshot,
+                baselineChangeCount: baselineChangeCount,
+                targetPID: pid
+            )
         }
         if Task.isCancelled { return .none }
 
@@ -1063,6 +1114,38 @@ final class SelectionCaptureService {
             result: result
         )
         return result
+    }
+
+    private func scheduleLateCopyRestoreWatch(
+        snapshot: PasteboardSnapshot,
+        baselineChangeCount: Int,
+        targetPID: pid_t?
+    ) {
+        lateCopyRestoreTask?.cancel()
+        lateCopyRestoreTask = nil
+        guard !snapshot.skipRestore, let targetPID else { return }
+        lateCopyRestoreTask = Task { @MainActor [weak self] in
+            // 最多守望 150ms（6 × 25ms）：仅处理本轮 ⌘C 迟到到达的剪贴板写入。
+            for _ in 0..<6 {
+                do { try await Task.sleep(nanoseconds: 25_000_000) }
+                catch { return }
+                guard let self, !Task.isCancelled else { return }
+                let sameTarget = NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID
+                if !sameTarget { return }
+                let currentCount = self.pasteboard.changeCount
+                if currentCount == baselineChangeCount { continue }
+                let types = (self.pasteboard.pasteboardItems ?? []).flatMap { $0.types.map(\.rawValue) }
+                if Self.shouldRestoreLateCopy(
+                    baselineChangeCount: baselineChangeCount,
+                    currentChangeCount: currentCount,
+                    sameTarget: sameTarget,
+                    hasSensitiveTypes: Self.hasSensitivePasteboardTypes(types)
+                ) {
+                    _ = self.textInsertionService.restoreLateCopySnapshotIfSafe(snapshot, expectedCount: currentCount)
+                }
+                return
+            }
+        }
     }
 
     private func simulateCopy() -> Bool {
@@ -1674,7 +1757,7 @@ final class SelectionCaptureService {
         case .blockedSensitiveClipboard:
             outcomeTag = "sensitive_clip"; chars = 0; roTag = "-"; confTag = "-"
         }
-        AppLog.app.info(
+        AppLog.app.notice(
             "selection phase=\(phase, privacy: .public) bundle=\(bundle, privacy: .public) role=\(roleTag, privacy: .public) sig=\(signal.rawValue, privacy: .public) marker=\(usedMarker ? 1 : 0, privacy: .public) ax_act=\(activatedAX ? 1 : 0, privacy: .public) menu_c=\(menuC, privacy: .public) menu_x=\(menuX, privacy: .public) out=\(outcomeTag, privacy: .public) chars=\(chars, privacy: .public) ro=\(roTag, privacy: .public) conf=\(confTag, privacy: .public) basis=\(basisTag, privacy: .public)"
         )
     }

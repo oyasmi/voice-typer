@@ -37,13 +37,17 @@ final class HUDAnchorResolver {
                 )
                 return
             }
-            // 取不到插入点时一次性快照当前鼠标坐标，优先落到鼠标所在屏（多屏时避免误夹逼到焦点窗所在旧屏）。
+            // 取不到插入点时优先锁定前台焦点窗口所在屏幕；仅当鼠标也在同一屏幕内时才跟随鼠标，
+            // 避免多显示器下鼠标停在非焦点副屏导致浮窗跨屏漂移。
             let mouse = NSEvent.mouseLocation
-            mouseAnchor = mouse
-            if let screen = screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
-                anchorScreen = screen
-            } else if let window = FocusGeometry.focusedWindowFrame(),
-                      let index = FocusGeometry.screenIndex(for: window, screenFrames: frames) {
+            let focusedFrame = FocusGeometry.focusedWindowFrame()
+            let fallback = Self.resolveNearCursorFallback(
+                mouse: mouse,
+                focusedWindowFrame: focusedFrame,
+                screenFrames: frames
+            )
+            mouseAnchor = fallback.mouseAnchor
+            if let index = fallback.screenIndex {
                 anchorScreen = screens[index]
             }
             return
@@ -138,7 +142,7 @@ final class HUDAnchorResolver {
             topSafeAreaInset: screen.safeAreaInsets.top,
             caretAnchor: caretAnchor,
             caretPlacement: caretPlacement,
-            mouseAnchor: mouseAnchor ?? NSEvent.mouseLocation,
+            mouseAnchor: isResolved ? mouseAnchor : NSEvent.mouseLocation,
             maxWidthOverride: maxWidthOverride,
             maxScreenWidthRatio: maxScreenWidthRatio,
             flipMouseWhenCramped: flipMouseWhenCramped
@@ -146,6 +150,27 @@ final class HUDAnchorResolver {
     }
 
     // MARK: - 纯几何计算（可脱离 NSScreen 独立测试）
+
+    /// 多屏 `nearCursor` 回退定位纯函数：
+    /// 存在前台焦点窗口时先锁定其所在屏幕；仅当鼠标也在该屏幕内时才采纳鼠标锚点，
+    /// 否则清空 `mouseAnchor` 回退焦点屏底部居中，防止跨屏漂移。
+    static func resolveNearCursorFallback(
+        mouse: CGPoint,
+        focusedWindowFrame: CGRect?,
+        screenFrames: [CGRect]
+    ) -> (screenIndex: Int?, mouseAnchor: CGPoint?) {
+        if let focusedWindowFrame,
+           let focusedIndex = FocusGeometry.screenIndex(for: focusedWindowFrame, screenFrames: screenFrames) {
+            if screenFrames[focusedIndex].contains(mouse) {
+                return (focusedIndex, mouse)
+            }
+            return (focusedIndex, nil)
+        }
+        if let mouseIndex = screenFrames.firstIndex(where: { $0.contains(mouse) }) {
+            return (mouseIndex, mouse)
+        }
+        return (nil, mouse)
+    }
 
     static func clampedCardWidth(
         requestedWidth: CGFloat,
@@ -175,7 +200,7 @@ final class HUDAnchorResolver {
         topSafeAreaInset: CGFloat,
         caretAnchor: CGRect?,
         caretPlacement: FocusGeometry.CaretPlacement,
-        mouseAnchor: CGPoint,
+        mouseAnchor: CGPoint?,
         maxWidthOverride: CGFloat? = nil,
         maxScreenWidthRatio: CGFloat = RecordingHUDController.maximumScreenWidthRatio,
         flipMouseWhenCramped: Bool = false
@@ -209,21 +234,29 @@ final class HUDAnchorResolver {
                     placement: caretPlacement,
                     gap: RecordingHUDController.caretGap
                 )
-            } else if flipMouseWhenCramped {
-                let minY = visible.minY + RecordingHUDController.screenMargin
-                let maxTopY = visible.maxY - topSafeInset
-                let belowOriginY = mouseAnchor.y - RecordingHUDController.cursorGap - height
-                let roomBelow = (mouseAnchor.y - RecordingHUDController.cursorGap) - minY
-                let roomAbove = maxTopY - (mouseAnchor.y + RecordingHUDController.cursorGap)
-                let placeAbove = belowOriginY < minY && roomAbove > roomBelow
-                desiredOrigin = CGPoint(
-                    x: mouseAnchor.x - width / 2,
-                    y: placeAbove ? (mouseAnchor.y + RecordingHUDController.cursorGap) : belowOriginY
-                )
+            } else if let mouseAnchor {
+                if flipMouseWhenCramped {
+                    let minY = visible.minY + RecordingHUDController.screenMargin
+                    let maxTopY = visible.maxY - topSafeInset
+                    let belowOriginY = mouseAnchor.y - RecordingHUDController.cursorGap - height
+                    let roomBelow = (mouseAnchor.y - RecordingHUDController.cursorGap) - minY
+                    let roomAbove = maxTopY - (mouseAnchor.y + RecordingHUDController.cursorGap)
+                    let placeAbove = belowOriginY < minY && roomAbove > roomBelow
+                    desiredOrigin = CGPoint(
+                        x: mouseAnchor.x - width / 2,
+                        y: placeAbove ? (mouseAnchor.y + RecordingHUDController.cursorGap) : belowOriginY
+                    )
+                } else {
+                    desiredOrigin = CGPoint(
+                        x: mouseAnchor.x - width / 2,
+                        y: mouseAnchor.y - RecordingHUDController.cursorGap - height
+                    )
+                }
             } else {
+                // 鼠标停在非焦点副屏时清空了 mouseAnchor，回退到焦点屏底部居中。
                 desiredOrigin = CGPoint(
-                    x: mouseAnchor.x - width / 2,
-                    y: mouseAnchor.y - RecordingHUDController.cursorGap - height
+                    x: visible.midX - width / 2,
+                    y: visible.minY + RecordingHUDController.screenBottomOffset
                 )
             }
         }

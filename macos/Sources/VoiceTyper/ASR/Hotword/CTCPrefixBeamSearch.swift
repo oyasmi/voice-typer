@@ -130,8 +130,7 @@ enum CTCPrefixBeamSearch {
         var nonBlankMaxima = [Float](repeating: .infinity, count: numFrames)
         while frame < numFrames {
             let row = logits + frame * vocabSize
-            var maxNonBlank: Float = -.infinity
-            vDSP_maxv(row + 1, 1, &maxNonBlank, vDSP_Length(vocabSize - 1))
+            let maxNonBlank = search.scanNonBlankBlocks(row: row)
             nonBlankMaxima[frame] = maxNonBlank
             try search.advance(row: row, maxNonBlank: maxNonBlank)
             frame += 1
@@ -186,12 +185,16 @@ enum CTCPrefixBeamSearch {
         var frameCandidates: [Int] = []
         var hypothesisCandidates: [Int] = []
         var topCandidates: [(token: Int, score: Float)] = []
+        /// 本帧按 `scanBlock` 分块预计算的各块非 blank 最大值，供帧入口与候选收集单遍复用。
+        var blockMaxima: [Float]
 
         init(vocabSize: Int, graph: ContextGraph, classes: TokenClasses, parameters: Parameters) {
             self.vocabSize = vocabSize
             self.graph = graph
             self.classes = classes
             self.parameters = parameters
+            let blockCount = vocabSize > 1 ? (vocabSize - 1 + Self.scanBlock - 1) / Self.scanBlock : 0
+            self.blockMaxima = [Float](repeating: -.infinity, count: blockCount)
             parent.reserveCapacity(256)
             token.reserveCapacity(256)
             state.reserveCapacity(256)
@@ -221,6 +224,26 @@ enum CTCPrefixBeamSearch {
 
         func rank(_ hypothesis: Hypothesis) -> Double {
             hypothesis.total + graph.bias(state[hypothesis.prefix])
+        }
+
+        /// 单遍按 `scanBlock` 向量化计算所有非 blank 分块最大值并返回全局 `maxNonBlank`，
+        /// 若本帧未跳过，`collectFrameCandidates` 直接复用 `blockMaxima`，免去二次全词表扫描。
+        mutating func scanNonBlankBlocks(row: UnsafePointer<Float>) -> Float {
+            var maxNonBlank: Float = -.infinity
+            var blockIndex = 0
+            var blockStart = 1
+            while blockStart < vocabSize {
+                let blockEnd = min(blockStart + Self.scanBlock, vocabSize)
+                var blockMax: Float = -.infinity
+                vDSP_maxv(row + blockStart, 1, &blockMax, vDSP_Length(blockEnd - blockStart))
+                blockMaxima[blockIndex] = blockMax
+                if blockMax > maxNonBlank {
+                    maxNonBlank = blockMax
+                }
+                blockIndex += 1
+                blockStart = blockEnd
+            }
+            return maxNonBlank
         }
 
         mutating func advance(row: UnsafePointer<Float>, maxNonBlank: Float) throws {
@@ -319,14 +342,12 @@ enum CTCPrefixBeamSearch {
             // 先用单精度粗筛（向下取整保证不漏），再交给 `admits` 按双精度精确判定。
             let floor = Float(peak - parameters.acousticGate).nextDown
             topCandidates.removeAll(keepingCapacity: true)
-            // 分块扫描：整块最大值都在门限外就跳过。门限内的 token 每帧通常只有个位数，
-            // 逐个比较 25k 个分数是解码的主要开销，分块后降到每帧约 100 次向量化求最大值。
+            // 复用帧入口已算好的各块最大值：整块都在门限外时直接跳过，避免对全词表二次 SIMD 扫描。
+            var blockIndex = 0
             var blockStart = 1
             while blockStart < vocabSize {
                 let blockEnd = min(blockStart + Self.scanBlock, vocabSize)
-                var blockMax: Float = -.infinity
-                vDSP_maxv(row + blockStart, 1, &blockMax, vDSP_Length(blockEnd - blockStart))
-                if blockMax >= floor {
+                if blockMaxima[blockIndex] >= floor {
                     for k in blockStart..<blockEnd {
                         let score = row[k]
                         guard score >= floor, admits(k) else { continue }
@@ -340,6 +361,7 @@ enum CTCPrefixBeamSearch {
                         topCandidates.insert((k, score), at: position)
                     }
                 }
+                blockIndex += 1
                 blockStart = blockEnd
             }
 

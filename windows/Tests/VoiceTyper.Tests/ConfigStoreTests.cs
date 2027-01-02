@@ -165,10 +165,10 @@ public class ConfigStoreTests
             Assert.True(both.Assist.Llm.Stream); // 新段未写 stream 时按新默认 true
             Assert.DoesNotContain("rewrite:", File.ReadAllText(path));
 
-            // 状态 3：全新配置无 assist/rewrite → 默认 stream: true
+            // 状态 3：全新配置无 assist/rewrite → 默认 enabled: true、stream: true
             var fresh = ConfigStore.DeserializeWithMigration("asr:\n  language: zh\n", out var freshRewrite);
             Assert.False(freshRewrite);
-            Assert.False(fresh.Assist.Enabled);
+            Assert.True(fresh.Assist.Enabled);
             Assert.True(fresh.Assist.Llm.Stream);
         }
         finally

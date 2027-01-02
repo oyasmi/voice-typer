@@ -20,7 +20,7 @@ internal static class AudioTransportExtensions
 }
 
 /// <summary>一个可用的音频输入端点（WASAPI 采集端点）。</summary>
-internal sealed record AudioDeviceInfo(string Id, string Name, AudioTransport Transport);
+internal sealed record AudioDeviceInfo(string Id, string Name, AudioTransport Transport, bool IsUsableInput = true);
 
 /// <summary>录音时选哪个输入设备，对应配置项 <c>audio.input_device</c>。</summary>
 internal abstract record AudioInputPolicy
@@ -74,7 +74,7 @@ internal static class AudioInputSelector
                 }
                 var current = devices.FirstOrDefault(d => d.Id == defaultInputId);
                 if (current?.Transport != AudioTransport.Bluetooth) return (defaultInputId, false);
-                var builtIn = devices.FirstOrDefault(d => d.Transport == AudioTransport.BuiltIn);
+                var builtIn = devices.FirstOrDefault(d => d.Transport == AudioTransport.BuiltIn && d.IsUsableInput);
                 return builtIn is null ? (defaultInputId, false) : (builtIn.Id, true);
 
             default:

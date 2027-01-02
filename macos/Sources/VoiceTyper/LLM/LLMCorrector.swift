@@ -290,6 +290,16 @@ actor LLMCorrector {
         return TestResult(text: parsed.outcome.text, thinkingParameter: response.thinkingParameter)
     }
 
+    /// 计算校对请求的动态输出 token 上限；对不可关闭思考的推理模型额外放宽至少 1024 tokens 余量，
+    /// 避免思考阶段耗尽额度触发 `finish_reason == "length"` 截断回落。
+    static func effectiveMaxTokens(for text: String, configuredMaxTokens: Int, model: String) -> Int {
+        let base = max(configuredMaxTokens, text.count * 2 + 128)
+        if OpenAIChatClient.isLikelyAlwaysThinkingModel(model: model) {
+            return max(base, min(8192, base + 1024))
+        }
+        return base
+    }
+
     /// 请求体构建（保留静态入口供测试校验与 `OpenAIChatClient` 一致）。
     static func buildPayload(
         config: Config,
@@ -301,7 +311,11 @@ actor LLMCorrector {
         scene: AppSceneCategory = .general,
         stream: Bool = false
     ) -> [String: Any] {
-        let dynamicMaxTokens = max(config.maxTokens, text.count * 2 + 128)
+        let dynamicMaxTokens = effectiveMaxTokens(
+            for: text,
+            configuredMaxTokens: config.maxTokens,
+            model: config.model
+        )
         let messages = buildMessages(
             systemPrompt: systemPrompt,
             text: text,
@@ -343,7 +357,11 @@ actor LLMCorrector {
         probeFresh: Bool,
         onDelta: (@Sendable (String) -> Void)?
     ) async -> (result: Result<OpenAIChatResponse, Error>, thinkingParameter: ThinkingParameterUsage) {
-        let dynamicMaxTokens = max(config.maxTokens, text.count * 2 + 128)
+        let dynamicMaxTokens = Self.effectiveMaxTokens(
+            for: text,
+            configuredMaxTokens: config.maxTokens,
+            model: config.model
+        )
         let requestTimeout = Self.effectiveTimeout(for: text, configuredTimeout: config.timeout)
         let messages = Self.buildMessages(
             systemPrompt: systemPrompt,
@@ -391,7 +409,7 @@ actor LLMCorrector {
     }
 
     private static let thinkBlockPattern = try! NSRegularExpression(
-        pattern: "<think>[\\s\\S]*?</think>",
+        pattern: "<think(?:\\s[^>]*)?>[\\s\\S]*?</think>",
         options: [.caseInsensitive]
     )
     private static let echoBlockPattern = try! NSRegularExpression(

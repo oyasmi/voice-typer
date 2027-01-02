@@ -92,15 +92,15 @@ vocabulary:
 
 ### 5.3 Aho–Corasick 上下文图与打分（`VOC-4`）
 
-节点记录 `depth`、累计偏置 $S(\text{node}) = b \times \min(\text{depth}, D_{\max})$（$D_{\max}=4$）与 `isEnd`。假设携带 `(node, committed, anchor, hits)`，当前偏置 $\text{bias} = \text{committed} + S(\text{node}) - \text{anchor}$：
+节点记录 `depth` 与 `isEnd`。假设携带 `(node, committed, anchorDepth, hits)`，设相对当前已锁定前缀锚点深度的暂存增量 $\Delta S(\text{node}, \text{anchorDepth}) = b \times \min(\max(0, \text{depth}(\text{node}) - \text{anchorDepth}), D_{\max})$（$D_{\max}=4$），当前偏置 $\text{bias} = \text{committed} + \Delta S(\text{node}, \text{anchorDepth})$：
 
 ```text
-if node 有子节点 k:  node' = child(node, k); anchor' = anchor
-else:                node' = AC 失配链首个有 k 子节点的后继（否则 root）; anchor' = 0
-if node'.isEnd:      committed' = committed + S(node') - anchor'; anchor' = S(node'); hits' = hits + 1
+if node 有子节点 k:  node' = child(node, k); anchorDepth' = anchorDepth
+else:                node' = AC 失配链首个有 k 子节点的后继（否则 root）; anchorDepth' = 0
+if node'.isEnd:      committed' = committed + ΔS(node', anchorDepth'); anchorDepth' = depth(node'); hits' = hits + 1
 ```
 
-语义：匹配中逐 token 加暂存分 `b`，**中途失配全部撤回暂存分**，完整匹配后锁定进 `committed`（支持嵌套词继续扩展）；束搜索终稿撤回未完成暂存分，`final = 声学分 + committed`。
+语义：匹配中逐 token 加暂存分 `b`（任意单段未锁定路径上限封顶 $4b$），**中途失配全部撤回暂存分**，完整匹配后锁定进 `committed` 并推进 `anchorDepth`，使继续延伸的嵌套长热词（如前缀 4 字词已命中后继续匹配 6 字扩展词）后半段仍可获得正常增量偏置；束搜索终稿撤回未完成暂存分，`final = 声学分 + committed`。
 
 ### 5.4 带偏置前缀束搜索（`VOC-5`）
 

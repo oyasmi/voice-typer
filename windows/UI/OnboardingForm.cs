@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using VoiceTyper.Asr;
 using VoiceTyper.Core;
+using VoiceTyper.Llm;
 using VoiceTyper.Support;
 
 namespace VoiceTyper.UI;
@@ -38,10 +39,16 @@ internal sealed class OnboardingForm : Form
     /// <summary>「测试麦克风」，语义同 <see cref="SetupForm.OnStartMicTest"/>。</summary>
     public Action<string>? OnStartMicTest;
     public Action? OnStopMicTest;
-    /// <summary>第 4 步「前往更换热键…」直达设置页听写热键区域。</summary>
+    /// <summary>第 5 步「前往更换热键…」直达设置页听写热键区域。</summary>
     public Action? OnOpenHotkeySettings;
     /// <summary>引导页头部切换界面语言并立即重启。</summary>
     public Action<AppLanguage>? OnSelectInterfaceLanguage;
+    /// <summary>第 4 步「AI 增强」测试连接回调。</summary>
+    public Func<LlmConfig, string, Task<LlmTestResult>>? OnTestAiConnection;
+    /// <summary>第 4 步「AI 增强」保存服务商连接与开关回调。</summary>
+    public Func<OnboardingAiSetupDraft, Task>? OnSaveAiSetup;
+    /// <summary>第 4 步「AI 增强」未填连接信息跳过回调。</summary>
+    public Action? OnSkipAiSetup;
 
     private readonly OnboardingModel _model;
     private FluentSettingsPalette _theme = FluentSettingsTheme.Current;
@@ -69,6 +76,24 @@ internal sealed class OnboardingForm : Form
     private readonly Label _deviceCaption = new();
     private readonly ComboBox _deviceCombo = new();
     private readonly MicTestPanel _micTest = new();
+
+    // 第 4 步 AI 增强控件
+    private readonly Label _aiPresetsCaption = new();
+    private readonly FlowLayoutPanel _aiPresetFlow = new();
+    private readonly List<FluentButton> _aiPresetButtons = new();
+    private readonly Label _aiBaseUrlCaption = new();
+    private readonly TextBox _aiBaseUrlBox = new();
+    private readonly Label _aiApiKeyCaption = new();
+    private readonly TextBox _aiApiKeyBox = new();
+    private readonly SecretInputRow _aiApiKeyRow;
+    private readonly Label _aiLoopbackHintLabel = new();
+    private readonly Label _aiModelCaption = new();
+    private readonly TextBox _aiModelBox = new();
+    private readonly CheckBox _aiEnableAssistCheck = new();
+    private readonly CheckBox _aiEnableCorrectionCheck = new();
+    private readonly Label _aiMessageLabel = new();
+    private bool _syncingAiFields;
+    private bool _aiBusy;
 
     /// <summary>设备下拉框已为本次进入麦克风步骤填充过。填充一次后不再随每次刷新重置，免得打断用户的选择。</summary>
     private bool _deviceListLoaded;
@@ -130,7 +155,7 @@ internal sealed class OnboardingForm : Form
 
         _primaryButton.Kind = FluentButtonKind.Primary;
         _primaryButton.AutoSize = false;
-        _primaryButton.Click += (_, _) => _model.GoForward();
+        _primaryButton.Click += async (_, _) => await HandlePrimaryButtonClickAsync();
         AcceptButton = _primaryButton;
 
         _footerPanel.Controls.AddRange(new Control[] { _backButton, _primaryButton });
@@ -182,6 +207,70 @@ internal sealed class OnboardingForm : Form
         _micTest.StartRequested = value => OnStartMicTest?.Invoke(value);
         _micTest.StopRequested = () => OnStopMicTest?.Invoke();
 
+        // 第 4 步 AI 增强控件初始化
+        _aiPresetsCaption.AutoSize = true;
+        _aiPresetsCaption.Text = L10n.T("选择常用服务商预设：");
+        _aiPresetsCaption.Font = UiFonts.Get(8.75f, bold: true);
+
+        _aiPresetFlow.AutoSize = true;
+        _aiPresetFlow.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        _aiPresetFlow.WrapContents = true;
+        _aiPresetFlow.Margin = Padding.Empty;
+        foreach (var preset in LlmProviderPreset.All)
+        {
+            var captured = preset;
+            var btn = new FluentButton
+            {
+                Text = captured.DisplayName,
+                Kind = FluentButtonKind.Secondary,
+                Margin = new Padding(0, 0, 6, 6),
+            };
+            btn.Click += (_, _) =>
+            {
+                _model.ApplyAiPreset(captured);
+                SyncAiInputsFromModel();
+                _aiMessageLabel.Text = "";
+                UpdateAiStepDynamicState();
+            };
+            _aiPresetButtons.Add(btn);
+            _aiPresetFlow.Controls.Add(btn);
+        }
+
+        _aiBaseUrlCaption.AutoSize = true;
+        _aiBaseUrlCaption.Text = "Base URL";
+        _aiBaseUrlBox.PlaceholderText = "https://api.openai.com/v1";
+        _aiBaseUrlBox.AccessibleName = "Base URL";
+        _aiBaseUrlBox.TextChanged += (_, _) => OnAiFieldChanged();
+
+        _aiApiKeyCaption.AutoSize = true;
+        _aiApiKeyCaption.Text = "API Key";
+        _aiApiKeyBox.AccessibleName = "API Key";
+        _aiApiKeyBox.TextChanged += (_, _) => OnAiFieldChanged();
+        _aiApiKeyRow = new SecretInputRow(_aiApiKeyBox, L10n.T("显示"), L10n.T("隐藏"));
+
+        _aiLoopbackHintLabel.AutoSize = false;
+        _aiLoopbackHintLabel.Font = UiFonts.Get(8.5f);
+        _aiLoopbackHintLabel.Text = L10n.T("检测到本机服务地址（localhost / 127.0.0.1），无需填写 API Key。");
+
+        _aiModelCaption.AutoSize = true;
+        _aiModelCaption.Text = L10n.T("模型名称");
+        _aiModelBox.PlaceholderText = "gpt-4o-mini";
+        _aiModelBox.AccessibleName = L10n.T("模型名称");
+        _aiModelBox.TextChanged += (_, _) => OnAiFieldChanged();
+
+        _aiEnableAssistCheck.AutoSize = false;
+        _aiEnableAssistCheck.Text = L10n.T("启用「改写与回复」（选中文字说怎么改 / 提问出回复）");
+        _aiEnableAssistCheck.Checked = _model.AiEnableAssist;
+        _aiEnableAssistCheck.CheckedChanged += (_, _) => OnAiFieldChanged();
+
+        _aiEnableCorrectionCheck.AutoSize = false;
+        _aiEnableCorrectionCheck.Text = L10n.T("同时开启日常听写「智能校对」（自动修正同音别字与专有名词）");
+        _aiEnableCorrectionCheck.Checked = _model.AiEnableCorrection;
+        _aiEnableCorrectionCheck.CheckedChanged += (_, _) => OnAiFieldChanged();
+
+        _aiMessageLabel.AutoSize = false;
+        _aiMessageLabel.Font = UiFonts.Get(8.75f);
+
         VisibleChanged += (_, _) =>
         {
             if (!Visible) _micTest.Stop();
@@ -193,6 +282,9 @@ internal sealed class OnboardingForm : Form
             _heroIcon, _heroTitleLabel, _bodyLabel, _welcomeModesCard,
             _statusLabel, _detailLabel, _progress, _actionButton, _secondaryButton,
             _trialBox, _deviceCaption, _deviceCombo, _micTest,
+            _aiPresetsCaption, _aiPresetFlow, _aiBaseUrlCaption, _aiBaseUrlBox,
+            _aiApiKeyCaption, _aiApiKeyRow, _aiLoopbackHintLabel,
+            _aiModelCaption, _aiModelBox, _aiEnableAssistCheck, _aiEnableCorrectionCheck, _aiMessageLabel,
         });
         Controls.AddRange(new Control[] { _headerPanel, _content, _footerPanel });
 
@@ -265,6 +357,30 @@ internal sealed class OnboardingForm : Form
         _deviceCombo.BackColor = palette.InputBack;
         _deviceCombo.ForeColor = palette.InputText;
 
+        _aiPresetsCaption.BackColor = palette.WindowBack;
+        _aiPresetsCaption.ForeColor = palette.TextSecondary;
+        _aiPresetFlow.BackColor = palette.WindowBack;
+        foreach (var btn in _aiPresetButtons) btn.ApplyTheme(palette);
+        _aiBaseUrlCaption.BackColor = palette.WindowBack;
+        _aiBaseUrlCaption.ForeColor = palette.TextPrimary;
+        _aiBaseUrlBox.BackColor = palette.InputBack;
+        _aiBaseUrlBox.ForeColor = palette.InputText;
+        _aiApiKeyCaption.BackColor = palette.WindowBack;
+        _aiApiKeyCaption.ForeColor = palette.TextPrimary;
+        _aiApiKeyRow.ApplyTheme(palette);
+        _aiLoopbackHintLabel.BackColor = palette.WindowBack;
+        _aiLoopbackHintLabel.ForeColor = palette.TextSecondary;
+        _aiModelCaption.BackColor = palette.WindowBack;
+        _aiModelCaption.ForeColor = palette.TextPrimary;
+        _aiModelBox.BackColor = palette.InputBack;
+        _aiModelBox.ForeColor = palette.InputText;
+        _aiEnableAssistCheck.BackColor = palette.WindowBack;
+        _aiEnableAssistCheck.ForeColor = palette.TextPrimary;
+        _aiEnableCorrectionCheck.BackColor = palette.WindowBack;
+        _aiEnableCorrectionCheck.ForeColor = palette.TextPrimary;
+        _aiMessageLabel.BackColor = palette.WindowBack;
+        if (_aiMessageLabel.ForeColor == Color.Empty) _aiMessageLabel.ForeColor = palette.TextSecondary;
+
         _backButton.ApplyTheme(palette);
         _primaryButton.ApplyTheme(palette);
         _languageButton.ApplyTheme(palette);
@@ -331,7 +447,7 @@ internal sealed class OnboardingForm : Form
         var footerH = S(58);
 
         _headerPanel.SetBounds(0, 0, w, headerH);
-        var dotsW = S(7) * 4 + S(6) * 3;
+        var dotsW = S(7) * 5 + S(6) * 4;
         var langSize = _languageButton.GetPreferredSize(Size.Empty);
         var langW = Math.Max(S(68), langSize.Width);
         var langH = S(26);
@@ -373,10 +489,10 @@ internal sealed class OnboardingForm : Form
         using var divider = new Pen(_theme.Divider, 1f);
         g.DrawLine(divider, 0, _headerPanel.Height - 1, _headerPanel.Width, _headerPanel.Height - 1);
 
-        // 右上角 4 枚步骤进度点（与 macOS OnboardingView 对齐）
+        // 右上角 5 枚步骤进度点（与 macOS OnboardingView 对齐）
         var dot = S(7);
         var gap = S(6);
-        var totalW = dot * 4 + gap * 3;
+        var totalW = dot * 5 + gap * 4;
         var startX = _headerPanel.Width - _contentPadX - totalW;
         var y = (_headerPanel.Height - dot) / 2;
         var activeIdx = (int)_model.Step;
@@ -384,7 +500,7 @@ internal sealed class OnboardingForm : Form
             ? _theme.TextSecondary
             : Color.FromArgb(90, _theme.TextSecondary);
 
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 5; i++)
         {
             using var brush = new SolidBrush(i <= activeIdx ? _theme.Accent : inactiveColor);
             g.FillEllipse(brush, startX + i * (dot + gap), y, dot, dot);
@@ -423,17 +539,20 @@ internal sealed class OnboardingForm : Form
             OnboardingStep.Welcome => L10n.T("欢迎"),
             OnboardingStep.Microphone => L10n.T("麦克风"),
             OnboardingStep.Model => L10n.T("语音模型"),
+            OnboardingStep.AiSetup => L10n.T("AI 增强"),
             _ => L10n.T("试一试"),
         };
         _headerTitleLabel.Text = $"VoiceTyper · {stepName}";
-        _stepLabel.Text = L10n.F("第 {0} 步，共 {1} 步", (int)step + 1, 4);
+        _stepLabel.Text = L10n.F("第 {0} 步，共 {1} 步", (int)step + 1, 5);
         _headerPanel.Invalidate();
 
-        _backButton.Enabled = _model.CanGoBack;
+        _backButton.Enabled = _model.CanGoBack && !_aiBusy;
         _backButton.Visible = _model.CanGoBack;
+        _primaryButton.Enabled = !_aiBusy;
         _primaryButton.Text = _model.PrimaryActionTitle;
         _primaryButton.AccessibleName = _model.PrimaryActionTitle;
-        _primaryButton.Kind = step == OnboardingStep.Trial && _model.Trial.Kind != OnboardingTrialKind.Succeeded
+        _primaryButton.Kind = (step == OnboardingStep.Trial && _model.Trial.Kind != OnboardingTrialKind.Succeeded)
+            || (step == OnboardingStep.AiSetup && !_model.HasValidAiConfigInput)
             ? FluentButtonKind.Secondary
             : FluentButtonKind.Primary;
         AcceptButton = step == OnboardingStep.Trial ? null : _primaryButton;
@@ -496,6 +615,7 @@ internal sealed class OnboardingForm : Form
             OnboardingStep.Welcome => LayoutWelcome(),
             OnboardingStep.Microphone => LayoutMicrophone(),
             OnboardingStep.Model => LayoutModel(),
+            OnboardingStep.AiSetup => LayoutAiSetup(),
             _ => LayoutTrial(),
         };
     }
@@ -603,17 +723,28 @@ internal sealed class OnboardingForm : Form
                 OnboardingModeTone.Reply));
         Place(_welcomeModesCard, heroBottom + S(14));
 
-        var footnote = L10n.T("可编辑的文字原地替换（可 Ctrl+Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。改写与回复默认关闭，可在「设置 → 改写与回复」开启；之后随时可从托盘菜单的「使用引导...」再次打开。");
-        // 模型在首次启动时就已经开始在后台下载：欢迎页就告诉用户，别让他以为还没开始。
-        if (_model.DownloadProgress is { } background)
-        {
-            footnote += "\n" + L10n.F("语音模型正在后台下载：{0}%", (int)(background * 100));
-        }
+        var footnote = L10n.T("可编辑的文字原地替换（可 Ctrl+Z 一步撤销）；只读或无法确认的文字、以及所有回复，显示在结果卡片中并暂存到剪贴板。引导中即可一键配置 AI 服务，开箱畅享「听写 · 改写 · 回复」完整体验；之后随时可从托盘菜单的「使用引导...」再次打开。");
         _detailLabel.Text = footnote;
         _detailLabel.ForeColor = _theme.TextSecondary;
         PlaceBelow(_detailLabel, _welcomeModesCard, 10);
         FitHeight(_detailLabel);
-        return _detailLabel.Bottom;
+        var bottomY = _detailLabel.Bottom;
+
+        if (_model.DownloadProgress is { } background)
+        {
+            _statusLabel.Text = string.IsNullOrEmpty(_model.DownloadStatus)
+                ? L10n.F("语音模型正在后台下载：{0}%", (int)(background * 100))
+                : _model.DownloadStatus!;
+            _statusLabel.ForeColor = _theme.TextSecondary;
+            _statusLabel.Size = new Size(_contentInnerWidth, S(20));
+            Place(_statusLabel, bottomY + S(8));
+            _progress.AccessibleName = L10n.T("模型下载进度");
+            _progress.Value = Math.Clamp((int)(background * 100), 0, 100);
+            _progress.Size = new Size(_contentInnerWidth, S(6));
+            PlaceBelow(_progress, _statusLabel, 6);
+            bottomY = _progress.Bottom;
+        }
+        return bottomY;
     }
 
     private int LayoutMicrophone()
@@ -802,6 +933,231 @@ internal sealed class OnboardingForm : Form
         return bottomY;
     }
 
+    private int LayoutAiSetup()
+    {
+        SyncAiInputsFromModel();
+
+        _statusLabel.Text = L10n.T("AI 增强（改写 · 回复 · 智能校对）");
+        _statusLabel.ForeColor = _theme.TextPrimary;
+        Place(_statusLabel, S(16));
+        _statusLabel.Size = new Size(_contentInnerWidth, S(24));
+
+        _detailLabel.Text = L10n.T("趁语音模型在后台准备期间，可选配好一个 OpenAI 兼容服务商，走完引导即可畅享改写、回复与日常智能校对。暂时不配也可以直接跳过，先用离线听写。");
+        _detailLabel.ForeColor = _theme.TextSecondary;
+        PlaceBelow(_detailLabel, _statusLabel, 4);
+        FitHeight(_detailLabel);
+
+        PlaceBelow(_aiPresetsCaption, _detailLabel, 10);
+        _aiPresetFlow.MaximumSize = new Size(_contentInnerWidth, 0);
+        _aiPresetFlow.Size = _aiPresetFlow.GetPreferredSize(new Size(_contentInnerWidth, 0));
+        PlaceBelow(_aiPresetFlow, _aiPresetsCaption, 6);
+
+        var labelW = S(84);
+        var fieldX = _contentPadX + labelW + S(8);
+        var fieldW = Math.Max(S(200), _contentPadX + _contentInnerWidth - fieldX);
+        var rowH = S(28);
+
+        var y = _aiPresetFlow.Bottom + S(6);
+        _aiBaseUrlCaption.Location = new Point(_contentPadX, y + S(5));
+        _shown.Add(_aiBaseUrlCaption);
+        _aiBaseUrlBox.SetBounds(fieldX, y, fieldW, rowH);
+        _shown.Add(_aiBaseUrlBox);
+
+        y = _aiBaseUrlBox.Bottom + S(8);
+        _aiApiKeyCaption.Location = new Point(_contentPadX, y + S(5));
+        _shown.Add(_aiApiKeyCaption);
+        _aiApiKeyRow.SetBounds(fieldX, y, fieldW, rowH);
+        _shown.Add(_aiApiKeyRow);
+
+        y = _aiApiKeyRow.Bottom + S(4);
+        if (_model.AiBaseUrlAllowsEmptyKey)
+        {
+            _aiLoopbackHintLabel.Location = new Point(fieldX, y);
+            _shown.Add(_aiLoopbackHintLabel);
+            FitHeight(_aiLoopbackHintLabel, width: fieldW);
+            y = _aiLoopbackHintLabel.Bottom + S(6);
+        }
+        else
+        {
+            y += S(4);
+        }
+
+        _aiModelCaption.Location = new Point(_contentPadX, y + S(5));
+        _shown.Add(_aiModelCaption);
+        _aiModelBox.SetBounds(fieldX, y, fieldW, rowH);
+        _shown.Add(_aiModelBox);
+
+        var checkH = S(24);
+        _aiEnableAssistCheck.SetBounds(_contentPadX, _aiModelBox.Bottom + S(12), _contentInnerWidth, checkH);
+        _shown.Add(_aiEnableAssistCheck);
+
+        _aiEnableCorrectionCheck.SetBounds(_contentPadX, _aiEnableAssistCheck.Bottom + S(4), _contentInnerWidth, checkH);
+        _shown.Add(_aiEnableCorrectionCheck);
+
+        _actionButton.Text = L10n.T("测试连接");
+        _actionButton.AccessibleName = L10n.T("测试连接");
+        _actionButton.Kind = FluentButtonKind.Secondary;
+        _actionButton.Enabled = !_aiBusy;
+        _actionButton.Size = _actionButton.GetPreferredSize(Size.Empty);
+        PlaceBelow(_actionButton, _aiEnableCorrectionCheck, 10);
+
+        var bottomY = _actionButton.Bottom;
+        if (!string.IsNullOrEmpty(_aiMessageLabel.Text))
+        {
+            PlaceBelow(_aiMessageLabel, _actionButton, 8);
+            FitHeight(_aiMessageLabel);
+            bottomY = _aiMessageLabel.Bottom;
+        }
+        return bottomY;
+    }
+
+    private void SyncAiInputsFromModel()
+    {
+        _syncingAiFields = true;
+        try
+        {
+            if (_aiBaseUrlBox.Text != _model.AiBaseUrl) _aiBaseUrlBox.Text = _model.AiBaseUrl;
+            if (_aiApiKeyBox.Text != _model.AiApiKey) _aiApiKeyBox.Text = _model.AiApiKey;
+            if (_aiModelBox.Text != _model.AiModel) _aiModelBox.Text = _model.AiModel;
+            if (_aiEnableAssistCheck.Checked != _model.AiEnableAssist) _aiEnableAssistCheck.Checked = _model.AiEnableAssist;
+            if (_aiEnableCorrectionCheck.Checked != _model.AiEnableCorrection) _aiEnableCorrectionCheck.Checked = _model.AiEnableCorrection;
+            _aiApiKeyBox.PlaceholderText = _model.AiBaseUrlAllowsEmptyKey ? L10n.T("本机服务可留空") : "sk-…";
+        }
+        finally
+        {
+            _syncingAiFields = false;
+        }
+    }
+
+    private void OnAiFieldChanged()
+    {
+        if (_syncingAiFields) return;
+        var prevLoopback = _model.AiBaseUrlAllowsEmptyKey;
+        _model.AiBaseUrl = _aiBaseUrlBox.Text;
+        _model.AiApiKey = _aiApiKeyBox.Text;
+        _model.AiModel = _aiModelBox.Text;
+        _model.AiEnableAssist = _aiEnableAssistCheck.Checked;
+        _model.AiEnableCorrection = _aiEnableCorrectionCheck.Checked;
+        _aiApiKeyBox.PlaceholderText = _model.AiBaseUrlAllowsEmptyKey ? L10n.T("本机服务可留空") : "sk-…";
+        UpdateAiStepDynamicState();
+        if (prevLoopback != _model.AiBaseUrlAllowsEmptyKey && _model.Step == OnboardingStep.AiSetup)
+        {
+            RefreshFromModel();
+        }
+    }
+
+    private void UpdateAiStepDynamicState()
+    {
+        if (_model.Step != OnboardingStep.AiSetup) return;
+        _primaryButton.Text = _model.PrimaryActionTitle;
+        _primaryButton.AccessibleName = _model.PrimaryActionTitle;
+        _primaryButton.Kind = _model.HasValidAiConfigInput ? FluentButtonKind.Primary : FluentButtonKind.Secondary;
+        LayoutFooterButtons();
+    }
+
+    private async Task HandlePrimaryButtonClickAsync()
+    {
+        if (_aiBusy) return;
+        if (_model.Step != OnboardingStep.AiSetup)
+        {
+            _model.GoForward();
+            return;
+        }
+
+        if (!_model.HasValidAiConfigInput)
+        {
+            _aiMessageLabel.Text = "";
+            OnSkipAiSetup?.Invoke();
+            _model.GoForward();
+            return;
+        }
+
+        if (OnSaveAiSetup is null)
+        {
+            _model.GoForward();
+            return;
+        }
+
+        _aiBusy = true;
+        _backButton.Enabled = _primaryButton.Enabled = _actionButton.Enabled = false;
+        _aiMessageLabel.Text = L10n.T("正在保存 AI 配置…");
+        _aiMessageLabel.ForeColor = _theme.TextSecondary;
+        RefreshFromModel();
+        try
+        {
+            await OnSaveAiSetup(_model.BuildAiSetupDraft()).ConfigureAwait(true);
+            _aiMessageLabel.Text = "";
+            _aiBusy = false;
+            _model.GoForward();
+        }
+        catch (Exception ex)
+        {
+            _aiBusy = false;
+            _aiMessageLabel.Text = L10n.F("保存失败：{0}", ex.Message);
+            _aiMessageLabel.ForeColor = _theme.Danger;
+            RefreshFromModel();
+        }
+    }
+
+    private async Task HandleTestAiConnectionAsync()
+    {
+        if (_aiBusy || OnTestAiConnection is null) return;
+        var url = _model.AiBaseUrl.Trim();
+        var model = _model.AiModel.Trim();
+        var key = _model.AiApiKey.Trim();
+        if (url.Length == 0)
+        {
+            _aiMessageLabel.Text = L10n.T("请先选择预设或填写 Base URL。");
+            _aiMessageLabel.ForeColor = _theme.Danger;
+            RefreshFromModel();
+            return;
+        }
+        var resolved = LlmEndpoint.Resolve(url);
+        if (resolved.Url is null)
+        {
+            _aiMessageLabel.Text = resolved.ErrorMessage;
+            _aiMessageLabel.ForeColor = _theme.Danger;
+            RefreshFromModel();
+            return;
+        }
+        if (model.Length == 0)
+        {
+            _aiMessageLabel.Text = L10n.T("请填写模型名称。");
+            _aiMessageLabel.ForeColor = _theme.Danger;
+            RefreshFromModel();
+            return;
+        }
+        if (key.Length == 0 && !LlmEndpoint.AllowsEmptyApiKey(url))
+        {
+            _aiMessageLabel.Text = L10n.T("请填写 API Key（本机 localhost 服务可留空）。");
+            _aiMessageLabel.ForeColor = _theme.Danger;
+            RefreshFromModel();
+            return;
+        }
+
+        _aiBusy = true;
+        _backButton.Enabled = _primaryButton.Enabled = _actionButton.Enabled = false;
+        _aiMessageLabel.Text = L10n.T("正在测试连接…");
+        _aiMessageLabel.ForeColor = _theme.TextSecondary;
+        RefreshFromModel();
+        try
+        {
+            var result = await OnTestAiConnection(new LlmConfig { Enabled = true, BaseUrl = url, Model = model }, key).ConfigureAwait(true);
+            _aiMessageLabel.Text = result.Message;
+            _aiMessageLabel.ForeColor = result.Ok ? _theme.Success : _theme.Danger;
+        }
+        catch (Exception ex)
+        {
+            _aiMessageLabel.Text = L10n.F("连接失败：{0}", ex.Message);
+            _aiMessageLabel.ForeColor = _theme.Danger;
+        }
+        finally
+        {
+            _aiBusy = false;
+            RefreshFromModel();
+        }
+    }
+
     private int LayoutTrial()
     {
         _bodyLabel.Text = _model.CanRunTrial
@@ -907,6 +1263,9 @@ internal sealed class OnboardingForm : Form
             case OnboardingStep.Model:
                 if (_model.DownloadProgress is not null) OnCancelModelDownload?.Invoke();
                 else OnStartModelDownload?.Invoke();
+                break;
+            case OnboardingStep.AiSetup:
+                _ = HandleTestAiConnectionAsync();
                 break;
             case OnboardingStep.Trial:
                 _model.ResetTrial();

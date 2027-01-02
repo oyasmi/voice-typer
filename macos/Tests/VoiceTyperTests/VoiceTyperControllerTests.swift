@@ -258,6 +258,11 @@ final class VoiceTyperControllerTests: XCTestCase {
         }
     }
 
+    private final class IsolatedEmptySelectionCaptureService: SelectionCapturing {
+        func captureSyncL1(maxChars: Int) -> SelectionCaptureResult { .none }
+        func capture(allowClipboardFallback: Bool, maxChars: Int) async -> SelectionCaptureResult { .none }
+    }
+
     private func makeHarness(
         config: AppConfig = AppConfig(),
         blockedReasonBeforeStart: String? = nil,
@@ -298,6 +303,7 @@ final class VoiceTyperControllerTests: XCTestCase {
             hotkeyService: hotkey,
             audioCaptureService: audio,
             textInsertionService: textInsertion,
+            selectionCaptureService: IsolatedEmptySelectionCaptureService(),
             focusInspector: focus,
             llmCorrectorOverride: llmCorrector,
             finalizeWatchdogTimeout: watchdogTimeout,
@@ -1547,5 +1553,45 @@ final class VoiceTyperControllerTests: XCTestCase {
         XCTAssertEqual(harness.textInsertion.prepareCount, 0)
         XCTAssertFalse(harness.controller.hasActiveSession)
         XCTAssertEqual(harness.metrics.map(\.outcome), [.failed])
+    }
+
+    /// 停口静音且已完成停口补刷后松手（非蓝牙）：智能跳过 150ms 补录等待直接停麦进终稿；
+    /// 边说边松手或蓝牙输入仍保留补录窗口。
+    func testSmartSkipReleaseTailCaptureAfterSilenceFlushAndKeepWhenSpeaking() async {
+        // 1. 停口静音 + 完成补刷（非蓝牙）→ 立即跳过补录等待
+        let skipped = await makeHarness(releaseTailCapture: 0.40) { audio in
+            audio.activeInputDevice = ActiveInputDevice(name: "Built-in Mic", transport: .builtIn, switchedByAuto: false)
+        }
+        skipped.engine.script(text: "停口即出")
+        skipped.hotkey.onPress?()
+        skipped.audio.onChunk?([Float](repeating: 0.08, count: 8_000))
+        skipped.audio.onLevel?(0.08)
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        // 送入足够静音触发停口收尾刷新并等待刷新完成
+        skipped.audio.onChunk?([Float](repeating: 0.0, count: 6_400))
+        skipped.audio.onLevel?(0.001)
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        skipped.audio.onLevel?(0.001)
+        await settle()
+        skipped.hotkey.onRelease?()
+        XCTAssertEqual(skipped.audio.stopCallCount, 1, "停口补刷完成后松手应立即停麦跳过补录")
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertEqual(skipped.metrics.first?.peakLevel, .normal)
+        XCTAssertEqual(skipped.metrics.first?.noiseFloor, .silent)
+        XCTAssertNotNil(skipped.metrics.first?.scene)
+
+        // 2. 边说边松手（松键前 100ms 仍有语音）→ 保留补录窗口
+        let speaking = await makeHarness(releaseTailCapture: 0.25) { audio in
+            audio.activeInputDevice = ActiveInputDevice(name: "Built-in Mic", transport: .builtIn, switchedByAuto: false)
+        }
+        speaking.engine.script(text: "边说边松")
+        speaking.hotkey.onPress?()
+        await holdPastMinimumDuration()
+        speaking.audio.onLevel?(0.09)
+        await settle()
+        speaking.hotkey.onRelease?()
+        XCTAssertEqual(speaking.audio.stopCallCount, 0, "边说边松手必须保留 150ms 补录窗口")
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(speaking.audio.stopCallCount, 1)
     }
 }

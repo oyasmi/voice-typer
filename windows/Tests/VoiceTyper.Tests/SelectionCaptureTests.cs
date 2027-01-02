@@ -631,4 +631,33 @@ public class SelectionCaptureTests
         Assert.Equal(EditabilityConfidence.ReadOnly,
             SelectionCaptureService.LimitRangeEditability(EditabilityConfidence.ReadOnly, 2, true));
     }
+
+    [Fact]
+    public void OfficeSharedFallback_DedicatedIdeSkip_AndIntegratedTerminalBlocking()
+    {
+        foreach (var office in new[] { "winword", "excel", "powerpnt", "outlook", "olk", "onenote" })
+        {
+            Assert.True(SelectionCaptureService.IsSharedModeClipboardFallbackProcess(office), office);
+        }
+
+        // 独立热键在 IDE 确证空选区时跳过 L2 Ctrl+C
+        Assert.True(SelectionCaptureService.ShouldSkipDedicatedClipboardFallback("code", confirmedEmptyByUia: true));
+        Assert.True(SelectionCaptureService.ShouldSkipDedicatedClipboardFallback("idea64", confirmedEmptyByUia: true));
+        Assert.False(SelectionCaptureService.ShouldSkipDedicatedClipboardFallback("code", confirmedEmptyByUia: false));
+        Assert.False(SelectionCaptureService.ShouldSkipDedicatedClipboardFallback("winword", confirmedEmptyByUia: true));
+
+        // IDE 内置集成终端必须按 BlockedTerminal 拦截，但不得误杀名为 TerminalService.cs 的代码编辑器
+        Assert.True(SelectionCaptureService.IsIntegratedTerminalFocus("code", "textbox", "xterm-helper-textarea", "Terminal 1, pwsh"));
+        Assert.True(SelectionCaptureService.IsIntegratedTerminalFocus("cursor", null, null, "终端 1"));
+        Assert.True(SelectionCaptureService.IsIntegratedTerminalFocus("idea64", null, "JediTerm", "Local"));
+        Assert.False(SelectionCaptureService.IsIntegratedTerminalFocus("code", "textbox", "monaco-editor", "TerminalService.cs"));
+        Assert.False(SelectionCaptureService.IsIntegratedTerminalFocus("winword", "textbox", null, "Terminal notes"));
+
+        // 迟到复制恢复守卫
+        Assert.True(SelectionCaptureService.ShouldRestoreLateCopy(10, 11, sameTarget: true, isSensitive: false, hasPendingRestore: false));
+        Assert.False(SelectionCaptureService.ShouldRestoreLateCopy(10, 10, sameTarget: true, isSensitive: false, hasPendingRestore: false));
+        Assert.False(SelectionCaptureService.ShouldRestoreLateCopy(10, 11, sameTarget: false, isSensitive: false, hasPendingRestore: false));
+        Assert.False(SelectionCaptureService.ShouldRestoreLateCopy(10, 11, sameTarget: true, isSensitive: true, hasPendingRestore: false));
+        Assert.False(SelectionCaptureService.ShouldRestoreLateCopy(10, 11, sameTarget: true, isSensitive: false, hasPendingRestore: true));
+    }
 }

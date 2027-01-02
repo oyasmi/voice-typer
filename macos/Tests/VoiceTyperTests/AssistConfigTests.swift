@@ -419,7 +419,7 @@ final class AssistConfigTests: XCTestCase {
 
         // 切换 assist.enabled 或 trigger：进入 .hotkey 与 .assist
         var toggled = base
-        toggled.assist.enabled = true
+        toggled.assist.enabled = false
         let toggleScope = ConfigChangeScope.diff(from: base, to: toggled, llmAPIKeyChanged: false)
         XCTAssertTrue(toggleScope.contains(.hotkey))
         XCTAssertTrue(toggleScope.contains(.assist))

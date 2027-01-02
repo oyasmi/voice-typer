@@ -15,8 +15,8 @@ final class ContextGraph: Sendable {
         var node: Int32 = 0
         /// 已完整匹配的热词锁定的分。
         var committed: Double = 0
-        /// 当前路径上最近一次完整匹配时的 `S` 值（没有则为 0）。
-        var anchor: Double = 0
+        /// 当前路径上最近一次完整匹配锁定时的节点深度（失配后归零）。
+        var anchorDepth: Int32 = 0
         /// 完成匹配的次数。
         var hits: Int32 = 0
     }
@@ -26,10 +26,10 @@ final class ContextGraph: Sendable {
     /// `(节点 << 32) | token` → 子节点。
     private let edges: [Int: Int32]
     private let fail: [Int32]
-    /// 每个节点在前缀树中的深度（根为 0），用于标记命中热词区间。
+    /// 每个节点在前缀树中的深度（根为 0），用于计算相对锚点深度与标记命中热词区间。
     private let depth: [Int]
-    /// `S(node) = b × min(depth, Dmax)`。
-    private let score: [Double]
+    private let perTokenBias: Double
+    private let maxScoredDepth: Int
     private let isEnd: [Bool]
     /// 每个节点的子节点 token，升序。束搜索据此把「正在匹配的热词的下一个 token」加入候选。
     private let childTokens: [[Int32]]
@@ -86,14 +86,21 @@ final class ContextGraph: Sendable {
         self.edges = edges
         self.fail = fail
         self.depth = depth
+        self.perTokenBias = perTokenBias
+        self.maxScoredDepth = maxScoredDepth
         self.isEnd = isEnd
         self.childTokens = childTokens
         self.rootTokens = childTokens[0]
-        self.score = depth.map { perTokenBias * Double(min($0, maxScoredDepth)) }
     }
 
     private static func edgeKey(_ node: Int, _ token: Int) -> Int {
         node << 32 | token
+    }
+
+    private func pendingBias(node: Int, anchorDepth: Int32) -> Double {
+        let deltaDepth = depth[node] - Int(anchorDepth)
+        guard deltaDepth > 0 else { return 0 }
+        return perTokenBias * Double(min(deltaDepth, maxScoredDepth))
     }
 
     /// 正在匹配的热词的下一个 token（升序）。
@@ -101,9 +108,9 @@ final class ContextGraph: Sendable {
         childTokens[Int(state.node)]
     }
 
-    /// 排名用的偏置：`committed + S(node) − anchor`，后两项是「正在匹配、尚未完成」的暂存分。
+    /// 排名用的偏置：`committed + ΔS(node, anchorDepth)`，后一项是相对上次锁定锚点深度的暂存分。
     func bias(_ state: State) -> Double {
-        state.committed + score[Int(state.node)] - state.anchor
+        state.committed + pendingBias(node: Int(state.node), anchorDepth: state.anchorDepth)
     }
 
     /// 发射 token 后的状态转移。
@@ -112,7 +119,7 @@ final class ContextGraph: Sendable {
         if let child = edges[Self.edgeKey(Int(state.node), token)] {
             next.node = child
         } else {
-            // 沿失配链找第一个有子节点 token 的祖先；找不到回到根。暂存分全部撤回。
+            // 沿失配链找第一个有子节点 token 的祖先；找不到回到根。暂存分全部撤回并重置锚点深度。
             var candidate = Int(state.node)
             var target: Int32 = Self.root
             while candidate != 0 {
@@ -123,12 +130,12 @@ final class ContextGraph: Sendable {
                 }
             }
             next.node = target
-            next.anchor = 0
+            next.anchorDepth = 0
         }
-        if isEnd[Int(next.node)] {
-            let reached = score[Int(next.node)]
-            next.committed += reached - next.anchor
-            next.anchor = reached
+        let nextNode = Int(next.node)
+        if isEnd[nextNode] {
+            next.committed += pendingBias(node: nextNode, anchorDepth: next.anchorDepth)
+            next.anchorDepth = Int32(depth[nextNode])
             next.hits += 1
         }
         return next

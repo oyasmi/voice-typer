@@ -185,6 +185,8 @@ final class VoiceTyperController {
         var previewText = ""
         /// 本次录音出现过的最大线性 RMS 电平（静音探测用）。
         var peakLevel: Float = 0
+        var hasObservedLevels = false
+        var observedLevels: [Float] = []
         /// 最近 150ms 的带时间戳电平样本，松键时据此判断用户是否仍在说话。
         var recentLevels: [(at: UInt64, level: Float)] = []
         var silenceProbes: [DispatchWorkItem] = []
@@ -368,8 +370,11 @@ final class VoiceTyperController {
     var onResultCardDismissRequested: ((ResultCardDismissReason) -> Void)?
     var onResultCardEnterDisarmed: (() -> Void)?
 
-    /// 同步结果卡片的全局键控状态。
+    /// 同步结果卡片的全局键控状态；展示卡片时在主线程刷新当前键盘布局粘贴键码供后台事件 tap 使用。
     func setResultCardKeyState(visible: Bool, enterArmed: Bool, dismissOnPaste: Bool = true) {
+        if visible {
+            _ = PasteKeyResolver.currentPasteKeyCode()
+        }
         hotkeyService.setResultCardKeyState(visible: visible, enterArmed: enterArmed, dismissOnPaste: dismissOnPaste)
     }
 
@@ -863,8 +868,11 @@ final class VoiceTyperController {
         let maxChars = config.assist.maxSelectionChars
         let probe = selectionCaptureService.captureSyncL1(maxChars: maxChars)
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID else { return }
-        let retry = selectionCaptureService.activationPending
-        guard retry || needsClipboard(after: probe, slot: slot) else {
+        // 共享热键在未配置 AI 服务时仅执行快速只读 L1（防止有选区时误覆写原文），
+        // 绝不进入慢激活异步重试或 L2 剪贴板复制兜底，保证无选区日常听写零额外延迟与零剪贴板触碰。
+        let allowSlowProbe = slot == .assist || llmAssistant != nil
+        let retry = allowSlowProbe && selectionCaptureService.activationPending
+        guard retry || (allowSlowProbe && needsClipboard(after: probe, slot: slot)) else {
             completeSelection(probe, slot: slot, probeStartedAt: probeStartedAt, isSecure: isSecure,
                               pressedAt: pressedAt, announcesRefusal: announcesRefusal)
             return
@@ -915,7 +923,9 @@ final class VoiceTyperController {
     private func needsClipboard(after probe: SelectionCaptureResult, slot: HotkeySlot) -> Bool {
         switch probe {
         case .none, .unavailable, .whitespaceOnly:
-            return slot == .assist || selectionCaptureService.shouldFallbackToClipboardInSharedMode(after: probe)
+            if slot == .assist { return true }
+            guard llmAssistant != nil else { return false }
+            return selectionCaptureService.shouldFallbackToClipboardInSharedMode(after: probe)
         case .captured, .oversized, .conflict, .secureField, .blockedSensitiveClipboard:
             return false
         }
@@ -1067,9 +1077,10 @@ final class VoiceTyperController {
         utterance.metrics.releasedAt = releasedAt
         utterance.stopStuckKeyWatchdog()
         // 只采数据：松键时是否仍在说话。
-        utterance.metrics.tailSpeech = Self.tailSpeechDetected(
+        let tailSpeech = Self.tailSpeechDetected(
             levels: utterance.recentLevels, releasedAt: releasedAt, threshold: AppConstants.silenceRMSThreshold
         )
+        utterance.metrics.tailSpeech = tailSpeech
 
         // 短录音过滤：低于阈值的录音视为误触，立即取消。
         let pressedAt = utterance.metrics.pressedAt
@@ -1080,10 +1091,16 @@ final class VoiceTyperController {
             return
         }
 
+        // 先读取会话停口静音补刷状态，再停预览：非蓝牙输入在松键前 100ms 已无声且会话已完成停口补刷时，
+        // 直接跳过 150ms 补录等待立即进终稿。
+        let canSkipTail = utterance.metrics.inputTransport != .bluetooth
+            && !tailSpeech
+            && utterance.session.canSkipReleaseTailCapture
+
         // 松键之后发起的预览，结果反正会被丢弃，却会占住串行的 asrQueue、让终稿排在它后面。
         utterance.session.stopPreviews()
 
-        if captureTail, releaseTailCapture > 0 {
+        if captureTail, releaseTailCapture > 0, !canSkipTail {
             beginTailCapture(for: utterance)
             return
         }
@@ -1138,6 +1155,14 @@ final class VoiceTyperController {
         }
     }
 
+    /// 从会话观察到的 RMS 电平序列估算环境底噪（取 15 分位）。
+    nonisolated static func estimateNoiseFloor(_ levels: [Float]) -> Float {
+        guard !levels.isEmpty else { return 0 }
+        let sorted = levels.sorted()
+        let index = min(sorted.count - 1, max(0, Int(Double(sorted.count - 1) * 0.15)))
+        return sorted[index]
+    }
+
     private func handleLevel(_ level: Float, receivedAt: UInt64) {
         // 过滤非录音阶段或上一段听写残留在主队列中的迟到电平，避免跨会话污染 peakLevel。
         guard let utterance = active,
@@ -1148,7 +1173,11 @@ final class VoiceTyperController {
         }
         // 持续全零 PCM 同样会推进最后音频活动时间，避免把正常安静误判成收音断流。
         utterance.lastAudioProgressAt = receivedAt
+        utterance.hasObservedLevels = true
         utterance.peakLevel = max(utterance.peakLevel, level)
+        if utterance.observedLevels.count < 2400 {
+            utterance.observedLevels.append(level)
+        }
         utterance.recentLevels.append((receivedAt, level))
         utterance.recentLevels.removeAll { receivedAt &- $0.at > Self.recentLevelWindowNanos && receivedAt >= $0.at }
         emit(.audioLevel(level))
@@ -1259,6 +1288,7 @@ final class VoiceTyperController {
             pressedAt: pressedAt
         )
         initialMetrics.intent = intent.metricsIntent
+        initialMetrics.scene = scene
         initialMetrics.selectionProbeNanos = probeNanos
         initialMetrics.selectionUnavailable = selectionUnavailable
         if case .selection(let ctx) = intent {
@@ -1681,6 +1711,10 @@ final class VoiceTyperController {
             metrics.timings.llmStartedAt = savedLlmStart
             metrics.timings.llmCompletedAt = savedLlmEnd
             metrics.timings.llmRetriedWithoutThinking = savedLlmRetry
+        }
+        if utterance.hasObservedLevels {
+            metrics.peakLevel = AudioLevelBucket.classify(rms: utterance.peakLevel)
+            metrics.noiseFloor = AudioLevelBucket.classify(rms: Self.estimateNoiseFloor(utterance.observedLevels))
         }
         let traceDraft = utterance.session.traceDraft
         utterance.session.close()

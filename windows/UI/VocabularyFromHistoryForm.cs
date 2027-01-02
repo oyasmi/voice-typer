@@ -32,7 +32,9 @@ internal sealed class VocabularyFromHistoryForm : Form
     /// <summary>正确写法。</summary>
     public string Term => _termField.Text.Trim();
 
-    public VocabularyFromHistoryForm(IReadOnlyList<RecognitionHistory.Entry> newestFirst)
+    public VocabularyFromHistoryForm(
+        IReadOnlyList<RecognitionHistory.Entry> newestFirst,
+        RecognitionHistory.Entry? initialEntry = null)
     {
         DoubleBuffered = true;
         Text = L10n.T("从最近结果添加词汇");
@@ -72,7 +74,7 @@ internal sealed class VocabularyFromHistoryForm : Form
             ForeColor = _theme.TextSecondary,
             Text = newestFirst.Count == 0
                 ? L10n.T("还没有最近结果。听写一次后再来；最近结果只保存在内存里，退出应用即清空。")
-                : L10n.T("选一条最近结果，在全文里选中被认错的部分，再填上正确写法。"),
+                : L10n.T("选一条最近结果，可选划选被认错的部分，直接填上正确写法即可添加。"),
         };
         layout.Controls.Add(hint, 0, 0);
         layout.SetColumnSpan(hint, 2);
@@ -158,7 +160,11 @@ internal sealed class VocabularyFromHistoryForm : Form
 
         var hasEntries = newestFirst.Count > 0;
         _entries.Enabled = _content.Enabled = _termField.Enabled = hasEntries;
-        if (hasEntries) _entries.SelectedIndex = 0;
+        if (hasEntries)
+        {
+            var initialIndex = initialEntry is not null ? _entries.Items.IndexOf(initialEntry) : -1;
+            _entries.SelectedIndex = initialIndex >= 0 ? initialIndex : 0;
+        }
         SetHeard("");
     }
 
@@ -167,7 +173,7 @@ internal sealed class VocabularyFromHistoryForm : Form
         var heard = selected.Trim();
         if (heard == Heard && _heardLabel.Text.Length > 0) return;
         Heard = heard;
-        _heardLabel.Text = heard.Length == 0 ? L10n.T("（先在上面选中片段）") : heard;
+        _heardLabel.Text = heard.Length == 0 ? L10n.T("（可选，在上面选中错词片段）") : heard;
         _heardLabel.ForeColor = heard.Length == 0 ? _theme.TextSecondary : _theme.TextPrimary;
         // 仅当用户尚未手动编辑「正确写法」时才同步预填选中片段，防止微调选区冲掉用户输入。
         if (!_hasUserEditedTerm)
@@ -179,7 +185,7 @@ internal sealed class VocabularyFromHistoryForm : Form
         RefreshAddButton();
     }
 
-    private void RefreshAddButton() => _addButton.Enabled = Heard.Length > 0 && Term.Length > 0;
+    private void RefreshAddButton() => _addButton.Enabled = Term.Length > 0;
 
     private Label FieldLabel(string text) => new()
     {

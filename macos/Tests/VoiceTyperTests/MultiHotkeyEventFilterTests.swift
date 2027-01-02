@@ -178,4 +178,23 @@ final class MultiHotkeyEventFilterTests: XCTestCase {
         XCTAssertFalse(paste.consume)
         XCTAssertTrue(filter.isVisible)
     }
+
+    func testResultCardKeyFilterUsesInjectedPasteKeyCodeForNonQwertyLayouts() {
+        // Dvorak 布局下字符 'v' 位于物理 Period 键位
+        var filter = ResultCardKeyFilter(pasteKeyCodeResolver: { Int64(kVK_ANSI_Period) })
+        filter.setState(visible: true, enterArmed: false, dismissOnPaste: true)
+
+        let qwertyV = filter.handle(.keyDown(
+            keyCode: Int64(kVK_ANSI_V), flags: CGEventFlags.maskCommand.rawValue, isRepeat: false
+        ))
+        XCTAssertNil(qwertyV.action)
+        XCTAssertTrue(filter.isVisible)
+
+        let dvorakV = filter.handle(.keyDown(
+            keyCode: Int64(kVK_ANSI_Period), flags: CGEventFlags.maskCommand.rawValue, isRepeat: false
+        ))
+        XCTAssertEqual(dvorakV.action, .dismiss(.paste))
+        XCTAssertFalse(dvorakV.consume)
+        XCTAssertFalse(filter.isVisible)
+    }
 }
