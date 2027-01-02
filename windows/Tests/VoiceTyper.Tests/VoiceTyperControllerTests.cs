@@ -705,22 +705,27 @@ public class VoiceTyperControllerTests
     }
 
     [Fact]
-    public void ModifiersHeld_NewDictationStartsMeanwhile_CopiesInsteadOfInserting()
+    public void ModifiersHeld_PressWhilePending_RejectsReentryAndCompletesOriginalRetry()
     {
         var h = Started();
-        h.Text.Result = TextInsertionResult.ModifiersHeld;
+        h.Text.Script.Enqueue(TextInsertionResult.ModifiersHeld);
+        h.Text.Script.Enqueue(TextInsertionResult.Inserted);
         h.HoldFor(600);
         h.Session.OnFinal!("结果");
         var pending = PendingProbe(h);
 
-        h.Hotkey.OnPress!(); // 用户已经开始下一段
-        Assert.Equal(AppState.Recording, h.States.Last().State);
-        pending.Action();
+        // 待插入等待期按热键：必须拒绝新会话以防剪贴板踩踏，原重试任务继续按计划完成。
+        h.Hotkey.OnPress!();
+        Assert.Contains(h.Warnings, w => w.Contains("尚未完成"));
+        Assert.Single(h.Factory.Sessions);
+        Assert.True(h.Controller.HasActiveDictation);
 
-        Assert.Single(h.Text.Inserted); // 没有再次插入
-        Assert.Equal(new[] { "结果" }, h.Text.Copied);
-        Assert.Equal(DictationOutcome.ModifiersHeld, Assert.Single(h.Metrics).Outcome);
-        Assert.Equal(AppState.Recording, h.States.Last().State); // 新听写的状态没被覆盖
+        pending.Action();
+        Assert.Equal(2, h.Text.Inserted.Count);
+        Assert.Empty(h.Text.Copied);
+        Assert.Equal(DictationOutcome.Inserted, Assert.Single(h.Metrics).Outcome);
+        Assert.Equal(AppState.Idle, h.States.Last().State);
+        Assert.False(h.Controller.HasActiveDictation);
     }
 
     [Fact]
